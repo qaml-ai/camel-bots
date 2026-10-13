@@ -1,4 +1,4 @@
-import type { OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser } from "@/api";
+import type { OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsHour, OpsRange, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
@@ -664,3 +664,133 @@ export function botRows(bots: OpsBot[], insights: OpsBotInsight[] | undefined): 
 export const filterBotRows = (rows: BotRow[], query: string, team: boolean, category: string | null = null) =>
   rows.filter((row) => (team || !row.team) && (!category || row.category === category) &&
     (!query.trim() || has(`${row.name ?? ""} ${row.owner ?? ""} ${row.runs_on} ${row.kind} ${row.tags} ${row.summary ?? ""}`, query)));
+
+// --- Spend (Health): what AI cost, what it went to, who and which bots (the `spend` tool, src/ops/spend.ts) ---
+
+/** What a day's spend went to, in plain words, bottom of the stack first: the spend tool's columns, each dollar in one. */
+export const SPEND_KINDS = [
+  { key: "builder_usd", label: "camel-builder", definition: "People building bots: their chats with camel-builder, and its helpers working on their bots" },
+  { key: "previews_usd", label: "Test runs", definition: "Trying bots out before publishing them: the AI they used in their test channels" },
+  { key: "bots_usd", label: "Bots' own AI", definition: "Published bots using AI in Discord: their answers, images, voice notes and agents" },
+  { key: "profiler_usd", label: "Bot profiler", definition: "Our tool that reads published bots for this dashboard" },
+  { key: "team_usd", label: "Team accounts", definition: "Our own accounts' building, test runs and bots, kept apart unless they're counted in" },
+  { key: "other_usd", label: "Not attributed", definition: "camelRun's total less everything above: test servers that share camelRun, and what we couldn't match to anyone" },
+] as const;
+export type SpendKind = (typeof SPEND_KINDS)[number]["key"];
+export const spendLabel = (kind: SpendKind) => SPEND_KINDS.find((entry) => entry.key === kind)!.label;
+
+/** Dollars and cents ("$1,234.56"); a little under a cent "under $0.01"; unknown "—". */
+export function money(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  if (value > 0 && value < 0.005) return "under $0.01";
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+/** Whole dollars from $100 ("$1,350"), cents below. */
+export const dollars = (value: number | null | undefined) => (value != null && value >= 100 ? `$${Math.round(value).toLocaleString("en-US")}` : money(value));
+
+/** A UTC day (YYYY-MM-DD) as "Oct 13". */
+export const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+export interface SpendBar {
+  day: string;
+  parts: Record<SpendKind, number>;
+  /** camelRun's total for the day; null: not known that far back. */
+  total: number | null;
+  /** What our records counted past that total. */
+  over: number;
+}
+
+/**
+ * The spend chart's days, oldest first, and the kinds it shows: each one spent on in the window (the team's only while
+ * it is kept apart), and "not attributed" whenever a day's total is known (it is what is left of it).
+ */
+export interface SpendDays {
+  bars: SpendBar[];
+  kinds: SpendKind[];
+  /** Days whose total isn't known. */
+  unknown: number;
+}
+export function spendBars(spend: OpsSpend): SpendDays {
+  const bars = spend.rows.map((row: OpsSpendDay): SpendBar => ({
+    day: row.day, total: row.camelrun_usd, over: row.over_usd ?? 0,
+    parts: { builder_usd: row.builder_usd, previews_usd: row.previews_usd, bots_usd: row.bots_usd, profiler_usd: row.profiler_usd, team_usd: row.team_usd ?? 0, other_usd: row.other_usd ?? 0 },
+  }));
+  const kinds = SPEND_KINDS.map((entry) => entry.key).filter((kind) => (kind === "other_usd" ? bars.some((bar) => bar.total !== null) : bars.some((bar) => bar.parts[kind] > 0)));
+  return { bars, kinds, unknown: bars.filter((bar) => bar.total === null).length };
+}
+
+/**
+ * What the window's days can't say, as calm, true notes: days before camelRun's total was read; days before camel-builder's
+ * spend was read as it went (rebuilt from its history, or still to be); days our records counted past camelRun's meter.
+ */
+export function spendNotes(spend: OpsSpend): string[] {
+  const { summary, rows } = spend;
+  const notes: string[] = [];
+  if (rows.some((row) => row.camelrun_usd === null)) {
+    notes.push(summary.camelrun_known_from
+      ? `camelRun's daily total starts on ${shortDay(summary.camelrun_known_from)}: before then, only what we counted ourselves shows.`
+      : "camelRun's daily total hasn't been read yet (it is read every 5 minutes): for now, only what we counted ourselves shows.");
+  }
+  const readFrom = summary.builder_read_from;
+  if (readFrom && rows.length && rows[0].day < readFrom) {
+    const rebuilding = summary.builder_rebuilt === "running" ? "is being" : "will be";
+    const totals = rows.some((row) => row.day < readFrom && row.camelrun_usd !== null);
+    notes.push(summary.builder_rebuilt === "done"
+      ? `Before ${shortDay(readFrom)}, camel-builder's spend is rebuilt from its chat history, which leaves out summaries of long chats and voice notes, so it may read a little low.`
+      : totals
+        ? `Before ${shortDay(readFrom)} we only know the daily total: camel-builder's part ${rebuilding} rebuilt from its chat history, and shows as not attributed until then.`
+        : `Before ${shortDay(readFrom)}, camel-builder's spend ${rebuilding} rebuilt from its chat history: it shows here once that's done.`);
+  }
+  const over = rows.filter((row) => (row.over_usd ?? 0) > 0);
+  if (over.length) {
+    const extra = over.reduce((sum, row) => sum + (row.over_usd ?? 0), 0);
+    notes.push(`On ${over.length === 1 ? shortDay(over[0].day) : `${count(over.length)} days`} we counted ${money(extra)} more than camelRun did (a reply that ran past midnight, or a price estimate), so nothing shows as not attributed there.`);
+  }
+  return notes;
+}
+
+export interface SpendTile {
+  key: "projected" | "window" | "builder" | "bot";
+  label: string;
+  value: string;
+  sub: string;
+  /** What it counts: the tile's hover. */
+  definition: string;
+  /** Of the cap, for a meter (the projection's). */
+  share?: number | null;
+}
+
+/** The Spend section's four figures: the month's end at the recent pace against the cap, the window's total, and spend per active builder and per bot used. */
+export function spendTiles(spend: OpsSpend): SpendTile[] {
+  const { summary } = spend;
+  const { window } = summary;
+  const cap = summary.cap_usd ?? null;
+  const projected = summary.projected_month_usd ?? null;
+  const rate = summary.daily_rate_usd ?? null;
+  const pace = rate === null ? "" : summary.rate_days ? ` · ${money(rate)} a day, the last ${count(summary.rate_days)} ${summary.rate_days === 1 ? "day" : "days"}` : ` · ${money(rate)} a day so far`;
+  const counted = window.builder_usd + window.previews_usd + window.bots_usd + window.profiler_usd + (window.team_usd ?? 0);
+  const who = summary.team_included ? "" : ", team accounts left out";
+  return [
+    {
+      key: "projected", label: "This month, at this pace", value: dollars(projected),
+      sub: summary.month_spent_usd != null ? `${dollars(summary.month_spent_usd)} so far${cap ? ` of the ${dollars(cap)} cap` : ""}${pace}` : "Not read yet",
+      definition: "camelRun's spend this UTC month so far, and each day left at the average of the last full days. All of camelRun, as its cap counts it: test servers and our own accounts included.",
+      share: projected !== null && cap ? projected / cap : null,
+    },
+    {
+      key: "window", label: window.days === 1 ? "Today so far" : `In these ${count(window.days)} days`, value: window.camelrun_days ? money(window.camelrun_usd) : "—",
+      sub: window.camelrun_days ? `${money(counted)} matched to what it went to · ${money(window.other_usd)} not attributed` : "camelRun's daily total isn't read yet",
+      definition: "camelRun's total for the days shown, today's so far included, and how much of it we could match to camel-builder, test runs, bots, the profiler or the team.",
+    },
+    {
+      key: "builder", label: "Per active builder", value: money(summary.per_active_builder_usd),
+      sub: summary.active_builders != null ? `camel-builder and test runs, ${count(summary.active_builders)} ${summary.active_builders === 1 ? "person" : "people"} messaged it${who}` : "",
+      definition: "What camel-builder and test runs cost in these days, divided by the people who messaged camel-builder in them.",
+    },
+    {
+      key: "bot", label: "Per bot used", value: money(summary.per_bot_used_usd),
+      sub: summary.bots_used != null ? `bots' own AI, ${count(summary.bots_used)} ${summary.bots_used === 1 ? "bot" : "bots"} people used${who}` : "",
+      definition: "What bots' own AI cost in these days, divided by the bots people used in them (a command or button, or something a bot did with a message, schedule or join).",
+    },
+  ];
+}

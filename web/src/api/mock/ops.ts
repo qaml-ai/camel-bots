@@ -1,5 +1,5 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
+import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser } from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
@@ -362,8 +362,137 @@ function cohortsOf(now: number): OpsCohort[] {
   return rows;
 }
 
+/**
+ * 90 days of what AI cost, per person, bot and day, for the `spend` tool: each builder's camel-builder on the days they
+ * built (test runs a share of it), each used bot's own AI, the team's, the profiler's last two days (this month's
+ * $0.3412), and camelRun's meter past all of that (test servers that share it). Scaled so this month's days come to
+ * the health figure's camelRun spend. Nine days back, our records come to 12 cents more than the meter (a reply that
+ * ran past midnight). Its own draws, so the rows above stay as they were.
+ */
+interface SpendLedger {
+  days: string[];
+  builder: Map<string, number[]>;
+  previews: Map<string, number[]>;
+  bots: Map<string, number[]>;
+  profiler: number[];
+  meter: number[];
+}
+const SPEND_DAYS = 90;
+const cents = (usd: number) => Math.round(usd * 1e4) / 1e4;
+
+function spendLedger(from: OpsData, now: number): SpendLedger {
+  const draw = seeded(31);
+  const today = Math.floor(now / DAY) * DAY;
+  const days = Array.from({ length: SPEND_DAYS }, (_, index) => new Date(today - (SPEND_DAYS - 1 - index) * DAY).toISOString().slice(0, 10));
+  const builder = new Map<string, number[]>(), previews = new Map<string, number[]>(), bots = new Map<string, number[]>();
+  for (const [index, user] of from.users.entries()) {
+    if (!user.builder_turns_14d) continue;
+    const joined = Math.floor(Date.parse(user.joined ?? "") / DAY) * DAY;
+    const scale = user.team ? 1.4 : 0.3 + (index % 5) * 0.35;
+    const spent = days.map((day, at) => {
+      const roll = draw();
+      return Date.parse(day) >= joined && roll > 0.45 ? cents(scale * roll * (0.6 + at / SPEND_DAYS)) : 0;
+    });
+    builder.set(user.id, spent);
+    previews.set(user.id, spent.map((usd) => cents(usd * 0.12)));
+  }
+  for (const bot of from.bots) {
+    if (!bot.events_7d || bot.live_version === null) continue;
+    const made = Math.floor(Date.parse(bot.created ?? "") / DAY) * DAY;
+    const perDay = Math.min(0.9, (bot.events_7d / 7) * 0.004);
+    bots.set(bot.id, days.map((day) => (Date.parse(day) >= made ? cents(perDay * (0.5 + draw())) : 0)));
+  }
+  const profiler = days.map((_, at) => (at === SPEND_DAYS - 2 ? 0.25 : at === SPEND_DAYS - 1 ? 0.0912 : 0));
+  const sum = (map: Map<string, number[]>, at: number) => [...map.values()].reduce((total, values) => total + values[at], 0);
+  const counted = (at: number) => sum(builder, at) + sum(previews, at) + sum(bots, at) + profiler[at];
+  const meter = days.map((_, at) => (at === SPEND_DAYS - 10 ? counted(at) - 0.12 : counted(at) * (1.08 + draw() * 0.1) + 0.4 + draw() * 0.3));
+  // This month's days come to the health figure: everything scaled alike, so no day's parts pass its total.
+  const month = new Date(now).toISOString().slice(0, 7);
+  const monthly = days.reduce((total, day, at) => total + (day.startsWith(month) ? meter[at] : 0), 0);
+  const scale = (from.health.summary.camelrun_spent_usd ?? monthly) / Math.max(monthly, 0.01);
+  for (const map of [builder, previews, bots]) for (const [key, values] of map) map.set(key, values.map((usd) => cents(usd * scale)));
+  return { days, builder, previews, bots, profiler, meter: meter.map((usd) => cents(usd * scale)) };
+}
+
+/** The `spend` tool's answer for the last `count` days, the team's counted in or apart, as src/ops/spend.ts works it out. */
+function spendOf(from: OpsData, ledger: SpendLedger, count: number, team: boolean, now: number): OpsSpend {
+  const start = SPEND_DAYS - count;
+  const teamOf = new Map(from.users.map((user) => [user.id, user.team]));
+  const botOf = new Map(from.bots.map((bot) => [bot.id, bot]));
+  const owners = new Map(from.users.map((user) => [user.id, user]));
+  const today = ledger.days.at(-1)!;
+  // Just after the release: the meter not read yet, camel-builder read from today only, its history not rebuilt yet.
+  const readFrom = fresh ? today : ledger.days[SPEND_DAYS - 4];
+  const rows: OpsSpendDay[] = ledger.days.slice(start).map((day, offset) => {
+    const at = start + offset;
+    const parts = { builder_usd: 0, previews_usd: 0, bots_usd: 0, team_usd: 0 };
+    for (const [id, values] of ledger.builder) {
+      const usd = fresh && day < readFrom ? 0 : values[at];
+      if (teamOf.get(id) && !team) parts.team_usd += usd + ledger.previews.get(id)![at];
+      else { parts.builder_usd += usd; parts.previews_usd += ledger.previews.get(id)![at]; }
+    }
+    for (const [id, values] of ledger.bots) {
+      if (botOf.get(id)?.team && !team) parts.team_usd += values[at];
+      else parts.bots_usd += values[at];
+    }
+    const counted = parts.builder_usd + parts.previews_usd + parts.bots_usd + parts.team_usd + ledger.profiler[at];
+    const total = fresh ? null : ledger.meter[at];
+    return {
+      day, camelrun_usd: total, builder_usd: cents(parts.builder_usd), previews_usd: cents(parts.previews_usd), bots_usd: cents(parts.bots_usd), profiler_usd: ledger.profiler[at],
+      team_usd: cents(parts.team_usd), other_usd: total === null ? null : cents(Math.max(0, total - counted)), over_usd: total === null ? 0 : cents(Math.max(0, counted - total)),
+    };
+  });
+  const window = (values: number[]) => values.slice(start).reduce((total, usd) => total + usd, 0);
+  const people = [...owners.values()]
+    .filter((user) => team || !user.team)
+    .map((user) => {
+      const builder = ledger.builder.get(user.id), previews = ledger.previews.get(user.id);
+      const theirs = [...ledger.bots].filter(([id]) => botOf.get(id)?.owner_id === user.id).reduce((total, [, values]) => total + window(values), 0);
+      const own = builder ? window(fresh ? builder.map((usd, at) => (ledger.days[at] < readFrom ? 0 : usd)) : builder) : 0;
+      const tried = previews ? window(previews) : 0;
+      return { id: user.id, name: user.name, team: user.team, builder_usd: cents(own), previews_usd: cents(tried), bots_usd: cents(theirs), total_usd: cents(own + tried + theirs) };
+    })
+    .filter((person) => person.total_usd > 0)
+    .sort((a, b) => b.total_usd - a.total_usd)
+    .slice(0, 25);
+  const bots = [...ledger.bots]
+    .map(([id, values]) => ({ bot: botOf.get(id)!, usd: cents(window(values)), days: values.slice(start).filter((usd) => usd > 0).length }))
+    .filter((entry) => entry.usd > 0 && (team || !entry.bot.team))
+    .sort((a, b) => b.usd - a.usd)
+    .slice(0, 25)
+    .map(({ bot, usd, days }) => ({ id: bot.id, name: bot.name, owner: bot.owner, owner_id: bot.owner_id, team: bot.team, deleted: false, usd, days }));
+  const sum = (pick: (row: OpsSpendDay) => number | null | undefined) => cents(rows.reduce((total, row) => total + (pick(row) ?? 0), 0));
+  const spent = from.health.summary.camelrun_spent_usd;
+  const cap = from.health.summary.camelrun_cap_usd;
+  const recent = fresh ? [] : ledger.meter.slice(SPEND_DAYS - 8, SPEND_DAYS - 1);
+  const monthStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
+  const monthEnd = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1);
+  const rate = recent.length ? recent.reduce((total, usd) => total + usd, 0) / recent.length : spent !== null ? spent / Math.max((now - monthStart) / DAY, 1 / 24) : null;
+  const daysLeft = (monthEnd - now) / DAY;
+  const builders = people.filter((person) => person.builder_usd > 0 && !person.team).length + (team ? people.filter((person) => person.team && person.builder_usd > 0).length : 0);
+  const used = from.bots.filter((bot) => bot.events_7d > 0 && (team || !bot.team)).length;
+  const windowed = {
+    days: count, camelrun_usd: sum((row) => row.camelrun_usd), camelrun_days: rows.filter((row) => row.camelrun_usd !== null).length, builder_usd: sum((row) => row.builder_usd),
+    previews_usd: sum((row) => row.previews_usd), bots_usd: sum((row) => row.bots_usd), profiler_usd: sum((row) => row.profiler_usd), team_usd: sum((row) => row.team_usd),
+    other_usd: sum((row) => row.other_usd), over_usd: sum((row) => row.over_usd),
+  };
+  return {
+    rows, people, bots,
+    summary: {
+      month: new Date(now).toISOString().slice(0, 7), team_included: team, month_spent_usd: spent, cap_usd: cap, cap_share: spent !== null && cap ? spent / cap : null,
+      daily_rate_usd: rate === null ? null : cents(rate), rate_days: recent.length, days_left: Math.round(daysLeft * 100) / 100,
+      projected_month_usd: spent !== null && rate !== null ? cents(spent + rate * daysLeft) : null, window: windowed,
+      active_builders: builders, per_active_builder_usd: builders ? cents((windowed.builder_usd + windowed.previews_usd) / builders) : null,
+      bots_used: used, per_bot_used_usd: used ? cents(windowed.bots_usd / used) : null,
+      camelrun_known_from: fresh ? null : "2025-10-13", builder_read_from: readFrom, builder_rebuilt_from: fresh ? null : ledger.days[0],
+      builder_rebuilt: fresh ? "not_started" : "done",
+    },
+  };
+}
+
 let data: OpsData | null = null;
 const rows = () => (data ??= build(Date.now()));
+let ledger: SpendLedger | null = null;
 
 export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
   const answer = async <T>(read: (from: OpsData) => T): Promise<T> => {
@@ -385,6 +514,10 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     servers: () => answer((from) => (fresh
       ? from.servers.map((server) => ({ ...server, members: null, online: null, locale: null, counted_at: null, owner_is_builder: null, community: null, used_7d: 0, heard_7d: 0 }))
       : from.servers)),
+    spend: (days, team) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No spend");
+      return spendOf(from, (ledger ??= spendLedger(from, Date.now())), Math.min(SPEND_DAYS, days), team, Date.now());
+    }),
     cohorts: (weeks) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No cohorts");
       const first = new Date(mondayOf(Date.now()) - (weeks - 1) * 7 * DAY).toISOString().slice(0, 10);

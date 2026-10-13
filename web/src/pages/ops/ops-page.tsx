@@ -2,7 +2,7 @@ import { useIsFetching, useQueries, useQueryClient, type UseQueryResult } from "
 import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
-import { api, ApiError } from "@/api";
+import { api, ApiError, type OpsSpendBot } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -13,6 +13,7 @@ import { GROWTH_VIEW, GrowthTab, type GrowthView } from "./growth-tab";
 import { HealthTab } from "./health-tab";
 import { NotAllowed } from "./not-allowed";
 import { FOCUS, OPS_OPTIONS, opsKey } from "./parts";
+import { SPEND_VIEW, type SpendView } from "./spend-section";
 import { USAGE_VIEW, UsageTab, type UsageView } from "./usage-tab";
 
 /**
@@ -43,6 +44,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
   // Each tab's choices, kept here: a tab's content goes when another opens, and comes back as it was left.
   const [growthView, setGrowthView] = useState<GrowthView>(GROWTH_VIEW);
   const [usageView, setUsageView] = useState<UsageView>(USAGE_VIEW);
+  const [spendView, setSpendView] = useState<SpendView>(SPEND_VIEW);
   const [users, bots, health] = useQueries({
     queries: [
       { queryKey: opsKey("users"), queryFn: () => api.ops.users(), ...OPS_OPTIONS },
@@ -64,6 +66,31 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
     onTab(value as OpsTab, input.current === "key");
     const top = anchor.current ? anchor.current.getBoundingClientRect().top + window.scrollY : 0;
     if (window.scrollY > top) window.scrollTo({ top });
+  };
+  /** Once Usage has drawn it: `selector`'s element in view (and focused, when it can be). */
+  const reveal = (selector: string) => {
+    let tries = 0;
+    const find = () => {
+      const found = document.querySelector<HTMLElement>(selector);
+      if (!found) return void (++tries < 30 && requestAnimationFrame(find));
+      found.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      found.focus({ preventScroll: true });
+    };
+    requestAnimationFrame(find);
+  };
+  /** A person in Health's spend: their row in Usage's Top builders, opened (the team's shown when they are). */
+  const showPerson = (id: string, team: boolean) => {
+    setUsageView((prev) => ({ ...prev, people: { query: "", team: prev.people.team || team }, open: new Set(prev.open).add(id) }));
+    input.current = "pointer";
+    pick("usage");
+    reveal(`#top-builders [data-row="${CSS.escape(id)}"] button[aria-expanded]`);
+  };
+  /** A bot in Health's spend: Usage's bots table, searched for it. */
+  const showBot = (bot: OpsSpendBot) => {
+    setUsageView((prev) => ({ ...prev, bots: { query: bot.name ?? "", team: prev.bots.team || bot.team }, category: null }));
+    input.current = "pointer";
+    pick("usage");
+    reveal(`#all-bots [data-row="${CSS.escape(bot.id)}"]`);
   };
 
   return (
@@ -129,7 +156,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
           <UsageTab users={users} bots={bots} health={health} view={usageView} setView={setUsageView} />
         </TabsContent>
         <TabsContent value="health" className={cn("rounded-md", FOCUS)}>
-          <HealthTab health={health} />
+          <HealthTab health={health} spendView={spendView} setSpendView={setSpendView} onPerson={showPerson} onBot={showBot} />
         </TabsContent>
       </Tabs>
     </main>

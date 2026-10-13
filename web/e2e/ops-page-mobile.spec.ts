@@ -56,5 +56,12 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   await page.getByRole("tab", { name: "Health" }).click();
   await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem").first()).toBeVisible();
   await expect(page.getByRole("region", { name: "Bot profiler" }).getByRole("meter")).toBeVisible();
+  // Spend: its chart fits, its tables scroll in their own box.
+  const spend = page.getByRole("img", { name: /^AI spend per day/ });
+  await spend.scrollIntoViewIfNeeded();
+  const chart = (await spend.boundingBox())!;
+  expect(chart.x + chart.width).toBeLessThanOrEqual(375);
+  await expect(page.getByRole("table", { name: "Top spenders" }).getByRole("row").nth(1)).toBeVisible();
+  expect(await scrollsInside(page, "Top spenders")).toBe(true);
   expect(await noSidewaysScroll(page)).toBe(true);
 });

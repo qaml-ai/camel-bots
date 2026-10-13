@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { opsBotInsightsSchema } from "../types";
+import { opsBotInsightsSchema, opsSpendSchema } from "../types";
 
 // The mock's person on the team (`?mockOps=team`), read when the module loads.
 vi.stubGlobal("window", { location: { search: "?mockOps=team" } });
@@ -27,4 +27,23 @@ it("profiles the mock's published bots as bot_insights answers them: every categ
 
   expect((await ops.botInsights({ category: "games" })).rows.every((row) => row.category === "games")).toBe(true);
   expect((await ops.botInsights({ risk: "review" })).rows).toEqual(review);
+});
+
+it("answers spend as the tool does: each dollar in one part, the team apart unless counted in, this month's days the health figure", async () => {
+  const health = await ops.health();
+  for (const team of [false, true]) {
+    const spend = opsSpendSchema.parse(await ops.spend(30, team));
+    expect(spend.rows).toHaveLength(30);
+    for (const row of spend.rows) {
+      const parts = row.builder_usd + row.previews_usd + row.bots_usd + row.profiler_usd + (row.team_usd ?? 0) + (row.other_usd ?? 0) - (row.over_usd ?? 0);
+      expect(parts).toBeCloseTo(row.camelrun_usd!, 2);
+    }
+    expect(spend.people!.some((person) => person.team)).toBe(team);
+    expect(spend.bots!.some((bot) => bot.team)).toBe(team);
+    expect(spend.rows.some((row) => (row.team_usd ?? 0) > 0)).toBe(!team);
+    expect(spend.summary.month_spent_usd).toBe(health.summary.camelrun_spent_usd);
+  }
+  // The days kept are the same, whatever the window.
+  const week = await ops.spend(7, false), month = await ops.spend(30, false);
+  expect(week.rows).toEqual(month.rows.slice(-7));
 });

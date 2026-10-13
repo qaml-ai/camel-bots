@@ -1,7 +1,10 @@
 import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OpsRange } from "@/api";
-import { ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, cameFrom, count, hourLabel, hourTick, type Activity, type ActivityBar, type ActivityGroup, type CohortRow, type FunnelStep, type SignupDays } from "@/lib/ops";
+import {
+  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup, type CohortRow, type FunnelStep,
+  type SignupDays, type SpendDays, type SpendKind,
+} from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
 
@@ -31,13 +34,14 @@ function useWidth() {
   return [ref, width] as const;
 }
 
-/** Clean ticks from 0: steps of 1, 2 or 5 times a power of ten, about `wanted` of them. */
-export function ticks(max: number, wanted = 4): number[] {
-  if (max <= 0) return [0, 1];
+/** Clean ticks from 0: steps of 1, 2 or 5 times a power of ten, about `wanted` of them, never under `least` (whole counts). */
+export function ticks(max: number, wanted = 4, least = 1): number[] {
+  if (max <= 0) return [0, least];
   const rough = max / wanted;
   const power = 10 ** Math.floor(Math.log10(rough));
-  const step = Math.max(1, [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough) ?? 10 * power);
-  return Array.from({ length: Math.ceil(max / step) + 1 }, (_, index) => index * step);
+  const step = Math.max(least, [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough) ?? 10 * power);
+  // Rounded, so a step of 0.1 reads 0.3, not 0.30000000000000004.
+  return Array.from({ length: Math.ceil(max / step) + 1 }, (_, index) => +(index * step).toPrecision(12));
 }
 const compact = (value: number) => (value >= 1000 ? `${+(value / 1000).toFixed(1)}K` : String(value));
 
@@ -129,15 +133,23 @@ interface Column {
   title: string;
   /** Bottom to top. */
   parts: Array<{ label: string; value: number; color: string }>;
+  /** More lines for its tooltip, after the parts (a day's total). */
+  more?: Array<{ label: string; value: string }>;
 }
 
-/** Stacked columns over a band each, with a y axis of clean ticks and a tooltip per column. */
-function Columns({ columns, label, maxWidth = 24 }: { columns: Column[]; label: string; maxWidth?: number }) {
+/**
+ * Stacked columns over a band each, with a y axis of clean ticks and a tooltip per column. Counts by default; `format`
+ * and `axis` write the values and ticks otherwise (dollars), `least` is the smallest tick step, and without `zeros` a
+ * tooltip leaves out the parts that are 0.
+ */
+function Columns({ columns, label, maxWidth = 24, format = count, axis = compact, least = 1, zeros = true }: {
+  columns: Column[]; label: string; maxWidth?: number; format?: (value: number) => string; axis?: (value: number) => string; least?: number; zeros?: boolean;
+}) {
   const [ref, width] = useWidth();
   const [tip, setTip] = useState<Tip | null>(null);
   const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: HEIGHT - MARGIN.bottom };
   const max = Math.max(0, ...columns.map((entry) => entry.parts.reduce((sum, part) => sum + part.value, 0)));
-  const yTicks = ticks(max);
+  const yTicks = ticks(max, 4, least);
   const top = yTicks.at(-1)!;
   const y = (value: number) => plot.bottom - (value / top) * (plot.bottom - plot.top);
   const band = (plot.right - plot.left) / Math.max(1, columns.length);
@@ -150,7 +162,7 @@ function Columns({ columns, label, maxWidth = 24 }: { columns: Column[]; label: 
           {yTicks.map((tick) => (
             <g key={tick}>
               <line x1={plot.left} x2={plot.right} y1={y(tick)} y2={y(tick)} stroke={tick ? "var(--chart-grid)" : "var(--chart-axis)"} strokeWidth={1} shapeRendering="crispEdges" />
-              <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{compact(tick)}</text>
+              <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{axis(tick)}</text>
             </g>
           ))}
           {columns.map((entry, index) => {
@@ -181,7 +193,10 @@ function Columns({ columns, label, maxWidth = 24 }: { columns: Column[]; label: 
                     const box = ref.current!.getBoundingClientRect();
                     setTip({
                       x: event.clientX - box.left, y: event.clientY - box.top, title: entry.title,
-                      lines: entry.parts.map((part) => ({ label: part.label, value: count(part.value), color: part.color })),
+                      lines: [
+                        ...entry.parts.filter((part) => zeros || part.value > 0).map((part) => ({ label: part.label, value: format(part.value), color: part.color })),
+                        ...(entry.more ?? []),
+                      ],
                     });
                   }}
                 />
@@ -338,6 +353,47 @@ export function DailyChart({ days, values, label, name, color = "var(--chart-1)"
     <>
       <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
       <TableView head={["Day", name]} rows={days.map((day, index) => ({ key: day, cells: [dayLabel(day), values[index]] })).filter((row) => row.cells[1] !== 0).reverse()} />
+    </>
+  );
+}
+
+/** Each spend kind's own slot (index.css --chart-*), the same whichever kinds a range has; what we can't attribute is grey. */
+const SPEND_COLORS: Record<SpendKind, string> = {
+  builder_usd: "var(--chart-1)", previews_usd: "var(--chart-2)", bots_usd: "var(--chart-3)", profiler_usd: "var(--chart-4)", team_usd: "var(--chart-5)", other_usd: "var(--chart-other)",
+};
+export const spendColor = (kind: SpendKind) => SPEND_COLORS[kind];
+/** A tick in dollars: "$0.5", "$20", "$1.2K". */
+const dollarTick = (value: number) => `$${compact(value)}`;
+
+/**
+ * What AI cost per UTC day (today, so far, the last), stacked by what it went to, "not attributed" (grey) on top: what is
+ * left of camelRun's total. A tooltip says the day's total, or that it isn't known; the table view has every figure.
+ */
+export function SpendChart({ data }: { data: SpendDays }) {
+  const { bars, kinds } = data;
+  const every = Math.max(1, Math.ceil(bars.length / 5));
+  const columns: Column[] = bars.map((bar, index) => ({
+    key: bar.day, title: `${dayTitle(bar.day, index === bars.length - 1)} (UTC)`,
+    tick: (bars.length - 1 - index) % every === 0 ? dayLabel(bar.day) : undefined,
+    parts: kinds.map((kind) => ({ label: spendLabel(kind), value: bar.parts[kind], color: spendColor(kind) })),
+    more: [{ label: "camelRun's total", value: bar.total === null ? "not known" : money(bar.total) }, ...(bar.over > 0 ? [{ label: "We counted more by", value: money(bar.over) }] : [])],
+  }));
+  const known = bars.filter((bar) => bar.total !== null);
+  const total = known.reduce((sum, bar) => sum + (bar.total ?? 0), 0);
+  return (
+    <>
+      <Legend items={kinds.map((kind) => ({ label: spendLabel(kind), color: spendColor(kind) }))} />
+      <Columns
+        columns={columns} format={money} axis={dollarTick} least={0.01} zeros={false} maxWidth={bars.length > 45 ? 8 : 24}
+        label={`AI spend per day: ${known.length ? `${money(total)} in ${bars.length} days` : `camelRun's total not known for these ${bars.length} days`}`}
+      />
+      <TableView
+        head={["Day (UTC)", ...kinds.map(spendLabel), "camelRun's total"]}
+        rows={bars
+          .filter((bar) => bar.total || kinds.some((kind) => bar.parts[kind] > 0))
+          .map((bar) => ({ key: bar.day, cells: [dayLabel(bar.day), ...kinds.map((kind) => money(bar.parts[kind])), bar.total === null ? "not known" : money(bar.total)] }))
+          .reverse()}
+      />
     </>
   );
 }
