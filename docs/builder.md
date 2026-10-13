@@ -149,7 +149,8 @@ export default {
 
 Name row and value shapes: `ctx.sql.query<{ user: string; points: number }>(...)`, `ctx.kv.get<number>("count")`.
 Handlers are optional and async; events have `bot`, `guild`, `channel`, `user` (`{ id, name }`), `at` (none of guild,
-channel, user on a schedule). 25 commands, 25 options and 25 choices each. Commands can be `ephemeral`, open a form
+channel, user on a schedule). A message has `message: { id, content, mentionsBot, replyTo?, attachments? }`: in its
+channels the bot gets every message, so one that should answer only when addressed checks `mentionsBot`. 25 commands, 25 options and 25 choices each. Commands can be `ephemeral`, open a form
 (`modal`), and `requires: ["manageMessages"]`. An `attachment` option's `fileTypes` filters by extension only: check
 `contentType`. `user`, `channel`, `role`, `mentionable` options give ids that `event.resolved` names.
 
