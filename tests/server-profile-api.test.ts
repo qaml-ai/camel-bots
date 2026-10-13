@@ -196,9 +196,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
-  // Too big a file: its limit as people say it.
+  // Too big a file: its limit as people say it, and where it's shrunk to fit (#174's words).
   camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
-  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /\/bot\/huge\.png is over 700 KB, the most a file can be/);
+  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /That picture is over 700 KB\. Upload it in Settings → Look in Discord instead: it's shrunk to fit there\./);
   assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
     .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`));
   // A bio saved before the line, too long for it now (until the next start cuts it): a new name alone still saves.
@@ -235,7 +235,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   noNickname = true;
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice!", bio: "Rolls." })).status, 200);
   await apply();
-  assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: "Rolls." }, { bio: "Rolls." }]);
+  assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: `Rolls.\n\n${MADE_WITH_LINE}` }, { bio: `Rolls.\n\n${MADE_WITH_LINE}` }]);
   const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
   const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.";
   assert.deepEqual([partial.state, partial.error], ["partial", nameRefused]);
@@ -250,6 +250,6 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0].state, "applied");
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
   await apply();
-  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", bio: null });
+  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", bio: MADE_WITH_LINE });
   assert.equal((await db.query("select count(*)::int as n from bot_profiles where bot = $1", [dice])).rows[0].n, 0);
 });
