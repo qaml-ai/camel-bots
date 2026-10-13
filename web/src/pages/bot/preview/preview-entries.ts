@@ -72,7 +72,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -100,6 +100,8 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
   if (request.kind === "reaction") {
     return { trigger: request.action === "remove" ? `removed the ${request.emoji} reaction` : `reacted ${request.emoji}`, failedOn: `the ${request.emoji} reaction` };
   }
+  if (request.kind === "messageEdited") return { trigger: "edited a message", failedOn: "an edited message" };
+  if (request.kind === "messageDeleted") return { trigger: "deleted a message", failedOn: "a deleted message" };
   if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
   if (request.kind === "schedule") {
     const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
@@ -148,6 +150,15 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
         ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content || layoutWords(replied?.message.layout)).slice(0, 80) } } : {}),
       });
     }
+    // Someone's edit or delete happens to the message it names, as on Discord.
+    if ((request.kind === "messageEdited" || request.kind === "messageDeleted") && request.messageId) {
+      const target = byMessage.get(request.messageId);
+      if (target && request.kind === "messageEdited") target.message = { ...target.message, content: request.content ?? "" };
+      if (target && request.kind === "messageDeleted") {
+        out.splice(out.indexOf(target), 1);
+        byMessage.delete(request.messageId);
+      }
+    }
     const { trigger: said, failedOn } = described(request, out, words);
     // Someone else, or elsewhere: the trigger line says so.
     const place = `${request.as ? ` as ${request.as}` : ""}${request.channel ? ` in #${request.channel}` : ""}`;
@@ -192,7 +203,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
           out.splice(out.indexOf(target), 1);
           byMessage.delete(action.messageId!);
         }
-        push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: "The bot deleted its message." } });
+        push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: !target || target.author === "bot" ? "The bot deleted its message." : "The bot deleted a message." } });
         asked = true;
       } else if (action.message) {
         push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message, messageId: action.id, trigger: first ? trigger : undefined, outcome: first ? run.outcome : undefined });

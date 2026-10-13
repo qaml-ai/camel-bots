@@ -1,0 +1,261 @@
+// ctx.discord's messages and nicknames (src/discord/host.ts, manage.ts): deleting anyone's messages in the bot's
+// channels (one, or a bulk delete), DMs to its servers' members, and nicknames. The manifest capability, the audit log's
+// reason, the ledger (discord_actions), Discord's refusals said plainly and the per-bot rates, against Discord faked at
+// its HTTP boundary.
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import type { BotEvent, MessageEvent } from "../src/types.ts";
+import { DESTRUCTIVE, type BreakerLimits } from "../src/discord/breaker.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { DiscordBotHost, HostError, SendLimiter, deleteLimiter, dmLimiter } from "../src/discord/host.ts";
+import { BOT_PERMISSIONS, MESSAGE_PERMISSIONS, MODERATION_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
+import { MANAGE_LIMITS, checkMessageIds } from "../src/discord/manage.ts";
+import { Permissions } from "../src/discord/api.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { ThreadMap } from "../src/discord/threads.ts";
+import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
+
+const APP = "500000000000000001";
+const ME = "500000000000000009";
+const GUILD = "100000000000000001";
+const OTHER_GUILD = "100000000000000002";
+const STRANGERS = "100000000000000003";
+const BOUND = "200000000000000001";
+const ELSEWHERE = "200000000000000002";
+const REX_CHANNEL = "200000000000000003";
+const DM_CHANNEL = "200000000000000099";
+const ANA = "300000000000000001";
+const BO = "300000000000000002";
+const OWNER = "300000000000000003";
+const NOBODY = "300000000000000004";
+const CLOSED = "300000000000000005";
+
+const fake = await new FakeRest().start();
+after(() => fake.stop());
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+
+/** Who is in which server; the messages in the fake Discord, by channel/id. */
+let members: Map<string, Set<string>>;
+let messages: Set<string>;
+let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null;
+
+beforeEach(() => {
+  fake.requests.length = 0;
+  override = null;
+  members = new Map([[GUILD, new Set([ANA, BO, OWNER])], [OTHER_GUILD, new Set([CLOSED])]]);
+  messages = new Set();
+  fake.handler = (req) => {
+    const out = override?.(req);
+    if (out) return out;
+    const path = req.path.split("?")[0]!;
+    if (req.method === "GET" && path === "/users/@me") return { body: { id: ME, username: "camel", bot: true } };
+    if (req.method === "GET" && /^\/channels\/\d+$/.test(path)) return { body: { id: path.split("/")[2], type: 0, guild_id: GUILD, name: "general" } };
+    if (path.includes(`/${OWNER}`) && req.method !== "GET") return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
+    let m = /^\/guilds\/(\d+)\/members\/(\d+)$/.exec(path);
+    if (m) {
+      if (!members.get(m[1]!)?.has(m[2]!)) return { status: 404, body: { code: 10007, message: "Unknown Member" } };
+      if (req.method === "PATCH") return { body: {} };
+      return { body: { user: { id: m[2], username: "ana" }, roles: [], joined_at: "2026-01-02T03:04:05.000Z" } };
+    }
+    if (req.method === "POST" && path === "/users/@me/channels") return { body: { id: DM_CHANNEL, type: 1 } };
+    if (req.method === "POST" && path === `/channels/${DM_CHANNEL}/messages`) {
+      if (req.body.content?.includes("closed")) return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
+      return { body: { id: fake.nextId() } };
+    }
+    if ((m = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && req.method === "DELETE") {
+      return messages.delete(`${m[1]}/${m[2]}`) ? { status: 204 } : { status: 404, body: { code: 10008, message: "Unknown Message" } };
+    }
+    if ((m = /^\/channels\/(\d+)\/messages\/bulk-delete$/.exec(path))) {
+      for (const id of req.body.messages) messages.delete(`${m[1]}/${id}`);
+      return { status: 204 };
+    }
+    return undefined;
+  };
+});
+
+const directory = new MemoryBotDirectory();
+await directory.upsertBot({ id: "mod1", name: "mod" });
+await directory.upsertBot({ id: "rex1", name: "rex" });
+await directory.bind("mod1", GUILD, [BOUND]);
+await directory.bind("mod1", OTHER_GUILD, ["200000000000000004"]);
+await directory.bind("rex1", GUILD, [REX_CHANNEL, BOUND]);
+
+const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
+  kind: "message", bot: "mod1", guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(),
+  message: { id: snowflake(), content: "spam spam", mentionsBot: false }, ...fields,
+});
+const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
+type Capabilities = Partial<typeof all>;
+const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits } = {}) =>
+  new DiscordBotHost({
+    rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
+    capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
+    deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
+    threads: new ThreadMap(), ...(options.logs ? { log: (message: string) => options.logs!.push(message) } : {}), ...(options.breaker ? { breaker: options.breaker } : {}),
+  });
+const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+const writes = () => fake.requests.filter((r) => r.method !== "GET");
+const reason = (r: RecordedRequest) => decodeURIComponent(String(r.headers["x-audit-log-reason"]));
+const posted = (channel: string) => { const id = snowflake(); messages.add(`${channel}/${id}`); return id; };
+const ledger = () => [...directory.actions.get("mod1")!.values()];
+
+test("without `messages`, deletes of others' messages and DMs never reach Discord; setNickname needs `moderation`", async () => {
+  const none = host(messageEvent(), { capabilities: { moderation: true } });
+  await assert.rejects(none.deleteMessage(BOUND, posted(BOUND), {}), refused(/deleteMessage needs `messages: true` in the bot's manifest/));
+  await assert.rejects(none.deleteMessages(BOUND, [posted(BOUND), posted(BOUND)], {}), refused(/deleteMessages needs `messages: true`/));
+  await assert.rejects(none.dm(ANA, "hi"), refused(/dm needs `messages: true`/));
+  await assert.rejects(host(messageEvent(), { capabilities: { messages: true } }).setNickname(GUILD, ANA, "x", {}), refused(/setNickname needs `moderation: true`/));
+  assert.equal(writes().length, 0);
+});
+
+test("deleteMessage: anyone's message in the bot's channels, with its reason in the audit log, the ledger and its logs", async () => {
+  const logs: string[] = [];
+  const id = posted(BOUND);
+  await host(messageEvent(), { logs }).deleteMessage(BOUND, id, { reason: "spam" });
+  const [call] = fake.find("DELETE", `/channels/${BOUND}/messages/${id}`);
+  assert.ok(call);
+  assert.equal(reason(call!), "camel bot mod (mod1): spam");
+  assert.deepEqual(logs, [`deleted message ${id} in channel ${BOUND} (reason: spam)`]);
+  assert.deepEqual(ledger().slice(-1).map((a) => [a.guild, a.action, a.target, a.reason, a.done]), [[GUILD, "deleteMessage", id, "spam", true]]);
+  // Already gone (the author's, or a moderator's) is as good as deleted.
+  await host().deleteMessage(BOUND, id, {});
+});
+
+test("deleteMessage: only in the bot's channels, never another camel bot's message, never in a DM", async () => {
+  await assert.rejects(host().deleteMessage(ELSEWHERE, posted(ELSEWHERE), {}), refused(/isn't added to channel/));
+  const rexs = posted(BOUND);
+  await directory.recordSent("rex1", BOUND, rexs);
+  await assert.rejects(host().deleteMessage(BOUND, rexs, {}), refused(/another camel bot's/));
+  await assert.rejects(host().deleteMessages(BOUND, [posted(BOUND), rexs], {}), refused(/another camel bot's/));
+  // Its own are fine.
+  const own = posted(BOUND);
+  await directory.recordSent("mod1", BOUND, own);
+  await host().deleteMessage(BOUND, own, {});
+  const dm = messageEvent({ guild: null, channel: DM_CHANNEL });
+  await assert.rejects(host(dm).deleteMessage(DM_CHANNEL, snowflake(), {}), refused(/not in a DM/));
+  assert.equal(fake.find("DELETE", new RegExp(`/messages/${rexs}$`)).length, 0);
+});
+
+test("deleteMessages: Discord's bulk delete for 2-100 messages under 14 days old; one is an ordinary delete", async () => {
+  const logs: string[] = [];
+  const ids = [posted(BOUND), posted(BOUND), posted(BOUND)];
+  await host(messageEvent(), { logs }).deleteMessages(BOUND, ids, { reason: "purge" });
+  const [bulk] = fake.find("POST", `/channels/${BOUND}/messages/bulk-delete`);
+  assert.deepEqual(bulk!.body, { messages: ids });
+  assert.equal(reason(bulk!), "camel bot mod (mod1): purge");
+  assert.deepEqual(logs, [`deleted 3 messages in channel ${BOUND} (reason: purge)`]);
+  assert.deepEqual(ledger().slice(-1).map((a) => [a.action, a.target]), [["deleteMessages", BOUND]]);
+
+  const one = posted(BOUND);
+  await host().deleteMessages(BOUND, [one, one], {});
+  assert.equal(fake.find("DELETE", `/channels/${BOUND}/messages/${one}`).length, 1);
+
+  const many = Array.from({ length: MANAGE_LIMITS.bulkDelete + 1 }, () => snowflake());
+  await assert.rejects(host().deleteMessages(BOUND, many, {}), refused(/messageIds takes at most 100/));
+  await assert.rejects(host().deleteMessages(BOUND, [] as string[], {}), refused(/non-empty array/));
+  await assert.rejects(host().deleteMessages(BOUND, "123" as never, {}), refused(/non-empty array/));
+  const old = String(((BigInt(Date.now() - 15 * 86_400_000) - 1420070400000n) << 22n));
+  await assert.rejects(host().deleteMessages(BOUND, [snowflake(), old], {}), refused(/under 14 days old, and 1 of these are older: delete those one at a time/));
+  assert.deepEqual(checkMessageIds([old], Date.now() - 2 * 86_400_000), [old]);
+
+  // Discord's own 14-day refusal (its clock), said the same way.
+  override = (req) => (req.path.endsWith("/bulk-delete") ? { status: 400, body: { code: 50034, message: "You can only bulk delete messages that are under 14 days old." } } : undefined);
+  await assert.rejects(host().deleteMessages(BOUND, [posted(BOUND), posted(BOUND)], {}), refused(/only messages under 14 days old/));
+});
+
+test("the moderation breaker counts each message deleted, a bulk delete's every one; past its limit deletes, bans and kicks stop, DMs don't", async () => {
+  await directory.upsertBot({ id: "purge1", name: "purge" });
+  await directory.bind("purge1", GUILD, [BOUND]);
+  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, messages: 10 } };
+  const h = () => host(messageEvent({ bot: "purge1" }), { breaker });
+  const fresh = (n: number) => Array.from({ length: n }, () => posted(BOUND));
+  const stopped = refused(/^camel bots stopped this bot's bans and kicks and deletes of other people's messages for 30 more min .*: more than 10 messages deleted in 10 minutes/);
+  await h().deleteMessage(BOUND, posted(BOUND), {});
+  await h().deleteMessages(BOUND, fresh(6), {});
+  // One already gone isn't counted: nothing was deleted.
+  await h().deleteMessage(BOUND, snowflake(), {});
+  assert.equal(await directory.destroyed("purge1", ["deleteMessage", "deleteMessages"], 600_000), 7);
+  // Four more would make 11: the whole bulk delete is refused, and none of its messages go.
+  const four = fresh(4);
+  const before = writes().length;
+  await assert.rejects(h().deleteMessages(BOUND, four, {}), stopped);
+  assert.equal(writes().length, before);
+  assert.ok(four.every((id) => messages.has(`${BOUND}/${id}`)));
+  assert.deepEqual([(await directory.breaker("purge1"))?.kind, (await directory.breaker("purge1"))?.count], ["messages", 11]);
+  // Tripped: every destructive call, of any kind. DMs and nicknames aren't destructive.
+  await assert.rejects(h().deleteMessage(BOUND, posted(BOUND), {}), stopped);
+  await assert.rejects(h().ban(GUILD, BO, {}), stopped);
+  await h().dm(ANA, "You were warned.");
+  await h().setNickname(GUILD, ANA, "calm", {});
+  // The bot's own messages are still its own to delete (ctx.discord.delete isn't the breaker's).
+  assert.deepEqual([DESTRUCTIVE.deleteMessage, DESTRUCTIVE.deleteMessages, DESTRUCTIVE.dm, DESTRUCTIVE.setNickname], ["messages", "messages", undefined, undefined]);
+});
+
+test("a missing Manage Messages says so, with the link that grants what the bot asks", async () => {
+  override = (req) => (req.method === "DELETE" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined);
+  await assert.rejects(host().deleteMessage(BOUND, posted(BOUND), {}), (e: unknown) => e instanceof HostError
+    && /lacks the Manage Messages permission/.test(e.message) && e.message.includes(`permissions=${botPermissions(all)}`));
+  // Nothing refused is left in the ledger.
+  assert.ok(ledger().every((a) => a.done));
+});
+
+test("rates: 60 deletes a minute and 10 DMs a minute per bot, across its events", async () => {
+  const deletes = deleteLimiter();
+  for (let i = 0; i < MANAGE_LIMITS.deletesPerMinute; i++) await host(messageEvent(), { deletes }).deleteMessage(BOUND, posted(BOUND), {});
+  await assert.rejects(host(messageEvent(), { deletes }).deleteMessage(BOUND, posted(BOUND), {}), refused(/slow down: a bot can make 60 message deletes per 60 s/));
+  const dms = dmLimiter();
+  for (let i = 0; i < MANAGE_LIMITS.dmsPerMinute; i++) await host(messageEvent(), { dms }).dm(ANA, "hello");
+  await assert.rejects(host(messageEvent(), { dms }).dm(ANA, "hello"), refused(/slow down: a bot can make 10 DMs per 60 s/));
+});
+
+test("dm: to a member of one of the bot's servers; recorded so their replies reach the bot; a retried event sends it once", async () => {
+  const logs: string[] = [];
+  const event = messageEvent({ delivery: "shared:MESSAGE_CREATE:900000000000000501" });
+  const sent = await host(event, { logs }).dm(BO, { content: "You were warned: no spam." });
+  const [open] = fake.find("POST", "/users/@me/channels");
+  assert.deepEqual(open!.body, { recipient_id: BO });
+  const [message] = fake.find("POST", `/channels/${DM_CHANNEL}/messages`);
+  assert.equal(message!.body.content, "You were warned: no spam.");
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), "mod1");
+  assert.deepEqual(logs, [`sent a DM to user ${BO}`]);
+  assert.deepEqual(ledger().slice(-1).map((a) => [a.guild, a.action, a.target, a.done]), [[GUILD, "dm", BO, true]]);
+  // The retry asks Discord again with the same nonce, which gets the first DM back rather than a second.
+  await host(event).dm(BO, { content: "You were warned: no spam." });
+  const both = fake.find("POST", `/channels/${DM_CHANNEL}/messages`);
+  assert.equal(both.length, 2);
+  assert.ok(both[0]!.body.nonce && both[0]!.body.nonce === both[1]!.body.nonce && both[1]!.body.enforce_nonce === true);
+});
+
+test("dm: found in another of the bot's servers; refused for strangers, the app itself, and closed DMs", async () => {
+  // Not in the event's server, but in another of the bot's.
+  await host().dm(CLOSED, "hello");
+  assert.ok(fake.find("GET", `/guilds/${OTHER_GUILD}/members/${CLOSED}`).length);
+  await assert.rejects(host().dm(NOBODY, "hello"), refused(/isn't a member of any server this bot is added to/));
+  members.set(STRANGERS, new Set([NOBODY]));
+  await assert.rejects(host().dm(NOBODY, "hello"), refused(/isn't a member of any server/));
+  await assert.rejects(host().dm(ME, "hello"), refused(/can't DM its own app/));
+  await assert.rejects(host().dm(ANA, "your DMs are closed"), refused(/won't deliver a DM to that user: they turned off DMs/));
+  await assert.rejects(host().dm(ANA, { content: "" }), refused(/invalid message/));
+  assert.equal(fake.find("POST", "/users/@me/channels").length, 2);
+});
+
+test("setNickname: the member's nick with the reason; null resets it; never the app; the hierarchy said plainly", async () => {
+  const logs: string[] = [];
+  await host(messageEvent(), { logs }).setNickname(GUILD, ANA, " be nice ", { reason: "rude name" });
+  await host(messageEvent(), { logs }).setNickname(GUILD, ANA, null, {});
+  const calls = fake.find("PATCH", `/guilds/${GUILD}/members/${ANA}`);
+  assert.deepEqual(calls.map((c) => c.body), [{ nick: "be nice" }, { nick: null }]);
+  assert.equal(reason(calls[0]!), "camel bot mod (mod1): rude name");
+  assert.deepEqual(logs, [`renamed user ${ANA} “be nice” in server ${GUILD} (reason: rude name)`, `reset user ${ANA}'s nickname in server ${GUILD}`]);
+  await assert.rejects(host().setNickname(GUILD, ANA, "x".repeat(33), {}), refused(/32 characters at most/));
+  await assert.rejects(host().setNickname(GUILD, ME, "x", {}), refused(/can't rename its own app/));
+  await assert.rejects(host().setNickname(STRANGERS, ANA, "x", {}), refused(/only in servers it is added to/));
+  await assert.rejects(host().setNickname(GUILD, OWNER, "x", {}), refused(/won't let the bot change that member's nickname: its app needs the Manage Nicknames permission/));
+});
+
+test("a bot asks for Manage Messages with `messages`, and Manage Nicknames with `moderation`", () => {
+  assert.equal(botPermissions({ messages: true }), BOT_PERMISSIONS | MESSAGE_PERMISSIONS);
+  assert.equal(MESSAGE_PERMISSIONS, Permissions.MANAGE_MESSAGES);
+  assert.ok(MODERATION_PERMISSIONS & Permissions.MANAGE_NICKNAMES);
+  assert.equal(botPermissions({ moderation: true }) & Permissions.MANAGE_MESSAGES, 0n);
+});

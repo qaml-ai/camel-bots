@@ -97,8 +97,8 @@ export const THRESHOLDS = Object.freeze({
   signinFailures: { windowMin: 15, failures: 3, rate: 0.5 },
   /** No sign-up in `quietHours`, while those hours of the last `days` days (after the first sign-up; at least `minDays` of them) averaged `expected`. */
   signupsQuiet: { quietHours: 4, expected: 4, days: 7, minDays: 3 },
-  /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
-  massModeration: { windowMin: 10, actions: 50 },
+  /** A bot's mass moderation: `actions` bans, kicks, timeouts and renames, or `dms` DMs, in `windowMin` (told; the moderation breaker is what stops one). */
+  massModeration: { windowMin: 10, actions: 50, dms: 50 },
   /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
   missingPermissions: { windowMin: 60, failures: 3 },
   /** A drain that took longer than this. */
@@ -233,17 +233,25 @@ async function botFailures(db: Db): Promise<Finding[]> {
   });
 }
 
-/** A bot banning, kicking or timing out many members at once (discord_actions): a runaway or a raid, for us to look at. */
+/**
+ * A bot banning, kicking, timing out or renaming many members at once, or DMing many (counted on their own: spam under
+ * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages aren't counted:
+ * below the moderation breaker's limit they are an automod's ordinary work, and past it the breaker stops the bot and
+ * has its own finding (moderation_breaker).
+ */
+const MASS_ACTIONS = ["ban", "kick", "timeout", "setNickname"] as const;
+
 async function massModeration(db: Db): Promise<Finding[]> {
-  const { windowMin, actions } = THRESHOLDS.massModeration;
+  const { windowMin, actions, dms } = THRESHOLDS.massModeration;
   const { rows } = await db.query(`
-    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout') and at > now() - make_interval(mins => $1))
-    select r.bot, d.name, count(*)::int as n, count(distinct r.guild)::int as guilds,
+    with recent as (select bot, guild, action from discord_actions where done and action in (${[...MASS_ACTIONS, "dm"].map(action => `'${action}'`).join(", ")}) and at > now() - make_interval(mins => $1))
+    select r.bot, d.name, count(*) filter (where r.action <> 'dm')::int as n, count(*) filter (where r.action = 'dm')::int as dms, count(distinct r.guild)::int as guilds,
       (select jsonb_object_agg(action, k) from (select action, count(*)::int as k from recent x where x.bot = r.bot group by action) t) as actions
-    from recent r left join discord_bots d using (bot) group by 1, 2 having count(*) >= $2`, [windowMin, actions]);
+    from recent r left join discord_bots d using (bot) group by 1, 2
+    having count(*) filter (where r.action <> 'dm') >= $2 or count(*) filter (where r.action = 'dm') >= $3`, [windowMin, actions, dms]);
   return rows.map(row => ({
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
-    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
+    summary: `@${row.name ?? row.bot}: ${[row.n ? `${row.n} moderation actions` : "", row.dms ? `${row.dms} DMs` : ""].filter(Boolean).join(" and ")} in ${windowMin} min (${Object.entries(row.actions ?? {}).map(([action, k]) => `${k} ${action}`).join(", ")}; ${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
   }));
 }

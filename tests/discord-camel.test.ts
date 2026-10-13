@@ -160,13 +160,13 @@ test("/camel add: a bot that makes channels and moderates, where the camel app l
   const run = async (value: string, app?: bigint, user: typeof ANA | typeof CY = CY) =>
     (await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value }], { user, ...(app !== undefined ? { app } : {}) }))).data;
   const lacking = await run("ticket1", BOT_PERMISSIONS);
-  assert.match(lacking.content!, /^ticket is in <#\d+> now\..*It also needs permissions camel bots doesn't have here yet \(Manage Channels, Manage Threads, Create Public Threads, Create Private Threads, Kick Members, Ban Members, Timeout Members, Manage Roles\)/);
+  assert.match(lacking.content!, /^ticket is in <#\d+> now\..*It also needs permissions camel bots doesn't have here yet \(Manage Channels, Manage Threads, Create Public Threads, Create Private Threads, Kick Members, Ban Members, Timeout Members, Manage Nicknames, Manage Roles\)/);
   assert.equal(lacking.components![0].components[0].label, "Grant permissions");
   const all = BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS;
   assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${all}`);
   assert.deepEqual(calls, [`add ${CY.id} ticket1 ${GUILD} ${CHANNEL}`]);
   // Only what is missing is named.
-  assert.match((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).content!, /doesn't have here yet \(Kick Members, Ban Members, Timeout Members, Manage Roles\)/);
+  assert.match((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).content!, /doesn't have here yet \(Kick Members, Ban Members, Timeout Members, Manage Nicknames, Manage Roles\)/);
   // With them (or as an administrator), or when Discord didn't say: added, nothing more.
   assert.equal((await run("ticket1", all)).components, undefined);
   assert.equal((await run("ticket1", 1n << 3n)).components, undefined);

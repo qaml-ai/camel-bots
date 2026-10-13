@@ -47,7 +47,7 @@ const host = (e: MessageEvent = event(), logs: string[] = [], breaker: BreakerLi
   rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: e, maxActionsPerEvent: 100, breaker,
   capabilities: { moderation: true, roles: true }, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), log: (message) => logs.push(message),
 });
-const stopped = (e: unknown) => e instanceof HostError && /^camel bots stopped this bot's bans and kicks for 30 more min \(until 20\d\d-.*Z\): more than 3 members banned or kicked in 10 minutes/.test(e.message);
+const stopped = (e: unknown) => e instanceof HostError && /^camel bots stopped this bot's bans and kicks[^(]* for 30 more min \(until 20\d\d-.*Z\): more than 3 members banned or kicked in 10 minutes/.test(e.message);
 const user = (n: number) => `3000000000000001${String(n).padStart(2, "0")}`;
 const writes = () => fake.requests.filter((r) => r.method !== "GET");
 

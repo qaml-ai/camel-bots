@@ -52,7 +52,10 @@ import { AppFlags, TOKEN_RESET_DETAIL, appIntents, appPresence, discordFailure, 
 import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
-import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
+import {
+  MEMBER_TYPES, MESSAGE_CHANGE_TYPES, REACTION_TYPES, routeAppMember, routeAppMessageChange, routeAppReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate,
+  type RawReaction,
+} from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
 import { hearsMessages, routeAppMessage } from "./messages.ts";
@@ -294,7 +297,7 @@ export class AppGateways {
           return;
         }
         if (type === "INTERACTION_CREATE") return this.#overGateway(connection, client.rest, data as RawInteraction);
-        if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES)) return;
+        if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES) && !(type in MESSAGE_CHANGE_TYPES)) return;
         const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
@@ -303,7 +306,9 @@ export class AppGateways {
             ? await routeAppMessage(directory, bot, client.botUserId, data as RawMessage, threads, client.rest, connection.name)
             : type in REACTION_TYPES
               ? await routeAppReaction(directory, bot, client.botUserId, REACTION_TYPES[type as keyof typeof REACTION_TYPES], data as RawReaction, threads, client.rest)
-              : await routeAppMember(directory, bot, client.botUserId, MEMBER_TYPES[type as keyof typeof MEMBER_TYPES], data as RawMemberEvent);
+              : type in MESSAGE_CHANGE_TYPES
+                ? await routeAppMessageChange(directory, bot, client.botUserId, type as keyof typeof MESSAGE_CHANGE_TYPES, data as RawMessageUpdate | RawMessageDelete, threads, client.rest)
+                : await routeAppMember(directory, bot, client.botUserId, MEMBER_TYPES[type as keyof typeof MEMBER_TYPES], data as RawMemberEvent);
           if (!events.length) {
             const message = data as RawMessage;
             // Not addressed and not in its channels (routeAppMessage): only its owner's, who expects it to hear them.

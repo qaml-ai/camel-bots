@@ -43,10 +43,12 @@ const CHANGE = {
 const CAPABILITY = {
   channels: "make and manage threads and channels (its servers are asked for Manage Channels and Manage Threads)",
   history: "read its channels' messages, older ones too",
-  moderation: "kick, ban and time out members (its servers are asked for Kick Members, Ban Members and Timeout Members)",
+  moderation: "kick, ban, time out and rename members (its servers are asked for Kick Members, Ban Members, Timeout Members and Manage Nicknames)",
   roles: "give, take and make roles, and change who may use the channels it made (its servers are asked for Manage Roles)",
+  messages: "delete anyone's messages in its channels and DM its servers' members (its servers are asked for Manage Messages)",
   reactions: "see reactions in its channels and on its messages",
   members: "see members join and leave its servers (Discord's Server Members intent)",
+  edits: "see messages edited and deleted in its channels",
 } as const;
 
 /** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */

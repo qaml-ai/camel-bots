@@ -71,6 +71,8 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   roles: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
+  messages: z.boolean().optional(),
+  edits: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -154,6 +156,11 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const paired = ([["reaction", "reactions"], ["member", "members"]] as const).flatMap(([handler, flag]) =>
     handlers.includes(handler) === (manifest.data[flag] === true) ? []
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
+  // Edits and deletes likewise: `edits` with either handler, or neither.
+  const hearsEdits = handlers.includes("messageEdited") || handlers.includes("messageDeleted");
+  if (hearsEdits !== (manifest.data.edits === true)) {
+    paired.push(hearsEdits ? `the ${handlers.includes("messageEdited") ? "messageEdited" : "messageDeleted"} handler needs \`edits: true\` in the manifest` : "manifest.edits: true needs a messageEdited or messageDeleted handler");
+  }
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));
   return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };
 }

@@ -14,7 +14,7 @@ import { MessageFlags, Permissions, isSnowflake, snowflakeTime, type RawMessage 
 import type { BotDirectory, CreatedChannel, ModerationAction } from "./directory.ts";
 import { botPermissions, grantUrl } from "./install.ts";
 import {
-  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkBan, checkChannelOptions, checkFetch, checkModeration, checkPermissions,
+  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkBan, checkChannelOptions, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions,
   checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
@@ -71,6 +71,9 @@ export interface DiscordHostOptions {
   createLimiter?: SendLimiter;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
   moderationLimiter?: SendLimiter;
+  /** The node's caps on a bot's deletes of others' messages and its DMs (MANAGE_LIMITS.deletesPerMinute, dmsPerMinute). */
+  deleteLimiter?: SendLimiter;
+  dmLimiter?: SendLimiter;
   /** The moderation breaker's limits (breaker.ts): its defaults unless the node says otherwise. */
   breaker?: BreakerLimits;
   /** Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them). */
@@ -81,6 +84,9 @@ export interface DiscordHostOptions {
 export const createLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.createsPerMinute, windowMs: 60_000, what: "threads, channels and roles" });
 /** A new SendLimiter for moderation and role actions, at MANAGE_LIMITS' rate. */
 export const moderationLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.moderationPerMinute, windowMs: 60_000, what: "moderation and role actions" });
+/** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
+export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
+export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs" });
 
 /** A role in Discord's REST API, as far as this reads it. */
 interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }
@@ -90,6 +96,7 @@ const DOES = {
   kick: "kick that member", ban: "ban that user", timeout: "time out that member", addRole: "give that role to that member",
   removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
   createChannel: "make that channel with those permissions",
+  setNickname: "change that member's nickname",
 } as const;
 /** Calls that set a channel's overwrites: Discord refuses one allowing or denying a permission the app hasn't itself. */
 const OVERWRITES: ReadonlySet<string> = new Set([DOES.setPermissions, DOES.createChannel]);
@@ -124,6 +131,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   readonly #moderationLimiter: SendLimiter;
+  readonly #deleteLimiter: SendLimiter;
+  readonly #dmLimiter: SendLimiter;
   readonly #breaker: BreakerLimits;
   readonly #log: (message: string) => void;
   #actions = 0;
@@ -149,6 +158,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
+    this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
+    this.#dmLimiter = options.dmLimiter ?? dmLimiter();
     this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
   }
@@ -258,12 +269,13 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "tool") throw new HostError("a tool call answers its agent with what run returns, not with ctx.reply");
     if (e.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     const interactive = e.kind === "command" || e.kind === "interaction";
     const { files, ...payload } = this.#message(message, interactive);
     this.#take();
 
-    // A message's reply, and a reaction's (to the message reacted to).
-    if (e.kind === "message" || e.kind === "reaction") {
+    // A message's reply, a reaction's (to the message reacted to) and an edit's (to the message edited).
+    if (e.kind === "message" || e.kind === "reaction" || e.kind === "messageEdited") {
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
         body: { ...payload, ...this.#nonce(), message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
@@ -343,6 +355,94 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  // Anyone's messages and DMs (the manifest's `messages`): deletes in the bot's channels only, never another camel
+  // bot's message (all share the app's user), and DMs only to members of the bot's servers. Each is in the ledger
+  // (discord_actions) and the bot's logs, and a delete in the server's audit log with its reason.
+
+  /** The server a channel of the bot's is in (the event's, one it made, or Discord's answer), or null for a DM. */
+  async #guildOf(channel: Snowflake): Promise<Snowflake | null> {
+    if (channel === this.#event.channel) return this.#event.guild;
+    const place = await this.#place(channel);
+    if (place?.kind === "made" || (place?.kind === "thread" && place.made)) return place.made!.guild;
+    const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${channel}`));
+    return raw.guild_id ?? null;
+  }
+
+  /** Refuse another camel bot's message: the shared app's user deletes its own without Manage Messages. */
+  async #notOtherBots(channel: Snowflake, messageIds: Snowflake[]): Promise<void> {
+    for (const id of messageIds) {
+      const sender = await this.#directory.sentBy(channel, id);
+      if (sender && sender !== this.#bot) throw new HostError(`message ${id} is another camel bot's: a bot deletes only its own messages and people's`);
+    }
+  }
+
+  async deleteMessage(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "messages", "deleteMessage");
+    const target = await this.#checkChannel(channel);
+    const id = snowflake(messageId, "messageId");
+    const { reason } = checkModeration(options);
+    await this.#notOtherBots(target, [id]);
+    const guild = await this.#guildOf(target);
+    if (!guild) throw new HostError("a bot deletes messages in its servers' channels, not in a DM");
+    try {
+      await this.#act({ guild, action: "deleteMessage", target: id, reason: reason ?? null }, `deleted message ${id} in channel ${target}`,
+        async () => this.#call("Manage Messages", guild, async () => this.#rest.delete(`/channels/${target}/messages/${id}`, { reason: await this.#reason(reason) })),
+        /isn't in that channel/, { limiter: this.#deleteLimiter });
+    } catch (error) {
+      // Gone already (a moderator's, or the author's) is as good.
+      if (!(error instanceof HostError && /isn't in that channel/.test(error.message))) throw error;
+    }
+  }
+
+  async deleteMessages(channel: Snowflake, messageIds: Snowflake[], options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "messages", "deleteMessages");
+    const target = await this.#checkChannel(channel);
+    const ids = checkMessageIds(messageIds);
+    const { reason } = checkModeration(options);
+    await this.#notOtherBots(target, ids);
+    const guild = await this.#guildOf(target);
+    if (!guild) throw new HostError("a bot deletes messages in its servers' channels, not in a DM");
+    // Discord's bulk delete takes 2-100; one is an ordinary delete.
+    if (ids.length === 1) return this.deleteMessage(target, ids[0]!, options);
+    await this.#act({ guild, action: "deleteMessages", target, reason: reason ?? null, n: ids.length }, `deleted ${ids.length} messages in channel ${target}`,
+      async () => this.#call("Manage Messages", guild, async () => this.#rest.post(`/channels/${target}/messages/bulk-delete`, { body: { messages: ids }, reason: await this.#reason(reason) })),
+      /isn't in that channel/, { limiter: this.#deleteLimiter });
+  }
+
+  /** The first of the bot's servers (the event's first) that `user` is a member of, or null. */
+  async #sharedGuild(user: Snowflake): Promise<Snowflake | null> {
+    const guilds = await this.#directory.botGuilds(this.#bot);
+    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
+    for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+      try {
+        await this.#call("View Channel", guild, () => this.#rest.get(`/guilds/${guild}/members/${user}`));
+        return guild;
+      } catch (error) {
+        if (!(error instanceof HostError && /isn't a member/.test(error.message))) throw error;
+      }
+    }
+    return null;
+  }
+
+  async dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    requireCapability(this.#capabilities, "messages", "dm");
+    const member = await this.#user(user, "DM");
+    const { files, ...payload } = this.#message(message, false);
+    const guild = await this.#sharedGuild(member);
+    if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
+    let id: Snowflake | null = null;
+    // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
+    await this.#act({ guild, action: "dm", target: member, reason: null }, `sent a DM to user ${member}`, async () => {
+      const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: member } }));
+      if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
+      const sent = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { body: { ...payload, ...this.#nonce() }, ...uploading(files) }));
+      // Their replies to it come back to this bot (dmTarget reads the ledger).
+      id = await this.#record(channel.id, sent);
+    }, undefined, { limiter: this.#dmLimiter, again: true });
+    if (!id) throw new HostError("Discord didn't return the message");
+    return { id };
+  }
+
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {
     const target = await this.#checkChannel(channel);
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
@@ -410,6 +510,9 @@ export class DiscordBotHost implements DiscordHost {
       if (error.code === 10007 || error.code === 10013) throw new HostError("that user isn't a member of this server");
       if (error.code === 10011) throw new HostError("that role isn't in this server");
       if (error.code === 10008) throw new HostError("that message isn't in that channel");
+      if (error.code === 50007) throw new HostError("Discord won't deliver a DM to that user: they turned off DMs from this server's members, blocked the app, or share no server with it");
+      if (error.code === 50034) throw new HostError("Discord bulk-deletes only messages under 14 days old: delete older ones one at a time with ctx.discord.deleteMessage");
+      if (error.code === 40003) throw new HostError("Discord is limiting how fast the app opens DMs: try again in a while");
       if (error.status === 400 || error.status === 403 || error.status === 404) throw new HostError(error.message.replace(/^Discord .*? failed: /, "Discord refused it: "));
       throw error;
     }
@@ -685,15 +788,16 @@ export class DiscordBotHost implements DiscordHost {
   /**
    * Take a moderation or role action once per key: counted and rate-limited, recorded before Discord is asked, skipped
    * when a run of the same event did it already, and said in the bot's logs. `gone`: the refusal a run that never heard
-   * back leaves for its retry (a kick's member is gone), taken as done then. A destructive one (breaker.ts) goes
-   * through the bot's breaker first.
+   * back leaves for its retry (a kick's member is gone), taken as done then. `limiter`: its rate (moderation's by
+   * default); `again`: asked even when done already, for a call Discord keeps from repeating itself (a DM's nonce).
+   * A destructive one (breaker.ts) goes through the bot's breaker first.
    */
-  async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp): Promise<void> {
+  async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp, options: { limiter?: SendLimiter; again?: boolean } = {}): Promise<void> {
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
+    (options.limiter ?? this.#moderationLimiter).take(this.#bot);
     const key = this.#actionKey();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
-    if (prior?.done) {
+    if (prior?.done && !options.again) {
       this.#acted = true;
       return;
     }
@@ -749,6 +853,17 @@ export class DiscordBotHost implements DiscordHost {
     await this.#act({ guild: where, action: end ? "timeout" : "untimeout", target: member, reason: reason ?? null },
       end ? `timed out user ${member} in server ${where} until ${end}` : `lifted user ${member}'s timeout in server ${where}`,
       async () => this.#call("Timeout Members (Moderate Members)", where, async () => this.#rest.patch(`/guilds/${where}/members/${member}`, { body: { communication_disabled_until: end }, reason: await this.#reason(reason) }), undefined, DOES.timeout));
+  }
+
+  async setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moderation", "setNickname");
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const name = checkNickname(nick);
+    const member = await this.#user(user, "rename");
+    await this.#act({ guild: where, action: "setNickname", target: member, reason: reason ?? null },
+      name ? `renamed user ${member} “${name}” in server ${where}` : `reset user ${member}'s nickname in server ${where}`,
+      async () => this.#call("Manage Nicknames", where, async () => this.#rest.patch(`/guilds/${where}/members/${member}`, { body: { nick: name }, reason: await this.#reason(reason) }), undefined, DOES.setNickname));
   }
 
   async #role(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions, add: boolean): Promise<void> {

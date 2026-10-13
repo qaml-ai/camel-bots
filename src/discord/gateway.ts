@@ -15,7 +15,9 @@ import type { BotEvent, Snowflake } from "../types.ts";
 import { API_VERSION, isSnowflake, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import { guildDetails, type GuildDetails } from "./guilds.ts";
-import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
+import {
+  MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
+} from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
@@ -518,8 +520,9 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
   meta?.session && meta.seq !== null ? `${type}:${meta.session}:${meta.seq}` : `${type}:${randomUUID()}`;
 
 /**
- * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions and members joining and
- * leaving `ReactionEvent`s and `MemberEvent`s (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
+ * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions, members joining and leaving,
+ * and messages edited and deleted `ReactionEvent`s, `MemberEvent`s and `MessageEditedEvent`s/`MessageDeletedEvent`s
+ * (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
  * (visibility.ts).
@@ -601,6 +604,13 @@ export function gatewayHandler(options: {
           const self = await me();
           if (!self) return;
           return deliver(dispatchKey(type, meta), await routeReaction(options.directory, self, REACTION_TYPES[type], data as RawReaction, options.threads));
+        }
+        case "MESSAGE_UPDATE":
+        case "MESSAGE_DELETE":
+        case "MESSAGE_DELETE_BULK": {
+          const self = await me();
+          if (!self) return;
+          return deliver(dispatchKey(type, meta), await routeMessageChange(options.directory, self, type, data as RawMessageUpdate | RawMessageDelete, options.threads));
         }
         case "GUILD_MEMBER_ADD":
         case "GUILD_MEMBER_REMOVE": {

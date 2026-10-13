@@ -9,7 +9,7 @@ import {
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
-  checkBan, checkChannelOptions, checkFetch, checkModeration, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
+  checkBan, checkChannelOptions, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
@@ -65,7 +65,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "modals">;
+  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "modals">;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -80,7 +80,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
-    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
+    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
@@ -140,6 +140,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async reply(_event: BotEvent, message: OutgoingMessage | string) {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (this.event.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     const id = fakeId();
     this.responded = true;
     const written = this.message(message, this.event.kind !== "message");
@@ -189,6 +190,34 @@ export class RecordingDiscordHost implements DiscordHost {
     const target = this.channel(channel);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only delete its own messages");
     this.actions.push({ type: "delete", channel: target, messageId, ...await this.warning(target) });
+  }
+
+  // Anyone's messages and DMs (`messages`): checked as live, then a delete is done in the test channel, and a DM described.
+
+  async deleteMessage(channel: Snowflake, messageId: Snowflake, options: ModerationOptions) {
+    requireCapability(this.manifest, "messages", "deleteMessage");
+    const id = snowflake(messageId, "messageId");
+    checkModeration(options);
+    const target = this.channel(channel);
+    this.actions.push({ type: "delete", channel: target, messageId: id, ...await this.warning(target) });
+  }
+
+  async deleteMessages(channel: Snowflake, messageIds: Snowflake[], options: ModerationOptions) {
+    requireCapability(this.manifest, "messages", "deleteMessages");
+    const ids = checkMessageIds(messageIds);
+    checkModeration(options);
+    const target = this.channel(channel);
+    const warning = await this.warning(target);
+    for (const messageId of ids) this.actions.push({ type: "delete", channel: target, messageId, ...warning });
+  }
+
+  async dm(user: Snowflake, message: OutgoingMessage | string) {
+    requireCapability(this.manifest, "messages", "dm");
+    const who = this.person(snowflake(user, "user"));
+    const written = this.message(message, false);
+    const id = fakeId();
+    this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
+    return { id };
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string) {
@@ -334,6 +363,15 @@ export class RecordingDiscordHost implements DiscordHost {
     const end = checkTimeout(until);
     const who = this.person(snowflake(user, "user"));
     this.note(end ? `Timed out ${who} until ${end}${this.why(checked)}` : `Lifted ${who}'s timeout${this.why(checked)}`);
+  }
+
+  async setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options: ModerationOptions) {
+    requireCapability(this.manifest, "moderation", "setNickname");
+    snowflake(guild, "guild");
+    const checked = checkModeration(options);
+    const name = checkNickname(nick);
+    const who = this.person(snowflake(user, "user"));
+    this.note(name ? `Renamed ${who} “${name}”${this.why(checked)}` : `Reset ${who}'s nickname${this.why(checked)}`);
   }
 
   async addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions) {

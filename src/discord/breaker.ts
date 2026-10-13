@@ -22,6 +22,8 @@ export type DestructiveKind = "members" | "channels" | "messages";
 export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
   ban: "members",
   kick: "members",
+  deleteMessage: "messages",
+  deleteMessages: "messages",
 });
 
 export interface BreakerLimits {
