@@ -12,32 +12,48 @@ import { BotStore, MemoryObjectStore, Ownership, SqliteWorkers, type CompactionP
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
 
 const cleanups: Array<() => Promise<void> | void> = [];
-after(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); });
+after(async () => {
+  const errors: unknown[] = [];
+  for (const cleanup of cleanups.reverse()) {
+    try { await cleanup(); } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors, "Storage test cleanup failed");
+});
 
 /** A fresh schema with every migration applied (or those up to `upTo`), so test files running in parallel never share rows. */
 export async function testDatabase(options: { upTo?: string } = {}) {
   const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
-  try { await admin.connect(); }
-  catch (error) { throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`); }
   const schema = `test_${randomBytes(6).toString("hex")}`;
-  await admin.query(`create schema ${schema}`);
+  try {
+    try { await admin.connect(); }
+    catch (error) { throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`); }
+    await admin.query(`create schema ${schema}`);
+  } finally { await admin.end(); }
   const url = new URL(TEST_DATABASE_URL);
   url.searchParams.set("options", `-c search_path=${schema}`);
   const pools: pg.Pool[] = [];
   const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
-  if (options.upTo) {
-    // Only the migrations up to `upTo` (a file name), so a test can lay out the rows a later one changes.
-    const dir = tempDir();
-    for (const name of readdirSync(MIGRATIONS).filter(name => name <= options.upTo!)) copyFileSync(join(MIGRATIONS, name), join(dir, name));
-    await migrate(pool(), dir);
-  } else {
-    await migrate(pool());
-  }
+  // Register before migration: failed setup must still drop its schema. Neither setup-only connection stays open
+  // between worlds; concurrent test files otherwise exhaust Postgres before their file-level after hooks run.
   cleanups.push(async () => {
     for (const created of pools) await created.end().catch(() => {});
-    await admin.query(`drop schema ${schema} cascade`);
-    await admin.end();
+    const cleanup = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
+    try {
+      await cleanup.connect();
+      await cleanup.query(`drop schema ${schema} cascade`);
+    } finally { await cleanup.end(); }
   });
+  const migration = new pg.Pool({ connectionString: url.toString(), max: 1 });
+  try {
+    if (options.upTo) {
+      // Only the migrations up to `upTo` (a file name), so a test can lay out the rows a later one changes.
+      const dir = tempDir();
+      for (const name of readdirSync(MIGRATIONS).filter(name => name <= options.upTo!)) copyFileSync(join(MIGRATIONS, name), join(dir, name));
+      await migrate(migration, dir);
+    } else {
+      await migrate(migration);
+    }
+  } finally { await migration.end(); }
   return { pool, schema };
 }
 
