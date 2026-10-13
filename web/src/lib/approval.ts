@@ -36,12 +36,11 @@ export interface ApprovalWords {
 
 /**
  * What the card knows besides the call (set_bot_profile; lib/look-shown.ts): the servers that will still show another
- * Camel bot's look (`otherLooks`, for a bot with a look already), or, for one with none yet, where it shows only if it
- * was added first (`lookIfFirst`).
+ * Camel bot's look (`otherLooks`). Only for a bot with a look already, which stays behind the one shown there; for one
+ * with none, the card can't know (it may have been added there first), so it says nothing.
  */
 export interface ApprovalContext {
   elsewhere?: string | null;
-  ifFirst?: string | null;
 }
 
 type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion"> & Partial<Pick<Bot, "app">>;
@@ -195,12 +194,13 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
     }
     case "set_bot_profile": {
       // Its look in its servers on Camel's app: what changes, and where it shows.
-      // The same buttons as the Discord DM card's (src/app/builder-dm.ts, lookCard).
+      // The buttons every change card of camel-builder's has, here and in Discord DMs (src/app/builder-dm.ts, lookCard):
+      // Change it / Not now, Remove it / Keep it.
       if (args.clear === true)
         return {
           title: `Remove ${name}'s look in Discord?`,
           detail: "Its servers go back to camelBot's look, unless another Camel bot there has one. You can give it a look again any time.",
-          confirm: "Remove look",
+          confirm: "Remove it",
           cancel: "Keep it",
           tone: "blurple",
           busy: "Removing…",
@@ -210,16 +210,12 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         };
       const { words, images } = lookChanges(args, name);
       const list = words.join(" · ");
-      // Where it shows: only a server that shows another bot's look is named, and only when there is one.
-      const shows = context.elsewhere
-        ? `It shows in its servers, except ${context.elsewhere}.`
-        : context.ifFirst
-          ? `It shows in its servers (${context.ifFirst}).`
-          : "It shows in its servers.";
+      // Where it shows: only a server sure to show another bot's look is named, and only when there is one.
+      const shows = context.elsewhere ? `It shows in its servers, except in ${context.elsewhere}.` : "It shows in its servers.";
       return {
         title: `Change ${name}'s look in Discord?`,
         detail: `${list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : ""}${shows} DMs still show camelBot.`,
-        confirm: "Change look",
+        confirm: "Change it",
         cancel: "Not now",
         tone: "blurple",
         busy: "Changing…",

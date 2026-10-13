@@ -69,6 +69,8 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
+  // Its card's words are lookCard's.
+  set_bot_profile: { verb: "Change the look of", yes: "Change it", no: "Not now" },
 };
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -81,27 +83,26 @@ const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names
 /**
  * Where another Camel bot's look shows instead of `bot`'s (each server shows the first bot added there with a look), as
  * set_bot_profile's card says it, only where it applies (as web/src/lib/look-shown.ts): for a bot with a look already,
- * the servers that keep showing the other one; for one without, where it shows only if it was added there first.
+ * the servers that keep showing the other one. For one without, nothing: it may have been added there first.
  */
 export function lookElsewhere(servers: Pick<ServerStatus, "guildName" | "identity">[], bot: string, hasLook: boolean): LookElsewhere {
   const elsewhere = servers.filter(server => server.identity && server.identity.id !== bot);
-  if (!elsewhere.length) return {};
+  if (!elsewhere.length || !hasLook) return {};
   const names = listed([...new Set(elsewhere.map(server => server.guildName ?? "a server"))]);
   const shown = [...new Set(elsewhere.map(server => server.identity!.name))];
-  return hasLook
-    ? { elsewhere: `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}` }
-    : { ifFirst: `in ${names}, only if it was added there before ${shown.length === 1 ? shown[0] : "the bot whose look shows there now"}` };
+  return { elsewhere: `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}` };
 }
-type LookElsewhere = { elsewhere?: string; ifFirst?: string };
+type LookElsewhere = { elsewhere?: string };
 
 /**
  * set_bot_profile's card: a camel-app bot's look in its servers, what changes (a name or bio of "" goes, an image of
  * "none" too; an image is otherwise a file's path) and where it shows. The person's own words shown as they are, on one
- * line, without Discord formatting them. Its buttons are the web card's (web/src/lib/approval.ts).
+ * line, without Discord formatting them. Its buttons are the web card's (web/src/lib/approval.ts): Change it / Not now,
+ * or Remove it / Keep it, as every change card of camel-builder's says them.
  */
 export function lookCard(args: Record<string, unknown>, name: string | undefined, where: LookElsewhere = {}): { title: string; lines: string[]; yes: string; no: string } {
   const whose = name ? `@${name}'s` : "this bot's";
-  if (args.clear === true) return { title: `**Remove ${whose} look in Discord?**`, lines: ["-# Its servers go back to camelBot's look, unless another Camel bot there has one."], yes: "Remove look", no: "Keep it" };
+  if (args.clear === true) return { title: `**Remove ${whose} look in Discord?**`, lines: ["-# Its servers go back to camelBot's look, unless another Camel bot there has one."], yes: "Remove it", no: "Keep it" };
   const text = (value: unknown) => typeof value === "string" ? clipText(value.replace(/\s+/g, " ").trim(), 200).replace(/[\\*_~`|<>[\]#]/g, "\\$&") : undefined;
   const displayName = text(args.displayName);
   const bio = text(args.bio);
@@ -114,14 +115,17 @@ export function lookCard(args: Record<string, unknown>, name: string | undefined
     ...(avatar ? [`Picture: ${avatar}`] : []),
     ...(banner ? [`Banner: ${banner}`] : []),
   ];
-  const shows = where.elsewhere ? `It shows in its servers, except ${where.elsewhere}.` : where.ifFirst ? `It shows in its servers (${where.ifFirst}).` : "It shows in its servers.";
-  return { title: `**Change ${whose} look in Discord?**`, lines: [...(changes.length ? [`-# ${changes.join(" · ")}`] : []), `-# ${shows} DMs still show camelBot.`], yes: "Change look", no: "Not now" };
+  const shows = where.elsewhere ? `It shows in its servers, except in ${where.elsewhere}.` : "It shows in its servers.";
+  return { title: `**Change ${whose} look in Discord?**`, lines: [...(changes.length ? [`-# ${changes.join(" · ")}`] : []), `-# ${shows} DMs still show camelBot.`], yes: "Change it", no: "Not now" };
 }
 
-/** A builder tool call as the stream's status line. */
-export function builderToolStatus(name: string, args: unknown): string {
+/**
+ * A builder tool call as the stream's status line. `botName`: the bot it's about, when its arguments name it by id only
+ * (an approved call's card knows its name).
+ */
+export function builderToolStatus(name: string, args: unknown, botName?: string): string {
   const given = (args ?? {}) as Record<string, unknown>;
-  const bot = typeof given.bot === "string" && !/^b[0-9a-f]{16}$/.test(given.bot) ? ` ${given.bot.replace(/^@?/, "@")}` : "";
+  const bot = typeof given.bot === "string" && !/^b[0-9a-f]{16}$/.test(given.bot) ? ` ${given.bot.replace(/^@?/, "@")}` : botName ? ` @${botName}` : "";
   switch (toolName(name)) {
     case "list_bots": return "📋 looking at your bots";
     case "open_bot": return `📂 opening${bot || " a bot"}`;
@@ -137,7 +141,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
-    case "set_bot_profile": return `🎨 changing${bot ? `${bot}'s` : " its"} look in Discord`;
+    case "set_bot_profile": return `🖼 ${given.clear === true ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} look`;
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -148,8 +152,23 @@ export function builderToolStatus(name: string, args: unknown): string {
   }
 }
 
-/** A card's state, as builder_dm_turns.inputs keeps it, by input id. */
-interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string }
+/**
+ * A card's state, as builder_dm_turns.inputs keeps it, by input id. An approval's card keeps its tool and the bot it
+ * names, for the status line once it's approved.
+ */
+interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string; tool?: string; bot?: string }
+
+/**
+ * A tool call's status line in the DM, as it starts. A call that asks first (an approval: publishing, deleting, a
+ * look…) says what it does only once its card was answered yes, so it never looks as if it acts before the person
+ * said so; until then, none.
+ */
+export function callStatus(name: string, args: unknown, cards: Iterable<Pick<CardRow, "tool" | "bot" | "state">>): string {
+  const tool = toolName(name);
+  if (!(tool in APPROVALS)) return builderToolStatus(name, args);
+  const approved = [...cards].find(card => card.tool === tool && card.state === "answered");
+  return approved ? builderToolStatus(name, args, approved.bot) : "";
+}
 
 /** A worker a DM turn handed a bot to (builder_dm_turns.worker): its agent and run, its bot, its status line. */
 interface WorkerFollow { agent: string; request: string; bot: string; message: Snowflake | null; endedAt?: number }
@@ -354,7 +373,7 @@ export class BuilderDm {
   // --- Cards ---
 
   /** The card posted for an input: what it asks, with its buttons or selects (or a link where Discord can't ask it). */
-  private async card(owner: string, input: AgentInput): Promise<{ content: string; components: Component[] }> {
+  private async card(owner: string, input: AgentInput): Promise<{ content: string; components: Component[]; tool?: string; bot?: string }> {
     const id = input.id;
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
@@ -390,6 +409,9 @@ export class BuilderDm {
           button(look?.yes ?? known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(look?.no ?? known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
+        // For its status line once it's approved (callStatus).
+        ...(tool ? { tool } : {}),
+        ...(name ? { bot: name } : {}),
       };
     }
     if (input.kind === "url") {
@@ -424,9 +446,9 @@ export class BuilderDm {
     const pending = (await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request).reverse();
     for (const input of pending) {
       if (turn.inputs[input.id]) continue;
-      const { content, components } = await this.card(turn.owner, input);
+      const { content, components, tool, bot } = await this.card(turn.owner, input);
       const sent = await this.say(turn.channel, content, components);
-      turn.inputs[input.id] = { message: sent.id, content };
+      turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}) };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
     }
     return pending.length;
@@ -675,7 +697,8 @@ export class BuilderDm {
           folded.take(event);
           if (event.type === "tool_execution_start") {
             calls.set(event.toolCallId, { name: toolName(String(event.toolName ?? "")), args: event.args });
-            folded.status = builderToolStatus(String(event.toolName ?? ""), event.args);
+            // A call that asks first: its line only once its card was answered yes.
+            folded.status = callStatus(String(event.toolName ?? ""), event.args, Object.values(turn.inputs));
           }
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "save") saved = true;
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "publish_bot") {

@@ -371,7 +371,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           // As docs/builder.md asks: where it shows, naming the servers that show another bot's look (its result's).
           done: (result) => {
             const elsewhere = otherLooks((result as { servers?: ServerIdentity[] }).servers ?? [], bot);
-            return `@${name} shows as ${displayName} in its servers now${elsewhere ? `, except ${elsewhere}` : ""}. DMs still show camelBot.`;
+            return `Done: @${name}'s look is set. In its servers it shows as “${displayName}”${elsewhere ? `, except in ${elsewhere}` : ""}. DMs still show camelBot.`;
           },
           declined: `OK, @${name}'s look stays as it is.`,
           failed: `I couldn't change @${name}'s look`,

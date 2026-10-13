@@ -8,7 +8,7 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
-import { lookIfFirst, otherLooks } from "@/lib/look-shown";
+import { otherLooks } from "@/lib/look-shown";
 import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -245,11 +245,11 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   const data = part.result?.data as Record<string, unknown> | undefined;
   const tool = input?.detail.tool ?? part.name;
   const bot = botById(bots, args.bot) ?? appBot(bots, args.app) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
-  // Its look (set_bot_profile): the servers where another bot's look shows, said only when there are some. A bot with a
-  // look already stays behind it there; one without could be the first added there, and then shows.
+  // Its look (set_bot_profile): the servers where another bot's look shows, said only when there are some and only for
+  // a bot with a look already, which stays behind it there. One without may have been added there first: not said.
   const looks = toolName(tool) === "set_bot_profile" && !!bot && !bot.app;
   const profile = useServerProfile(bot?.id ?? "", looks).data;
-  const context = looks && bot && profile ? (profile.profile ? { elsewhere: otherLooks(profile.servers, bot.id) } : { ifFirst: lookIfFirst(profile.servers, bot.id) }) : {};
+  const context = looks && bot && profile?.profile ? { elsewhere: otherLooks(profile.servers, bot.id) } : {};
   const words = approvalWords(tool, args, bot, data, context);
   const outcome = inputOutcome(part);
   const { problem, answer } = useAnswer(chat);
