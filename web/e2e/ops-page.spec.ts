@@ -88,13 +88,13 @@ test("the tabs are in the address: Growth by default, Usage and Health linked, t
   // A tab's choices are as they were left; a tab picked low on the page starts at its top, under the bar.
   await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "7 days" }).click();
   await page.getByRole("tab", { name: "Usage" }).click();
-  await page.getByRole("searchbox", { name: "Search people, bots or where they came from" }).fill("juno");
+  await page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" }).fill("juno");
   await card(page, "Largest servers").scrollIntoViewIfNeeded();
   await page.getByRole("tab", { name: "Growth" }).click();
   await expect(page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => window.scrollY)).toBeLessThan(400);
   await page.getByRole("tab", { name: "Usage" }).click();
-  await expect(page.getByRole("searchbox", { name: "Search people, bots or where they came from" })).toHaveValue("juno");
+  await expect(page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" })).toHaveValue("juno");
   await page.goto(`${TEAM}&tab=nonsense`);
   await expect(page.getByRole("tab", { name: "Growth" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Growth" }).focus();
@@ -119,6 +119,20 @@ test("a tab clicked is a step in the history: Back returns to the tab before, Fo
   await expect(card(page, "Top builders")).toBeVisible();
 });
 
+test("the header's apps needing a new token open Top builders, found by their status", async ({ page }) => {
+  await page.goto(TEAM);
+  await page.getByRole("button", { name: "2 of 4 own Discord apps need a new token." }).click();
+  await expect(page.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" })).toHaveValue("needs a new token");
+  const people = page.getByRole("table", { name: "Top builders" });
+  await expect(people.getByRole("row")).toHaveCount(3);
+  await expect(people).toContainText("Tamsin's Helper");
+  await expect(people).toContainText("Nico Mod");
+  // The same people for the words in any order.
+  await page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" }).fill("needs token");
+  await expect(people.getByRole("row")).toHaveCount(3);
+});
+
 test("a tool the server doesn't have yet (404) says it shows once the server is updated, never that it failed", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=old");
   const cohorts = card(page, "Do builders come back?");
@@ -131,12 +145,17 @@ test("Usage: Top builders with search, the team switch, sorting and each person'
   await page.goto(`${TEAM}&tab=usage`);
   const people = page.getByRole("table", { name: "Top builders" });
   await expect(people.getByRole("row")).toHaveCount(19);
+  // Each person's own Discord apps, their status in words: a new token needed in red.
+  await expect(people.getByRole("columnheader", { name: "Own apps" })).toBeVisible();
+  await expect(people.getByRole("row", { name: /tamsin/ })).toContainText("Tamsin's Helper");
+  await expect(people.getByRole("row", { name: /tamsin/ }).getByText("Needs a new token")).toHaveClass(/text-dc-red-text/);
+  await expect(people.getByRole("row", { name: /pixelfox/ }).getByText("Working")).toBeVisible();
   await page.getByText("Show team accounts").click();
   await expect(people.getByRole("row")).toHaveCount(21);
   await expect(people.getByRole("row", { name: /Rowan team/ })).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search people, bots or where they came from" }).fill("trivia");
+  await page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" }).fill("trivia");
   await expect(people.getByRole("row")).not.toHaveCount(21);
-  await page.getByRole("searchbox", { name: "Search people, bots or where they came from" }).fill("");
+  await page.getByRole("searchbox", { name: "Search people, bots, apps or where they came from" }).fill("");
   const versions = people.getByRole("columnheader", { name: "Versions published" });
   await versions.getByRole("button").click();
   await expect(versions).toHaveAttribute("aria-sort", "descending");

@@ -8,7 +8,7 @@ import {
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { HBars, SplitBar, Stat } from "./charts";
-import { Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, Pill, SectionHead, Table, failedCell, numberCell, opsKey, type ColumnDef, type TableState } from "./parts";
+import { AppPills, Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, Pill, SectionHead, Table, failedCell, numberCell, opsKey, type ColumnDef, type TableState } from "./parts";
 
 /**
  * Usage: who builds (Top builders), what their bots do (the profiler's categories, tags and features, what needs a
@@ -33,6 +33,10 @@ const PEOPLE_COLUMNS: ColumnDef<BuilderRow>[] = [
   { key: "active_days_30d", label: "Active days", sub: "last 30 days", numeric: true, hint: "Days they signed in or messaged camel-builder in the last 30", cell: (row) => numberCell(row.active_days_30d) },
   { key: "last_seen", label: "Last active", hint: "Their last signed-in visit", cell: (row) => shortAgo(row.last_seen) || <span className="text-dc-faint">never</span> },
   { key: "came_from", label: "Came from", hint: "The link they signed up from", cell: (row) => row.came_from },
+  {
+    key: "apps", label: "Own apps", wide: true, hint: "Their own Discord apps, and whether each works: one that needs a new token or is turned off is red",
+    cell: (row) => (row.own_apps.length ? <AppPills apps={row.own_apps} /> : <span className="text-dc-faint">—</span>),
+  },
 ];
 
 /** A person's bots, opened under their row: what each does and how it is doing. */
@@ -44,6 +48,12 @@ function PersonBots({ person, bots }: { person: BuilderRow; bots: BotRow[] }) {
         {person.name}'s bots{person.joined ? `, joined ${when(person.joined)}` : ""}
         {person.dm_turns ? ` · also sent camel-builder ${count(person.dm_turns)} ${person.dm_turns === 1 ? "message" : "messages"} in Discord DMs` : ""}
       </p>
+      {person.own_apps.length ? (
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground">
+          <span className="text-muted-foreground">Own Discord apps:</span>
+          <AppPills apps={person.own_apps} />
+        </p>
+      ) : null}
       {theirs.length ? (
         <div className="overflow-x-auto">
           <table aria-label={`${person.name}'s bots`} className="border-collapse tabular-nums">
@@ -174,7 +184,7 @@ export function UsageTab({ users, bots, health, view, setView }: {
       >
         <Table
           label="Top builders" rows={builders} columns={PEOPLE_COLUMNS} initial={view.peopleSort} sort={[view.peopleSort, (peopleSort) => update({ peopleSort })]} filter={(rows, state) => filterBuilders(rows, state.query, state.team)}
-          search="Search people, bots or where they came from" teamLabel="Show team accounts" state={[people, setPeople]} open={[openPeople, setOpenPeople]}
+          search="Search people, bots, apps or where they came from" teamLabel="Show team accounts" state={[people, setPeople]} open={[openPeople, setOpenPeople]}
           expand={(row) => <PersonBots person={row} bots={allBots} />} empty="Nobody matches."
         />
       </Card>

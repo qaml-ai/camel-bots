@@ -36,6 +36,14 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   expect(await noSidewaysScroll(page)).toBe(true);
   expect(await scrollsInside(page, "Top builders")).toBe(true);
   expect(await scrollsInside(page, "Bots")).toBe(true);
+  // Own apps is left out of the row on a phone; the opened row lists them, each with its status.
+  const builders = page.getByRole("table", { name: "Top builders" });
+  await expect(builders.getByRole("columnheader", { name: "Own apps" })).toBeHidden();
+  await builders.getByRole("row", { name: /tamsin/ }).getByRole("button", { expanded: false }).click();
+  const apps = builders.getByRole("paragraph").filter({ hasText: "Own Discord apps:" });
+  await expect(apps).toContainText("Tamsin's Helper");
+  await expect(apps.getByText("Needs a new token")).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
   // A table's first column stays put while it scrolls.
   const bots = page.getByRole("table", { name: "Bots", exact: true });
   await bots.evaluate((table) => table.parentElement!.scrollBy(400, 0));

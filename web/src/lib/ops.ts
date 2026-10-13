@@ -47,10 +47,21 @@ export function kpis(users: OpsUser[], bots: OpsBot[]): Kpis {
 export const count = (value: number) => value.toLocaleString("en-US");
 
 /** The page's one-line summary. */
-export function takeaway(k: Kpis): string {
-  const tokens = k.needsToken ? ` ${count(k.needsToken)} of ${count(k.ownApps)} own Discord apps need a new token.` : "";
+export function takeaway(k: Kpis, withTokens = true): string {
+  const tokens = withTokens && tokensLine(k) ? ` ${tokensLine(k)}` : "";
   return `${count(k.signups)} outside people have signed up; ${count(k.published)} published a bot and ${count(k.activeBots)} of their bots were used ${count(k.events)} times this week.${tokens}`;
 }
+/** "2 of 4 own Discord apps need a new token." (null when none does): the header's link to whose. */
+export const tokensLine = (k: Kpis) => (k.needsToken ? `${count(k.needsToken)} of ${count(k.ownApps)} own Discord apps need a new token.` : null);
+
+/** An own Discord app's status (discord_apps.status), in plain words, and its tone: a fix needed is red. */
+const APP_STATUSES: Record<string, { label: string; tone: "ok" | "bad" | undefined }> = {
+  ready: { label: "Working", tone: "ok" },
+  needs_token: { label: "Needs a new token", tone: "bad" },
+  disabled: { label: "Turned off", tone: "bad" },
+  deleted: { label: "Deleted in Discord", tone: undefined },
+};
+export const appStatus = (status: string) => APP_STATUSES[status] ?? { label: status.replaceAll("_", " "), tone: undefined };
 
 export interface FunnelStep {
   step: string;
@@ -217,7 +228,7 @@ export interface Sort<K extends string> {
   dir: SortDir;
 }
 /** Text columns sort A to Z first; numbers and times, highest and newest first. */
-const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "came_from", "kind", "tags", "summary", "language", "app_list"];
+const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list"];
 export function nextSort<K extends string>(sort: Sort<K>, key: K): Sort<K> {
   return { key, dir: sort.key === key ? (-sort.dir as SortDir) : TEXT_KEYS.includes(key) ? 1 : -1 };
 }
@@ -622,15 +633,22 @@ export function insightRollup(rows: OpsBotInsight[]): Insights {
 }
 
 /** A person in the Top builders table: where they came from in words, and their bots' names to search by. */
-export type BuilderRow = OpsUser & { came_from: string; bot_names: string };
+export type BuilderRow = OpsUser & { came_from: string; bot_names: string; apps: string; needs_token: boolean };
 export function builderRows(users: OpsUser[], bots: OpsBot[]): BuilderRow[] {
   const names = new Map<string, string[]>();
   for (const bot of bots) names.set(bot.owner_id, [...(names.get(bot.owner_id) ?? []), bot.name ?? ""]);
-  return users.map((user) => ({ ...user, came_from: cameFrom(user.ref), bot_names: (names.get(user.id) ?? []).join(" ") }));
+  return users.map((user) => ({
+    ...user, came_from: cameFrom(user.ref), bot_names: (names.get(user.id) ?? []).join(" "),
+    // Their own Discord apps as words, to sort and search by: "Mochi App (Needs a new token)".
+    apps: user.own_apps.map((app) => `${app.name} (${appStatus(app.status).label})`).join(", "),
+    needs_token: user.own_apps.some((app) => app.status === "needs_token"),
+  }));
 }
-/** By name, bot names or where they came from; the team's only when asked. */
+/** Every word of the query, in any order: "needs token" finds "Needs a new token". */
+const hasWords = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
+/** By name, bot names, own apps and their status, or where they came from; the team's only when asked. */
 export const filterBuilders = (rows: BuilderRow[], query: string, team: boolean) =>
-  rows.filter((row) => (team || !row.team) && (!query.trim() || has(`${row.name} ${row.bot_names} ${row.came_from}`, query)));
+  rows.filter((row) => (team || !row.team) && (!query.trim() || hasWords(`${row.name} ${row.bot_names} ${row.apps} ${row.came_from}`, query)));
 
 /** A bot in the bots table: what the profiler says it does (nothing for a draft, or one it hasn't looked at yet). */
 export type BotRow = OpsBot & { category: string | null; kind: string; tags: string; summary: string | null };

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsHour, type OpsServer, type OpsUser } from "@/api/types";
 import {
-  ACTIVITY_RANGES, activity, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, filterBotRows, filterBots, filterBuilders, filterUsers, firstLive, funnel,
+  ACTIVITY_RANGES, activity, appStatus, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, filterBotRows, filterBots, filterBuilders, filterUsers, firstLive, funnel,
   growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets,
-  sortRows, spend, takeaway, uniqueServers, untracked7d, usedIn, userRows, weekChange,
+  sortRows, spend, takeaway, tokensLine, uniqueServers, untracked7d, usedIn, userRows, weekChange,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -385,7 +385,22 @@ describe("Top builders", () => {
     expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);
     expect(filterBuilders(rows, "", true)).toHaveLength(2);
     // Words sort A to Z on the first click, as names do.
-    expect(["came_from", "kind", "tags", "language"].map((key) => nextSort({ key: "bots", dir: -1 }, key).dir)).toEqual([1, 1, 1, 1]);
+    expect(["came_from", "kind", "tags", "language", "apps"].map((key) => nextSort({ key: "bots", dir: -1 }, key).dir)).toEqual([1, 1, 1, 1, 1]);
+  });
+  it("shows each person's own apps with their status in words, and finds whose app needs a new token", () => {
+    expect(["ready", "needs_token", "disabled", "deleted"].map((status) => [appStatus(status).label, appStatus(status).tone])).toEqual([
+      ["Working", "ok"], ["Needs a new token", "bad"], ["Turned off", "bad"], ["Deleted in Discord", undefined],
+    ]);
+    const rows = builderRows(USERS, []);
+    const ana = rows.find((row) => row.id === "a")!;
+    expect([ana.apps, ana.needs_token]).toEqual(["Ana App (Needs a new token), Ana Two (Working)", true]);
+    // Any order of the words: "needs token" finds "Needs a new token"; the team's only when asked.
+    expect(filterBuilders(rows, "needs token", false).map((row) => row.id)).toEqual(["a"]);
+    expect(filterBuilders(rows, "needs token", true).map((row) => row.id)).toEqual(["a", "t"]);
+    expect(filterBuilders(rows, "turned off", false)).toEqual([]);
+    // The header's line, apart from the rest, to link to whose.
+    expect([takeaway(kpis(USERS, BOTS), false).endsWith("this week."), tokensLine(kpis(USERS, BOTS)), tokensLine(kpis([user({})], []))])
+      .toEqual([true, "1 of 2 own Discord apps need a new token.", null]);
   });
 });
 

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ApiError } from "@/api";
-import { count, nextSort, sortRows, type Sort } from "@/lib/ops";
+import { appStatus, count, nextSort, sortRows, type Sort } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 
 /** The team's dashboard's shared parts: cards, section heads, empty states, the range picker and the tables. */
@@ -130,6 +130,22 @@ export function Pill({ children, tone }: { children: ReactNode; tone?: "ok" | "b
     </span>
   );
 }
+/** A person's own Discord apps: each name, and its status in words, a fix needed in red. */
+export function AppPills({ apps }: { apps: Array<{ name: string; status: string }> }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {apps.map((app) => {
+        const status = appStatus(app.status);
+        return (
+          <span key={app.name} className="inline-flex items-center gap-1 whitespace-nowrap">
+            {app.name}
+            <Pill tone={status.tone}>{status.label}</Pill>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 export const failedCell = (value: number) => <span className={cn(value ? "text-dc-red-text" : "text-dc-faint")}>{count(value)}</span>;
 export const numberCell = (value: number | undefined) => (value === undefined ? <span className="text-dc-faint">—</span> : <span className={cn(!value && "text-dc-faint")}>{count(value)}</span>);
 
@@ -143,6 +159,8 @@ export interface ColumnDef<T> {
   numeric?: boolean;
   /** Text that wraps (a summary), within a width. */
   wrap?: boolean;
+  /** Left out on phones (what the opened row says too). */
+  wide?: boolean;
   /** Not a sort key. */
   fixed?: boolean;
   cell: (row: T) => ReactNode;
@@ -213,7 +231,7 @@ export function Table<T extends { id: string }>(props: {
                     aria-sort={column.fixed ? undefined : active ? (sort.dir > 0 ? "ascending" : "descending") : "none"}
                     className={cn(
                       "sticky top-0 z-[2] border-b bg-card px-2 py-2 align-bottom font-medium whitespace-nowrap text-muted-foreground",
-                      column.numeric ? "text-right" : "text-left", index === 0 && "left-0 z-[3]",
+                      column.numeric ? "text-right" : "text-left", index === 0 && "left-0 z-[3]", column.wide && "max-sm:hidden",
                     )}
                   >
                     {column.fixed ? (
@@ -245,7 +263,7 @@ export function Table<T extends { id: string }>(props: {
                         key={column.key}
                         className={cn(
                           "border-b px-2 py-2 align-top text-foreground group-last/row:border-b-0 group-hover/row:bg-dc-embed",
-                          column.numeric && "text-right", column.wrap ? "min-w-44 max-w-64 whitespace-normal break-words" : "whitespace-nowrap",
+                          column.numeric && "text-right", column.wrap ? "min-w-44 max-w-64 whitespace-normal break-words" : "whitespace-nowrap", column.wide && "max-sm:hidden",
                           index === 0 && "sticky left-0 z-[1] bg-card", opened && "border-b-transparent bg-dc-embed",
                         )}
                       >

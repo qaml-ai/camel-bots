@@ -6,7 +6,7 @@ import { api, ApiError } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { kpis, takeaway } from "@/lib/ops";
+import { kpis, takeaway, tokensLine } from "@/lib/ops";
 import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
 import { cn } from "@/lib/utils";
 import { GROWTH_VIEW, GrowthTab, type GrowthView } from "./growth-tab";
@@ -73,7 +73,28 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
           <Link to="/" className="text-xs text-muted-foreground hover:text-foreground hover:underline">Camel</Link>
           <h1 className="text-2xl font-semibold text-dc-strong">camelBots ops</h1>
           <p className="mt-1 max-w-[75ch] text-sm text-foreground" aria-live="polite">
-            {figures ? takeaway(figures) : users.isError || bots.isError ? "Failed to load" : <Skeleton className="h-4 w-80 max-w-full" />}
+            {figures ? (
+              <>
+                {takeaway(figures, false)}
+                {tokensLine(figures) ? (
+                  <>
+                    {" "}
+                    {/* Whose: Top builders, searched for them. */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsageView((prev) => ({ ...prev, people: { ...prev.people, query: "needs a new token" } }));
+                        input.current = "pointer";
+                        pick("usage");
+                      }}
+                      className={cn("rounded text-left underline decoration-input underline-offset-[3px] hover:text-dc-strong hover:decoration-muted-foreground", FOCUS)}
+                    >
+                      {tokensLine(figures)}
+                    </button>
+                  </>
+                ) : null}
+              </>
+            ) : users.isError || bots.isError ? "Failed to load" : <Skeleton className="h-4 w-80 max-w-full" />}
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
