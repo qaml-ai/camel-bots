@@ -32,8 +32,11 @@ test("images, names and bios are checked as Discord takes them", () => {
   assert.equal(cleanText("Rolls dice.\n\n\n\nAsk me!", "bio"), "Rolls dice.\n\nAsk me!");
   refused(() => cleanText("x".repeat(33), "displayName"), "invalid_request");
   refused(() => cleanText("x".repeat(191), "bio"), "invalid_request");
-  for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde"]) refused(() => cleanText(name, "displayName"), "reserved");
+  for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde", "MEE6", "Carl-bot", "Dank Memer"]) refused(() => cleanText(name, "displayName"), "known_name");
   assert.equal(cleanText("camelot", "displayName"), "camelot");
+  // The name the profile has stays, even a known one.
+  assert.equal(cleanText(" Dyno ", "displayName", "Dyno"), "Dyno");
+  refused(() => cleanText("Dyno", "displayName", "Dice Goblin"), "known_name");
 });
 
 test("a server's identity: the first bot added there with a profile, else none", () => {

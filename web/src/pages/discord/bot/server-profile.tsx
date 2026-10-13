@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ImagePlus, Loader2, Smile } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { newNameRefusal } from "@known-names";
 import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
 import { errorText, keys, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
@@ -76,8 +77,11 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const avatarFile = useRef<HTMLInputElement>(null);
   const bannerFile = useRef<HTMLInputElement>(null);
   const nameId = useId();
+  const nameProblemId = useId();
   const bioId = useId();
   const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
+  // A new display name that's a known one (a popular bot's, Discord's or camel's own): said under it, with Save off.
+  const nameRefused = newNameRefusal(name.trim(), saved?.displayName)?.text ?? null;
   const send = (patch: ProfilePatch | null, done: string) => {
     setProblem(null);
     save.mutate(patch, { onSuccess: () => toast.success(done), onError: (error) => setProblem(errorText(error)) });
@@ -93,7 +97,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
       setProblem(errorText(error));
     }
   };
-  const shownName = name.trim() || bot.name;
+  // The preview never shows a refused name: it keeps the one saved.
+  const shownName = (nameRefused ? saved?.displayName : name.trim()) || bot.name;
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in. */}
@@ -146,13 +151,28 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         className="grid gap-3 sm:max-w-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if (textChanged) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
+          if (textChanged && !nameRefused) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
         }}
       >
         <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">
           Display name
-          <input id={nameId} value={name} maxLength={NAME_MAX} placeholder={bot.name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={cn(field, "h-8")} />
+          <input
+            id={nameId}
+            value={name}
+            maxLength={NAME_MAX}
+            placeholder={bot.name}
+            autoComplete="off"
+            aria-invalid={!!nameRefused}
+            aria-describedby={nameRefused ? nameProblemId : undefined}
+            onChange={(event) => setName(event.target.value)}
+            className={cn(field, "h-8", nameRefused && "border-dc-red-text focus:border-dc-red-text")}
+          />
         </label>
+        {nameRefused ? (
+          <p id={nameProblemId} role="alert" className="-mt-2 text-[13px] text-dc-red-text">
+            {nameRefused}
+          </p>
+        ) : null}
         <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
           About me
           <textarea
@@ -172,7 +192,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           {textChanged ? (
-            <Button type="submit" variant="blurple" className={small} disabled={save.isPending}>
+            <Button type="submit" variant="blurple" className={small} disabled={save.isPending || !!nameRefused}>
               Save
             </Button>
           ) : null}

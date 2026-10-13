@@ -1,7 +1,10 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { searchForWorkspaceRoot } from "vite";
 import { defineConfig } from "vitest/config";
+
+const KNOWN_NAMES = path.resolve(import.meta.dirname, "../src/discord/known-names.ts");
 
 // The node serves the build from dist/web at "/", with an SPA fallback to index.html.
 export default defineConfig(({ command }) => {
@@ -20,6 +23,8 @@ export default defineConfig(({ command }) => {
     resolve: {
       alias: {
         "@api-impl": path.resolve(import.meta.dirname, `src/api/impl.${api === "real" ? "real" : "mock"}.ts`),
+        // The names a bot can't newly take: the server's own list (no imports, so it builds here too).
+        "@known-names": KNOWN_NAMES,
         "@": path.resolve(import.meta.dirname, "src"),
       },
     },
@@ -27,6 +32,8 @@ export default defineConfig(({ command }) => {
     build: { outDir: path.resolve(import.meta.dirname, "../dist/web"), emptyOutDir: true },
     server: {
       port: 5178,
+      // The web app's own files, and the one it shares with the server.
+      fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), KNOWN_NAMES] },
       // Against a local node (see README.md): VITE_API=real npm run dev, the node on :8080 (or API_TARGET).
       proxy: api === "real" ? Object.fromEntries(["/api", "/auth"].map((prefix) => [prefix, { target: process.env.API_TARGET ?? "http://localhost:8080", changeOrigin: false }])) : undefined,
     },

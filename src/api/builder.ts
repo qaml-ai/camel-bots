@@ -1520,7 +1520,7 @@ export class Builder {
 
       // Settings: camel-builder changes them itself, and says what it did.
       create_bot: tool({
-        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
+        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
         input: schema.Object({
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
           name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
@@ -1543,7 +1543,7 @@ export class Builder {
         },
       }),
       update_bot: tool({
-        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows.",
+        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows. A new name can't be a well-known bot's or Discord's own: ask for a different one.",
         input: schema.Object({
           bot,
           name: schema.Optional(schema.String()),
@@ -1578,7 +1578,7 @@ export class Builder {
         description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
         input: schema.Object({
           bot: botId,
-          displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),
+          displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most; not a well-known bot's or Discord's own); \"\" for its own name" })),
           bio: schema.Optional(schema.String({ description: "Its About me in its servers; \"\" for none" })),
           avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…), or \"none\"" })),
           banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide, about 5:2), or \"none\"" })),
@@ -1879,7 +1879,7 @@ export class Builder {
         },
       }),
       remove_app: tool({
-        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
+        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         needsApproval: true,
         execute: async (args, context) => {

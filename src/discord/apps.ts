@@ -23,6 +23,7 @@ import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
+import { newNameRefusal } from "./known-names.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -174,7 +175,7 @@ export interface AppInspection {
   guildCount: number | null;
 }
 
-export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found" | "token_in_text" | "app_deleted";
+export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found" | "token_in_text" | "app_deleted" | "known_name";
 
 /** A problem to show the app's owner, with its API status. */
 export class AppError extends Error {
@@ -749,6 +750,9 @@ export class DiscordApps {
     if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The activity text must be at most ${MAX_ACTIVITY} characters`);
     checkPresence(input.presenceStatus, input.activityType, url);
     const current = await this.owned(owner, applicationId);
+    // Not a new name that's a popular bot's or Discord's own (known-names.ts); the name the app has stays, however it's written.
+    const known = typeof user.username === "string" ? newNameRefusal(user.username, current.name) : null;
+    if (known) throw new AppError("known_name", 400, known.text);
     const type = input.activityType ?? current.activityType;
     // A link belongs to a stream: another type drops the one saved, and a stream needs one.
     const activityUrl = url !== undefined ? url : type === "streaming" ? current.activityUrl : null;

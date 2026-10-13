@@ -1,3 +1,4 @@
+import { knownName, knownNameRefusal, newNameRefusal } from "@known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
 
@@ -154,9 +155,9 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
 
 /**
  * What's wrong with a name for a bot on Camel's app, in plain words, or null. It's also the bot's command (`/mochi
- * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, and
- * one name per bot among your bots. ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither
- * gets here.)
+ * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, not
+ * a known one (a popular bot's, or Discord's or camel's own: `@known-names`), and one name per bot among your bots.
+ * ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither gets here.)
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
   if (!name) return "Give it a name.";
@@ -164,17 +165,28 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
   if (name.length > 32) return "Use 32 characters or fewer.";
   if (!/^[a-z0-9_-]+$/.test(name)) return "Use letters, numbers, - or _.";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
+  const known = knownNameRefusal(name);
+  if (known) return known.text;
   if (yourNames.includes(name)) return `You already have a bot called ${name}.`;
   return null;
 }
 
-/** The one-click fix offered under a broken name, or null when there's nothing close that works. */
-export function nameFix(name: string, yourNames: readonly string[]): string | null {
+/** Whether a name is refused as a known one (a popular bot's, Discord's or camel's own), so nothing shows it as the bot's. */
+export const isKnownName = (name: string) => knownName(name) !== null;
+
+/**
+ * The one-click fix offered under a broken name, or null when there's nothing close that works. For a known name (or
+ * a reserved one whose "-bot" is known: camel-bot), no copy of it, which is still that name: the name camel suggested
+ * for this bot (`suggested`), while it's fine and isn't the one typed.
+ */
+export function nameFix(name: string, yourNames: readonly string[], suggested?: string): string | null {
   if (looksLikeToken(name)) return null;
   let base = slugName(name);
   if (!base) return null;
+  const taken = [...yourNames, ...RESERVED_NAMES];
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
-  const fix = uniqueName(base, [...yourNames, ...RESERVED_NAMES]);
+  if (isKnownName(base)) return suggested && suggested !== name && !nameProblem(suggested, yourNames) ? suggested : null;
+  const fix = uniqueName(base, taken);
   return fix === name ? null : fix;
 }
 
@@ -183,13 +195,16 @@ const ASKED = /\b(?:called|named)\s+(?:["“]([^"”]{1,32})["”]|([A-Za-z0-9][
 
 /**
  * The name suggested for a new bot: one it was asked to have, else its kind's first free one. A name Camel keeps gets
- * "-bot" ("named camel" is camel-bot), and a taken one a number, as the server makes names.
+ * "-bot" ("named help" is help-bot), a known one (a popular bot's, Discord's or camel's own: "named MEE6") the kind's
+ * names instead, and a taken one a number, as the server makes names. It's never one the server refuses: an idea's
+ * link makes its bot with it, without a name step.
  */
 export function suggestName(words: string, yourNames: readonly string[]): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
   const match = ASKED.exec(words);
   let asked = slugName(match?.[1] ?? match?.[2] ?? "");
   if (RESERVED_NAMES.includes(asked)) asked = `${asked}-bot`;
+  if (isKnownName(asked)) asked = "";
   const options = asked ? [asked] : KINDS[kindOf(words)].names;
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
@@ -215,13 +230,16 @@ export const PICTURE_COLORS: Record<string, string> = {
   "📊": "#7cb342",
 };
 
-/** What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. */
-export function appNameProblem(name: string): string | null {
+/**
+ * What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. A new one can't be a known
+ * bot's or Discord's own, as the server says; `current`, the name the app has on Discord, stays however it's written.
+ */
+export function appNameProblem(name: string, current?: string): string | null {
   const trimmed = name.trim();
   if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
   if (trimmed.length < 2) return "Use at least 2 characters.";
   if (trimmed.length > 32) return "Use 32 characters or fewer.";
-  return null;
+  return newNameRefusal(trimmed, current)?.text ?? null;
 }
 
 /**

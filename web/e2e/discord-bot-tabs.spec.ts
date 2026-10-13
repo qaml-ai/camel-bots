@@ -271,6 +271,11 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
   await name.fill("Help");
   await expect(panel.getByRole("alert")).toHaveText("help is one of Camel's own words. Pick another name.");
+  // A popular bot's name: Discord's rules don't allow it. Save is off, and the command keeps the name it has.
+  await name.fill("MEE6");
+  await expect(panel.getByRole("alert")).toHaveText("mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
+  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(panel).toContainText("People use /mochi roll.");
   await name.fill("Mochi Two");
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel).toContainText("People use /mochi-two roll.");
@@ -320,11 +325,18 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await look.getByRole("button", { name: "Use its 🎲" }).click();
   await expect(page.getByText("mochi's picture is its 🎲")).toBeVisible();
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  // A known name is said right under the field, with Save off, and the preview never shows it.
   await look.getByLabel("Display name").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
-  await look.getByRole("button", { name: "Save" }).click();
-  await expect(look.getByRole("alert")).toHaveText(`"Camel" is camel's or Discord's own name. Pick another.`);
+  await expect(look.getByRole("alert")).toHaveText("Camel is a name Camel uses for itself. Pick another.");
+  await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
+  await look.getByLabel("Display name").fill("Dank Memer");
+  await expect(look.getByRole("alert")).toHaveText("Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
+  await expect(look.getByLabel("Display name")).toHaveAttribute("aria-invalid", "true");
+  await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(look.getByLabel("Preview")).not.toContainText("Dank Memer");
   await look.getByLabel("Display name").fill("Mochi the Dice Goblin");
+  await expect(look.getByRole("alert")).toHaveCount(0);
   await look.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await expect(look.getByLabel("Preview")).toContainText("Mochi the Dice Goblin");
@@ -372,6 +384,10 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
 
   // Its name is its app's, changed in Discord too; the bot's name follows. Discord allows about two an hour.
   const name = panel.getByLabel("Name");
+  // Not a popular bot's name: said before anything is sent, with Save off.
+  await name.fill("Dyno");
+  await expect(panel.getByRole("alert")).toHaveText("Dyno is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
+  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
   await name.fill("Juniper Two");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Renamed to Juniper Two, in Discord too")).toBeVisible();

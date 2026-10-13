@@ -15,6 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { newNameRefusal } from "@known-names";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { imageDataUri } from "@/lib/image";
@@ -279,7 +280,7 @@ function NameRow({ bot }: { bot: Bot }) {
   const [typed, setTyped] = useState(bot.name);
   const next = slugName(typed);
   const others = (bots.data ?? []).filter((other) => other.id !== bot.id).map((other) => other.name);
-  const problem = handleProblem(typed, others);
+  const problem = handleProblem(typed, others, bot.name);
   const changed = !!next && next !== bot.name;
   const rename = useMutation({
     mutationFn: () => api.updateBot(bot.id, { name: next }),
@@ -293,7 +294,7 @@ function NameRow({ bot }: { bot: Bot }) {
       title="Name"
       hint={
         <>
-          People use <code className="font-mono text-foreground">{commandText({ ...bot, name: next || bot.name }, command ?? "help")}</code>. Lowercase, because it's also the command.
+          People use <code className="font-mono text-foreground">{commandText({ ...bot, name: (newNameRefusal(next, bot.name) ? "" : next) || bot.name }, command ?? "help")}</code>. Lowercase, because it's also the command.
         </>
       }
       error={(changed ? problem : null) ?? (rename.isError ? errorText(rename.error) : null)}
@@ -347,17 +348,19 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   const update = useAppUpdate(appId, bot.id);
   const next = typed.trim();
   const changed = !!next && next !== own.name;
+  // A new name that's a known one (a popular bot's, or Discord's own): said before anything is sent, and Save is off.
+  const refused = changed ? (newNameRefusal(next, own.name)?.text ?? null) : null;
   return (
     <Row
       title="Name"
       hint={locked ? lockedHint(own.status) : "Changes it in Discord too. Discord allows about two name changes an hour."}
-      error={update.isError ? discordSays(update.error) : null}
+      error={refused ?? (update.isError ? discordSays(update.error) : null)}
     >
       <form
         className="flex items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (changed && !locked) update.mutate({ name: next }, { onSuccess: (app) => toast.success(`Renamed to ${app.name}, in Discord too`) });
+          if (changed && !locked && !refused) update.mutate({ name: next }, { onSuccess: (app) => toast.success(`Renamed to ${app.name}, in Discord too`) });
         }}
       >
         <label htmlFor={id} className="sr-only">
@@ -377,7 +380,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
           className={field}
         />
         {changed && !locked ? (
-          <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2}>
+          <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2 || !!refused}>
             Save
           </Button>
         ) : null}
