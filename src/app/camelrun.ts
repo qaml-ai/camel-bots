@@ -119,6 +119,11 @@ export class CamelRun {
     return (await this.call<{ id: string }>("GET", `/v1/agents/${encodeURIComponent(key)}/credentials`, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
   }
 
+  /** The id of the definition the agent was made from, or null (no agent, or none). */
+  async agentDefinition(agentId: string, signal?: AbortSignal): Promise<string | null> {
+    return (await this.call<{ definition?: { id?: string } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) }))?.definition?.id ?? null;
+  }
+
   /** Set the agent's spend limit afresh: it counts from zero from now on. */
   async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
     await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
