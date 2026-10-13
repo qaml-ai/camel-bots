@@ -29,7 +29,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -83,7 +83,7 @@ export interface paths {
         /** The user's own Discord apps */
         get: operations["getApiApps"];
         put?: never;
-        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it */
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it */
         post: operations["postApiApps"];
         delete?: never;
         options?: never;
@@ -119,11 +119,11 @@ export interface paths {
         get: operations["getApiAppsBy_appId"];
         put?: never;
         post?: never;
-        /** Disconnect an app that runs no bot (its commands and endpoint are cleared) */
+        /** Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history */
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
-        /** Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name */
+        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name */
         patch: operations["patchApiAppsBy_appId"];
         trace?: never;
     };
@@ -250,6 +250,25 @@ export interface paths {
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
+    "/api/bots/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
+        get: operations["getApiBotsBy_idProfile"];
+        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
+        put: operations["putApiBotsBy_idProfile"];
+        post?: never;
+        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        delete: operations["deleteApiBotsBy_idProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/app": {
         parameters: {
             query?: never;
@@ -346,7 +365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week */
+        /** A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week */
         post: operations["postApiBotsBy_idPreviewFiles"];
         delete?: never;
         options?: never;
@@ -811,7 +830,7 @@ export interface components {
             ops: boolean;
         };
         OpsRows: {
-            /** @description One per account, bot, day, hour, finding or node: counts, names and times only */
+            /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed */
             rows: {
                 [key: string]: unknown;
             }[];
@@ -850,7 +869,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             /** @enum {string} */
-            status: "ready" | "needs_token" | "disabled";
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
             oneScreenInstall: boolean;
             /**
@@ -862,6 +881,12 @@ export interface components {
             problem?: string;
             /** @description needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public */
             tokenLastedMinutes?: number;
+            /** @description When its slash commands and buttons don't reach it: what is wrong and what to do */
+            commandsProblem?: string;
+            /** @description With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal */
+            commandsFixUrl?: string;
+            /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
+            entryPoint?: string;
         };
         Bot: {
             id: string;
@@ -877,8 +902,10 @@ export interface components {
             releasedVersion: number | null;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
-            /** @description ISO 8601: its latest event */
+            /** @description ISO 8601: when it was last used: its latest event that was a use (an event's `used`) */
             lastActivityAt: string | null;
+            /** @description How many of its events in the last 24 hours were uses (an event's `used`) */
+            usesLast24h: number;
             bindings: components["schemas"]["Binding"][];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
             notAddedChannels: {
@@ -953,6 +980,8 @@ export interface components {
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
             handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member")[];
             problems: components["schemas"]["Problem"][];
+            /** @description What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it */
+            warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
@@ -982,14 +1011,24 @@ export interface components {
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
-            /** @description message: files uploaded to the test channel (POST …/preview/files), by id */
+            /** @description message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order */
             attachments?: string[];
             /** @description message: the id of the message it replies to (a reply to the bot addresses it) */
             replyTo?: string;
-            /** @description interaction: a command's form, submitted (customId: the command's name), by field id */
+            /** @description interaction: a form, submitted (a command's: customId its name; a button's: modal its name, customId the button's): text inputs and radio groups by field id */
             fields?: {
                 [key: string]: string;
             };
+            /** @description interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id */
+            selected?: {
+                [key: string]: string[];
+            };
+            /** @description interaction: a form's checkboxes, by field id */
+            checked?: {
+                [key: string]: boolean;
+            };
+            /** @description interaction: the manifest modal a button opened (customId: the button's own, messageId: its message) */
+            modal?: string;
             /**
              * @description Say it as someone else in the server, not the bot's owner
              * @enum {string}
@@ -1084,7 +1123,7 @@ export interface components {
                 messageId?: string;
                 /** @description A message: whether it addressed the bot */
                 mentionsBot?: boolean;
-                /** @description A message: its files, as the bot got them */
+                /** @description A message's files, or a command's attachment options', as the bot got them */
                 attachments?: {
                     id: string;
                     name: string;
@@ -1098,10 +1137,20 @@ export interface components {
                 replyTo?: string;
                 /** @description A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot) */
                 blank?: boolean;
-                /** @description interaction: a command's form, submitted */
+                /** @description interaction: a form, submitted */
                 fields?: {
                     [key: string]: string;
                 };
+                /** @description interaction: a form's selects and checkbox groups */
+                selected?: {
+                    [key: string]: string[];
+                };
+                /** @description interaction: a form's checkboxes */
+                checked?: {
+                    [key: string]: boolean;
+                };
+                /** @description interaction: the manifest modal a button opened */
+                modal?: string;
                 /** @description Who said it, when not the owner */
                 as?: string;
                 /** @description Where, when not the test channel's own */
@@ -1201,6 +1250,8 @@ export interface components {
             hasSources: boolean;
             /** @description The version a rollback copied into this one */
             rolledBackFrom: number | null;
+            /** @description On a release: what it accepted but ignores (a model the bot names: camel chooses the model) */
+            warnings?: string[];
         };
         Release: {
             version?: number;
@@ -1222,7 +1273,7 @@ export interface components {
             wallMs: number;
             cpuMs: number | null;
             at: string;
-            /** @description A command's name or a component's customId; null for messages and schedules */
+            /** @description A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages */
             name: string | null;
             /** @description Who did it; null for schedules */
             user: {
@@ -1231,6 +1282,10 @@ export interface components {
             } | null;
             /** @description Where, when it is a channel the bot is in */
             channelName: string | null;
+            /** @description The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was */
+            ignored: boolean;
+            /** @description It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted */
+            used: boolean;
         };
         BotLog: {
             id: string;
@@ -1244,6 +1299,8 @@ export interface components {
             items: components["schemas"]["BotEvent"][];
             /** @description Pass as ?cursor for older ones */
             nextCursor: string | null;
+            /** @description With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page) */
+            hidden?: boolean;
         };
         LogPage: {
             /** @description Newest first */
@@ -1300,13 +1357,25 @@ export interface components {
             bannerUrl: string | null;
             /** @description The application's description (its About me) */
             description: string;
-            /** @description Its custom status on Discord */
+            /** @description Its activity's text on Discord: a custom status, or what activityType says it is doing */
             activity: string | null;
             /**
-             * @description needs_token: Discord stopped accepting its token; paste a new one
+             * @description Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)
              * @enum {string}
              */
-            status: "ready" | "needs_token" | "disabled";
+            presenceStatus: "online" | "idle" | "dnd" | "invisible";
+            /**
+             * @description What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it
+             * @enum {string}
+             */
+            activityType: "custom" | "playing" | "streaming" | "listening" | "watching" | "competing";
+            /** @description The stream's link, for a streaming activity */
+            activityUrl: string | null;
+            /**
+             * @description needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it
+             * @enum {string}
+             */
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             statusDetail: string | null;
             /** @description The bot it serves */
             botId: string | null;
@@ -1398,6 +1467,83 @@ export interface components {
             banner?: string | null;
             description?: string;
             activity?: string | null;
+            /**
+             * @description Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)
+             * @enum {string}
+             */
+            presenceStatus?: "online" | "idle" | "dnd" | "invisible";
+            /**
+             * @description What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it
+             * @enum {string}
+             */
+            activityType?: "custom" | "playing" | "streaming" | "listening" | "watching" | "competing";
+            /** @description An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it */
+            activityUrl?: string | null;
+        };
+        /** @description Fields left out stay as they are */
+        UpdateBotProfile: {
+            /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
+            displayName?: string | null;
+            /** @description Its About me in its servers: 190 characters at most */
+            bio?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            avatar?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
+            banner?: string | null;
+        };
+        BotProfile: {
+            displayName: string | null;
+            bio: string | null;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description ISO 8601 */
+            updatedAt: string;
+        };
+        ServerIdentity: {
+            guildId: string;
+            guildName: string | null;
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
+            identity: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+            } | null;
+            /** @description The other camel bots there: they reply with the identity's name and picture */
+            others: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+            }[];
+            /**
+             * @description Why: the first bot added there with a look, or none there has one (camel's own)
+             * @enum {string}
+             */
+            reason: "first" | "none";
+            /** @description ISO 8601: when the identity bot was added to the server */
+            identityAddedAt: string | null;
+            /** @description The reason in words */
+            why: string;
+            /** @description When this bot isn't the one shown: why, and what would change it, in words */
+            notShown: string | null;
+            /**
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @enum {string}
+             */
+            state: "applied" | "pending" | "failed";
+            error: string | null;
+            appliedAt: string | null;
+            /** @description When Discord asked to wait: when it's tried again */
+            retryAt: string | null;
+        };
+        ServerProfile: {
+            /** @description null: none, so its servers show camel's name and picture */
+            profile: components["schemas"]["BotProfile"] | null;
+            /** @description Each server it's in on the camel app */
+            servers: components["schemas"]["ServerIdentity"][];
         };
         AppGuild: {
             id: string;
@@ -1424,7 +1570,7 @@ export interface components {
                 id: string;
                 name: string;
                 /** @enum {string} */
-                status: "ready" | "needs_token" | "disabled";
+                status: "ready" | "needs_token" | "disabled" | "deleted";
             } | null;
             /**
              * @description done: a token was added; a pending one can still be closed in the chat (a newer message closes it)
@@ -1532,10 +1678,18 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default) */
+                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
-                /** @description events_hourly: 1 to 168 (72 by default) */
+                /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
+                /** @description events_hourly: hour (rows per UTC hour, the default) or day (per UTC day) */
+                by?: string;
+                /** @description cohorts: 1 to 12 sign-up weeks (12 by default) */
+                weeks?: string;
+                /** @description bot_insights: only this category */
+                category?: string;
+                /** @description bot_insights: review, only bots that need a look */
+                risk?: string;
             };
             header?: never;
             path: {
@@ -2156,6 +2310,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBotProfile"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
                 };
             };
             /** @description An error */
@@ -2888,6 +3139,8 @@ export interface operations {
             query?: {
                 /** @description From a page's nextCursor */
                 cursor?: string;
+                /** @description hide: leave out what the bot ignored (an event's `ignored`); everything by default */
+                ignored?: string;
             };
             header?: never;
             path: {

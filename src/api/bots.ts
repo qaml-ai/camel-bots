@@ -2,16 +2,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
+import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
-  type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
+  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
-import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -22,9 +22,13 @@ import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
+import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
+import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
+import { Permissions, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
+import { USAGE_SQL } from "../ops/queries.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -49,9 +53,16 @@ export interface PreviewInput {
   channel?: keyof typeof PREVIEW_CHANNELS;
   /** message: the bot's message it replies to (a reply to the bot addresses it). */
   replyTo?: string;
-  /** interaction: a command's modal, submitted (`customId` is the command's name). */
+  /**
+   * interaction: a form, submitted: a command's (`customId` is the command's name), or one a button opened (`modal`
+   * its name, `customId` the button's). Its text inputs and radio groups by field id; its selects and checkbox groups
+   * (a member, role or channel select's by name or id); its checkboxes; its file fields take `attachments`.
+   */
   fields?: Record<string, string>;
-  /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments. */
+  selected?: Record<string, string[]>;
+  checked?: Record<string, boolean>;
+  modal?: string;
+  /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments; command: its attachment options' files, in order. */
   attachments?: string[];
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
@@ -119,6 +130,8 @@ export interface BotsDeps {
   previewFiles?: PreviewFiles;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
+  /** Per-server profiles on the shared app (the node's worker applies them); made here when not given. */
+  profiles?: ServerProfiles;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -135,11 +148,160 @@ export function sourceHash(sources: Record<string, string>): string {
   return hash.digest("hex");
 }
 
+/** A `model` in a ctx.ai call's options (`ai({ prompt, model: … })`, or shorthand), as the code says it. */
+const AI_MODEL_OPTION = /\bai\s*\(\s*\{[^{}]*\bmodel\b\s*[:,}]/;
+const MODEL_IGNORED = "is ignored: camel chooses the model every bot's AI runs on";
+
+/**
+ * What check, save and a release warn of (never fail on): a `model` the bot names, for ctx.ai in its code (`code`: its
+ * sources, or a version's script) or a manifest agent. It is accepted, so bots that still have one release, and ignored.
+ */
+export function modelWarnings(manifest: BotManifest | undefined, code: Record<string, string>): string[] {
+  return [
+    ...Object.entries(code).filter(([, content]) => AI_MODEL_OPTION.test(content)).map(([path]) => `ctx.ai's model option (in ${path}) ${MODEL_IGNORED}`),
+    ...Object.entries(manifest?.agents ?? {}).filter(([, config]) => config.model !== undefined).map(([name]) => `Agent "${name}"'s model ${MODEL_IGNORED}`),
+  ];
+}
+
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
-const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
+export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+
+/** What a member, role, mentionable or channel option or select picks from in the test server. */
+type PickKind = "user" | "role" | "mentionable" | "channel";
+const PICK_KINDS: Record<string, PickKind> = { user: "user", role: "role", mentionable: "mentionable", channel: "channel", userSelect: "user", roleSelect: "role", mentionableSelect: "mentionable", channelSelect: "channel" };
+
+/**
+ * Who or what a preview's value names in the test server: an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name (you,
+ * alex, sam; its roles; try, general). Its id, recorded in `resolved`; an id it doesn't know is passed on unresolved.
+ */
+function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>): Snowflake {
+  const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
+  const text = String(raw).trim();
+  const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
+  const key = id.toLowerCase();
+  const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
+  const role = kind === "role" || kind === "mentionable" ? PREVIEW_ROLES.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
+  const channel = kind === "channel" ? Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name })).find(c => c.id === id || c.name === key) : undefined;
+  if (person) resolved.users[person.id] = { id: person.id, name: person.name };
+  else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
+  else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
+  else if (!/^\d{15,21}$/.test(id)) {
+    const roles = PREVIEW_ROLES.map(r => r.name).join(" or ");
+    const known = { user: "you, alex or sam", role: roles, mentionable: `you, alex, sam, ${roles}`, channel: "try or general" }[kind];
+    throw badRequest(`${at}: one of the test server's (${known}), or a Discord id`);
+  }
+  return person?.id ?? role?.id ?? channel?.id ?? id;
+}
+
+const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
+/** `resolved` without its empty maps, or nothing. */
+function found(resolved: Required<Resolved>): { resolved?: Resolved } {
+  const named = Object.fromEntries(Object.entries(resolved).filter(([, entries]) => Object.keys(entries).length)) as Resolved;
+  return Object.keys(named).length ? { resolved: named } : {};
+}
+
+/** A preview command's user, role, mentionable and channel options, as Discord gives them: ids, and `resolved`. */
+export function previewMentions(
+  spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string },
+): { options: Record<string, unknown>; resolved?: Resolved } {
+  const options = { ...values };
+  const resolved = picked();
+  for (const option of spec?.options ?? []) {
+    const kind = PICK_KINDS[option.type];
+    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved);
+  }
+  return { options, ...found(resolved) };
+}
+
+/** A member, role, mentionable or channel select's values, chosen in a preview: ids, and `resolved`. */
+export function previewPicks(type: string, values: string[], owner: { id: string; name: string }): { values: string[]; resolved?: Resolved } {
+  const kind = PICK_KINDS[type];
+  if (!kind) return { values };
+  const resolved = picked();
+  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved)), ...found(resolved) };
+}
+
+/**
+ * A form submitted in a preview, checked as Discord's modal would have it (required fields, lengths, choices, how
+ * many): its values as the live edge reads them. A form's files are the uploads given, filling its file fields in
+ * order (one each; a form with one file field takes them all).
+ */
+export function previewForm(
+  modal: BotModal, given: Pick<PreviewInput, "fields" | "selected" | "checked">, uploads: Attachment[], owner: { id: string; name: string },
+): ModalValues {
+  const out = { fields: {} as Record<string, string>, selected: {} as Record<string, string[]>, checked: {} as Record<string, boolean>, files: {} as Record<string, Attachment[]> };
+  const resolved = picked();
+  const inputs = modal.fields.filter((field): field is Exclude<ModalField, { type: "text" }> => field.type !== "text");
+  const known = new Set(inputs.map(field => field.id));
+  for (const id of [...Object.keys(given.fields ?? {}), ...Object.keys(given.selected ?? {}), ...Object.keys(given.checked ?? {})]) {
+    if (!known.has(id)) throw badRequest(`The form has no field ${id} (its fields: ${[...known].join(", ")})`);
+  }
+  const fileFields = inputs.filter(field => field.type === "file");
+  if (uploads.length && !fileFields.length) throw badRequest("The form has no file field for the files");
+  const missing: string[] = [];
+  const count = (label: string, n: number, min: number, max: number) => {
+    if (n < min || n > max) throw badRequest(`${label} takes ${min === max ? min : `${min} to ${max}`}, not ${n}`);
+  };
+  for (const field of inputs) {
+    const required = !("required" in field) || field.required !== false;
+    switch (field.type ?? "input") {
+      case "input": {
+        const f = field as Extract<ModalField, { style?: unknown }>;
+        const text = given.fields?.[f.id] ?? "";
+        if (!text.trim()) { if (required) missing.push(f.label); break; }
+        if (text.length < (f.min ?? 0) || text.length > (f.max ?? 4000)) throw badRequest(`${f.label} takes ${f.min ?? 0} to ${f.max ?? 4000} characters`);
+        out.fields[f.id] = text;
+        break;
+      }
+      case "radio": {
+        const f = field as Extract<ModalField, { type: "radio" }>;
+        const choice = given.fields?.[f.id];
+        if (choice === undefined || choice === "") { if (required) missing.push(f.label); break; }
+        if (!f.options.some(option => option.value === choice)) throw badRequest(`${f.label}: choose one of ${f.options.map(option => option.value).join(", ")}`);
+        out.fields[f.id] = choice;
+        break;
+      }
+      case "checkbox":
+        out.checked[field.id] = given.checked?.[field.id] === true;
+        break;
+      case "file": {
+        const f = field as Extract<ModalField, { type: "file" }>;
+        const index = fileFields.indexOf(f);
+        const mine = fileFields.length === 1 ? uploads : uploads.slice(index, index + 1);
+        if (!mine.length) { if (required) missing.push(f.label); break; }
+        count(f.label, mine.length, f.min ?? 1, f.max ?? 1);
+        const misfit = mine.find(file => !fileTypeFits(f.fileTypes, file));
+        if (misfit) throw badRequest(`${f.label} takes ${f.fileTypes!.join(", ")} files, not ${misfit.name}`);
+        out.files[f.id] = mine;
+        break;
+      }
+      default: {
+        // A select, a member, role, mentionable or channel select, or a checkbox group.
+        const f = field as { id: string; label: string; type: string; options?: ModalOption[]; min?: number; max?: number };
+        const values = given.selected?.[f.id] ?? [];
+        if (!values.length && required) { missing.push(f.label); break; }
+        const most = f.options ? (f.type === "checkboxes" ? f.max ?? f.options.length : f.max ?? 1) : f.max ?? 1;
+        if (values.length) count(f.label, values.length, f.min ?? (required ? 1 : 0), most);
+        if (f.options) {
+          const bad = values.find(value => !f.options!.some(option => option.value === value));
+          if (bad !== undefined) throw badRequest(`${f.label}: "${bad}" isn't one of its choices (${f.options.map(option => option.value).join(", ")})`);
+          out.selected[f.id] = values;
+        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved));
+      }
+    }
+  }
+  if (missing.length) throw badRequest(`The form needs ${missing.join(", ")}`);
+  return {
+    fields: out.fields,
+    ...(Object.keys(out.selected).length ? { selected: out.selected } : {}),
+    ...(Object.keys(out.checked).length ? { checked: out.checked } : {}),
+    ...(Object.keys(out.files).length ? { files: out.files } : {}),
+    ...found(resolved),
+  };
+}
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
@@ -148,10 +310,13 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  /** Their per-server profiles on the shared app. */
+  readonly profiles: ServerProfiles;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
+    this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
@@ -163,14 +328,20 @@ export class Bots {
 
   async list(user: string, only?: string) {
     const { rows } = await this.deps.db.query(`
+      -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
+      with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
-        (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
+        -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
+        (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
+        (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
+          and ${LAST_USED_SQL("e")}) as uses_24h,
         v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
-        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes
+        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -187,16 +358,18 @@ export class Bots {
       releasedVersion: row.version,
       // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
       draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
-      lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
+      lastActivityAt: row.last_activity ? iso(row.last_activity) : null, usesLast24h: row.uses_24h,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
+        ...(row.app_entry_point ? { entryPoint: row.app_entry_point } : {}),
         ...(typeof row.app_token_minutes === "number" ? { tokenLastedMinutes: row.app_token_minutes } : {}),
         ...appHealth({
           applicationId: row.app_id, name: row.app_name, status: row.app_status, statusDetail: row.app_status_detail,
           gateway: row.app_gateway_state ? { state: row.app_gateway_state, detail: row.app_gateway_detail, since: row.app_gateway_since } : null,
+          commandsProblem: row.app_commands_problem_kind ? { kind: row.app_commands_problem_kind, detail: row.app_commands_problem ?? "" } : null,
         }),
       } : null,
       updatedAt: iso(row.updated_at),
@@ -294,6 +467,29 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused), updated_at = now() where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null]);
     return this.get(user, bot);
+  }
+
+  // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one
+  // member there, so a server shows one bot's profile at a time, its identity bot's.
+
+  /** The bot's profile, and each server it is in: whose profile that server shows, the other camel bots there, and how applying went. */
+  async serverProfile(user: string, bot: string) {
+    await this.owned(user, bot);
+    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, user) };
+  }
+
+  /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
+  async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
+    await this.owned(user, bot);
+    if ((await this.deps.admin.directory.bot(bot))?.app) {
+      throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
+    }
+    const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
+    if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    if (input === null) await this.profiles.clear(bot);
+    else await this.profiles.save(bot, user, input);
+    void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
+    return this.serverProfile(user, bot);
   }
 
   /** Delete a bot: its commands leave every guild, and its versions, schedules, files and databases go. */
@@ -409,7 +605,7 @@ export class Bots {
     return this.appNamed(user, record);
   }
 
-  /** Change what Discord shows for the app: its name, avatar, banner, description or custom status. */
+  /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
     const apps = this.apps();
     let record: AppRecord;
@@ -423,6 +619,27 @@ export class Bots {
       throw error;
     }
     return this.appNamed(user, record);
+  }
+
+  /**
+   * Remove one of the owner's own apps: one deleted on Discord, or one they no longer want. A bot it runs leaves it
+   * first, back on the camel app in no server (its channels were the app's servers), keeping its code, versions, data
+   * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
+   * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
+   */
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null }> {
+    const apps = this.apps();
+    const record = await apps.owned(user, app);
+    let bot: { id: string; name: string } | null = null;
+    if (record.bot) {
+      const profile = await this.deps.admin.directory.bot(record.bot);
+      await this.deps.admin.directory.leaveApp(record.bot);
+      await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
+      bot = { id: record.bot, name: profile?.name ?? record.bot };
+    }
+    await apps.remove(user, app);
+    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null }));
+    return { bot };
   }
 
   /** Read the app's profile and intents from Discord again. */
@@ -533,7 +750,11 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
+    const warnings = bundled.ok ? modelWarnings(bundled.manifest, sources) : [];
+    return {
+      ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems,
+      ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: draft.ignored } : {}),
+    };
   }
 
   /**
@@ -577,12 +798,29 @@ export class Bots {
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
       const { command, options: values = {} } = input;
-      request = { kind: "command", command, options: values, ...where };
+      // Its files fill its attachment options, in order, as Discord's file pickers would.
+      const files = (await this.attachments(bot, previewGeneration, input.attachments)).map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
+      request = { kind: "command", command, options: values, ...(files.length ? { attachments: files } : {}), ...where };
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
         const spec = bundled.manifest.commands?.find(entry => entry.name === command);
         if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
-        return { ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
+        const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
+        const typed = pickers.find(option => option.name in values);
+        if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
+        if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
+        // Discord's picker offers only the files an option's fileTypes allow.
+        const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
+        if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
+        // Alex and Sam are members without any permission; the person is the test server's owner.
+        const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
+        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}. Try it as yourself (the server's owner)`);
+        const named = previewMentions(spec, values, base.user);
+        const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
+        return {
+          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
+        };
       };
     } else if (input.kind === "schedule") {
       const name = input.schedule;
@@ -629,23 +867,37 @@ export class Bots {
       event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: which component was used");
-      const { customId, values, fields } = input;
-      if (fields) {
-        // A command's form, submitted: as the live edge makes its event (no message; private when the command is).
-        request = { kind: "interaction", customId, fields, ...where };
+      const { customId, values, fields, selected, checked, modal } = input;
+      // The message the component is on, when it is one the preview showed (else one that reads like one).
+      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      if (fields || selected || checked || modal) {
+        // A form, submitted: a command's (customId its name; no message, private when the command is), or one a
+        // button opened (`modal` its name; customId the button's), as the live edge makes its event.
+        const files = await this.attachments(bot, previewGeneration, input.attachments);
+        const uploads = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
+        request = {
+          kind: "interaction", customId, ...(modal ? { modal, messageId } : {}), fields: fields ?? {}, ...(selected ? { selected } : {}), ...(checked ? { checked } : {}),
+          ...(uploads.length ? { attachments: uploads } : {}), ...where,
+        };
         event = bundled => {
-          const spec = bundled.manifest.commands?.find(entry => entry.name === customId);
-          if (!spec?.modal) throw badRequest(`/${customId} has no form`);
-          const missing = spec.modal.fields.filter(field => field.required !== false && !fields[field.id]?.trim()).map(field => field.label);
-          if (missing.length) throw badRequest(`The form needs ${missing.join(", ")}`);
-          const known = Object.fromEntries(spec.modal.fields.map(field => [field.id, fields[field.id] ?? ""]));
-          return { ...base, kind: "interaction", customId, fields: known, interaction: { id: id(), token: "preview", ...(spec.ephemeral ? { ephemeral: true } : {}) } };
+          const spec = modal ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const form = modal ? bundled.manifest.modals?.[modal] : spec && commandModal(bundled.manifest, spec.modal);
+          if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : `/${customId} has no form`);
+          const given = previewForm(form, { fields, selected, checked }, uploads, base.user);
+          return {
+            ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
+          };
         };
       } else {
-        // The message the component is on, when it is one the preview showed (else one that reads like one).
-        const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+        // A member, role or channel select's values name the test server's (the component, from the message it is on).
+        const picker = values?.length && input.messageId ? await this.componentType(bot, input.messageId, customId) : undefined;
+        const picks = values && picker ? previewPicks(picker, values, base.user) : undefined;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
-        event = () => ({ ...base, kind: "interaction", customId, ...(values ? { values } : {}), interaction: { id: id(), token: "preview" }, message: { id: messageId } });
+        event = () => ({
+          ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
+          interaction: { id: id(), token: "preview" }, message: { id: messageId },
+        });
       }
     }
     const runs = this.runs;
@@ -767,6 +1019,23 @@ export class Bots {
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
+/** The type of the component with this custom id on a message the preview showed (its latest version), if any. */
+  private async componentType(bot: string, messageId: string, customId: string): Promise<string | undefined> {
+    const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
+      "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
+      [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
+    const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
+    const walk = (components: unknown[]): string | undefined => {
+      for (const component of components as Array<{ type?: string; customId?: string; components?: unknown[]; accessory?: unknown }>) {
+        if (component?.customId === customId) return component.type;
+        const inner = walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]);
+        if (inner) return inner;
+      }
+      return undefined;
+    };
+    return message ? walk([...(message.components ?? []), ...(message.layout ?? [])]) : undefined;
+  }
+
   private async attachments(bot: string, generation: number, ids: string[] | undefined): Promise<PreviewFile[]> {
     if (!ids?.length) return [];
     if (ids.length > PREVIEW_FILE_LIMITS.files) throw badRequest(`A message has ${PREVIEW_FILE_LIMITS.files} files at most`);
@@ -829,6 +1098,7 @@ export class Bots {
    */
   async release(bot: string, version?: number, user?: string) {
     let number = version;
+    let warnings: string[];
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.saved(bot);
@@ -843,10 +1113,16 @@ export class Bots {
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, ...(user ? { releasedBy: user } : {}) })).version;
-    } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
+      warnings = modelWarnings(bundled.manifest, sources);
+    } else {
+      const found = await this.deps.versions.get(bot, number);
+      if (!found) throw notFound(`No version ${number}`);
+      warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
+    }
     await this.publish(bot, number);
-    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    return { ...released, ...(warnings.length ? { warnings } : {}) };
   }
 
   private async publish(bot: string, version: number) {
@@ -868,10 +1144,13 @@ export class Bots {
     if (!target) throw notFound(`No version ${version}`);
     if (!recorded.snapshot) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
-    // must still load, with the manifest it was released with, or nothing is released.
+    // must still load, with the manifest it was released with, or nothing is released. The copy keeps the handlers it
+    // has on this runtime.
+    let handlers: HandlerName[];
     try {
-      const { manifest } = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
-      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      const loaded = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      handlers = loaded.handlers;
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
@@ -884,7 +1163,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers });
     await this.publish(bot, copy.version);
     // Its snapshot is the saved code now, and the draft is restored to it; failing that, the rollback still stands (and
     // the builder's next save would replace it).
@@ -966,11 +1245,13 @@ export class Bots {
 
   /**
    * What the bot asks its servers for on Discord's screen (botPermissions): its newest version's manifest's, the one
-   * an install releases (or has released).
+   * an install releases (or has released); on the shared app, Change Nickname too (its look in Discord). `on`: for
+   * that kind of app (an own app's install link while the bot is still on the shared app), else the one it runs on.
    */
-  async permissions(bot: string): Promise<bigint> {
+  async permissions(bot: string, on?: "shared" | "own"): Promise<bigint> {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
-    return botPermissions(rows[0]?.manifest);
+    const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
+    return botPermissions(rows[0]?.manifest, { sharedApp: shared });
   }
 
   /** The bots in a channel, whoever owns them and whichever app they run under. */
@@ -997,15 +1278,27 @@ export class Bots {
     else await unbindBot(this.deps.admin, bot, guild);
   }
 
-  /** The guild's text channels, as the app sees them: the bot's own app when it has one (`bot`), else the shared one. */
+  /**
+   * The guild's text channels the app can view, as it sees them: the bot's own app when it has one (`bot`), else the
+   * shared one. Private channels it can't view are left out (`guildChannels`): picking one would add the bot where it
+   * hears nothing.
+   */
   async channels(guild: string, bot?: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
+    return (await this.guildChannels(guild, bot)).channels;
+  }
+
+  /**
+   * `channels`, the ids of the text channels left out because the app can't view them (only while Discord still lists
+   * them: from 2026-11-16 GET /guilds/{id}/channels omits them itself), and the REST client and own app used.
+   */
+  private async guildChannels(guild: string, bot?: string) {
     const app = bot ? (await this.deps.admin.directory.bot(bot))?.app : undefined;
-    let rest = this.deps.rest;
+    let rest = this.deps.rest, client: AppClient | undefined;
     if (app) {
-      try { rest = (await this.deps.admin.apps!.client(app)).rest; }
+      try { client = await this.deps.admin.apps!.client(app); rest = client.rest; }
       catch (error) { throw this.conflict(error); }
     }
-    let channels: Array<{ id: string; name: string; type: number; position?: number; parent_id?: string | null }>;
+    let channels: RawGuildChannel[];
     try { channels = await rest.get(`/guilds/${guild}/channels`); }
     catch (error) {
       const failure = channelsError(error, !!app);
@@ -1019,11 +1312,16 @@ export class Bots {
       throw failure;
     }
     const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
+    const text = channels.filter(channel => channel.type === 0 || channel.type === 5);
+    const hidden = await unviewable(guild, rest, client?.botUserId, text);
     // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
-    return channels.filter(channel => channel.type === 0 || channel.type === 5)
-      .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
-      .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && categories.get(channel.parent_id)?.name) || null }));
+    return {
+      channels: text.filter(channel => !hidden.has(channel.id))
+        .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
+        .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null })),
+      hidden, rest, app: app ?? null,
+    };
   }
 
   /**
@@ -1058,7 +1356,11 @@ export class Bots {
         for (const binding of listed.bindings.filter(entry => entry.guildId === guild)) {
           // A thread, or a channel since deleted: not one to check here.
           const channel = channels.find(entry => entry.id === binding.channelId);
-          if (!channel) continue;
+          if (!channel) {
+            // Not listed: deleted, a thread, or (from 2026-11-16, when Discord leaves those out) private to the app.
+            if (await hiddenFrom(client.rest, binding.channelId)) blocked.push({ guildId: guild, channelId: binding.channelId, channelName: binding.channelName, missing: missingIn(0n) });
+            continue;
+          }
           const missing = missingIn(channelPermissions(guild, roles, { id: client.botUserId, roles: member.roles }, channel.permission_overwrites ?? []));
           if (missing.length) blocked.push({ guildId: guild, channelId: channel.id, channelName: channel.name, missing });
         }
@@ -1074,20 +1376,36 @@ export class Bots {
   }
 
   private async channel(guild: string, channel: string, bot: string) {
-    const found = (await this.channels(guild, bot)).find(entry => entry.id === channel);
-    if (!found) throw badRequest("That channel is not a text channel of that server");
-    return found;
+    const { channels, hidden, rest, app } = await this.guildChannels(guild, bot);
+    const found = channels.find(entry => entry.id === channel);
+    if (found) return found;
+    if (hidden.has(channel) || await hiddenFrom(rest, channel)) {
+      const named = app ? (await this.deps.db.query("select name from discord_apps where application_id = $1", [app])).rows[0]?.name as string | undefined : undefined;
+      throw hiddenChannelError(named ?? null);
+    }
+    throw badRequest("That channel is not a text channel of that server");
   }
 
   // Activity.
 
-  async events(bot: string, cursor?: string) {
+  /**
+   * A page of the bot's events, newest first. `hideIgnored` (?ignored=hide, Activity while its switch is off) leaves out
+   * what it ignored (IGNORED_SQL), so a page holds only rows that show, and says whether it left any out of the span it
+   * covers (`hidden`: back to its last row, or to the start when it's the last page).
+   */
+  async events(bot: string, cursor?: string, { hideIgnored = false } = {}) {
+    const before = cursor ? cursorOf(cursor) : null;
     const { rows } = await this.deps.db.query(`
       select ${EVENT_COLUMNS} from bot_events e left join bot_channels c on c.channel = e.channel
-      where e.bot = $1 and ($2::bigint is null or e.id < $2) order by e.id desc limit 51`,
-      [bot, cursor ? cursorOf(cursor) : null]);
+      where e.bot = $1 and ($2::bigint is null or e.id < $2) and not ($3 and ${IGNORED_SQL("e")}) order by e.id desc limit 51`,
+      [bot, before, hideIgnored]);
     const items = rows.slice(0, 50).map(eventView);
-    return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
+    const nextCursor = rows.length > 50 ? items.at(-1)!.id : null;
+    if (!hideIgnored) return { items, nextCursor };
+    const { rows: [left] } = await this.deps.db.query(`
+      select exists (select 1 from bot_events e where e.bot = $1 and ($2::bigint is null or e.id < $2) and ($3::bigint is null or e.id > $3)
+        and ${IGNORED_SQL("e")}) as hidden`, [bot, before, nextCursor]);
+    return { items, nextCursor, hidden: left.hidden as boolean };
   }
 
   async logs(bot: string, cursor?: string, limit = 100) {
@@ -1123,6 +1441,51 @@ export class Bots {
  * Why Discord didn't list a guild's channels: the app isn't in it (403 Missing Access or 404 Unknown Guild: 409
  * app_not_installed), a rate limit (429), no answer (503), or anything else Discord said (502). `own`: the bot's own app.
  */
+interface RawGuildChannel {
+  id: string;
+  name: string;
+  type: number;
+  position?: number;
+  parent_id?: string | null;
+  flags?: number;
+  permission_overwrites?: RawOverwrite[];
+}
+
+/**
+ * Which of a guild's text `channels` the app can't view. Until 2026-11-16 Discord lists them over REST with their real
+ * overwrites, so they are worked out from those (the app's roles only when some channel denies View Channel); from then
+ * on it leaves them out of the list, and none are left to find. A channel sent obfuscated counts too. When the roles
+ * can't be read, nothing is left out (as Discord listed them).
+ */
+async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<Set<string>> {
+  const hidden = new Set(channels.filter(isObfuscated).map(channel => channel.id));
+  const closed = channels.filter(channel => !hidden.has(channel.id) && (channel.permission_overwrites ?? []).some(entry => BigInt(entry.deny) & Permissions.VIEW_CHANNEL));
+  if (!closed.length) return hidden;
+  try {
+    const self = botUserId ?? (await rest.get<{ id: string }>("/users/@me")).id;
+    const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${self}`)]);
+    for (const channel of closed) {
+      if (!(channelPermissions(guild, roles, { id: self, roles: member.roles }, channel.permission_overwrites ?? []) & Permissions.VIEW_CHANNEL)) hidden.add(channel.id);
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ type: "channels_view_check_failed", guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
+  }
+  return hidden;
+}
+
+/** Discord refuses the app this channel because it can't view it (403 Missing Access), as opposed to its being gone. */
+export async function hiddenFrom(rest: DiscordRest, channel: string): Promise<boolean> {
+  try { await rest.get(`/channels/${channel}`); return false; }
+  catch (error) { return error instanceof DiscordApiError && error.status === 403 && (error.code === 50001 || error.code === undefined); }
+}
+
+/** Adding a bot to a private channel its app can't view: what to change in Discord. */
+export function hiddenChannelError(appName: string | null): ApiError {
+  const who = appName ?? "the camel bots app";
+  return new ApiError(400, "channel_hidden",
+    `${who} can't see that channel: it's private. In Discord, open the channel's settings, then Permissions, add ${who} and allow View Channel (and Send Messages), then add it again.`);
+}
+
 export function channelsError(error: unknown, own: boolean): ApiError {
   if (error instanceof DiscordApiError && (error.status === 404 || (error.status === 403 && (error.code === 50001 || error.code === undefined)))) {
     return new ApiError(409, "app_not_installed", own ? "The bot's Discord app is not in that server: add it first" : "camel bots is not in that server anymore: install it again");
@@ -1176,13 +1539,37 @@ export function refusalError(error: unknown, bot: string) {
 /** The storage id of a bot's preview database, never its live one's: generated bot ids have no "--". */
 export const previewStore = (bot: string, generation: number) => `${bot}--preview-${generation}`;
 
-const EVENT_COLUMNS = "e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name";
+/**
+ * Whether a bot event (bot_events `e`) is one its bot ran on and ignored: a message, reaction, member join or leave, or
+ * schedule for which it did nothing, seen or not (bot_events.acted false, and worked false or not recorded). What the
+ * team's usage figures call heard (src/ops/queries.ts USAGE_SQL, the one definition). Never a command, button or form, the bot's AI at work (its
+ * agent's turns and tool calls), a failure, or an event recorded before what bots did was (migrations/063): Activity
+ * always shows those.
+ */
+const IGNORED_SQL = (e: string) => `(${USAGE_SQL(e)} = 'heard')`;
+
+/**
+ * Whether a bot event is a use, for its owner's page: what moves "Last used" (the bot's lastActivityAt), what its
+ * "Last 24 hours" card counts (usesLast24h) and an event's `used`, the one rule all three read. What the team's figures
+ * call used; quiet work, which people don't see but is use all the same (it saved data, called an outside service or
+ * used AI without posting: bot_events.worked); or untracked (from before acted was, counted as it always was), as
+ * USAGE_SQL says. Not its AI's turns and tool calls ('ai'): the command or message that started the turn counted
+ * already, so one question counts once. Of
+ * failures, only a command or interaction (someone chose to use the bot), or one from before acted was; a message,
+ * reaction, member join or leave, or schedule that failed isn't, so a bot that crashes on every message doesn't look used.
+ */
+const LAST_USED_SQL = (e: string) => `(${USAGE_SQL(e)} in ('used', 'quiet', 'untracked')
+  or (not ${e}.ok and (${e}.kind in ('command', 'interaction') or (${e}.acted is null and ${e}.kind not in ('agent', 'tool')))))`;
+
+const EVENT_COLUMNS = `e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name,
+  ${IGNORED_SQL("e")} as ignored, ${LAST_USED_SQL("e")} as used`;
 
 /** An event as the API shows it: what it was for (a command's name, a component's customId), who did it, and where. */
 function eventView(row: Record<string, any>) {
   return {
     id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at),
-    name: row.name, user: row.user_id ? { id: row.user_id, name: row.user_name } : null, channelName: row.channel_name ?? null,
+    name: row.name, user: row.user_id ? { id: row.user_id, name: row.user_name } : null, channelName: row.channel_name ?? null, ignored: row.ignored === true,
+    used: row.used === true,
   };
 }
 

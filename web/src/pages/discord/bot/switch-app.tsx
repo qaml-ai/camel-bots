@@ -101,7 +101,9 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   });
 
   const all = apps.data ?? [];
-  const full = all.length >= MAX_APPS;
+  // Apps deleted on Discord don't count toward the limit.
+  const counted = all.filter((app) => app.status !== "deleted").length;
+  const full = counted >= MAX_APPS;
   // Own apps aren't offered here: Camel's app is the only one, and there's nothing to connect.
   const noOwnApps = appsUnavailable(apps.error);
   const appsFailed = (apps.isError && !noOwnApps) || retryingApps;
@@ -202,7 +204,9 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       ...all.map((app) => {
         const user = usedBy(app);
         const sub =
-          user?.id === bot.id
+          app.status === "deleted"
+            ? `Deleted on Discord, so it can't be used again${user ? ` (${user.id === bot.id ? "this bot's" : `your ${user.name} bot's`} app)` : ""}. Removing it frees its place.`
+            : user?.id === bot.id
             ? `This bot's own app. Replies as ${app.name}, with /${cmd}.`
             : user
               ? `Used by your ${user.name} bot. One app runs one bot.`
@@ -221,7 +225,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             </>
           ),
           sub,
-          pickable: user?.id === bot.id || (!user && app.status !== "disabled"),
+          pickable: user?.id === bot.id || (!user && app.status !== "disabled" && app.status !== "deleted"),
           app,
         };
       }),
@@ -236,10 +240,10 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               ),
               name: <>Connect another app</>,
               sub: !full
-                ? "Its own name, picture and commands. You make it in Discord (about 5 minutes)."
+                ? `Its own name, picture and commands. You make it in Discord (about 5 minutes). ${counted} of ${MAX_APPS} apps connected.`
                 : all.some((app) => !usedBy(app))
-                  ? `You have ${MAX_APPS} apps, the most one account can have. Disconnect one you don't use first.`
-                  : `You have ${MAX_APPS} apps, the most one account can have.`,
+                  ? `You have ${MAX_APPS} of ${MAX_APPS} apps, the most one account can have. Disconnect one you don't use first.`
+                  : `You have ${MAX_APPS} of ${MAX_APPS} apps, the most one account can have.`,
               pickable: !full,
               app: null,
             },

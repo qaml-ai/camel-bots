@@ -27,7 +27,7 @@ test("the rail lists your bots, with a dot only when it means something", async 
   await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
 });
 
-test("a bot's icon opens its page, with the pill beside it", async ({ page }) => {
+test("a bot's icon opens its page, with the pill beside it", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await expect(icon(page, /^camel-builder/)).toHaveAttribute("aria-current", "page");
   await expect(pill(page, /^camel-builder/)).toHaveCSS("height", "40px");
@@ -81,7 +81,7 @@ test("tooltips show the name on hover and on keyboard focus", async ({ page }) =
   await expect(page.getByRole("tooltip")).toHaveCount(1);
 });
 
-test("the account menu: who you are, closes on Escape, and signs out", async ({ page }) => {
+test("the account menu: who you are, closes on Escape, and signs out", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
   await avatar.click();
@@ -127,7 +127,7 @@ test("the shell doesn't remount the page as it appears: a notice from the addres
   await expect(toast).toHaveCount(1);
 });
 
-test("signing in comes back to the page it started from", async ({ page }) => {
+test("signing in comes back to the page it started from", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/new?mock=new&fast");
   await expect(page.getByText("You're signed out.")).toBeVisible();
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
@@ -136,8 +136,8 @@ test("signing in comes back to the page it started from", async ({ page }) => {
   await expect(page.getByText("You're signed out.")).toHaveCount(0);
 });
 
-test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {
-  await page.goto("/?mock=new&fast&signinError=access_denied");
+test("signed out, its own sign-in page, with why the last sign-in didn't finish", { tag: "@smoke" }, async ({ page }) => {
+  await page.goto("/?mock=new&fast&signinError=signin_cancelled");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "You cancelled on Discord" })).toBeVisible();
   await expect(rail(page)).toHaveCount(0);

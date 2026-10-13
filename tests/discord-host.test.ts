@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { checkFiles } from "../src/discord/files.ts";
 import { notAddedChannel } from "../src/discord/manage.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
@@ -100,7 +101,8 @@ test("files go up as multipart: files[n] and their attachments in payload_json; 
   await bad([{ name: "run.exe", data: png }], /a \.exe file; files are png/);
   await bad([{ name: "a.png", data: png, contentType: "text/html" }], /is text\/html/);
   await bad([{ name: "a.png", data: new Uint8Array() }], /is empty/);
-  await bad([{ name: "a.png", data: new Uint8Array(10 * 1024 * 1024 + 1) }], /the limit is 10 MiB a file/);
+  await bad([{ name: "a.png", data: new Uint8Array(20 * 1024 * 1024 + 1) }], /the limit is 20 MiB a file/);
+  assert.equal(checkFiles([{ name: "a.png", data: new Uint8Array(15 * 1024 * 1024) }])[0]!.data.byteLength, 15 * 1024 * 1024, "over the old 10 MiB, under Discord's 20");
   await bad([1, 2, 3].map(i => ({ name: `${i}.png`, data: new Uint8Array(9 * 1024 * 1024) })), /over 24 MiB in all/);
   await bad([{ name: "a.png", data: png }], /names no file of this message/, [{ image: { url: "attachment://b.png" } }]);
   await assert.rejects(h.send(BOUND, { embeds: [{ thumbnail: { url: "attachment://a.png" } }] }), refused(/names no file/));
@@ -253,4 +255,74 @@ test("per-event and per-bot caps", async () => {
 test("Discord errors reach the bot as errors (no silent drops)", async () => {
   fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
   await assert.rejects(host(messageEvent()).send(BOUND, "x"), /Missing Permissions/);
+});
+
+test("acted: set by a send, a reply or a reaction once Discord took it; not by a read, a refusal or a failed call", async () => {
+  const event = messageEvent();
+  const make = (e: BotEvent = event) => new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event: e, capabilities: { history: true } });
+  fake.handler = req => (req.method === "GET" && req.path.startsWith(`/channels/${BOUND}/messages`) ? { body: [] } : undefined);
+
+  // Reads, and calls refused before Discord is asked, change nothing anyone sees.
+  const reader = make();
+  assert.equal(reader.acted, false);
+  assert.deepEqual(await reader.fetchMessages(BOUND, { limit: 5 }), []);
+  await assert.rejects(reader.send(ELSEWHERE, "x"), HostError);
+  await assert.rejects(reader.react(BOUND, snowflake(), ""), HostError);
+  assert.equal(reader.acted, false);
+
+  // Nor does a call Discord refuses.
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  const failed = make();
+  await assert.rejects(failed.reply(event, "hi"), /Missing Permissions/);
+  assert.equal(failed.acted, false);
+  fake.handler = () => undefined;
+
+  const replier = make();
+  await replier.reply(event, "hi");
+  assert.equal(replier.acted, true);
+  const sender = make();
+  const { id: sent } = await sender.send(BOUND, "hello");
+  assert.equal(sender.acted, true);
+  // A delete of what is already gone is no doing of this run's.
+  fake.handler = () => ({ status: 404, body: { code: 10008, message: "Unknown Message" } });
+  const late = make();
+  await late.delete(BOUND, sent);
+  assert.equal(late.acted, false);
+  fake.handler = () => undefined;
+  const deleter = make();
+  await deleter.delete(BOUND, sent);
+  assert.equal(deleter.acted, true);
+  const reactor = make();
+  await reactor.react(BOUND, event.message.id, "👍");
+  assert.equal(reactor.acted, true);
+  // Clearing a "thinking…" the handler never answered is the host's doing, not the bot's.
+  const command: BotEvent = { kind: "command", bot: "mochi1", guild: GUILD, channel: EVENT_CHANNEL, user: event.user, at: Date.now(), name: "roll", options: {}, interaction: { id: snowflake(), token: "tok" } };
+  const silent = make(command);
+  await silent.finalize({ ok: true });
+  assert.equal(silent.acted, false);
+});
+
+test("a layout message: sent with IS_COMPONENTS_V2 and its files; an edit keeps the flag and clears content; a content edit Discord refuses says why", async () => {
+  const V2 = 1 << 15;
+  const h = host(messageEvent());
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const { id } = await h.send(BOUND, { layout: [{ type: "gallery", items: [{ url: "attachment://cat.png" }] }], files: [{ name: "cat.png", data: png }] });
+  const [sent] = fake.requests;
+  assert.equal(sent!.body.flags, V2);
+  assert.equal(sent!.body.content, undefined);
+  assert.deepEqual(sent!.body.components, [{ type: 12, items: [{ media: { url: "attachment://cat.png" } }] }]);
+  assert.deepEqual(sent!.files!.map(file => file.name), ["cat.png"]);
+
+  await h.edit(BOUND, id, { layout: [{ type: "text", content: "now text" }] });
+  const edit = fake.requests.at(-1)!;
+  assert.equal(`${edit.method} ${edit.path}`, `PATCH /channels/${BOUND}/messages/${id}`);
+  assert.deepEqual([edit.body.flags, edit.body.content, edit.body.embeds, edit.body.components], [V2, null, [], [{ type: 10, content: "now text" }]]);
+
+  fake.handler = (req) => (req.method === "PATCH" ? { status: 400, body: { code: 50035, message: "Invalid Form Body" } } : undefined);
+  await assert.rejects(h.edit(BOUND, id, "plain again"), refused(/Invalid Form Body.*edit it with `layout` too/));
+  await assert.rejects(h.edit(BOUND, id, { layout: [{ type: "text", content: "x" }] }), (e: unknown) => !(e instanceof HostError) && /Invalid Form Body/.test(String(e)));
+  // Checked before anything is sent.
+  fake.requests.length = 0;
+  await assert.rejects(h.send(BOUND, { layout: [{ type: "text", content: "x" }], content: "both" } as never), refused(/invalid message: a layout message has no content/));
+  assert.equal(fake.requests.length, 0);
 });

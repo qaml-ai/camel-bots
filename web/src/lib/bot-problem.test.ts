@@ -14,6 +14,8 @@ describe("botProblem", () => {
     expect(botProblem(bot({ status: "draft", bindings: [] }))).toBeNull();
   });
   it("puts its app's token first, then its app being off, then a pause", () => {
+    expect(botProblem(bot({ app: app("deleted"), status: "paused" }), [])).toEqual({ kind: "deleted", app: "Pebble" });
+    expect(botProblem(bot({ app: { ...app("deleted"), messages: "not arriving", problem: "gone" } }), [])).toEqual({ kind: "deleted", app: "Pebble" });
     expect(botProblem(bot({ app: app("needs_token"), status: "paused" }), [])).toEqual({ kind: "token", app: "Pebble" });
     expect(botProblem(bot({ app: app("disabled"), status: "paused" }), [])).toEqual({ kind: "app_off", app: "Pebble" });
     expect(botProblem(bot({ status: "paused" }))).toEqual({ kind: "paused" });
@@ -29,6 +31,17 @@ describe("botProblem", () => {
     expect(botProblem(bot({ app: app("ready"), bindings }))).toBeNull();
     // On Camel's app, adding it to a server happens with its channels.
     expect(botProblem(bot({ bindings }), [])).toBeNull();
+  });
+});
+
+describe("botProblem: commands and buttons that don't reach it", () => {
+  const ready = (patch: Partial<BotApp>): BotApp => ({ ...app("ready"), messages: "arriving", ...patch });
+  it("says why, with the portal page when the fix is its owner's, after a lost connection and before a pause", () => {
+    const portal = "https://discord.com/developers/applications/1300000000000000077/information";
+    expect(botProblem(bot({ app: ready({ commandsProblem: "It sends them elsewhere.", commandsFixUrl: portal }), status: "paused" }), ["1"]))
+      .toEqual({ kind: "commands", app: "Pebble", detail: "It sends them elsewhere.", fixUrl: portal });
+    expect(botProblem(bot({ app: ready({ commandsProblem: "Discord didn't take them." }) }), ["1"])).toEqual({ kind: "commands", app: "Pebble", detail: "Discord didn't take them.", fixUrl: null });
+    expect(botProblem(bot({ app: ready({ commandsProblem: "x", messages: "not arriving", problem: "down" }) }), ["1"])?.kind).toBe("disconnected");
   });
 });
 

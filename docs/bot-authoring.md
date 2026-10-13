@@ -26,6 +26,8 @@ Await each call before the next one (or use `transaction`); calls run one at a t
 - Each handler run (a message, a command, a button, a schedule) is one **event**, and all its SQL is one unit: saved
   together when the handler returns, none when it throws. `ctx.sql.transaction` is a smaller unit inside it (no
   nesting; one left open is rolled back).
+- Messages reach a bot only when its code has a `message` handler: a bot of slash commands alone gets no events, and
+  no Activity rows, for the chat in its channels, its DMs or replies to it.
 - **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and the like happen
   when called, and stay done if the handler then throws (or, rarely, its writes can't be saved). Write first, then
   reply, when the reply announces a write ("Saved!"). An event whose save fails is not run again.
@@ -35,7 +37,8 @@ Await each call before the next one (or use `transaction`); calls run one at a t
 - A schedule (the manifest's, or `ctx.schedule.every`) and an alarm (`ctx.schedule.at`) each run the `schedule`
   handler as an event. Their names are one namespace per bot (a manifest schedule changes only with a release).
 - A repeating schedule fires at most once per time; an alarm once, and not once cancelled or replaced.
-- A handler that fails is not run again, for either kind; neither runs while the bot is paused.
+- A handler that fails is not run again, for either kind (write what it must not lose before it acts); neither runs
+  while the bot is paused.
 - One due while the service was down fires when it is back, late (`scheduledAt` when due, `firedAt` when run); a
   repeating schedule fires once for all the times it missed.
 
@@ -43,9 +46,9 @@ Await each call before the next one (or use `transaction`); calls run one at a t
 
 Each call takes one statement. These are refused, with a message saying why:
 
-- **Every table needs a `PRIMARY KEY`.** Use `id INTEGER PRIMARY KEY` (or `INTEGER PRIMARY KEY AUTOINCREMENT`), or a
-  key declared `NOT NULL`: `name TEXT PRIMARY KEY NOT NULL`, or `PRIMARY KEY (a, b)` with `a` and `b` `NOT NULL`, or a
-  `WITHOUT ROWID` table. A text key that allows `NULL` is refused.
+- **Every table needs a `PRIMARY KEY`**: `id INTEGER PRIMARY KEY` (`AUTOINCREMENT` optional), or a key declared
+  `NOT NULL` (`name TEXT PRIMARY KEY NOT NULL`, `PRIMARY KEY (a, b)` with both `NOT NULL`), or `WITHOUT ROWID`. A text
+  key that allows `NULL` is refused.
 - `CREATE TABLE ... AS SELECT`: create the table, then `INSERT INTO ... SELECT`.
 - Transaction statements (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`): use `ctx.sql.transaction`.
 - `ATTACH`, `DETACH`, `VACUUM`, `ANALYZE`, `load_extension()`.
@@ -61,15 +64,10 @@ Create tables on first use: `create table if not exists ...`.
 
 ## Limits
 
-| Limit | Default | When it is hit |
-| --- | --- | --- |
-| Database size | 100 MB | the write fails with "The database is full" |
-| One statement's run time | 1 s | it is interrupted; a write interrupted this way also undoes the whole event |
-| Rows from one query | 10,000 | the query fails: add `LIMIT`, or page with `WHERE id > ?` |
-| Bytes from one query | 4 MB | the query fails |
-| Changes saved by one event | 16 MB | the event's writes are not saved |
-| Integers | ±2^53 | larger values read back as an error: store them as text |
-| One `ctx` call's arguments (a row, a kv value, a message) | 128 KB of JSON | a `RangeError`: split a big value, or send less at once |
+A database holds 100 MB ("The database is full" past it). A statement runs 1 s at most (a write cut off undoes the
+whole event); a query returns 10,000 rows and 4 MB at most (add `LIMIT`, or page with `WHERE id > ?`). An event saves
+16 MB of changes at most (else none). Integers past ±2^53 read back as an error: store them as text. One `ctx` call's
+arguments (a row, a kv value, a message) are 128 KB of JSON at most (a `RangeError`: split it, or send less at once).
 
 ## Errors
 
@@ -97,11 +95,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
   a made channel's people later. Its app gives only permissions it has. There, only messages that address the bot
   reach it (commands and buttons work anywhere).
 - 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
-- `manageChannels: true` (Manage Channels, Manage Roles): any channel in its servers. `getChannel(id)` (settings,
-  overwrites; @everyone is `{ role: event.guild }`), `editChannel(id, { name, topic, slowmode, nsfw, category,
-  position }, { reason })` (2 renames per 10 min), `lockChannel`/`unlockChannel` and `hideChannel`/`unhideChannel`
-  (@everyone, keeping the bot in), `setPermissions` anywhere (replaces that overwrite), `cloneChannel(id)`,
-  `deleteChannel(id, { reason })`. /nuke: clone, delete the old one (the copy of a channel it is in is its own too).
+- `manageChannels: true`: any channel in its servers. `getChannel`, `editChannel`, `lockChannel`, `hideChannel`,
+  `cloneChannel`, `deleteChannel`, `setPermissions` (@everyone: `{ role: event.guild }`). /nuke: clone, then delete.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
 
 ## Moderation, roles, reactions and members

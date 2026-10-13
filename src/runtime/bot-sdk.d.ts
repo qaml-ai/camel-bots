@@ -24,7 +24,7 @@ declare module "camel-bots" {
     message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
   }
 
-  /** A file on a message; `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
+  /** A file on a message (or a command's attachment option); `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
   export interface Attachment {
     id: Snowflake;
     name: string;
@@ -46,19 +46,39 @@ declare module "camel-bots" {
   export interface CommandEvent extends EventBase {
     kind: "command";
     name: string;
-    options: Record<string, string | number | boolean>;
+    /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe, ctx.ai and ctx.images take it as any attachment). */
+    options: Record<string, string | number | boolean | Attachment>;
+    /** Who and what its user, role, mentionable and channel options name (their values are ids); a mentionable's id is in `users` or `roles`. */
+    resolved?: Resolved;
     interaction: { id: Snowflake };
+  }
+
+  /** Users (display names; `bot` for an app), roles and channels by id, as Discord resolved them. */
+  export interface Resolved {
+    users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+    roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+    channels?: Record<Snowflake, { id: Snowflake; name: string }>;
   }
 
   /** A button, select or modal of the bot's own. */
   export interface InteractionEvent extends EventBase {
     kind: "interaction";
-    /** The component's customId as the bot set it; for a manifest modal's submit, its command's name. */
+    /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
     customId: string;
-    /** A select's chosen values. */
+    /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
     values?: string[];
-    /** A modal's fields, by field id. */
+    /** A form's submit: the name of the manifest modal its button opened. */
+    modal?: string;
+    /** A form's text fields and radio groups' choices (absent when none was chosen), by field id. */
     fields?: Record<string, string>;
+    /** A form's selects and checkbox groups: the values chosen (a member, role or channel select's, ids). */
+    selected?: Record<string, string[]>;
+    /** A form's checkboxes. */
+    checked?: Record<string, boolean>;
+    /** A form's file fields: the files given (as an attachment option's). */
+    files?: Record<string, Attachment[]>;
+    /** Who and what the ids in `values` and `selected` name. */
+    resolved?: Resolved;
     interaction: { id: Snowflake };
     /** The message the component is on. */
     message?: { id: Snowflake };
@@ -150,24 +170,86 @@ declare module "camel-bots" {
     image?: { url: string };
     thumbnail?: { url: string };
   }
-  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean }
+  /** `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId. */
+  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string }
   export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }
-  export interface Row { type: "row"; components: Array<Button | Select> }
+  export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
+  /**
+   * A select Discord fills with the server's members, roles, both (mentionable), or channels: `values` are their ids,
+   * `resolved` names them. min and max 0-25 (1 by default); `defaults` picked to start with (a mentionable's as
+   * `{ user }` or `{ role }`); `channelTypes` narrow a channel select.
+   */
+  export interface PickerSelect {
+    type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect";
+    customId: string;
+    placeholder?: string;
+    min?: number;
+    max?: number;
+    defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
+    channelTypes?: ChannelKind[];
+    disabled?: boolean;
+  }
+  export interface Row { type: "row"; components: Array<Button | Select | PickerSelect> }
 
-  /** A message the bot sends: text, or content with embeds and components. */
-  export interface OutgoingMessage {
+  /** A message the bot sends: text, content with embeds and rows, or a layout. */
+  export type OutgoingMessage = ContentMessage | LayoutMessage;
+
+  /** Content (2000 characters), embeds and up to 5 rows. */
+  export interface ContentMessage {
     content?: string;
     embeds?: Embed[];
     components?: Row[];
+    layout?: never;
     /** Only the user sees it: replies to commands and components only. */
     ephemeral?: boolean;
     /**
-     * Attached: 10 at most, 10 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
+     * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
      * or mp4, by the name's extension. An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace
      * the message's files.
      */
     files?: BotFile[];
   }
+
+  /**
+   * A message laid out in components (Discord's Components V2): containers with an accent bar, sections with a
+   * thumbnail or button beside their text, text (markdown), galleries, files, separators, and rows of buttons and
+   * selects anywhere. 40 components at most, nested ones included (a section's texts and accessory, a row's buttons),
+   * and 4000 characters of text in all. It has no `content` or `embeds`, and stays a layout: edit it with a layout.
+   * A panel:
+   * ```ts
+   * await ctx.discord.send(channel, { layout: [{ type: "container", accentColor: 0x5865f2, components: [
+   *   { type: "section", text: ["## Support", "Open a ticket and staff will help."], accessory: { type: "thumbnail", url: "attachment://logo.png" } },
+   *   { type: "separator" },
+   *   { type: "row", components: [{ type: "button", customId: "ticket:open", label: "Open a ticket", emoji: "🎫" }] },
+   * ] }], files: [logo] });
+   * ```
+   */
+  export interface LayoutMessage {
+    layout: LayoutComponent[];
+    content?: never;
+    embeds?: never;
+    components?: never;
+    ephemeral?: boolean;
+    /** As a content message's, but shown only where a file, gallery or thumbnail names one (`attachment://<name>`): each must be. */
+    files?: BotFile[];
+  }
+
+  /** An image (in a gallery, also a video): https, or `attachment://<name>` for one of the message's files. Descriptions: 1024 characters. */
+  export interface LayoutMedia { url: string; description?: string; spoiler?: boolean }
+  /** Markdown: headings (#, ##, ###), lists, links, -# small text, mentions. */
+  export interface LayoutText { type: "text"; content: string }
+  export interface LayoutThumbnail extends LayoutMedia { type: "thumbnail" }
+  /** 1-3 texts with a thumbnail or a button on their right. */
+  export interface LayoutSection { type: "section"; text: string | string[]; accessory: LayoutThumbnail | Button }
+  /** 1-10 images or videos in a grid. */
+  export interface LayoutGallery { type: "gallery"; items: LayoutMedia[] }
+  /** One of the message's files, as a download: `url: "attachment://<name>"`. */
+  export interface LayoutFile { type: "file"; url: string; spoiler?: boolean }
+  /** Space between components: a line (`divider`, true by default), small spacing by default. */
+  export interface LayoutSeparator { type: "separator"; divider?: boolean; spacing?: "small" | "large" }
+  /** A box around its components, with an accent bar of `accentColor` (0xRRGGBB); `spoiler` hides it until clicked. */
+  export interface LayoutContainer { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean }
+  export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | Row;
   export type Message = string | OutgoingMessage;
 
   /** A file to attach: its bytes (a Uint8Array, or base64), or an image the bot made. */
@@ -228,11 +310,17 @@ declare module "camel-bots" {
     prompt?: string;
     messages?: Array<{ role: "user" | "assistant"; content: string }>;
     system?: string;
+    /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
     model?: string;
     /** Ask for a JSON object: it comes back as `json`. */
     json?: boolean;
     /** Audio attachments (5 at most), transcribed first: the model reads their transcripts before the prompt. */
     audio?: Attachment[];
+    /**
+     * Images the model sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
+     * attachments, or files. A prompt, messages or audio says what to do with them.
+     */
+    images?: Array<Attachment | BotFile>;
   }
 
   export interface Ctx {
@@ -241,9 +329,12 @@ declare module "camel-bots" {
     discord: {
       /** Post in one of the bot's channels (or the event's). */
       send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-      /** Edit one of the bot's messages: on a component's event, `edit(event.message.id, …)` updates its message. */
+      /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
       edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
-      /** Delete one of the bot's own messages (never anyone else's): `delete(event.message.id)` removes a component's message. */
+      /**
+       * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,
+       * such as a message event's, throws "a bot can only delete its own messages", live and in previews alike.
+       */
       delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
       /** React to a message: the event's, by default. */
       react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
@@ -360,7 +451,8 @@ declare module "camel-bots" {
       every(name: string, every: string | number, data?: Json): Promise<void>;
       /**
        * Fire once (a reminder, a timeout): at a Date or ISO-8601 time, or after a delay in ms; 1 s to a year ahead, to
-       * the second; 200 pending at most. The event has `once: true` and `data`. A handler that fails is not retried.
+       * the second (a past time is refused); 200 pending at most. `data`: JSON, 4 KB at most. The event has `once: true`
+       * and `data`. A handler that fails is not retried.
        */
       at(name: string, when: Date | string | number, data?: Json): Promise<void>;
       /** Stop a schedule or alarm; a name with none is fine. */
@@ -380,6 +472,8 @@ declare module "camel-bots" {
     | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
     | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
     | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+  /** What a command may require: a role's permissions, or Manage Server or Administrator. */
+  export type CommandPermission = RolePermission | "manageServer" | "administrator";
   /** What a channel overwrite allows or denies (a channel's own permissions). */
   export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
   export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
@@ -533,6 +627,7 @@ declare module "camel-bots" {
 
   export interface AgentConfig {
     instructions: string;
+    /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
     model?: string;
     thinking?: "off" | "minimal" | "low" | "medium" | "high";
     /** images: `generate_image`; an image the agent presents is attached to its streamed reply. */
@@ -545,14 +640,38 @@ declare module "camel-bots" {
   export interface CommandOption {
     name: string;
     description: string;
-    type: "string" | "integer" | "number" | "boolean" | "user" | "channel";
+    /** user, channel, role and mentionable (a user or a role) give ids; attachment, the file. */
+    type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment";
     required?: boolean;
     choices?: Array<{ name: string; value: string | number }>;
+    /** attachment: which files the picker offers, 10 at most: "image", "video", "audio" or extensions such as ".pdf". */
+    fileTypes?: string[];
   }
+  /** A form: a title (45 characters) and 1-5 fields. */
   export interface Modal {
     title: string;
-    fields: Array<{ id: string; label: string; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number }>;
+    fields: ModalField[];
   }
+  /** A field's id (1-40 letters, digits, - or _), label (45) and an optional description under it (100). */
+  interface ModalFieldBase { id: string; label: string; description?: string }
+  export interface ModalOption { label: string; value: string; description?: string; default?: boolean }
+  /**
+   * Inputs are required by default. Where each comes in the submit: text and radio in `fields`; select, member, role,
+   * mentionable and channel selects and checkboxes (a group) in `selected`; checkbox in `checked`; file in `files`.
+   */
+  export type ModalField =
+    | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
+    | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+    | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
+    /** 1 file by default, 10 at most; `fileTypes` as an attachment option's. */
+    | (ModalFieldBase & { type: "file"; min?: number; max?: number; required?: boolean; fileTypes?: string[] })
+    /** One of 2-10. */
+    | (ModalFieldBase & { type: "radio"; options: ModalOption[]; required?: boolean })
+    /** Any of 1-10 (min 1 and max all by default). */
+    | (ModalFieldBase & { type: "checkboxes"; options: ModalOption[]; min?: number; max?: number; required?: boolean })
+    | (ModalFieldBase & { type: "checkbox"; default?: boolean })
+    /** Text shown in the form (markdown), not asked. */
+    | { type: "text"; content: string };
   export interface Command {
     /** 1-32 lowercase letters, digits, - or _. */
     name: string;
@@ -561,8 +680,10 @@ declare module "camel-bots" {
     options?: CommandOption[];
     /** Answer privately: only the user who ran it sees the replies. */
     ephemeral?: boolean;
-    /** Open this form instead (no options then); its submit is an interaction with customId the command's name. */
-    modal?: Modal;
+    /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
+    requires?: CommandPermission[];
+    /** Open this form instead (no options then): its own, or one of `modals` by name; its submit is an interaction with customId the command's name. */
+    modal?: Modal | string;
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
@@ -571,6 +692,11 @@ declare module "camel-bots" {
     schedules?: Array<{ name: string; every: string | number }>;
     /** Its agents by name (as command names; 8 at most). */
     agents?: Record<string, AgentConfig>;
+    /**
+     * Forms by name (as command names; 25 at most), which a button opens with `modal: "<name>"` (and a command can).
+     * Discord opens a form only as the first answer, so it is declared here, not sent from a handler.
+     */
+    modals?: Record<string, Modal>;
     /**
      * It makes and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
      * Manage Channels and Manage Threads, and its owner sees that when publishing it.

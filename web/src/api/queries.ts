@@ -14,8 +14,10 @@ export const keys = {
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
+  serverProfile: (id: string) => ["bots", id, "profile"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
-  events: (id: string) => ["bots", id, "events"] as const,
+  /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
+  events: (id: string, hideIgnored = false) => ["bots", id, "events", hideIgnored ? "shown" : "all"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
   apps: ["apps"] as const,
   app: (id: string) => ["apps", id] as const,
@@ -54,8 +56,22 @@ export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.pre
 export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
 /** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */
 export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
+/** Its look in its servers on Camel's app; re-read every few seconds while a server's change is on its way. */
+export const useServerProfile = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.serverProfile(id),
+    queryFn: () => api.serverProfile(id),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.servers.some((server) => server.state === "pending") ? 4000 : false),
+  });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
-export const useEvents = (id: string) => useQuery({ queryKey: keys.events(id), queryFn: () => api.events(id) });
+/** Its newest events; switching `hideIgnored` keeps the bot's last list showing until the other one comes (never another bot's). */
+export const useEvents = (id: string, { hideIgnored = false } = {}) =>
+  useQuery({
+    queryKey: keys.events(id, hideIgnored),
+    queryFn: () => api.events(id, undefined, { hideIgnored }),
+    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
+  });
 
 /** Put a bot the server returned everywhere it shows. */
 export function storeBot(client: QueryClient, bot: Bot) {

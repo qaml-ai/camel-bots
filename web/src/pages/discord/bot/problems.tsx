@@ -1,12 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { api, type Bot } from "@/api";
-import { keys, useApp, useUpdateBot } from "@/api/queries";
+import { api, type Bot, type DiscordApp } from "@/api";
+import { errorText, keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { botProblem, notAddedNames, tokenResetSoon } from "@/lib/bot-problem";
+import { useConfirmFocus } from "./confirm-focus";
 import { ReachNotice } from "./reach";
 import { useNewToken } from "./use-token";
 
@@ -73,7 +74,20 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   if (!problem) return <ReachNotice bot={bot} />;
 
   let shown: ReactNode;
-  if (problem.kind === "token")
+  if (problem.kind === "deleted")
+    shown = (
+      <DeletedNotice
+        key={bot.app!.id}
+        ref={notice}
+        bot={bot}
+        appId={bot.app!.id}
+        app={problem.app}
+        onRemoved={() => {
+          fixed.current = true;
+        }}
+      />
+    );
+  else if (problem.kind === "token")
     shown = (
       <TokenNotice
         key={bot.app!.id}
@@ -99,6 +113,20 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     shown = (
       <Notice ref={notice} text={`${bot.name} isn't hearing messages right now: ${problem.app} lost its connection to Discord, and camel bots is reconnecting it by itself. Its slash commands still work.`}>
         {null}
+      </Notice>
+    );
+  else if (problem.kind === "commands")
+    shown = (
+      <Notice ref={notice} text={problem.detail}>
+        {problem.fixUrl ? (
+          <Button asChild variant="blurple" className={small}>
+            <a href={problem.fixUrl} target="_blank" rel="noreferrer">
+              Open the Developer Portal
+              <ExternalLink aria-hidden className="size-3.5" />
+              <NewTab />
+            </a>
+          </Button>
+        ) : null}
       </Notice>
     );
   else if (problem.kind === "paused")
@@ -145,6 +173,65 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     >
       {shown}
     </div>
+  );
+}
+
+/**
+ * Its own app was deleted on Discord, so it can't come back: remove it right here (DELETE /api/apps/{id}). The bot moves
+ * to Camel's app in no server, keeping its code, versions and data, and the app stops counting toward the 5.
+ */
+function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: string; app: string; onRemoved: () => void; ref: RefObject<HTMLDivElement | null> }) {
+  const client = useQueryClient();
+  const [sure, setSure] = useState(false);
+  const focus = useConfirmFocus();
+  const question = useId();
+  const remove = useMutation({
+    mutationFn: () => api.disconnectApp(appId),
+    onSuccess: async () => {
+      client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== appId));
+      onRemoved();
+      await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true })]);
+      toast.success(`${app} is removed. ${bot.name} is on Camel's app now, in no server yet: add it to Discord to use it again.`);
+    },
+  });
+  return (
+    <Notice ref={ref} text={`${app} was deleted on Discord, so ${bot.name} can't answer under it. Remove it here: ${bot.name} keeps its code and history, and the app no longer counts toward your 5.`}>
+      {!sure ? (
+        <Button ref={focus.asker} variant="blurple" className={small} onClick={() => setSure(true)}>
+          Remove app…
+        </Button>
+      ) : (
+        <div role="group" aria-label={`Remove ${app}?`} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
+          <p id={question}>
+            <strong className="text-dc-strong">Remove {app} from Camel?</strong> {bot.name} moves to Camel's app, in no server: add it to Discord again, or switch it to another of
+            your apps.
+          </p>
+          {remove.isError ? (
+            <p role="alert" className="text-[13px] text-dc-red-text">
+              {errorText(remove.error)}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
+              Remove it
+            </Button>
+            <Button
+              ref={focus.safe}
+              variant="text-link"
+              className={small}
+              aria-describedby={question}
+              onClick={() => {
+                focus.return();
+                remove.reset();
+                setSure(false);
+              }}
+            >
+              Keep it
+            </Button>
+          </div>
+        </div>
+      )}
+    </Notice>
   );
 }
 

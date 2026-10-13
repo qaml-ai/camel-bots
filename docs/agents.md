@@ -20,7 +20,6 @@ export const manifest = {
   agents: {
     support: {
       instructions: "You are Acme's support agent. Look orders up with lookup_order before answering about one.",
-      model: "anthropic/claude-sonnet-5",      // optional: camelRun's default otherwise
       thinking: "low",                          // optional: off | minimal | low | medium | high
       builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
@@ -35,8 +34,15 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   and applied to the bot's live agents on release (and on rollback). Options given at each call would mean an upsert per
   call (camelRun counts a changed upsert as an agent create), configurations that differ between handlers for the
   same key, and nothing a release could re-apply.
-- Release checks it: names, instruction length (32,000), known built-ins, tools that exist, limits in range, and the
-  model (camelRun refuses an unknown one when the definition is saved, which fails the release with its message).
+- Release checks it: names, instruction length (32,000), known built-ins, tools that exist, and limits in range.
+- The model is ours, not the bot's: every bot's agents (and `ctx.ai`) run on `BOT_MODEL` (camelRun's default without
+  it). A manifest's `model` is accepted, for bots that still have one, and ignored; camel-builder isn't told which
+  model it is. Each definition records the model it was made with (`bot_agent_definitions.model`): after `BOT_MODEL`
+  changes, a bot's definitions are made again at its next send and applied to its live agents (`followModel`), so
+  changing the model is a deploy, with no release of each bot. camelRun refusing the model fails a release, its
+  message naming it only as "the model" (as are ctx.ai's and previews' errors). Refused at a send, the turn runs on the
+  model it had, the definition records the refusal (`model_failed`, `model_failed_at`), and the bot's sends try again
+  at most once a minute. Agents have no fallback model (`BOT_MODEL_FALLBACK` is `ctx.ai`'s only).
 - The builder agent and the web app can read it, as they read commands and schedules.
 
 Names are 1-32 lowercase letters, digits, `-` or `_`; at most 8 agents per bot.
@@ -242,7 +248,8 @@ When the outcome is in, one transaction (fenced by the lease) marks the turn `en
 cost (`usage.costUsd + subagentCostUsd`) to `bot_ai_spend`. Then the `agent` event is dispatched to the bot's owner
 node as any event is, with a **delivery id** (the turn's id). On the owner the dispatcher checks the id against a
 table in the bot's own SQLite (`_camel_deliveries`), runs the handler, and writes the id in the same commit as the
-handler's writes (or alone, when the handler failed). Then the turn is marked `delivered`.
+handler's writes, after rolling back any transaction the handler left open (or alone, when the handler failed or its
+writes could not be saved). Then the turn is marked `delivered`.
 
 Postgres makes delivery at least once (a turn `ended` but not `delivered` whose lease ran out is claimed and sent
 again, through deploys and dead nodes); the bot's database makes the handler's commit happen once. As everywhere,
@@ -273,7 +280,7 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 | --- | --- | --- |
 | A turn's time | the agent's `limits.maxSeconds`: 600 s by default, 1,800 s at most (a camelRun run limit) | the turn ends after its current step: `phase: "done"`, `stopped: "time"`, the text so far |
 | A turn's spend | `limits.maxUsd` (or `send`'s `maxUsd`, lower only): a quarter of the daily budget by default, the daily budget at most; capped by what is left of the day | `stopped: "budget"` |
-| A bot's day | `AI_DAILY_USD` ($1), shared by `ctx.ai` and agents, in `bot_ai_spend` | before a turn: `send` throws; mid-turn: `stopped: "budget"`; agents' turns also stop each other at the line, overshooting by at most one model response per running turn |
+| A bot's day | `AI_DAILY_USD` ($1), or its owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`), shared by `ctx.ai` and agents, in `bot_ai_spend` | before a turn: `send` throws; mid-turn: `stopped: "budget"`; agents' turns also stop each other at the line, overshooting by at most one model response per running turn |
 | Turns per bot | 4 running or queued, across its agents | `send` throws `This bot has 4 agent turns running; try again when one ends` |
 | The tenant's month | camelRun's monthly cap ($10,000 for `camel-bots`) | `send` throws, or the turn ends with `phase: "error"`, code `service`: `AI is unavailable right now: the AI service's spending limit has been reached` |
 | Agents per bot | 1,000 keys; idle ones are deleted (Lifecycle) | `send` with a new key throws |

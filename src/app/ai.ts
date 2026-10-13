@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { Agents } from "@camelai/run";
-import type { AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
+import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
@@ -50,6 +50,40 @@ export const imageEstimate = (request: ImageRequest) =>
 /** One image request, waited for past the event's end so its cost is still recorded (camelRun gives the provider 3 minutes). */
 const IMAGE_TIMEOUT_MS = 200_000;
 
+/**
+ * Images `ctx.ai`'s model sees: 4 a call (as ctx.images takes), and camelRun's limits (docs/guides/files.md): PNG, JPEG,
+ * GIF or WebP, 5 MiB each (and 8,000 px a side, which it checks), and bytes sent with the run 4 MiB in all.
+ */
+const AI_IMAGES = Object.freeze({ images: 4, bytes: 5 * 1024 * 1024, inlineBytes: 4 * 1024 * 1024 });
+const AI_IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+/**
+ * `ctx.ai`'s images as camelRun's files (by URL, for it to fetch, or bytes), refused first when over its limits. Each
+ * is named apart: Discord names every pasted image "image.png".
+ */
+function aiFiles(images: AiImage[]) {
+  if (images.length > AI_IMAGES.images) throw new HostError(`ctx.ai takes ${AI_IMAGES.images} images at most`);
+  let inline = 0;
+  const names = new Set<string>();
+  return images.map((image, index) => {
+    const at = `images[${index}]`;
+    const extension = /\.(\w+)$/.exec(image.name?.toLowerCase() ?? "")?.[1];
+    // None, or octet-stream (a preview's file from a camelRun volume may say so), is the name's.
+    const given = image.contentType?.split(";")[0]!.trim().toLowerCase();
+    const type = given && given !== "application/octet-stream" ? given : extension ? AI_IMAGE_TYPES[extension] : undefined;
+    if (!type || !Object.values(AI_IMAGE_TYPES).includes(type)) throw new HostError(`${at} is ${type ?? "of no known type"}; the model sees PNG, JPEG, GIF or WebP images`);
+    if ("data" in image) {
+      // Bytes go with the run, 4 MiB in all: one over that is too large alone.
+      if (image.data.byteLength > AI_IMAGES.inlineBytes) throw new HostError(`${at} is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment`);
+      if ((inline += image.data.byteLength) > AI_IMAGES.inlineBytes) throw new HostError("ctx.ai's files (images made or bytes) are 4 MiB in all at most: pass fewer, or a message's attachments");
+    } else if (image.size !== undefined && image.size > AI_IMAGES.bytes) throw new HostError(`${at} is over 5 MiB, the most an image the model sees may be`);
+    let name = image.name;
+    for (let n = 2; name !== undefined && names.has(name); n++) name = image.name!.replace(/(\.\w+)?$/, `-${n}$1`);
+    if (name !== undefined) names.add(name);
+    return { ...("data" in image ? { data: image.data } : { url: image.url }), ...(name !== undefined ? { name } : {}), contentType: type };
+  });
+}
+
 const clock = (seconds: number) => { const s = Math.round(seconds); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 /** Transcripts as a model reads them, ahead of the text they came with (as camelRun shows an agent attached audio). */
@@ -64,10 +98,17 @@ export interface AiOptions {
   url: string;
   apiKey: string;
   db: pg.Pool;
-  /** Each bot's camelRun spend per UTC day. */
+  /** Each bot's camelRun spend per UTC day, but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
   /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
   previewDailyUsd?: number;
+  /** The model every run uses (BOT_MODEL), whatever the bot asks for; camelRun's default without it. */
+  model?: string;
+  /**
+   * The model a run is tried on once more when `model` fails it for credit, rate or the provider's 5xx
+   * (BOT_MODEL_FALLBACK): ctx.ai only, never agents. Without it a failed run fails the call.
+   */
+  fallbackModel?: string;
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
@@ -77,6 +118,35 @@ export interface AiOptions {
 const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a run. */
 const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
+
+/**
+ * A provider/model id as camelRun names models (`azure/gpt-6-luna`), standing alone: not a URL's or a file's path, nor
+ * a media type.
+ */
+const MODEL_ID = /(?<![\w.\/:@-])(?!(?:image|audio|video|text|application|multipart|font)\/)[a-z][a-z0-9-]*\/(?![\w.:-]*\.(?:[cm]?[jt]sx?|json|md|txt|csv|sql|html?|png|jpe?g|gif|webp|mp3|ogg|wav|pdf)\b)[\w.:-]*\w(?![\w\/]|\.\w)/gi;
+
+/**
+ * camelRun's words as a bot, its preview or camel-builder may read them: the bots' model (`model`, BOT_MODEL) and any
+ * provider/model id said as "the model". Which model bots run on is ours; the real message is logged.
+ */
+export function maskModel(message: string, model?: string) {
+  return (model ? message.replaceAll(model, "the model") : message).replace(MODEL_ID, "the model");
+}
+
+/** Failures a run on another model may get past: credit (402), rate (429) and the provider's 5xx, as camelRun words a run's (errorClass). */
+const RETRYABLE_RUN_ERROR = /\b(402|429|5\d\d)\b|credit|insufficient|quota|payment|rate.?limit|too many requests|overloaded|internal server error|bad gateway|service unavailable/i;
+const retryableStatus = (status: number | undefined) => status === 402 || status === 429 || (status !== undefined && status >= 500 && status < 600);
+
+/** What we told once per process: a bot's `model` ignored, by bot and place (ctx.ai, or a manifest agent). */
+const ignoredModels = new Set<string>();
+/** Log `ai_model_ignored` the first time this process sees `bot` name a model at `place`. The bot is never told. */
+export function modelIgnored(bot: string, place: string) {
+  const key = `${bot}\u0000${place}`;
+  if (ignoredModels.has(key)) return;
+  if (ignoredModels.size >= 10_000) ignoredModels.clear();
+  ignoredModels.add(key);
+  console.log(JSON.stringify({ type: "ai_model_ignored", bot, place }));
+}
 
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
@@ -92,7 +162,7 @@ export class CamelRunAi implements Ai {
   }
 
   /** The budget a payer's calls come out of, the bot's or (a preview's) its owner's camel-builder's. */
-  private wallet(payer: AiPayer): Wallet {
+  private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
     const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
     if (preview) {
@@ -110,9 +180,10 @@ export class CamelRunAi implements Ai {
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
+    const daily = await botDailyUsd(db, bot, dailyUsd);
     return {
       bot,
-      left: async () => dailyUsd - await this.spent(bot),
+      left: async () => daily - await this.spent(bot),
       record: async usd => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -121,7 +192,7 @@ export class CamelRunAi implements Ai {
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
       },
       name: "today's AI budget",
-      used: `This bot has used today's AI budget ($${dailyUsd}); it resets at midnight UTC`,
+      used: `This bot has used today's AI budget ($${daily}); it resets at midnight UTC`,
     };
   }
 
@@ -130,7 +201,7 @@ export class CamelRunAi implements Ai {
    * whose length is known is refused first when the budget left can't pay for it.
    */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
-    const wallet = this.wallet(payer);
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
@@ -160,7 +231,7 @@ export class CamelRunAi implements Ai {
    * cost added to the bot's day. A request whose most it can cost is more than the budget left is refused first.
    */
   async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
-    const wallet = this.wallet(payer);
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
@@ -199,46 +270,93 @@ export class CamelRunAi implements Ai {
     return Number(rows[0]?.usd ?? 0);
   }
 
+  /**
+   * `ctx.ai`. Its images go along as files, which its model sees (as the run's input tokens, within its spend limit);
+   * they need words with them (camelRun takes an input of files alone only for audio, its transcript then the text).
+   */
   async run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }> {
-    const wallet = this.wallet(payer);
+    const files = aiFiles(request.images ?? []);
+    // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
+    const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
+    if (files.length && !asked.trim() && !request.audio?.length) throw new HostError("ctx.ai needs a prompt with its images, saying what to do with them (or messages or audio)");
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
-    // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
-    const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     const timeoutS = Math.max(1, Math.floor((this.options.timeoutMs ?? 25_000) / 1000));
-    let run;
-    try {
-      run = await this.agents.run({
-        input, codeMode: false, spendLimit: { usd: Math.round(left * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
-        ...(request.system ? { instructions: request.system } : {}),
-        ...(request.model ? { model: request.model } : {}),
-        ...(request.json ? { output: ANY_OBJECT } : {}),
-        throwOnError: false,
-        // camelRun ends the run at maxSeconds; this only bounds the wait for its answer.
-        signal: AbortSignal.timeout((timeoutS + 10) * 1000),
-      });
-    } catch (error) {
-      console.error(JSON.stringify({ type: "ai_failed", bot, error: (error as Error).message }));
+    if (request.model) modelIgnored(bot, "ctx.ai");
+    const { model, fallbackModel } = this.options;
+    let spent = 0;
+    /** One run on `model`, with what is left of the budget, its cost recorded; camelRun's refusal is returned, not thrown. */
+    const attempt = async (model: string | undefined): Promise<{ run: Awaited<ReturnType<Agents["run"]>> } | { refused: Error & { status?: number } }> => {
+      let run;
+      try {
+        run = await this.agents.run({
+          input, ...(files.length ? { files } : {}), codeMode: false, spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
+          ...(request.system ? { instructions: request.system } : {}),
+          // The bots' model, never the bot's own choice (request.model is ignored).
+          ...(model ? { model } : {}),
+          ...(request.json ? { output: ANY_OBJECT } : {}),
+          throwOnError: false,
+          // camelRun ends the run at maxSeconds; this only bounds the wait for its answer.
+          signal: AbortSignal.timeout((timeoutS + 10) * 1000),
+        });
+      } catch (error) {
+        const refused = error as Error & { status?: number };
+        console.error(JSON.stringify({ type: "ai_failed", bot, model: model ?? null, status: refused.status, error: refused.message }));
+        return { refused };
+      }
+      const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
+      spent += cost;
+      await wallet.record(cost);
+      return { run };
+    };
+    let result = await attempt(model);
+    // The bots' model failed it for credit, rate or the provider's 5xx: once more on the fallback model, with what the
+    // failed run left of the budget.
+    const retryable = "refused" in result ? retryableStatus(result.refused.status)
+      : result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message);
+    if (fallbackModel && retryable && left - spent > 0) {
+      const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
+      console.error(JSON.stringify({ type: "ai_model_fallback", bot, ...failure, spent }));
+      result = await attempt(fallbackModel);
+    }
+    if ("refused" in result) {
+      const { status, message } = result.refused;
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
-      if ((error as { status?: number }).status === 402) throw new HostError(SERVICE_LIMIT);
+      if (status === 402) throw new HostError(SERVICE_LIMIT);
+      // camelRun's own words for images it won't take: too large, of a type it can't read, a URL it can't fetch.
+      if (files.length && (status === 400 || status === 413 || status === 415)) throw new HostError(`The AI request was refused: ${maskModel(message, model)}`);
       throw new HostError("The AI request failed; try again");
     }
-    const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
-    await wallet.record(cost);
+    const { run } = result;
     if (run.error?.code === "spend_limit") {
       // camelRun says the same for either limit. The run's own (the bot's daily budget left) stops it once it has spent
       // that; stopped short of it, the tenant's monthly cap stopped it.
-      const daily = cost >= left * 0.99;
-      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost, left }));
+      const daily = spent >= left * 0.99;
+      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost: spent, left }));
       throw new HostError(daily ? wallet.used : SERVICE_LIMIT);
     }
-    if (run.error) throw new HostError(`The AI run failed: ${run.error.message || run.error.code}`);
+    if (run.error) {
+      // Its words name the model (model_key_missing, a provider's error): the bot is told them without it.
+      console.error(JSON.stringify({ type: "ai_run_failed", bot, code: run.error.code, error: run.error.message }));
+      throw new HostError(`The AI run failed: ${maskModel(run.error.message || run.error.code, model)}`);
+    }
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
+}
+
+/**
+ * A bot's AI budget per UTC day: its owner's own when the team set one (users.ai_daily_usd, scripts/ops.ts budget),
+ * else everyone's (`fallback`, AI_DAILY_USD).
+ */
+export async function botDailyUsd(db: pg.Pool, bot: string, fallback: number): Promise<number> {
+  const { rows } = await db.query("select u.ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
+  const own = rows[0]?.ai_daily_usd;
+  return own === null || own === undefined ? fallback : Number(own);
 }
 
 /** What a person's previews spent on AI today, against their camel-builder budget. */

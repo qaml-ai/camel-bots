@@ -152,20 +152,26 @@ export class BotDatabase implements BotStorage, BotSql {
 
   /**
    * Make the event's writes durable, then commit them locally. Resolves with the record's position in the log (null
-   * when the event wrote nothing). On a failed append the local transaction rolls back and the event fails, but the
-   * append may still have landed (its outcome is unknown); the file is rebuilt from the log before the next event.
+   * when the event wrote nothing). `delivery` is recorded with them (`delivered`), after a transaction the bot left
+   * open is rolled back. On a failed append the local transaction rolls back and the event fails, but the append may
+   * still have landed (its outcome is unknown); the file is rebuilt from the log before the next event. The event ends
+   * however this goes, unless it was committing already. `wrote`: whether the event's own statements changed rows it
+   * kept, the delivery's row aside (LocalDatabase.prepareCommit; bot_events.worked): told with the commit, at no cost of
+   * its own.
    */
-  async commitEvent(): Promise<{ seq: number | null }> {
+  async commitEvent(options: { delivery?: string } = {}): Promise<{ seq: number | null; wrote: boolean }> {
     const event = this.event;
     if (!event) throw new Error("No event is open");
-    if (event.busy) throw new Error(`The event cannot commit while ${event.busy === "commit" ? "it is already committing" : "a statement runs"}`);
+    if (event.busy === "commit") throw new Error("The event cannot commit while it is already committing");
+    const running = event.busy;
     event.busy = "commit";
     let done = false;
     try {
+      if (running) throw new Error("The event cannot commit while a statement runs");
       if (event.lost) throw event.lost;
-      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array } | null>("prepareCommit");
-      if (!prepared) { done = true; return { seq: null }; }
-      const { record, seq, hash } = prepared;
+      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null>("prepareCommit", options.delivery);
+      if (!prepared) { done = true; return { seq: null, wrote: false }; }
+      const { record, seq, hash, wrote } = prepared;
       if (event.lost) throw event.lost;
       this.owned();
       try { await appendRecord(this.options.db, this.claim, seq, Buffer.from(record), Buffer.from(hash)); }
@@ -179,7 +185,7 @@ export class BotDatabase implements BotStorage, BotSql {
       if (seq - this.snapshotSeq >= this.compaction.records || this.bytesSinceSnapshot >= this.compaction.bytes) {
         void this.compact().catch(error => console.error(JSON.stringify({ type: "bot_compaction_failed", bot: this.bot, error: (error as Error).message })));
       }
-      return { seq };
+      return { seq, wrote };
     } finally {
       if (!done) this.rollBack();
       this.finish();
@@ -222,6 +228,12 @@ export class BotDatabase implements BotStorage, BotSql {
     try { return await this.slot.call<T>(op, ...args); }
     finally { event.busy = undefined; }
   }
+
+  /**
+   * Whether an event that committed recorded `delivery` (an inbox key, an agent turn's: Dispatcher), read in the open
+   * event. Events run one at a time, so once one has committed with it, every later event sees it.
+   */
+  delivered(delivery: string): Promise<boolean> { return this.call("delivered", delivery); }
 
   exec(sql: string, params: SqlValue[] = []): Promise<{ changes: number; lastInsertRowid: number | null }> { return this.call("exec", sql, params); }
   query(sql: string, params: SqlValue[] = []): Promise<SqlRow[]> { return this.call("query", sql, params); }

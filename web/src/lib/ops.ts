@@ -1,14 +1,19 @@
-import type { OpsBot, OpsHour, OpsSignup, OpsUser } from "@/api";
+import type { OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
  * replaces. "Outside" is everyone but the team's accounts (OPS_MCP_USERS and operator-made ones, `team` in the rows).
+ * "Used" is the tools' (src/ops/queries.ts USAGE_SQL): events in which a bot did something, seen or quiet (it saved data,
+ * called an outside service or used AI without posting), never messages it only saw.
  */
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 export const outside = <T extends { team: boolean }>(rows: T[]): T[] => rows.filter((row) => !row.team);
+
+/** Outside bots' events of the last 7 days from before what bots did was recorded: in no usage figure (0 from an older node). */
+export const untracked7d = (bots: OpsBot[]) => outside(bots).reduce((sum, bot) => sum + (bot.untracked_7d ?? 0), 0);
 
 export interface Kpis {
   /** Outside accounts. */
@@ -17,7 +22,7 @@ export interface Kpis {
   built: number;
   /** Of them, with a published (live) bot. */
   published: number;
-  /** Outside bots that handled an event in the last 7 days, and how many events. */
+  /** Outside bots used in the last 7 days (events_7d: used events, quiet ones included), and how many times. */
   activeBots: number;
   events: number;
   /** Outside accounts' own Discord apps, and how many of those need a new token. */
@@ -42,10 +47,21 @@ export function kpis(users: OpsUser[], bots: OpsBot[]): Kpis {
 export const count = (value: number) => value.toLocaleString("en-US");
 
 /** The page's one-line summary. */
-export function takeaway(k: Kpis): string {
-  const tokens = k.needsToken ? ` ${count(k.needsToken)} of ${count(k.ownApps)} own Discord apps need a new token.` : "";
-  return `${count(k.signups)} outside people have signed up; ${count(k.published)} published a bot and ${count(k.activeBots)} of their bots handled ${count(k.events)} events this week.${tokens}`;
+export function takeaway(k: Kpis, withTokens = true): string {
+  const tokens = withTokens && tokensLine(k) ? ` ${tokensLine(k)}` : "";
+  return `${count(k.signups)} outside people have signed up; ${count(k.published)} published a bot and ${count(k.activeBots)} of their bots were used ${count(k.events)} times this week.${tokens}`;
 }
+/** "2 of 4 own Discord apps need a new token." (null when none does): the header's link to whose. */
+export const tokensLine = (k: Kpis) => (k.needsToken ? `${count(k.needsToken)} of ${count(k.ownApps)} own Discord apps need a new token.` : null);
+
+/** An own Discord app's status (discord_apps.status), in plain words, and its tone: a fix needed is red. */
+const APP_STATUSES: Record<string, { label: string; tone: "ok" | "bad" | undefined }> = {
+  ready: { label: "Working", tone: "ok" },
+  needs_token: { label: "Needs a new token", tone: "bad" },
+  disabled: { label: "Turned off", tone: "bad" },
+  deleted: { label: "Deleted in Discord", tone: undefined },
+};
+export const appStatus = (status: string) => APP_STATUSES[status] ?? { label: status.replaceAll("_", " "), tone: undefined };
 
 export interface FunnelStep {
   step: string;
@@ -56,7 +72,10 @@ export interface FunnelStep {
   worst: boolean;
 }
 
-/** Outside accounts at each step: signed up, made a bot, published one, a bot in use in the last 7 days. */
+/**
+ * Outside accounts at each step: signed up, made a bot, published one, a bot used in the last 7 days (events_7d, quiet
+ * use included).
+ */
 export function funnel(users: OpsUser[]): FunnelStep[] {
   const people = outside(users);
   const steps = [
@@ -74,32 +93,95 @@ export function funnel(users: OpsUser[]): FunnelStep[] {
   }));
 }
 
-export interface HourBar {
-  /** The hour's start, ms. */
-  at: number;
-  ok: number;
-  failed: number;
-}
+/** The Bot activity chart's ranges: hourly bars for a day or a week (its time-of-day rhythm), daily bars past that. */
+export const ACTIVITY_RANGES = [
+  { key: "24h", label: "24 hours", range: { by: "hour", hours: 24 } },
+  { key: "7d", label: "7 days", range: { by: "hour", hours: 168 } },
+  { key: "30d", label: "30 days", range: { by: "day", days: 30 } },
+  { key: "90d", label: "90 days", range: { by: "day", days: 90 } },
+] as const satisfies ReadonlyArray<{ key: string; label: string; range: OpsRange }>;
+export type ActivityRangeKey = (typeof ACTIVITY_RANGES)[number]["key"];
 
 /**
- * Outside bots' events per UTC hour over the last `hours` (every kind summed), oldest first, one bar per hour: hours
- * with none are 0, the current hour last.
+ * What the chart stacks: used events (events_hourly's `used`, src/ops/queries.ts USAGE_SQL) by what the bot did, in
+ * this order from the bottom. A kind not named here is "other". Quiet use (events_hourly's `quiet`: a message, reaction,
+ * join or schedule the bot worked on without posting) is a group of its own, whatever its kind, and counts as use. An
+ * agent's turns and tool calls are AI work, a layer of their own: the event that started them is here already.
  */
-export function activityByHour(rows: OpsHour[], hours: number, now = Date.now()): HourBar[] {
-  const by = new Map<number, HourBar>();
+export const ACTIVITY_GROUPS = [
+  { key: "commands", label: "Commands and buttons", kinds: ["command", "interaction"] },
+  { key: "messages", label: "Responded to messages", kinds: ["message", "reaction"] },
+  { key: "quiet", label: "Worked quietly", kinds: [] },
+  { key: "schedules", label: "Scheduled posts", kinds: ["schedule"] },
+  { key: "members", label: "Joins and leaves", kinds: ["member"] },
+  { key: "other", label: "Other", kinds: [] },
+] as const;
+export type ActivityGroup = (typeof ACTIVITY_GROUPS)[number]["key"];
+const groupOf = (kind: string): ActivityGroup => ACTIVITY_GROUPS.find((group) => (group.kinds as readonly string[]).includes(kind))?.key ?? "other";
+
+export interface ActivityBar {
+  /** The hour's or the UTC day's start, ms. */
+  at: number;
+  /** Used events that ran ok, by group (quiet ones in `quiet`). */
+  used: Record<ActivityGroup, number>;
+  /** Agents' turns and tool calls: in no usage figure. */
+  ai: number;
+  /** Every failed event, whatever it was. */
+  failed: number;
+  /** Events the bot ran on and did nothing visible for. */
+  heard: number;
+}
+
+export interface Activity {
+  bars: ActivityBar[];
+  /** The groups with any used event in the range, in ACTIVITY_GROUPS' order: the legend's. */
+  groups: ActivityGroup[];
+  /** Events in the range from before what bots did was recorded (or from an older node, which doesn't say): in no bar. */
+  untracked: number;
+}
+
+const emptyBar = (at: number): ActivityBar => ({ at, used: Object.fromEntries(ACTIVITY_GROUPS.map((group) => [group.key, 0])) as Record<ActivityGroup, number>, ai: 0, failed: 0, heard: 0 });
+/** A bar's used events: every group's, quiet use included (once: it is a group of its own). */
+export const usedIn = (bar: ActivityBar) => ACTIVITY_GROUPS.reduce((total, group) => total + bar.used[group.key], 0);
+
+/**
+ * Outside bots' events over `range`, oldest first, one bar per UTC hour (or UTC day), the current one last and ones
+ * with none 0: used events by group (quiet use its own), AI work, failures, and what bots only heard. A row without
+ * `used` (an older node's) is untracked, one without `quiet` (a node from before it) has none (its quiet work is in
+ * heard), and by day a row not at a UTC midnight (an older node answers hours whatever it is asked) is left out.
+ */
+export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Activity {
+  const step = range.by === "day" ? DAY : HOUR;
+  const length = range.by === "day" ? range.days : range.hours;
+  const by = new Map<number, ActivityBar>();
+  const seen = new Set<ActivityGroup>();
+  let untracked = 0;
+  const last = Math.floor(now / step) * step;
+  const first = last - (length - 1) * step;
   for (const row of rows) {
-    if (row.team) continue;
     const at = Date.parse(row.hour);
-    const bar = by.get(at) ?? { at, ok: 0, failed: 0 };
-    bar.ok += row.ok;
+    if (row.team || at < first || at > last || at % step !== 0) continue;
+    const bar = by.get(at) ?? emptyBar(at);
     bar.failed += row.failed;
     by.set(at, bar);
+    if (row.used === undefined) {
+      untracked += row.ok;
+      continue;
+    }
+    const group = groupOf(row.kind);
+    bar.used[group] += row.used;
+    if (row.used) seen.add(group);
+    bar.used.quiet += row.quiet ?? 0;
+    if (row.quiet) seen.add("quiet");
+    bar.ai += row.ai ?? 0;
+    bar.heard += row.heard ?? 0;
+    untracked += row.untracked ?? 0;
   }
-  const last = Math.floor(now / HOUR) * HOUR;
-  return Array.from({ length: hours }, (_, index) => {
-    const at = last - (hours - 1 - index) * HOUR;
-    return by.get(at) ?? { at, ok: 0, failed: 0 };
-  });
+  return {
+    bars: Array.from({ length }, (_, index) => by.get(first + index * step) ?? emptyBar(first + index * step)),
+    groups: ACTIVITY_GROUPS.map((group) => group.key).filter((key) => seen.has(key)),
+    untracked,
+  };
 }
 
 export interface SignupDays {
@@ -146,7 +228,7 @@ export interface Sort<K extends string> {
   dir: SortDir;
 }
 /** Text columns sort A to Z first; numbers and times, highest and newest first. */
-const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps"];
+const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list"];
 export function nextSort<K extends string>(sort: Sort<K>, key: K): Sort<K> {
   return { key, dir: sort.key === key ? (-sort.dir as SortDir) : TEXT_KEYS.includes(key) ? 1 : -1 };
 }
@@ -170,6 +252,15 @@ export const filterUsers = (rows: UserRow[], query: string, team: boolean) =>
 export const filterBots = (rows: OpsBot[], query: string, team: boolean) =>
   rows.filter((row) => (team || !row.team) && (!query.trim() || has(`${row.name ?? ""} ${row.owner ?? ""} ${row.runs_on}`, query)));
 
+/** The minutes past the hour at `at` in `timeZone` (the viewer's when not given): 30 in India, 45 in Nepal. */
+const minuteOf = (at: number, timeZone?: string) => Number(new Intl.DateTimeFormat("en-US", { minute: "numeric", timeZone }).format(at));
+/** An hour bar's title in the viewer's time: "Oct 12, 3 PM", or "Oct 12, 6:30 AM" where hours start on the half hour. */
+export const hourLabel = (at: number, timeZone?: string) =>
+  new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", ...(minuteOf(at, timeZone) ? { minute: "2-digit" } : {}), timeZone });
+/** An hour bar's tick: "3 PM", or "6:30 AM". */
+export const hourTick = (at: number, timeZone?: string) =>
+  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", ...(minuteOf(at, timeZone) ? { minute: "2-digit" } : {}), timeZone });
+
 /** "5m ago", "3h ago", "2d ago"; "" for never. */
 export function shortAgo(at: string | null, now = Date.now()): string {
   if (!at) return "";
@@ -189,3 +280,387 @@ export function spend(spent: number | null, cap: number | null): { spent: string
   const usd = (value: number) => `$${Math.round(value).toLocaleString("en-US")}`;
   return { spent: spent === null ? "—" : usd(spent), cap: cap ? usd(cap) : null, share: spent !== null && cap ? spent / cap : null };
 }
+
+// --- The tabs' rollups (Growth, Usage, Health) ---
+
+const total = <T>(rows: T[], value: (row: T) => number) => rows.reduce((sum, row) => sum + value(row), 0);
+
+/** Where a person came from, in plain words: their sign-up link's ref. */
+export const cameFrom = (ref: string | null | undefined) => (ref === "discord-page" ? "Discord page" : ref === "direct" || !ref ? "Direct" : ref);
+
+/**
+ * A figure over `daily`'s last 7 full UTC days (today, still going, is left out, so an early hour never reads as a
+ * drop) against the 7 before: added up, or a day on average (people or bots a day can't be added up across days).
+ * `before` is null without 15 days. With `tracked`, days holding untracked events (from before what bots did was
+ * recorded) count only commands and buttons as used, so the two weeks aren't `comparable`.
+ */
+export interface WeekChange {
+  now: number;
+  before: number | null;
+  comparable: boolean;
+}
+export function weekChange(days: OpsDay[], value: (day: OpsDay) => number, how: "sum" | "average" = "sum", tracked = false): WeekChange {
+  const figure = (rows: OpsDay[]) => total(rows, value) / (how === "average" ? Math.max(1, rows.length) : 1);
+  const before = days.length >= 15 ? figure(days.slice(-15, -8)) : null;
+  return { now: figure(days.slice(-8, -1)), before, comparable: !tracked || !days.slice(-15, -1).some((day) => (day.untracked_events ?? 0) > 0) };
+}
+
+export interface GrowthTile {
+  key: "signups" | "built" | "published" | "builders" | "botsUsed" | "reached";
+  label: string;
+  /** The tile's figure; null when the rows don't say (an API from before them). */
+  value: number | null;
+  /** This week against the one before, from `daily` (null without it), and what it counts. */
+  change: WeekChange | null;
+  how: "sum" | "average";
+  noun: string;
+  definition: string;
+}
+
+/** The Growth tab's six figures, outside users only, each with its week from `daily`. */
+export function growthTiles(users: OpsUser[], bots: OpsBot[], days: OpsDay[] | undefined): GrowthTile[] {
+  const people = outside(users), theirs = outside(bots);
+  const week = (value: (day: OpsDay) => number, how: "sum" | "average" = "sum", tracked = false) => (days?.length ? weekChange(days, value, how, tracked) : null);
+  const builders = people.some((user) => user.builder_messages_7d !== undefined) ? people.filter((user) => (user.builder_messages_7d ?? 0) > 0).length : null;
+  return [
+    {
+      key: "signups", label: "Sign-ups", value: people.length, change: week((day) => day.signups), how: "sum", noun: "new",
+      definition: "Outside people who signed up, ever. Below: new ones in the last 7 full UTC days (today, still going, isn't counted) against the 7 days before.",
+    },
+    {
+      key: "built", label: "Built a bot", value: people.filter((user) => user.bots > 0).length, change: week((day) => day.bots_created), how: "sum", noun: "bots made",
+      definition: "Outside people with at least one bot, drafts included. Below: bots made in the last 7 days against the 7 days before.",
+    },
+    {
+      key: "published", label: "Published a bot", value: people.filter((user) => user.live_bots > 0).length, change: week((day) => day.bots_first_live), how: "sum",
+      noun: "bots live for the first time", definition: "Outside people with a live bot. Below: bots published for the first time in the last 7 days against the 7 days before.",
+    },
+    {
+      key: "builders", label: "Active builders, 7 days", value: builders, change: week((day) => day.builders_active, "average"), how: "average", noun: "a day",
+      definition: "Outside people who messaged camel-builder in the last 7 days. Below: how many did each day, on average, against the 7 days before.",
+    },
+    {
+      key: "botsUsed", label: "Bots used, 7 days", value: theirs.filter((bot) => bot.events_7d > 0).length, change: week((day) => day.bots_active, "average", true), how: "average",
+      noun: "a day", definition: "Outside bots used at least once in the last 7 days: a command or button, or something they did with a message, schedule or join, quietly too. Below: bots used each day, on average.",
+    },
+    {
+      key: "reached", label: "People reached, 7 days (added up)", value: total(people, (user) => user.people_reached_7d), change: week((day) => day.people_reached, "average", true),
+      how: "average", noun: "a day", definition: "Different Discord users who saw each builder's bots do something in the last 7 days (quiet work reaches nobody), added up across builders: someone two builders' bots reached counts twice. Below: different people reached each day, on average.",
+    },
+  ];
+}
+
+/** A figure from `daily` over its last `range` days (today the last). */
+export function dailySeries(days: OpsDay[], range: number, value: (day: OpsDay) => number): { days: string[]; values: number[]; total: number } {
+  const shown = days.slice(-range);
+  const values = shown.map(value);
+  return { days: shown.map((day) => day.day), values, total: total(values, (entry) => entry) };
+}
+
+/** The latest day whose events include untracked ones (up to it, only commands and buttons count as used); null: none. */
+export const lastUntrackedDay = (days: OpsDay[]) => [...days].reverse().find((day) => (day.untracked_events ?? 0) > 0)?.day ?? null;
+
+/**
+ * How long outside people took from signing up to their first live bot (users' first_live_at): the median, and how many
+ * published. `known` is false when the rows don't say (an API from before first_live_at).
+ */
+export function firstLive(users: OpsUser[]): { median: number | null; people: number; known: boolean } {
+  const people = outside(users);
+  const waits = people
+    .filter((user) => user.first_live_at && user.joined)
+    .map((user) => Math.max(0, Date.parse(user.first_live_at!) - Date.parse(user.joined!)))
+    .sort((a, b) => a - b);
+  const middle = waits.length >> 1;
+  const median = !waits.length ? null : waits.length % 2 ? waits[middle] : (waits[middle - 1] + waits[middle]) / 2;
+  return { median, people: waits.length, known: users.some((user) => user.first_live_at !== undefined) };
+}
+
+/** A span in plain units: "34 min", "5.2 hours", "3 days". */
+export function duration(ms: number): { value: string; unit: string } {
+  const minutes = ms / 60_000;
+  if (minutes < 59.5) return { value: String(Math.max(1, Math.round(minutes))), unit: "min" };
+  const hours = minutes / 60;
+  const short = (value: number) => (value < 10 ? String(Math.round(value * 10) / 10) : String(Math.round(value)));
+  if (hours < 48) return { value: short(hours), unit: short(hours) === "1" ? "hour" : "hours" };
+  return { value: short(hours / 24), unit: "days" };
+}
+
+export interface CohortCell {
+  week: number;
+  active: number;
+  reached: number;
+  /** active of reached. */
+  share: number;
+  /** The week is over for everyone in the group. */
+  complete: boolean;
+  /**
+   * Some of the week came before active days were recorded (ACTIVE_DAYS_FROM): only some visits are known from then (the
+   * sign-ins still on record, last-seen days, camel-builder messages rebuilt from its history), so `share` is at least
+   * this, not exactly it.
+   */
+  minimum: boolean;
+}
+export interface CohortRow {
+  /** The sign-up week's Monday, YYYY-MM-DD (UTC). */
+  cohort: string;
+  size: number;
+  /** One per week of the grid's `weeks`; null where nobody has reached it yet. */
+  cells: Array<CohortCell | null>;
+}
+
+/**
+ * When user_days began recording every day someone signed in or messaged camel-builder (migrations/060, released
+ * 2026-10-12, UTC). Days before it hold only what could be rebuilt: some visits, so fewer than there were.
+ */
+export const ACTIVE_DAYS_FROM = "2026-10-12";
+const DAY_MS = 86_400_000;
+
+/**
+ * The retention grid: sign-up weeks oldest first, by weeks since sign-up from `from` (1: the week after their first). A
+ * cell whose week may have begun before `trackedFrom` (its group's Monday plus 7 days a week since) is a minimum.
+ */
+export function cohortGrid(rows: OpsCohort[], from = 1, trackedFrom = ACTIVE_DAYS_FROM): { weeks: number[]; cohorts: CohortRow[] } {
+  const tracked = Date.parse(`${trackedFrom}T00:00:00Z`);
+  const last = Math.max(from - 1, ...rows.map((row) => row.week));
+  const weeks = Array.from({ length: last - from + 1 }, (_, index) => from + index);
+  const by = new Map<string, CohortRow>();
+  for (const row of [...rows].sort((a, b) => a.cohort.localeCompare(b.cohort) || a.week - b.week)) {
+    const entry = by.get(row.cohort) ?? { cohort: row.cohort, size: row.size, cells: weeks.map(() => null) };
+    by.set(row.cohort, entry);
+    const index = row.week - from;
+    if (index >= 0 && index < weeks.length && row.reached > 0) {
+      const begins = Date.parse(`${row.cohort}T00:00:00Z`) + row.week * 7 * DAY_MS;
+      entry.cells[index] = { week: row.week, active: row.active, reached: row.reached, share: row.active / row.reached, complete: row.complete, minimum: begins < tracked };
+    }
+  }
+  return { weeks, cohorts: [...by.values()] };
+}
+
+/** One row per Discord server: the first of any given twice (the tool answers the biggest first). */
+export function uniqueServers(rows: OpsServer[]): OpsServer[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    if (seen.has(row.guild)) return false;
+    seen.add(row.guild);
+    return true;
+  });
+}
+/** Servers with at least one outside bot: not the team's alone, with a bot of ours in it; each Discord server once. */
+export const serversWithOutsideBot = (rows: OpsServer[]) => uniqueServers(rows).filter((row) => !row.team && row.bots.length > 0);
+
+export const SIZE_BUCKETS = [
+  { label: "1–10 members", most: 10 },
+  { label: "11–50", most: 50 },
+  { label: "51–250", most: 250 },
+  { label: "251–1,000", most: 1_000 },
+  { label: "1,000+", most: Infinity },
+] as const;
+/** Servers by member count; `unknown`: not counted yet. */
+export function sizeBuckets(servers: OpsServer[]): { buckets: Array<{ label: string; value: number }>; unknown: number } {
+  const buckets = SIZE_BUCKETS.map((bucket) => ({ label: bucket.label as string, value: 0 }));
+  let unknown = 0;
+  for (const server of servers) {
+    if (server.members === null) unknown++;
+    else buckets[SIZE_BUCKETS.findIndex((bucket) => server.members! <= bucket.most)].value++;
+  }
+  return { buckets, unknown };
+}
+
+/**
+ * Personal or community: personal when it has 10 members or fewer, or its owner built one of its bots and it is small
+ * (50 members or fewer) and not a Community server; community when its size is known and it is neither; unknown
+ * while Discord hasn't said its size. A big server whose owner built a bot is still a community.
+ */
+export function serverKind(server: OpsServer): "Personal" | "Community" | "" {
+  if (server.members === null) return "";
+  if (server.members <= 10 || (server.owner_is_builder === true && server.community !== true && server.members <= 50)) return "Personal";
+  return "Community";
+}
+export function serverKinds(servers: OpsServer[]): { personal: number; community: number; unknown: number } {
+  let personal = 0, community = 0, unknown = 0;
+  for (const server of servers) {
+    const kind = serverKind(server);
+    if (kind === "Personal") personal++;
+    else if (kind === "Community") community++;
+    else unknown++;
+  }
+  return { personal, community, unknown };
+}
+
+const languageNames = (() => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" });
+  } catch {
+    return null;
+  }
+})();
+/** "en-US" → "English"; one language for all its regions. */
+export function languageOf(locale: string): string {
+  const code = locale.split("-")[0];
+  try {
+    return languageNames?.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+/**
+ * Community servers by main language (Discord's preferred locale), as percent of those known; past `most`, the rest are
+ * "Other". Only Community servers: Discord sets every other server's to English (en-US), whatever its people speak.
+ * `unknown`: Community servers whose language isn't known yet.
+ */
+export function languages(servers: OpsServer[], most = 6): { items: Array<{ key: string; label: string; value: number; servers: number }>; unknown: number; communities: number } {
+  const counts = new Map<string, number>();
+  let known = 0;
+  const communities = servers.filter((server) => server.community === true);
+  for (const server of communities) {
+    if (!server.locale) continue;
+    known++;
+    const language = languageOf(server.locale);
+    counts.set(language, (counts.get(language) ?? 0) + 1);
+  }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const kept = ranked.length > most ? ranked.slice(0, most - 1) : ranked;
+  const rest = ranked.length > most ? total(ranked.slice(most - 1), (entry) => entry[1]) : 0;
+  const items = [...kept, ...(rest ? [["Other", rest] as [string, number]] : [])].map(([label, count]) => ({ key: label, label, servers: count, value: (count / known) * 100 }));
+  return { items, unknown: communities.length - known, communities: communities.length };
+}
+
+/** How chatty each server is: what bots there saw a day over the last 7 days (its own used and heard events), busiest first. */
+export function chatty(servers: OpsServer[]): Array<{ guild: string; name: string; members: number | null; perDay: number; usedPerDay: number }> {
+  return servers
+    .map((server) => ({ guild: server.guild, name: server.name, members: server.members, perDay: ((server.used_7d ?? 0) + (server.heard_7d ?? 0)) / 7, usedPerDay: (server.used_7d ?? 0) / 7 }))
+    .filter((server) => server.perDay > 0)
+    .sort((a, b) => b.perDay - a.perDay);
+}
+
+/** Live outside bots by how many servers they're in (five channels of one server are one): none, 1, 2, 3 or more. */
+export function serversPerBot(bots: OpsBot[]): number[] {
+  const counts = [0, 0, 0, 0];
+  for (const bot of outside(bots)) if (bot.live_version !== null) counts[Math.min(3, bot.servers)]++;
+  return counts;
+}
+
+/** Live outside bots on their owner's own Discord app, or on the shared camel app. */
+export function runsOn(bots: OpsBot[]): { own: number; shared: number } {
+  const live = outside(bots).filter((bot) => bot.live_version !== null);
+  const own = live.filter((bot) => bot.runs_on.startsWith("own app")).length;
+  return { own, shared: live.length - own };
+}
+
+/** The profiler's categories (src/ops/profiler.ts CATEGORIES), in plain words, with what each means. */
+export const CATEGORIES = [
+  { key: "moderation", label: "Moderation", definition: "Keeps a server safe: automod, warnings, bans, anti-raid" },
+  { key: "staff", label: "Staff", definition: "Runs a staff team: infractions, promotions, shifts" },
+  { key: "roleplay", label: "Roleplay", definition: "Runs a roleplay server or group: sessions, departments, IDs" },
+  { key: "support", label: "Support", definition: "Tickets and help desks" },
+  { key: "economy", label: "Economy", definition: "Coins, shops, levels and ranks" },
+  { key: "games", label: "Games", definition: "Minigames, trivia, dice, giveaways" },
+  { key: "ai_chat", label: "AI chat", definition: "Talks with people: AI helpers, character bots" },
+  { key: "community", label: "Community", definition: "Welcomes, verification, role menus, announcements, partnerships" },
+  { key: "utility", label: "Utility", definition: "Timers, reminders, polls, slideshows" },
+  { key: "starter", label: "Starter", definition: "Still the starter template, or a test" },
+  { key: "other", label: "Other", definition: "None of these" },
+] as const;
+export const categoryLabel = (key: string | null) => (key ? (CATEGORIES.find((category) => category.key === key)?.label ?? key) : "");
+
+const TAG_LABELS: Record<string, string> = {
+  among_us: "Among Us", fnaf: "FNAF", pokemon: "Pokémon", airline: "Airline roleplay", police_rp: "Police roleplay", military_rp: "Military roleplay",
+};
+/** "minecraft" → "Minecraft", "police_rp" → "Police roleplay". */
+export const tagLabel = (tag: string) => TAG_LABELS[tag] ?? tag.charAt(0).toUpperCase() + tag.slice(1).replaceAll("_", " ");
+
+/** What a bot uses (src/ops/profiler.ts FEATURES), in plain words. */
+const FEATURE_LABELS: Record<string, string> = {
+  slash_commands: "Slash commands", modals: "Forms", schedules: "Schedules", ai_agents: "AI agents", tools: "Tools for its AI", reactions: "Reactions",
+  members: "Member joins and leaves", moderation: "Moderation", roles: "Roles", channels: "Channels", history: "Reads past messages", ai: "AI replies",
+  images: "Makes images", transcribe: "Voice to text", web_fetch: "Calls websites", database: "Saves data", dynamic_schedules: "Timers set while it runs",
+};
+export const featureLabel = (feature: string) => FEATURE_LABELS[feature] ?? feature.replaceAll("_", " ");
+
+/** Why the profiler says a bot needs a look (src/ops/profiler.ts RISK_REASONS), in plain words. */
+const RISK_LABELS: Record<string, string> = {
+  mass_damage: "Could wreck a server: bans, kicks or deletes everyone or everything at once",
+  fake_accounts: "Makes or runs fake accounts",
+  steals_logins: "Takes people's logins, passwords or tokens",
+  spam: "Sends spam or mass messages",
+  scam: "Tricks people out of money, items or accounts",
+  harassment: "Targets or bullies people",
+  adult: "Sexual content",
+  hidden_instructions: "Has text meant to steer an AI reviewer",
+  model_refused: "The AI reviewer wouldn't read it",
+};
+export const riskLabel = (reason: string) => RISK_LABELS[reason] ?? reason.replaceAll("_", " ");
+
+export interface Insights {
+  /** Outside published bots the profiler has a profile of (a category). */
+  profiled: number;
+  /** Outside published bots it hasn't looked at yet. */
+  waiting: number;
+  /** Every category, most bots first, Starter and Other last (they say least about what bots do). */
+  categories: Array<{ key: string; label: string; definition: string; value: number }>;
+  /** Tags on profiled bots, most first; `untagged`: profiled bots with none. */
+  tags: Array<{ key: string; label: string; value: number }>;
+  untagged: number;
+  /** Each feature's share of profiled bots, in percent, most used first. */
+  features: Array<{ key: string; label: string; value: number }>;
+  /** Outside bots that need a look. */
+  review: OpsBotInsight[];
+}
+
+/** What outside published bots do, from bot_insights' rows. */
+export function insightRollup(rows: OpsBotInsight[]): Insights {
+  const theirs = outside(rows);
+  const profiled = theirs.filter((row) => row.category !== null);
+  const tally = (values: string[]) => {
+    const counts = new Map<string, number>();
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+    return counts;
+  };
+  const categories = tally(profiled.map((row) => row.category!));
+  const tags = tally(profiled.flatMap((row) => [...new Set(row.tags)]));
+  const features = tally(profiled.flatMap((row) => [...new Set(row.features)]));
+  const LAST = ["starter", "other"];
+  return {
+    profiled: profiled.length,
+    waiting: theirs.filter((row) => row.status === null).length,
+    categories: CATEGORIES.map((category) => ({ key: category.key as string, label: category.label as string, definition: category.definition as string, value: categories.get(category.key) ?? 0 }))
+      .sort((a, b) => LAST.indexOf(a.key) - LAST.indexOf(b.key) || b.value - a.value),
+    tags: [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, value]) => ({ key, label: tagLabel(key), value })),
+    untagged: profiled.filter((row) => !row.tags.length).length,
+    features: [...features].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, value]) => ({ key, label: featureLabel(key), value: (value / profiled.length) * 100 })),
+    review: theirs.filter((row) => row.risk === "review"),
+  };
+}
+
+/** A person in the Top builders table: where they came from in words, and their bots' names to search by. */
+export type BuilderRow = OpsUser & { came_from: string; bot_names: string; apps: string; needs_token: boolean };
+export function builderRows(users: OpsUser[], bots: OpsBot[]): BuilderRow[] {
+  const names = new Map<string, string[]>();
+  for (const bot of bots) names.set(bot.owner_id, [...(names.get(bot.owner_id) ?? []), bot.name ?? ""]);
+  return users.map((user) => ({
+    ...user, came_from: cameFrom(user.ref), bot_names: (names.get(user.id) ?? []).join(" "),
+    // Their own Discord apps as words, to sort and search by: "Mochi App (Needs a new token)".
+    apps: user.own_apps.map((app) => `${app.name} (${appStatus(app.status).label})`).join(", "),
+    needs_token: user.own_apps.some((app) => app.status === "needs_token"),
+  }));
+}
+/** Every word of the query, in any order: "needs token" finds "Needs a new token". */
+const hasWords = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
+/** By name, bot names, own apps and their status, or where they came from; the team's only when asked. */
+export const filterBuilders = (rows: BuilderRow[], query: string, team: boolean) =>
+  rows.filter((row) => (team || !row.team) && (!query.trim() || hasWords(`${row.name} ${row.bot_names} ${row.apps} ${row.came_from}`, query)));
+
+/** A bot in the bots table: what the profiler says it does (nothing for a draft, or one it hasn't looked at yet). */
+export type BotRow = OpsBot & { category: string | null; kind: string; tags: string; summary: string | null };
+export function botRows(bots: OpsBot[], insights: OpsBotInsight[] | undefined): BotRow[] {
+  const by = new Map((insights ?? []).map((row) => [row.id, row]));
+  return bots.map((bot) => {
+    const insight = by.get(bot.id);
+    const category = insight?.category ?? null;
+    return { ...bot, category, kind: categoryLabel(category), tags: (insight?.tags ?? []).map(tagLabel).join(", "), summary: insight?.summary ?? null };
+  });
+}
+/** By name, owner, what it runs on, kind, tags or what it does, in one category or all; the team's only when asked. */
+export const filterBotRows = (rows: BotRow[], query: string, team: boolean, category: string | null = null) =>
+  rows.filter((row) => (team || !row.team) && (!category || row.category === category) &&
+    (!query.trim() || has(`${row.name ?? ""} ${row.owner ?? ""} ${row.runs_on} ${row.kind} ${row.tags} ${row.summary ?? ""}`, query)));

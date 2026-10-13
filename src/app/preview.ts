@@ -1,10 +1,11 @@
 import { randomInt } from "node:crypto";
 import type {
-  BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
-  OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
+  ButtonStyle, CHANNEL_KINDS, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, isLayout, isSnowflake, parseCustomId,
+  parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -12,8 +13,11 @@ import {
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
-/** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
-export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: PreviewFileMeta[] };
+/**
+ * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
+ * their bytes). Content and embeds, or a layout.
+ */
+export type PreviewMessage = Omit<ContentMessage, "files" | "layout"> & { layout?: LayoutComponent[]; files?: PreviewFileMeta[] };
 /** A previewed message's file: its name, type and size, and once kept (PreviewFiles), where it is. */
 export interface PreviewFileMeta { name: string; contentType: string; size: number; url?: string }
 
@@ -50,8 +54,8 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
 
 /**
  * The Discord part of a preview's BotHost: messages are checked as the real host checks them (sizes, embeds,
- * components, namespaced custom ids) and recorded, never sent. Any channel and message are accepted: the preview has
- * no guild, and the builder sees what the bot tried.
+ * components, namespaced custom ids) and recorded, never sent. Any channel is accepted (the preview has no guild, and
+ * the builder sees what the bot tried), but as live, only the bot's own messages may be edited or deleted.
  */
 type DiscordHost = BotHost["discord"];
 
@@ -61,22 +65,28 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "manageChannels">;
+  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "manageChannels" | "modals">;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
   /** Whether the live bot may use a channel (one it is added to, or made): else its actions there carry a warning. */
   private readonly live: ((channel: Snowflake) => Promise<boolean>) | null;
+  /** Whether an earlier run's message is a layout (sent as one, or edited into one): it can't be edited back. */
+  private readonly sentLayout: ((messageId: Snowflake) => Promise<boolean>) | null;
+  /** Whether an earlier run posted a message (the preview's ledger): the bot may edit and delete only its own. */
+  private readonly sent: ((messageId: Snowflake) => Promise<boolean>) | null;
   /** The channels and roles made in this event. */
   private readonly made = new Set<Snowflake>();
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
-    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "manageChannels">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
-    live?: (channel: Snowflake) => Promise<boolean>;
+    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "manageChannels" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
+    live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
     this.live = options.live ?? null;
+    this.sentLayout = options.sentLayout ?? null;
+    this.sent = options.sent ?? null;
     this.manifest = options.manifest ?? {};
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
@@ -95,7 +105,7 @@ export class RecordingDiscordHost implements DiscordHost {
 
   private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, modals: new Set(Object.keys(this.manifest.modals ?? {})) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -149,12 +159,35 @@ export class RecordingDiscordHost implements DiscordHost {
   async edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
-    this.actions.push({ type: "edit", channel: target, messageId, message: this.message(message, false), ...await this.warning(target) });
+    if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
+    const written = this.message(message, false);
+    if (!written.layout && await this.isLayout(messageId)) {
+      throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
+    }
+    this.actions.push({ type: "edit", channel: target, messageId, message: written, ...await this.warning(target) });
+  }
+
+  /** Whether a message is a layout: one of this event's, or an earlier run's. */
+  private async isLayout(messageId: Snowflake): Promise<boolean> {
+    const here = this.actions.some(action => ((action.type === "reply" || action.type === "send") && action.id === messageId || action.type === "edit" && action.messageId === messageId) && action.message.layout);
+    return here || (await this.sentLayout?.(messageId).catch(() => false) ?? false);
+  }
+
+  /**
+   * Whether a message is the bot's own, as the live host decides (src/discord/host.ts): a component's message in its
+   * channel, or one it posted (this event's, or an earlier run's). A person's message, or one the preview never saw, isn't.
+   */
+  private async own(channel: Snowflake, messageId: Snowflake): Promise<boolean> {
+    const e = this.event;
+    if (e.kind === "interaction" && e.message?.id === messageId && channel === e.channel) return true;
+    if (this.actions.some(action => action.type === "reply" && action.id === messageId && channel === e.channel || action.type === "send" && action.id === messageId && action.channel === channel)) return true;
+    return await this.sent?.(messageId).catch(() => false) ?? false;
   }
 
   async delete(channel: Snowflake, messageId: Snowflake) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
+    if (!await this.own(target, messageId)) throw new HostError("a bot can only delete its own messages");
     this.actions.push({ type: "delete", channel: target, messageId, ...await this.warning(target) });
   }
 
@@ -166,7 +199,7 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview
-  // has no server, so any channel is the bot's.
+  // has no server, so any channel is the bot's, but the test channels (testChannel).
 
   private note(note: string, fields: { id?: Snowflake; channel?: Snowflake } = {}) {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
@@ -227,18 +260,29 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Removed ${this.person(snowflake(user, "user"))} from ${this.place(snowflake(channel, "channel"))}`, { channel });
   }
 
+  /**
+   * The test channels (`#try`, `#general`): the live bot's own channels, which it didn't make, so the live host refuses
+   * them where it takes only what the bot made. An id the preview doesn't know may be one an earlier run made: allowed.
+   */
+  private testChannel(id: Snowflake) { return !!this.labels.get(id)?.startsWith("#") && !this.made.has(id); }
+
   async editThread(thread: Snowflake, edit: ThreadEdit) {
     requireCapability(this.manifest, "channels", "editThread");
     const where = snowflake(thread, "thread");
     const changes = checkThreadEdit(edit);
+    if (this.labels.get(where)?.startsWith("#")) throw new HostError("ctx.discord.editThread takes a thread in the bot's channels (or in one it made)");
     const said = [changes.name !== undefined ? `renamed it “${changes.name}”` : "", changes.archived !== undefined ? (changes.archived ? "archived it" : "reopened it") : "", changes.locked !== undefined ? (changes.locked ? "locked it" : "unlocked it") : ""].filter(Boolean);
     this.note(`${this.place(where)}: ${said.join(", ")}`, { channel: where });
   }
 
   async deleteChannel(channel: Snowflake, options: ModerationOptions = {}) {
     if (!this.manifest.manageChannels) requireCapability(this.manifest, "channels", "deleteChannel");
+    const where = snowflake(channel, "channel");
     const checked = checkModeration(options);
-    this.note(`Deleted ${this.place(snowflake(channel, "channel"))}${this.why(checked)}`, { channel });
+    if (!this.manifest.manageChannels && this.testChannel(where)) {
+      throw new HostError("ctx.discord.deleteChannel takes a channel the bot made (createChannel); any channel in its servers needs `manageChannels: true` in the bot's manifest");
+    }
+    this.note(`Deleted ${this.place(where)}${this.why(checked)}`, { channel });
   }
 
   async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null, options: ModerationOptions = {}) {
@@ -247,6 +291,9 @@ export class RecordingDiscordHost implements DiscordHost {
       requireCapability(this.manifest, "roles", "setPermissions");
     }
     const where = snowflake(channel, "channel");
+    if (!this.manifest.manageChannels && this.testChannel(where)) {
+      throw new HostError("ctx.discord.setPermissions takes a channel the bot made (createChannel); any channel in its servers needs `manageChannels: true` in the bot's manifest");
+    }
     const who = checkTarget(target);
     const bits = checkPermissions(permissions);
     const checked = checkModeration(options);
@@ -319,6 +366,12 @@ export class RecordingDiscordHost implements DiscordHost {
     const known = PREVIEW_ROLES.find(role => role.id === id);
     return this.labels.get(id) ?? (known ? `role ${known.name}` : `role ${id}`);
   }
+  /** A test server role (PREVIEW_ROLES): not the bot's, so editRole and deleteRole refuse it as live. */
+  private ownRole(role: unknown, call: string) {
+    const id = snowflake(role, "role");
+    if (PREVIEW_ROLES.some(known => known.id === id)) throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); give and take others with addRole and removeRole`);
+    return id;
+  }
   private why(options: ModerationOptions) { return options.reason ? ` (reason: ${options.reason})` : ""; }
 
   async kick(guild: Snowflake, user: Snowflake, options: ModerationOptions) {
@@ -380,14 +433,14 @@ export class RecordingDiscordHost implements DiscordHost {
 
   async editRole(role: Snowflake, edit: RoleEdit) {
     requireCapability(this.manifest, "roles", "editRole");
-    const id = snowflake(role, "role");
+    const id = this.ownRole(role, "editRole");
     const body = checkRoleEdit(edit);
     this.note(`Edited ${this.role(id)}: ${Object.keys(body).join(", ")}`, { id });
   }
 
   async deleteRole(role: Snowflake) {
     requireCapability(this.manifest, "roles", "deleteRole");
-    const id = snowflake(role, "role");
+    const id = this.ownRole(role, "deleteRole");
     this.note(`Deleted ${this.role(id)}`, { id });
   }
 
@@ -448,31 +501,83 @@ export function previewMessages(runs: Array<{ request: Record<string, any> | nul
   return after !== null ? sorted.slice(0, options.limit) : sorted.slice(-options.limit);
 }
 
-const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<PreviewButton["style"]>>;
-type PreviewButton = Extract<NonNullable<OutgoingMessage["components"]>[number]["components"][number], { type: "button" }>;
+const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<MessageButton["style"]>>;
 
 const emojiText = (emoji: { name: string; id?: string; animated?: boolean }) => emoji.id ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>` : emoji.name;
 const ownId = (customId: string) => parseCustomId(customId)?.id ?? customId;
 
+type Built = Record<string, any>;
+
+function writtenButton(item: Built): MessageButton {
+  const form = item.custom_id ? parseFormCustomId(item.custom_id) : null;
+  return {
+    type: "button", label: item.label, style: STYLE_NAMES[item.style],
+    ...(item.custom_id ? { customId: form ? form.id : ownId(item.custom_id) } : {}), ...(form ? { modal: form.modal } : {}), ...(item.url ? { url: item.url } : {}),
+    ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+  };
+}
+
+const PICKER_NAMES = Object.fromEntries(Object.entries(PICKER_SELECTS).map(([name, type]) => [type, name])) as Record<number, MessagePickerSelect["type"]>;
+const CHANNEL_KIND_NAMES = Object.entries(CHANNEL_KINDS) as Array<[ChannelKind, readonly number[]]>;
+
+/** A member, role, mentionable or channel select as the bot wrote it. */
+function writtenPicker(item: Built): MessagePickerSelect {
+  const defaults = (item.default_values ?? []) as Array<{ id: string; type: "user" | "role" | "channel" }>;
+  const type = PICKER_NAMES[item.type]!;
+  const kinds = item.channel_types as number[] | undefined;
+  return {
+    type, customId: ownId(item.custom_id), min: item.min_values, max: item.max_values,
+    ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+    ...(defaults.length ? { defaults: defaults.map(entry => (type === "mentionableSelect" ? (entry.type === "role" ? { role: entry.id } : { user: entry.id }) : entry.id)) } : {}),
+    ...(kinds ? { channelTypes: CHANNEL_KIND_NAMES.filter(([, types]) => types.every(t => kinds.includes(t))).map(([name]) => name) } : {}),
+    ...(item.disabled ? { disabled: true } : {}),
+  };
+}
+
+function writtenRow(row: Built): MessageRow {
+  return {
+    type: "row",
+    components: (row.components as Built[]).map(item => item.type === ComponentType.BUTTON
+      ? writtenButton(item)
+      : item.type === ComponentType.STRING_SELECT ? {
+        type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
+        ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+      } : writtenPicker(item)),
+  };
+}
+
+const writtenMedia = (item: Built): LayoutMedia => ({ url: item.media.url, ...(item.description ? { description: item.description } : {}), ...(item.spoiler ? { spoiler: true } : {}) });
+
+/** A checked layout component (validate.ts built it, so it is one of these) as the bot wrote it. */
+function writtenLayout(item: Built): LayoutComponent {
+  switch (item.type) {
+    case ComponentType.CONTAINER:
+      return {
+        type: "container", components: (item.components as Built[]).map(writtenLayout) as Array<Exclude<LayoutComponent, { type: "container" }>>,
+        ...(item.accent_color !== undefined ? { accentColor: item.accent_color } : {}), ...(item.spoiler ? { spoiler: true } : {}),
+      };
+    case ComponentType.SECTION:
+      return {
+        type: "section", text: (item.components as Built[]).map(text => text.content as string),
+        accessory: item.accessory.type === ComponentType.BUTTON ? writtenButton(item.accessory) : { type: "thumbnail", ...writtenMedia(item.accessory) },
+      };
+    case ComponentType.TEXT_DISPLAY: return { type: "text", content: item.content };
+    case ComponentType.MEDIA_GALLERY: return { type: "gallery", items: (item.items as Built[]).map(writtenMedia) };
+    case ComponentType.FILE: return { type: "file", url: item.file.url, ...(item.spoiler ? { spoiler: true } : {}) };
+    case ComponentType.SEPARATOR:
+      return { type: "separator", ...(item.divider === false ? { divider: false } : {}), ...(item.spacing ? { spacing: item.spacing === 2 ? "large" : "small" } : {}) };
+    default: return writtenRow(item);
+  }
+}
+
 /** A checked payload as the bot's message again (the shape the panel draws, with the bot's own custom ids). */
 function asWritten(payload: DiscordMessagePayload): PreviewMessage {
   const message: PreviewMessage = {};
-  if (payload.content !== undefined) message.content = payload.content;
+  if (typeof payload.content === "string") message.content = payload.content;
   if (payload.embeds?.length) message.embeds = payload.embeds as PreviewMessage["embeds"];
   if (payload.components?.length) {
-    message.components = (payload.components as Array<{ components: Array<Record<string, any>> }>).map(row => ({
-      type: "row" as const,
-      components: row.components.map(item => item.type === ComponentType.BUTTON
-        ? {
-          type: "button" as const, label: item.label, style: STYLE_NAMES[item.style],
-          ...(item.custom_id ? { customId: ownId(item.custom_id) } : {}), ...(item.url ? { url: item.url } : {}),
-          ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
-        }
-        : {
-          type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
-          ...(item.placeholder ? { placeholder: item.placeholder } : {}),
-        }),
-    }));
+    if (isLayout(payload)) message.layout = (payload.components as Built[]).map(writtenLayout);
+    else message.components = (payload.components as Built[]).map(writtenRow);
   }
   if ((payload.flags ?? 0) & MessageFlags.EPHEMERAL) message.ephemeral = true;
   if (payload.files?.length) message.files = payload.files.map(file => ({ name: file.name, contentType: file.contentType, size: file.data.byteLength }));

@@ -38,6 +38,16 @@ it("words rolling back and deleting, a deleted bot's name from its result", () =
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { deleted: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");
 });
 
+it("remove_app names the app (its bot's, or the result's) and what happens to its bot", () => {
+  const under = { ...mochi, app: { id: "1300", name: "Pebble", avatarUrl: null, status: "deleted" as const } };
+  const words = approvalWords("bot__remove_app", { app: "1300" }, under);
+  expect(words).toMatchObject({ title: "Remove Pebble from Camel?", confirm: "Remove it", tone: "danger", done: "You removed Pebble" });
+  expect(words.detail).toBe("Pebble was deleted on Discord. mochi moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. Pebble stops counting toward your 5 apps.");
+  // An app that runs no bot, named once it ran by its result.
+  expect(approvalWords("bot__remove_app", { app: "1300" }, null).title).toBe("Remove this Discord app from Camel?");
+  expect(approvalWords("bot__remove_app", { app: "1300" }, null, { removed: { id: "1300", name: "Pebble", status: "ready" } }).done).toBe("You removed Pebble");
+});
+
 it("asks plainly for any other tool that waits for an approval", () => {
   expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi)).toMatchObject({
     title: "Allow “switch app”?",

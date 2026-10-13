@@ -19,7 +19,7 @@ export const Me = z.object({
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
-  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding or node: counts, names and times only"),
+  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"),
   summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
@@ -38,13 +38,16 @@ export const Binding = z.object({
 
 export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 
-export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
+export const AppStatus = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
   oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
   messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
   problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
   tokenLastedMinutes: z.number().int().optional().describe("needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public"),
+  commandsProblem: z.string().optional().describe("When its slash commands and buttons don't reach it: what is wrong and what to do"),
+  commandsFixUrl: z.string().optional().describe("With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal"),
+  entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({
@@ -54,7 +57,8 @@ export const Bot = z.object({
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
-  lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event that was a use (an event's `used`)"),
+  usesLast24h: z.number().int().describe("How many of its events in the last 24 hours were uses (an event's `used`)"),
   bindings: z.array(Binding),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
@@ -104,6 +108,7 @@ export const CheckResult = z.object({
   handlers: z.array(z.enum(HANDLERS)).optional()
     .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
+  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it"),
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
@@ -118,9 +123,12 @@ export const PreviewRequest = z.object({
   values: z.array(z.string()).optional().describe("interaction: a select's values"),
   messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on; reaction: the message reacted to"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
-  attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id"),
+  attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order"),
   replyTo: z.string().max(20).optional().describe("message: the id of the message it replies to (a reply to the bot addresses it)"),
-  fields: z.record(z.string(), z.string().max(4000)).optional().describe("interaction: a command's form, submitted (customId: the command's name), by field id"),
+  fields: z.record(z.string(), z.string().max(4000)).optional().describe("interaction: a form, submitted (a command's: customId its name; a button's: modal its name, customId the button's): text inputs and radio groups by field id"),
+  selected: z.record(z.string(), z.array(z.string().max(100)).max(25)).optional().describe("interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id"),
+  checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes, by field id"),
+  modal: z.string().max(32).optional().describe("interaction: the manifest modal a button opened (customId: the button's own, messageId: its message)"),
   as: z.enum(["alex", "sam"]).optional().describe("Say it as someone else in the server, not the bot's owner"),
   channel: z.enum(["try", "general"]).optional().describe("In the test channel's other channel (#general), not its own"),
 }).meta({ id: "PreviewRequest" });
@@ -156,9 +164,12 @@ export const PreviewRun = z.object({
     attachments: z.array(z.object({
       id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(),
       voice: z.object({ seconds: z.number() }).optional(),
-    })).optional().describe("A message: its files, as the bot got them"),
+    })).optional().describe("A message's files, or a command's attachment options', as the bot got them"),
     replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
-    fields: z.record(z.string(), z.string()).optional().describe("interaction: a command's form, submitted"),
+    fields: z.record(z.string(), z.string()).optional().describe("interaction: a form, submitted"),
+    selected: z.record(z.string(), z.array(z.string())).optional().describe("interaction: a form's selects and checkbox groups"),
+    checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes"),
+    modal: z.string().optional().describe("interaction: the manifest modal a button opened"),
     as: z.string().optional().describe("Who said it, when not the owner"), channel: z.string().optional().describe("Where, when not the test channel's own"),
     schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
     auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
@@ -199,6 +210,7 @@ export const Version = z.object({
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
+  warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),
 }).meta({ id: "Version" });
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
 
@@ -208,15 +220,20 @@ export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake
 export const BotEventRow = z.object({
   id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),
   wallMs: z.number(), cpuMs: z.number().nullable(), at: z.string(),
-  name: z.string().nullable().describe("A command's name or a component's customId; null for messages and schedules"),
+  name: z.string().nullable().describe("A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages"),
   user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
   channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
+  ignored: z.boolean().describe("The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"),
+  used: z.boolean().describe("It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({
   items: z.array(item).describe("Newest first"), nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
 }).meta({ id });
-export const EventPage = page(BotEventRow, "EventPage");
+export const EventPage = z.object({
+  items: z.array(BotEventRow).describe("Newest first"), nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
+  hidden: z.boolean().optional().describe("With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page)"),
+}).meta({ id: "EventPage" });
 export const LogPage = page(BotLogRow, "LogPage");
 
 export const BuilderSession = z.object({
@@ -243,12 +260,18 @@ export const BuilderState = z.object({
   teamMessages: z.array(TeamMessage).describe("Messages from the camel team not yet given to camel-builder, the oldest first: the chat shows them as the team's (asking marks them seen), and they go to camel-builder with the next message"),
 }).meta({ id: "BuilderState" });
 
+const PresenceStatus = z.enum(["online", "idle", "dnd", "invisible"]).describe("Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)");
+const ActivityType = z.enum(["custom", "playing", "streaming", "listening", "watching", "competing"])
+  .describe("What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it");
 export const DiscordApp = z.object({
   id: snowflake.describe("The application id"), botUserId: snowflake,
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   description: z.string().describe("The application's description (its About me)"),
-  activity: z.string().nullable().describe("Its custom status on Discord"),
-  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one"),
+  activity: z.string().nullable().describe("Its activity's text on Discord: a custom status, or what activityType says it is doing"),
+  presenceStatus: PresenceStatus,
+  activityType: ActivityType,
+  activityUrl: z.string().nullable().describe("The stream's link, for a streaming activity"),
+    status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"),
   statusDetail: z.string().nullable(),
   botId: z.string().nullable().describe("The bot it serves"),
   messageContent: z.boolean().describe("Whether the Message Content intent is on"),
@@ -292,7 +315,37 @@ const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
   banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
+  presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
+  activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
 }).meta({ id: "UpdateApp" });
+// A bot's per-server profile on the camel app (src/discord/server-profiles.ts).
+export const UpdateBotProfile = z.object({
+  displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
+  bio: z.string().max(400).nullable().optional().describe("Its About me in its servers: 190 characters at most"),
+  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
+  banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
+}).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
+export const BotProfile = z.object({
+  displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  updatedAt: z.string().describe("ISO 8601"),
+}).meta({ id: "BotProfile" });
+const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
+export const ServerIdentity = z.object({
+  guildId: snowflake, guildName: z.string().nullable(),
+  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
+  others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
+  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
+  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
+  why: z.string().describe("The reason in words"),
+  notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
+  state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
+  error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
+}).meta({ id: "ServerIdentity" });
+export const ServerProfile = z.object({
+  profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
+  servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
+}).meta({ id: "ServerProfile" });
+
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 

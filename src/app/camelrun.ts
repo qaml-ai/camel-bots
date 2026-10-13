@@ -6,16 +6,26 @@
 
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
-/** A camelRun answer that was not 2xx: its status, and its code and message when it gave them. */
+/** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
 export class CamelRunError extends Error {
   readonly status: number;
   readonly code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** How long camelRun asked to wait (Retry-After, on a 429 or 503), in ms. */
+  readonly retryAfterMs?: number;
+  constructor(status: number, message: string, code?: string, retryAfterMs?: number) {
     super(message);
     this.name = "CamelRunError";
     this.status = status;
     if (code) this.code = code;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** A Retry-After header (seconds, or an HTTP date) in ms from now; undefined without one. */
+function retryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 }
 
 /** A request's record (GET /v1/agents/:id/requests/:id): `state` running or completed, and its outcome once settled. */
@@ -37,6 +47,12 @@ export interface RunResult {
   output?: unknown;
 }
 
+/**
+ * A model in camelRun's catalog, as GET /v1/models answers it (the fields read here): `id` as "provider/model-id",
+ * whether the tenant has a key for it, whether it reasons, its most output tokens, and its prices in USD per million tokens.
+ */
+export interface CamelRunModel { id: string; available?: boolean; reasoning?: boolean; maxTokens?: number; cost?: { input?: number; output?: number } }
+
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
 
@@ -55,7 +71,10 @@ export class CamelRun {
     const text = await response.text();
     let body: any = null;
     try { body = text ? JSON.parse(text) : null; } catch {}
-    if (!response.ok) throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined);
+    if (!response.ok) {
+      throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined,
+        retryAfter(response.headers.get("retry-after")));
+    }
     return body as T;
   }
 
@@ -116,9 +135,12 @@ export class CamelRun {
     return data;
   }
 
-  /** The latest page of the agent's history: at least `limit` messages, in whole turns (null when there is no agent). */
-  history(agentId: string, limit: number, signal?: AbortSignal) {
-    return this.call<{ entries?: Array<{ index: number; message: any }>; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}`, {
+  /**
+   * A page of the agent's history: at least `limit` messages, in whole turns, oldest first (null when there is no agent).
+   * The latest, or the one ending before index `before`: a page's `next` is the older page's `before`, null at the start.
+   */
+  history(agentId: string, limit: number, signal?: AbortSignal, before?: number) {
+    return this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}`, {
       ok404: true, ...(signal ? { signal } : {}),
     });
   }
@@ -128,6 +150,11 @@ export class CamelRun {
     const month = now.toISOString().slice(0, 7);
     const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
     return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  }
+
+  /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */
+  async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
+    return (await this.call<CamelRunModel[]>("GET", "/v1/models?available=true", signal ? { signal } : {})) ?? [];
   }
 
   /** Stop the agent's running turn and the ones queued behind it. */

@@ -24,7 +24,8 @@ export interface ChannelBots {
   /** The link that adds a Discord app (a bot's own, or the shared one) to the server, or grants it `permissions` there. */
   appInstallUrl(app: Snowflake, guild: Snowflake, permissions?: bigint): string;
   /** The permissions a bot asks its servers for (its manifest's: botPermissions). */
-  permissions(bot: string): Promise<bigint>;
+  /** What the bot asks its servers for, on the app it runs on (or `on` that kind of app). */
+  permissions(bot: string, on?: "shared" | "own"): Promise<bigint>;
   /** The shared camel app: `/camel` installed to a user runs in servers it isn't in. */
   sharedAppId: Snowflake;
   /** Where people make bots. */
@@ -75,7 +76,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
         if (code === "app_not_installed" && bot.app) {
           return {
             content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
-            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild, await bots.permissions(bot.id)) }] }],
+            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild, await bots.permissions(bot.id, "own")) }] }],
           };
         }
         if (code === "app_not_installed") {

@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { decodeRecord, encodeRecord } from "../src/storage/log.ts";
 import { classify } from "../src/storage/sql-text.ts";
 import { NoSuchKey, type S3Client } from "@aws-sdk/client-s3";
 import { FsObjectStore, MemoryObjectStore, S3ObjectStore, SqlRefused } from "../src/storage/index.ts";
-import { tempDir } from "./storage-helpers.ts";
+import { dump, tempDir } from "./storage-helpers.ts";
 
 test("classify: schema changes, one statement per call, no CREATE TABLE ... AS", () => {
   for (const sql of ["create table t (id integer primary key)", "  -- note\n/* x */ CREATE INDEX i ON t(v);", "drop table t", "alter table t add column v", "create unique index i on t(v)"]) {
@@ -31,6 +34,54 @@ test("log records round-trip every kind of step", () => {
   ];
   assert.deepEqual(decodeRecord(encodeRecord(steps)), steps);
   assert.throws(() => decodeRecord(encodeRecord(steps).subarray(0, 8)), /Truncated/);
+});
+
+test("the commit says whether the handler wrote, the delivery's row aside, building the changeset once; the record replays the same", () => {
+  const dir = tempDir();
+  const local = new LocalDatabase(join(dir, "once.sqlite"), DEFAULT_LIMITS);
+  local.restore({ rows: [] });
+  const records: Array<{ seq: number; record: Uint8Array; hash: Uint8Array }> = [];
+  const commit = (delivery?: string) => {
+    const prepared = local.prepareCommit(delivery)!;
+    local.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+    records.push(prepared);
+    return { wrote: prepared.wrote, steps: decodeRecord(prepared.record).map(step => step.type) };
+  };
+  local.begin();
+  local.exec("create table big (id integer primary key, v text not null)", []);
+  // The first delivery makes its table: a schema change and a row, neither the handler's.
+  assert.deepEqual(commit("inbox:0"), { wrote: false, steps: ["schema", "schema", "changeset"] });
+
+  // Count what each changeset built: the handler's 2,000 rows must be built once.
+  const session = Object.getPrototypeOf(new DatabaseSync(":memory:").createSession()) as { changeset(): Uint8Array };
+  const original = session.changeset;
+  const built: number[] = [];
+  session.changeset = function (this: unknown) { const bytes = original.call(this); built.push(bytes.byteLength); return bytes; };
+  try {
+    local.begin();
+    local.exec("with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000) insert into big (id, v) select i, hex(randomblob(50)) from n", []);
+    // Its rows, then the delivery's in a step of its own.
+    assert.deepEqual(commit("inbox:1"), { wrote: true, steps: ["changeset", "changeset"] });
+  } finally { session.changeset = original; }
+  assert.equal(built.filter(bytes => bytes > 10_000).length, 1, `changesets built: ${built.join(", ")}`);
+  // Nothing but the delivery's row: it didn't write. Nor in a transaction it left open, which the commit rolls back.
+  local.begin();
+  assert.deepEqual(commit("inbox:2"), { wrote: false, steps: ["changeset"] });
+  local.begin();
+  local.beginTransaction();
+  local.exec("delete from big", []);
+  assert.deepEqual(commit("inbox:3"), { wrote: false, steps: ["changeset"] });
+  // Without a delivery: one step, as before.
+  local.begin();
+  local.exec("update big set v = 'x' where id = 1", []);
+  assert.deepEqual(commit(), { wrote: true, steps: ["changeset"] });
+
+  // Replaying the log gives the same database.
+  const copy = new LocalDatabase(join(dir, "copy.sqlite"), DEFAULT_LIMITS);
+  copy.restore({ rows: records.map(({ seq, record, hash }) => ({ seq, record, hash })) });
+  copy.close();
+  local.close();
+  assert.equal(dump(join(dir, "copy.sqlite")), dump(join(dir, "once.sqlite")));
 });
 
 for (const [name, make] of [["memory", () => new MemoryObjectStore()], ["filesystem", () => new FsObjectStore(tempDir())]] as const) {

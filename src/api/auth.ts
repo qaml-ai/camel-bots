@@ -2,6 +2,15 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import type { Db } from "../db.ts";
 import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
+import { recordActiveDay } from "../ops/activity.ts";
+import { clip, opsEvent } from "../ops/events.ts";
+
+/**
+ * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
+ * an earlier UTC day, so each day a user is active gets its write (and its user_days row).
+ */
+export const lastSeenDue = (lastSeen: string, now: string) =>
+  `(${lastSeen} is null or ${lastSeen} < ${now} - interval '5 minutes' or (${lastSeen} at time zone 'utc')::date < (${now} at time zone 'utc')::date)`;
 
 /**
  * Signing in with Discord (OAuth2 with PKCE, scopes identify, guilds and email) and the sessions it starts. The cookie
@@ -29,6 +38,57 @@ const SESSION_MS = 30 * 24 * 3600_000;
 const STATE_MS = 10 * 60_000;
 
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
+
+/**
+ * The steps of a sign-in with Discord, for where one failed (signin_failed): `callback`, Discord sent back an error, or
+ * no code or state; `state`, no such sign-in, or one older than 10 minutes; `token`, exchanging the code; `me`, asking
+ * Discord who signed in; `save`, their account and session, and anything after.
+ */
+export type SigninStage = "callback" | "state" | "token" | "me" | "save";
+
+/**
+ * An error from Discord's answer: the person gets the ApiError as ever, and operations its HTTP status and its OAuth
+ * `error` (invalid_grant, invalid_client, access_denied) when it gave one. Nothing else of the answer is kept.
+ */
+class DiscordAnswerError extends ApiError {
+  readonly discordStatus: number | null;
+  readonly discordError: string | null;
+  constructor(status: number, code: string, message: string, discord: { status?: number; error?: string | null }) {
+    super(status, code, message);
+    this.name = "DiscordAnswerError";
+    this.discordStatus = discord.status ?? null;
+    this.discordError = discord.error ? clip(discord.error, 40) : null;
+  }
+}
+
+/**
+ * A sign-in with Discord that failed: the person is sent back with its code (an ApiError's, else signin_failed), and
+ * operations get the step it failed at, what Discord said and the sign-in's ref once known (Auth.signinFailed).
+ */
+export class SigninError extends ApiError {
+  readonly stage: SigninStage;
+  readonly ref: string | null;
+  readonly discordStatus: number | null;
+  readonly discordError: string | null;
+  /** An error the sign-in didn't expect: its text, clipped (tokens redacted). */
+  readonly unexpected: string | null;
+
+  /** `error` as a sign-in's failure at `stage`, unless it is one already (which keeps its own stage). */
+  static of(error: unknown, stage: SigninStage, ref: string | null): SigninError {
+    return error instanceof SigninError ? error : new SigninError(error, stage, ref);
+  }
+
+  constructor(error: unknown, stage: SigninStage, ref: string | null) {
+    const known = error instanceof ApiError ? error : null;
+    super(known?.status ?? 500, known?.code ?? "signin_failed", known?.message ?? "The sign-in failed");
+    this.name = "SigninError";
+    this.stage = stage;
+    this.ref = ref;
+    this.discordStatus = error instanceof DiscordAnswerError ? error.discordStatus : null;
+    this.discordError = error instanceof DiscordAnswerError ? error.discordError : null;
+    this.unexpected = known ? null : clip(error);
+  }
+}
 
 export class Auth {
   private readonly config: AuthConfig;
@@ -95,40 +155,78 @@ export class Auth {
       body: new URLSearchParams({ client_id: this.config.clientId, client_secret: this.config.clientSecret, ...params }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new ApiError(401, "discord_refused", `Discord refused the sign-in (${response.status})`);
+    if (!response.ok) {
+      // Its OAuth `error` tells a wrong client secret (invalid_client) from a used or wrong code (invalid_grant). None
+      // when the answer isn't JSON (a proxy's error page, say).
+      const answer = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new DiscordAnswerError(401, "discord_refused", `Discord refused the sign-in (${response.status})`,
+        { status: response.status, error: typeof answer?.error === "string" ? answer.error : null });
+    }
     const token = await response.json() as { access_token: string; refresh_token?: string; expires_in?: number };
     return { access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
   }
 
-  /** GET /auth/discord/callback: the session cookie for the user who signed in. */
-  async finish(url: URL): Promise<{ cookie: string; user: User; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
-    const state = url.searchParams.get("state"), code = url.searchParams.get("code");
-    if (url.searchParams.get("error")) throw new ApiError(400, "signin_cancelled", "The sign-in was cancelled");
-    if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
-    const { rows } = await this.config.db.query(
-      "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref", [state, STATE_MS / 1000]);
-    if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
-    const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
-    const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean }>(tokens.access, "/users/@me");
-    const user: User = {
-      id: me.id, name: me.global_name || me.username,
-      avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
-    };
-    // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
-    // says it's verified, and only to tell them their bot went offline (src/ops/owner-notices.ts); a sign-in without the
-    // email scope keeps the one there.
-    const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
-    await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
-      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
-        email = case when $6 then excluded.email else users.email end`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email ?? null, email !== undefined]);
-    const id = base64url(randomBytes(32));
-    await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
-      [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
-    return {
-      cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, next: localPath(rows[0].next),
-      idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,
-    };
+  /**
+   * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
+   * (`isNew`), and its ref (the link it came from), for operations. A failure is a SigninError with the step it got to.
+   */
+  async finish(url: URL): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
+    let stage: SigninStage = "callback", ref: string | null = null;
+    try {
+      const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
+      if (error) throw new DiscordAnswerError(400, "signin_cancelled", "The sign-in was cancelled", { error });
+      if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
+      stage = "state";
+      const { rows } = await this.config.db.query(
+        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref", [state, STATE_MS / 1000]);
+      if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
+      ref = rows[0].idea_ref ?? null;
+      stage = "token";
+      const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
+      stage = "me";
+      const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean }>(tokens.access, "/users/@me");
+      stage = "save";
+      const user: User = {
+        id: me.id, name: me.global_name || me.username,
+        avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
+      };
+      // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
+      // says it's verified, and only to tell them their bot went offline (src/ops/owner-notices.ts); a sign-in without the
+      // email scope keeps the one there.
+      const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
+      const { rows: [saved] } = await this.config.db.query(`
+        insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
+        on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
+          email = case when $6 then excluded.email else users.email end
+        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined]);
+      const id = base64url(randomBytes(32));
+      await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
+        [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
+      return {
+        cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
+        idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,
+      };
+    } catch (error) {
+      throw SigninError.of(error, stage, ref);
+    }
+  }
+
+  /**
+   * A sign-in's outcome, for operations (docs/operations/observability.md): a log line, and an ops event written after,
+   * never waited for. These fields only: never the code, state, verifier, tokens, client secret, email or the rest of
+   * Discord's answer.
+   */
+  signinCompleted(user: string, isNew: boolean, ref: string | null) {
+    console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref }));
+    void opsEvent(this.config.db, "signin_completed", user, { isNew, ref });
+  }
+
+  signinFailed(failure: SigninError) {
+    const { code, stage, discordStatus: status, discordError, ref, unexpected: error } = failure;
+    console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, ...(error ? { error } : {}) }));
+    void opsEvent(this.config.db, "signin_failed", code, {
+      stage, ...(status !== null ? { status } : {}), ...(discordError ? { discordError } : {}), ...(ref ? { ref } : {}), ...(error ? { error } : {}),
+    });
   }
 
   /**
@@ -152,11 +250,17 @@ export class Auth {
   async session(request: Request): Promise<Session | null> {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
-    // And when the user was last seen (users.last_seen_at, for operations), at most every 5 minutes.
+    // And when the user was last seen (users.last_seen_at, for operations): at most every 5 minutes, and at a new UTC
+    // day's first request (lastSeenDue). Each time, that write's UTC day is one of their active days (user_days),
+    // written after, never waited for.
     const { rows } = await this.config.db.query(`
       with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
-      seen as (update users set last_seen_at = now() where id = (select id from signed) and (last_seen_at is null or last_seen_at < now() - interval '5 minutes'))
-      select * from signed`, [id]);
+      seen as (
+        update users set last_seen_at = now() where id = (select id from signed) and ${lastSeenDue("last_seen_at", "now()")}
+        returning to_char((last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as day
+      )
+      select signed.*, (select day from seen) as seen_day from signed`, [id]);
+    if (rows[0]?.seen_day) void recordActiveDay(this.config.db, rows[0].id, rows[0].seen_day);
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
   }
 
@@ -199,7 +303,7 @@ export class Auth {
     let response: Response;
     try { response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }); }
     catch { throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"); }
-    if (response.status === 401) throw new ApiError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again");
+    if (response.status === 401) throw new DiscordAnswerError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again", { status: 401 });
     if (response.status === 429) {
       const body = await response.json().catch(() => null) as { retry_after?: number } | null;
       const wait = Math.max(0, Number(body?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000);
@@ -207,9 +311,9 @@ export class Auth {
         await new Promise(resolve => setTimeout(resolve, wait));
         return this.discord<T>(accessToken, path, retries - 1);
       }
-      throw new ApiError(429, "rate_limited", `Discord is rate limiting this; try again in ${Math.max(1, Math.ceil(wait / 1000))} s`);
+      throw new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${Math.max(1, Math.ceil(wait / 1000))} s`, { status: 429 });
     }
-    if (!response.ok) throw new ApiError(502, "discord_error", `Discord answered ${response.status}`);
+    if (!response.ok) throw new DiscordAnswerError(502, "discord_error", `Discord answered ${response.status}`, { status: response.status });
     return await response.json() as T;
   }
 }

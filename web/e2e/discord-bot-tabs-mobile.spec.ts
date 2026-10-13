@@ -24,7 +24,7 @@ test("phone: Versions with a roll back to confirm, and Channels", async ({ page 
 test("phone: Settings, on Camel's app and on its own", async ({ page }) => {
   let panel = await open(page, "bot_mochi", "seeded", "Settings");
   await panel.getByRole("button", { name: "Pause, download or delete" }).tap();
-  await panel.getByLabel("Name").fill("Mochi Two");
+  await panel.getByLabel("Name", { exact: true }).fill("Mochi Two");
   await expect(panel.getByRole("button", { name: "Save" })).toBeVisible();
   await noSideScroll(page);
   panel = await open(page, "bot_juniper", "apps", "Settings");

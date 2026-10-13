@@ -140,14 +140,18 @@ export class Schedules {
     throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : full);
   }
 
-  /** `ctx.schedule.cancel`: remove one of the bot's own schedules or alarms; a name it has none of is fine. */
-  async cancel(bot: string, name: unknown) {
+  /**
+   * `ctx.schedule.cancel`: remove one of the bot's own schedules or alarms; a name it has none of is fine. Whether one
+   * was removed (bot_events.worked: cancelling nothing is no work).
+   */
+  async cancel(bot: string, name: unknown): Promise<boolean> {
     if (typeof name !== "string") throw new HostError("A schedule's name is a string");
     const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest'", [bot, name]);
     if (!rowCount) {
       const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2", [bot, name]);
       if (manifest.rowCount) throw new HostError(`"${name}" is a schedule of the bot's manifest: remove it there`);
     }
+    return !!rowCount;
   }
 
   /**

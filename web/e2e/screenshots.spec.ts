@@ -49,9 +49,21 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("dialog", { name: "Switch mochi's app" })).toBeVisible();
     await shot(page, "09-switch-app", width);
 
-    // The team's dashboard, the whole page.
+    // The team's dashboard, each tab's whole page.
     await page.goto("/ops?mock=seeded&fast&mockOps=team");
+    await expect(page.getByRole("table", { name: "Share of each sign-up week who came back, by weeks since they signed up" })).toBeVisible();
+    await page.screenshot({ path: `${DIR}/10-ops-growth-${width}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("tab", { name: "Usage" }).click();
     await expect(page.getByRole("table", { name: "Bots" }).getByRole("row").nth(1)).toBeVisible();
-    await page.screenshot({ path: `${DIR}/10-ops-${width}.png`, fullPage: true, animations: "disabled" });
+    await expect(page.getByRole("table", { name: "Largest servers" })).toBeVisible();
+    await page.screenshot({ path: `${DIR}/11-ops-usage-${width}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("tab", { name: "Health" }).click();
+    await expect(page.getByRole("region", { name: "Bot profiler" }).getByRole("meter")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem")).toHaveCount(3);
+    await page.screenshot({ path: `${DIR}/12-ops-health-${width}.png`, fullPage: true, animations: "disabled" });
+    // Just after a release: before the profiler's first rounds and the servers' first count, the cards say so.
+    await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
+    await expect(page.getByRole("region", { name: "Largest servers" }).getByText(/^Shows after the next count/)).toBeVisible();
+    await page.screenshot({ path: `${DIR}/13-ops-usage-fresh-${width}.png`, fullPage: true, animations: "disabled" });
   });
 }

@@ -8,7 +8,8 @@ import { clip } from "./events.ts";
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
  * node holds the `ops:owner-notices` lease: an own app that runs a bot and is down (its token reset: needs_token; turned
  * off: disabled; its gateway offline or reconnecting) is an incident (app_incidents) until it is ready and connected
- * again. Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
+ * again. One deleted on Discord isn't: its owner deleted it, and the bot's page says to remove it (its incident, if
+ * one was open, closes quietly). Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
  * have their verified address. When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
  *
  * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
@@ -48,7 +49,7 @@ export async function downApps(db: Db): Promise<DownApp[]> {
   const { rows } = await db.query(`
     select a.application_id, a.name, a.owner, a.status, a.updated_at, a.gateway_state, a.gateway_detail, a.gateway_since, d.bot, d.name as bot_name
     from discord_apps a join discord_bots d on d.app = a.application_id
-    where a.status <> 'ready' or a.gateway_state in ('offline', 'reconnecting')`);
+    where a.status <> 'deleted' and (a.status <> 'ready' or a.gateway_state in ('offline', 'reconnecting'))`);
   return rows.map(row => {
     const reason: DownReason = row.status === "needs_token" ? "needs_token" : row.status === "disabled" ? "disabled" : "offline";
     return {

@@ -3,8 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi, previewSpent } from "../src/app/ai.ts";
+import { CamelRunAi, maskModel, previewSpent } from "../src/app/ai.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
+import { modelWarnings } from "../src/api/bots.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
@@ -333,6 +334,19 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
+    // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
+    await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, undefined);
+    const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
+    await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, "bots/the-model");
+    // A bot whose owner we gave their own budget (users.ai_daily_usd) has that a day, and is told it once it's used.
+    await db.query("insert into users (id, name, ai_daily_usd) values ('xan', 'Xan', 2)");
+    await db.query("insert into app_bots (bot, owner) values ('d', 'xan')");
+    await ai.run("d", { prompt: "hi" });
+    assert.equal(runs.at(-1)!.body.spendLimit.usd, 2);
+    await db.query("update bot_ai_spend set usd = 2 where bot = 'd'");
+    await assert.rejects(ai.run("d", { prompt: "more" }), /used today's AI budget \(\$2\)/);
 
     // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
@@ -381,6 +395,117 @@ test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (t
     // Refused outright (402: the tenant at its cap): the service's.
     replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit of $1000.00" } } });
     await assert.rejects(ai.run("t", { prompt: "hi" }), /AI service's spending limit/);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: the bots' model is never named to a bot: camelRun's words without it, the real ones logged", async () => {
+  assert.equal(maskModel("No azure deployment is configured for azure/gpt-6-luna", "azure/gpt-6-luna"), "No azure deployment is configured for the model");
+  // Any provider/model id, and BOT_MODEL said bare; not a URL's path, a file's or a media type.
+  assert.equal(maskModel("openai/gpt-5 is overloaded (luna-x)", "luna-x"), "the model is overloaded (the model)");
+  for (const kept of ["Fetch https://cdn.example.com/a/b failed: image/png in src/bot.ts", "src/app/agents.ts:12"]) assert.equal(maskModel(kept), kept);
+  assert.equal(maskModel("Unknown model openai/gpt-5.1-mini."), "Unknown model the model.");
+
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const failed = (code: string, message: string, cost = 0) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code, message }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const server = await serve(async (req, res) => {
+    for await (const _ of req);
+    const reply = replies.shift()!;
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  const logged: string[] = [];
+  console.error = (line: string) => { logged.push(line); };
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "azure/gpt-6-luna" });
+    replies.push(failed("model_key_missing", "No azure deployment is configured for azure/gpt-6-luna"));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => e.message === "The AI run failed: No azure deployment is configured for the model");
+    replies.push(failed("model_error", "anthropic/claude-sonnet-5-5: invalid x-api-key"));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => !/claude|anthropic|luna|azure/.test(e.message));
+    assert.ok(logged.some(line => line.includes("azure/gpt-6-luna") && JSON.parse(line).type === "ai_run_failed"));
+    // A bot asking for a model: logged once per bot (and place), never said to it.
+    const logs = console.log;
+    const ignored: string[] = [];
+    console.log = (line: string) => { ignored.push(line); };
+    try {
+      for (const bot of ["b", "b", "c"]) {
+        replies.push({ status: 200, body: { id: "run_x", status: "completed", text: "ok", error: null, usage: { costUsd: 0 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+        assert.deepEqual(await ai.run(bot, { prompt: "hi", model: "openai/gpt-5" }), { text: "ok" });
+      }
+    } finally { console.log = logs; }
+    assert.deepEqual(ignored.map(line => JSON.parse(line)), [{ type: "ai_model_ignored", bot: "b", place: "ctx.ai" }, { type: "ai_model_ignored", bot: "c", place: "ctx.ai" }]);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credit, rate or a 5xx, once", async () => {
+  // Each create answers the next scripted reply, and records the model it was asked for.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const models: Array<string | undefined> = [];
+  const limits: number[] = [];
+  const done = (cost: number) => ({ status: 200, body: { id: "run_x", status: "completed", text: "ok", output: null, error: null, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const failed = (message: string, cost: number) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code: "model_error", message }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    models.push(body.model);
+    limits.push(body.spendLimit.usd);
+    const reply = replies.shift()!;
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  const logged: any[] = [];
+  console.error = (line: string) => { logged.push(JSON.parse(line)); };
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spend = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const url = `http://127.0.0.1:${server.port}`;
+    const ai = new CamelRunAi({ db, url, apiKey: "k", dailyUsd: 1, model: "azure/luna", fallbackModel: "anthropic/sonnet" });
+
+    // A run that failed for credit: billed what it used, and the fallback gets what is left, once.
+    replies.push(failed("402 Insufficient credit on the deployment", 0.1), done(0.2));
+    assert.deepEqual(await ai.run("a", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models, ["azure/luna", "anthropic/sonnet"]);
+    assert.deepEqual(limits, [1, 0.9]);
+    assert.ok(Math.abs(await spend("a") - 0.3) < 1e-9);
+    assert.equal(logged.filter(line => line.type === "ai_model_fallback").length, 1);
+    // Rate limited (429) and a provider's 500 as camelRun words a run's; a 5xx from camelRun itself.
+    replies.push(failed("429 Too Many Requests", 0), done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    replies.push(failed("500 Internal Server Error", 0), done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models.slice(2), ["azure/luna", "anthropic/sonnet", "azure/luna", "anthropic/sonnet"]);
+    // camelRun's own 5xx: the SDK tries the create 4 times (same idempotency key), then the fallback takes it.
+    models.length = 0;
+    const unavailable = { status: 503, body: { error: { code: "unavailable", message: "busy" } } };
+    replies.push(unavailable, unavailable, unavailable, unavailable, done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models, ["azure/luna", "azure/luna", "azure/luna", "azure/luna", "anthropic/sonnet"]);
+    // Only once: the fallback failing too fails the call, and nothing else is tried.
+    models.length = 0;
+    replies.push(failed("429 Too Many Requests", 0), failed("503 Service Unavailable on anthropic/sonnet", 0));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => /The AI run failed/.test(e.message) && !/sonnet|luna/.test(e.message));
+    assert.equal(models.length, 2);
+    // Other failures aren't retried.
+    models.length = 0;
+    replies.push(failed("context length exceeded", 0));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), /The AI run failed/);
+    assert.equal(models.length, 1);
+
+    // Without BOT_MODEL_FALLBACK, as before: the failed run fails the call.
+    const plain = new CamelRunAi({ db, url, apiKey: "k", dailyUsd: 1, model: "azure/luna" });
+    models.length = 0;
+    replies.push(failed("429 Too Many Requests", 0));
+    await assert.rejects(plain.run("c", { prompt: "hi" }), /The AI run failed/);
+    replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit" } } });
+    await assert.rejects(plain.run("c", { prompt: "hi" }), /AI service's spending limit/);
+    assert.deepEqual(models, ["azure/luna", "azure/luna"]);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -486,7 +611,107 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
   } finally { console.error = errors; server.close(); }
 });
 
+test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run; over its limits, refused in words for people first", async () => {
+  // POST /v1/transcriptions hears a question; /v1/runs answers the next scripted reply, or a finished run.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const calls: Array<{ path: string; body: any }> = [];
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    calls.push({ path: req.url!, body: JSON.parse(text) });
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/transcriptions") return res.end(JSON.stringify({ text: "What is this?", language: "en", durationSeconds: 5, model: "openai/gpt-transcribe", costUsd: 0.000375 }));
+    const reply = replies.shift() ?? { status: 200, body: { id: "run_1", status: "completed", text: "a cat", output: undefined, error: null, usage: { costUsd: 0.004 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } };
+    res.statusCode = reply.status;
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const url = "https://cdn.discordapp.com/attachments/1/2/image.png?ex=1";
+    const other = "https://cdn.discordapp.com/attachments/1/3/image.png?ex=1";
+    const png = { url, name: "image.png", contentType: "image/png", size: 1_000 };
+
+    // Attachments by URL (camelRun fetches them), images made and bytes inline; a type from the name when none is
+    // given, and pasted images' one name made two.
+    assert.deepEqual(await ai.run("b", { prompt: "Describe it", images: [png, { url: other, name: "image.png", size: 2_000 }, { data: new Uint8Array([1, 2, 3]), name: "image-1.png", contentType: "image/png" }, { data: new Uint8Array([4, 5]), name: "Photo.JPG" }] }), { text: "a cat" });
+    assert.deepEqual(calls[0], { path: "/v1/runs", body: {
+      input: [
+        { type: "text", text: "Describe it" },
+        { type: "file", url, name: "image.png", contentType: "image/png" },
+        { type: "file", url: other, name: "image-2.png", contentType: "image/png" },
+        { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
+        { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
+      ],
+      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, wait: true,
+    } });
+    // Their tokens are the run's: its cost on the day, and the next run's limit what is left.
+    assert.equal(await spent("b"), 0.004);
+    // Audio says what to do with them, without a prompt.
+    await ai.run("b", { audio: [{ url: "https://cdn.discordapp.com/attachments/1/4/voice-message.ogg", name: "voice-message.ogg" }], images: [png] });
+    assert.deepEqual(calls[2].body.input, [{ type: "text", text: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]" }, { type: "file", url, name: "image.png", contentType: "image/png" }]);
+    assert.equal(calls[2].body.spendLimit.usd, 0.995625);
+    // A type's parameters and case dropped; none, or octet-stream (a preview's file from a camelRun volume may say
+    // so), is the name's; a pasted image's name made apart from one already taken too.
+    await ai.run("b", { prompt: "x", images: [
+      { url, name: "image.png", contentType: "image/PNG; charset=binary" },
+      { url: other, name: "image.png" },
+      { data: new Uint8Array([1]), name: "image-2.png", contentType: "application/octet-stream" },
+      { url, name: "image.png", contentType: "image/png" },
+    ] });
+    assert.deepEqual(calls.at(-1)!.body.input.slice(1).map((file: any) => [file.name, file.contentType]), [
+      ["image.png", "image/png"], ["image-2.png", "image/png"], ["image-2-2.png", "image/png"], ["image-3.png", "image/png"],
+    ]);
+
+    // Over camelRun's limits, or with nothing said: refused before it is asked.
+    const asked = calls.length;
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png, png, png, png, png] }), /^HostError: ctx.ai takes 4 images at most$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ url, name: "scan.bmp", contentType: "image/bmp" }] }), /^HostError: images\[0\] is image\/bmp; the model sees PNG, JPEG, GIF or WebP images$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png, { url, name: "photo" }] }), /^HostError: images\[1\] is of no known type; the model sees PNG, JPEG, GIF or WebP images$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array([1]), name: "notes.bin", contentType: "application/octet-stream" }] }), /^HostError: images\[0\] is of no known type/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ ...png, size: 5 * 1024 * 1024 + 1 }] }), /^HostError: images\[0\] is over 5 MiB, the most an image the model sees may be$/);
+    // Bytes go with the run, 4 MiB in all: one over that is too large alone.
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(4.5 * 1024 * 1024), name: "big.png" }] }), /^HostError: images\[0\] is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(6 * 1024 * 1024), name: "big.png" }] }), /images\[0\] is over 4 MiB/);
+    const half = { data: new Uint8Array(2.5 * 1024 * 1024), name: "half.png" };
+    await assert.rejects(ai.run("b", { prompt: "x", images: [half, half] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments$/);
+    await assert.rejects(ai.run("b", { images: [png] }), /^HostError: ctx.ai needs a prompt with its images, saying what to do with them \(or messages or audio\)$/);
+    await assert.rejects(ai.run("b", { prompt: " ", images: [png] }), /needs a prompt with its images/);
+    assert.equal(calls.length, asked);
+
+    // camelRun's own words for images it won't take.
+    replies.push({ status: 415, body: { error: "images[0] could not be fetched (404)", code: "FILE_UNREADABLE" } });
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /^HostError: The AI request was refused: images\[0\] could not be fetched \(404\)$/);
+    // Without images, a refusal is a failure as before.
+    replies.push({ status: 400, body: { error: "input is invalid", code: "INVALID_REQUEST" } });
+    await assert.rejects(ai.run("b", { prompt: "x" }), /^HostError: The AI request failed; try again$/);
+    // A used-up day refuses images as any request.
+    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /used today's AI budget/);
+    assert.equal(calls.length, asked + 2);
+  } finally { console.error = errors; server.close(); }
+});
+
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);
+});
+
+test("model warnings: a model named for ctx.ai or a manifest agent is ignored, said without failing", () => {
+  const warned = modelWarnings({ agents: { help: { instructions: "Help", model: "x/y" }, other: { instructions: "Other" } } }, {
+    "bot.ts": "await ctx.ai({\n  prompt,\n  model: 'x',\n});",
+    "lib/short.ts": "const model = 'x'; ctx.ai({ prompt, model })",
+    "lib/plain.ts": "ctx.ai({ prompt: 'the model is fine' }); const model = 1;",
+  });
+  assert.deepEqual(warned, [
+    "ctx.ai's model option (in bot.ts) is ignored: camel chooses the model every bot's AI runs on",
+    "ctx.ai's model option (in lib/short.ts) is ignored: camel chooses the model every bot's AI runs on",
+    "Agent \"help\"'s model is ignored: camel chooses the model every bot's AI runs on",
+  ]);
+  assert.deepEqual(modelWarnings(undefined, { "bot.ts": "ctx.ai({ prompt })" }), []);
 });

@@ -174,3 +174,27 @@ test("errors carry Discord's code; 5xx is retried for non-POST requests only", a
   await assert.rejects(rest().post(`/channels/${C1}/messages`, { body: {} }), DiscordApiError);
   assert.equal(fake.requests.length, 1, "a POST isn't retried: it may have been applied");
 });
+
+test("an interaction webhook Discord doesn't know yet (Unknown Webhook right after the ack) is tried again; others aren't", async () => {
+  const unknown = { status: 404, body: { code: 10015, message: "Unknown Webhook" } };
+  let n = 0;
+  fake.handler = () => (n++ < 2 ? unknown : { body: { id: "9" } });
+  const started = Date.now();
+  assert.deepEqual(await rest().patch("/webhooks/1234/tok-en/messages/@original", { auth: false, body: { content: "hi" } }), { id: "9" });
+  assert.equal(fake.requests.length, 3);
+  assert.ok(Date.now() - started >= 700, "250 then 500 ms apart");
+
+  fake.requests.length = 0;
+  fake.handler = () => unknown;
+  await assert.rejects(rest().post("/webhooks/1234/tok-en", { auth: false, body: { content: "hi" } }), (e: unknown) => e instanceof DiscordApiError && e.code === 10015);
+  assert.equal(fake.requests.length, 4, "an expired token: three more tries, then its error");
+
+  fake.requests.length = 0;
+  fake.handler = () => ({ status: 404, body: { code: 10015, message: "Unknown Webhook" } });
+  await assert.rejects(rest().post("/webhooks/1234", { body: {} }), DiscordApiError);
+  assert.equal(fake.requests.length, 1, "not an interaction's webhook");
+  fake.handler = () => ({ status: 404, body: { code: 10008, message: "Unknown Message" } });
+  fake.requests.length = 0;
+  await assert.rejects(rest().patch("/webhooks/1234/tok-en/messages/@original", { auth: false, body: {} }), DiscordApiError);
+  assert.equal(fake.requests.length, 1, "another 404");
+});

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet } from "@tanstack/react-router";
+import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useRef } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
@@ -154,13 +154,17 @@ const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ de
 const ops = createRoute({
   getParentRoute: () => root,
   path: "/ops",
+  /** `tab`: usage or health, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
+  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "health"]).optional().catch(undefined) }),
   component: function Ops() {
+    const { tab } = ops.useSearch();
+    const navigate = useNavigate({ from: "/ops" });
     return (
       <RequireMe>
         {(me) =>
           me.ops ? (
             <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
-              <OpsPage />
+              <OpsPage tab={tab ?? "growth"} onTab={(next, replace) => void navigate({ search: (prev) => ({ ...prev, tab: next === "growth" ? undefined : next }), replace })} />
             </Suspense>
           ) : (
             <NotAllowed />
