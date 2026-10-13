@@ -46,6 +46,9 @@ import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { Triage, type TriageWrites } from "../ops/triage.ts";
+import { TRIAGE_PATH } from "../ops/triage-agent.ts";
+import { GitHubApp } from "../ops/triage-github.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -141,6 +144,17 @@ export interface NodeConfig {
    * false` turns its rounds off (tests run them by hand).
    */
   ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
+  /**
+   * The alert-triage agent's tool server at /ops/triage/mcp (src/ops/triage.ts; docs/operations/triage-agent.md), with
+   * `web`: off without it, and then the route is a 404. `github`: the camel-triage GitHub App's credentials and the one
+   * repository it files issues in. `writes` is dry-run unless set (TRIAGE_WRITES): nothing reaches GitHub. `digest`:
+   * true emails the day's digest to the watcher's address (through issueReports' mailer and sender), else it is
+   * recorded only. `spend: false` leaves the agent's daily spend limit to tests.
+   */
+  triage?: {
+    github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
+    writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
+  };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
@@ -426,10 +440,28 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}) });
+  // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
+  let triage: Triage | undefined;
+  if (config.triage && config.web) {
+    try {
+      const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
+      triage = new Triage({
+        db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
+        runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
+        ...(config.triage.writes ? { writes: config.triage.writes } : {}), ...(config.triage.limits ? { limits: config.triage.limits } : {}),
+        ...(config.triage.digest && mailer && from && alertTo.length ? { digest: { mailer, from, to: alertTo } } : {}),
+      });
+      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from) }));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
+    }
+  }
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
+    // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
+    if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);
@@ -553,6 +585,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const profiler = config.profiler ? new BotProfiler({ db, ownership, ...camelRunConfig, ...config.profiler }) : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  if (config.triage?.spend !== false) triage?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -580,6 +613,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    triage?.stop();
     accepting = false;
     clearInterval(prune);
     clearInterval(previewAlarms);

@@ -13,8 +13,8 @@ optional secret goes in three separate steps, each safe on its own:
 3. A flag wires it into the task definitions (`inject_ops_read_token`, saved in prod.tfvars), and a deploy rolls the
    tasks onto them. `infra/apply.sh` refuses the flag while the value is missing.
 
-The three `GITHUB_APP_*` stop after step 2: nothing reads them yet. They get one flag of their own when the triage
-tool server lands.
+The three `GITHUB_APP_*` have one flag of their own, `inject_github_app`, which wires the three together for the
+triage tool server: its step 3 is in [triage-agent.md](triage-agent.md), "Turning it on".
 
 ## Runbook
 
@@ -104,7 +104,7 @@ Needs AWS credentials for 904534089871 and `CLOUDFLARE_API_TOKEN` (infra/terrafo
 
    The header goes through stdin (`-H @-`), so the token is in neither the shell history nor the process list. The
    logs then have one `{"type":"ops_read_token","token":"<id>",...,"status":200}` line for it. The GitHub App's are checked when
-   the triage tool server that reads them lands.
+   the triage tool server is turned on ([triage-agent.md](triage-agent.md)).
 
 Rotating `OPS_READ_TOKEN` later is steps 3 and 6 (with the old and new token comma separated first:
 docs/operations/observability.md). While it is wired, never leave it without a value: tasks could not start.

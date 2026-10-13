@@ -53,6 +53,12 @@ const release = {
 // (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it, GPT-6 Luna otherwise.
 const profiler = profilerFromEnv(env);
 if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
+// The alert-triage agent's tool server (/ops/triage/mcp, docs/operations/triage-agent.md): only with TRIAGE=on and the
+// camel-triage GitHub App's three credentials. TRIAGE_REPO: where it files issues (qaml-ai/camel-bots). TRIAGE_WRITES:
+// dry-run unless `on` (`off` refuses every write). TRIAGE_DIGEST=email sends the day's digest to OPS_ALERT_TO.
+const triageGitHub = env.GITHUB_APP_ID && env.GITHUB_APP_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY
+  ? { appId: env.GITHUB_APP_ID.trim(), installationId: env.GITHUB_APP_INSTALLATION_ID.trim(), privateKey: env.GITHUB_APP_PRIVATE_KEY.includes("\n") ? env.GITHUB_APP_PRIVATE_KEY : env.GITHUB_APP_PRIVATE_KEY.replace(/\\n/g, "\n"), repo: env.TRIAGE_REPO ?? "qaml-ai/camel-bots" } : undefined;
+if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
@@ -92,6 +98,7 @@ const node = await createNode({
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
+  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email" } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
   // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),
