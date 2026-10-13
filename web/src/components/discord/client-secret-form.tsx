@@ -28,9 +28,9 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
         <li>
           Open{" "}
           <a className="text-dc-link hover:underline" href={oauthPortalUrl} target="_blank" rel="noreferrer">
-            {appName}'s OAuth2 page<span className="sr-only"> (opens in a new tab)</span>
+            {appName}'s page on Discord's developer site<span className="sr-only"> (opens in a new tab)</span>
           </a>
-          . Under <b className="text-foreground">Redirects</b>, add this and save:
+          . Under <b className="text-foreground">Redirects</b>, add this link and save:
           <span className="mt-1 flex flex-wrap items-center gap-2">
             <code className="min-w-0 rounded bg-dc-field px-1.5 py-0.5 font-mono text-[12px] break-all text-foreground">{installRedirectUri}</code>
             <Button
@@ -49,7 +49,7 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
           </span>
         </li>
         <li>
-          Copy its <b className="text-foreground">Client Secret</b> (Reset Secret shows a new one), paste it here, and turn it on.
+          On the same page, click <b className="text-foreground">Reset Secret</b>, then <b className="text-foreground">Copy</b>, and paste it below.
         </li>
       </ol>
       <form

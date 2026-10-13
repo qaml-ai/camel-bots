@@ -134,7 +134,7 @@ test("a token refused soon after it was added: the notice says why and how, with
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/bots/bot_pebble?mock=problems&fast");
-  await expect(notice(page, "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels.")).toBeVisible();
+  await expect(notice(page, "Pebble isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.")).toBeVisible();
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
   await expect(field).toBeFocused();
@@ -515,8 +515,12 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
 
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
+  // Optional, so its steps on Discord's developer site wait behind Set it up.
+  await expect(panel).toContainText("Optional. Without it, Add to Discord still works: you pick the channel here.");
+  await expect(panel.getByText("/auth/install/callback")).toHaveCount(0);
+  await panel.getByRole("button", { name: /^Set it up/ }).click();
   await expect(panel.getByText("/auth/install/callback")).toBeVisible();
-  await expect(panel.getByRole("link", { name: /OAuth2 page/ })).toHaveAttribute("href", /\/oauth2$/);
+  await expect(panel.getByRole("link", { name: /page on Discord's developer site/ })).toHaveAttribute("href", /\/oauth2$/);
   const secret = panel.getByRole("textbox", { name: "Client secret" });
   await secret.fill("a-wrong-secret-0123456789");
   await panel.getByRole("button", { name: "Turn on", exact: true }).click();

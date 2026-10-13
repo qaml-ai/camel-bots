@@ -32,7 +32,7 @@ test("a channel its owner wrote in that it isn't added to: Add it there, and the
 test("Message Content off, for a bot that reads messages: Turn it on", async ({ page }) => {
   await page.goto("/bots/bot_nimbus?mock=unheard&fast");
   await page.getByRole("button", { name: "Add to #off-topic" }).click();
-  const off = notice(page, "Message Content is off for Nimbus, so nimbus only reads messages that mention it, reply to it, or are DMs.");
+  const off = notice(page, "Nimbus can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.");
   await expect(off).toBeVisible();
   await page.locator("main").getByRole("button", { name: "Turn it on" }).first().click();
   await expect(off).toHaveCount(0);

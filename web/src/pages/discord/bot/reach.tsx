@@ -10,14 +10,14 @@ import { Notice, small } from "./problems";
  * Why its own app's bot misses messages while its slash commands still work (`reachProblem`), with the fix, when
  * nothing `botProblem` names is wrong: a channel its app's role can't see or post in (fixed in Discord: Check again),
  * and for code that reads messages, one its owner wrote in that it isn't added to (Add it there), or Message Content
- * off (Turn it on).
+ * off (Turn it on). With `settingsOpen`, Message Content is left to Settings' Discord app row, so it shows once.
  */
-export function ReachNotice({ bot }: { bot: Bot }) {
+export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsOpen?: boolean }) {
   const client = useQueryClient();
   const own = bot.app?.status === "ready" ? bot.app : null;
   const reach = useReach(bot.id, !!own);
   const app = useApp(own?.id ?? null);
-  const contentOff = !!own && app.data?.messageContent === false;
+  const contentOff = !!own && app.data?.messageContent === false && !settingsOpen;
   // Only then is the draft's check needed: whether its code reads messages.
   const check = useCheck(bot.id, contentOff || !!reach.data?.unheard.length);
   const add = useMutation({
@@ -68,7 +68,10 @@ export function ReachNotice({ bot }: { bot: Bot }) {
     );
   }
   return (
-    <Notice icon="info" text={`Message Content is off for ${own.name}, so ${bot.name} only reads messages that mention it, reply to it, or are DMs.`}>
+    <Notice
+      icon="info"
+      text={`${own.name} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.`}
+    >
       <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
         Turn it on
       </Button>
