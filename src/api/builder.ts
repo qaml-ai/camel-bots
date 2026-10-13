@@ -180,13 +180,14 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
 /**
- * draw_picture: what it draws (a JPEG, at medium quality unless asked for low, which comes out smaller: camelRun takes
- * no compression level), where (the agent's own workspace, which set_bot_profile and set_app_pictures read), how many
+ * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
+ * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
+ * takes no compression level), where (the agent's own workspace, which set_bot_profile and set_app_pictures read), how many
  * pictures camel-builder may draw in one turn (since the person's latest message), and how long camelRun is waited
  * for: as long as it gives the provider (ctx.images waits as long), so a picture it bills is charged.
  */
 export const DRAW_LIMITS = Object.freeze({
-  perTurn: 4, format: "jpeg", quality: "medium", folder: "drawings", promptCharacters: 4_000, timeoutMs: 200_000,
+  perTurn: 4, format: "jpeg", quality: { picture: "medium", banner: "low" }, folder: "drawings", promptCharacters: 4_000, timeoutMs: 200_000,
   /** A claim with no answer this old has lost its process (it waits timeoutMs at most): another attempt takes it over. */
   staleMs: 260_000,
 } as const);
@@ -523,7 +524,7 @@ export class Builder {
     catch (error) {
       if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
-      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: draw it again with draw_picture and quality "low", which comes out smaller`);
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(agent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
       const what = kind === "picture" ? "That picture" : "That banner";
       // Settings: Look in Discord on the camel app (both); under its own app, Picture (no banner there).
       if (!options.own) throw new Error(`${what} is over ${limit}. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.`);
@@ -548,7 +549,7 @@ export class Builder {
   private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
     const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
     if (!prompt) throw new Error("Say what to draw: a prompt");
-    const quality = args.quality ?? DRAW_LIMITS.quality;
+    const quality = args.quality ?? DRAW_LIMITS.quality[args.kind];
     const key = `${caller.agent}:${context.idempotencyKey}`;
     const estimate = imageEstimate({ prompt, quality });
     const answered = (done: Record<string, unknown>) => {
@@ -680,7 +681,7 @@ export class Builder {
       const result = {
         path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
         costUsd, day: new Date().toISOString().slice(0, 10), drawnThisTurn: drawing, perTurn: DRAW_LIMITS.perTurn,
-        ...(fits ? {} : { tooLarge: `Over the ${PROFILE_LIMITS.imageBytes / 1024} KB a look takes: draw it again with quality "low", which comes out smaller` }),
+        ...(fits ? {} : { tooLarge: `Over the ${PROFILE_LIMITS.imageBytes / 1024} KB a look takes: ${args.quality === "low" ? "draw a simpler one (fewer details come out smaller)" : "draw it again with quality \"low\", which comes out smaller"}` }),
       };
       await kept(result);
       this.pruneCalls();
@@ -691,6 +692,12 @@ export class Builder {
       await kept({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: failed }).catch(() => {});
       throw new Error(failed);
     }
+  }
+
+  /** Whether the drawing at `path` (draw_picture's, as its call kept it) was drawn at low quality already. */
+  private async drawnLow(agent: string, path: string): Promise<boolean> {
+    const { rows: [row] } = await this.config.db.query("select result->>'quality' as quality from builder_calls where key like $1 and tool = 'draw_picture' and result->>'path' = $2", [`${agent}:%`, path]).catch(() => ({ rows: [] }));
+    return row?.quality === "low" || (!row && path.endsWith("-banner.jpg"));
   }
 
   /** What today's drawings cost the owner (builder_calls: draw_picture's billed calls), which builder_preview_spend holds. */
@@ -1835,11 +1842,11 @@ export class Builder {
         },
       }),
       draw_picture: tool({
-        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs 1-5¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. \`quality: "low"\` draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
         input: schema.Object({
           prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
           kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
-          quality: schema.Optional(schema.Union([schema.Literal("medium"), schema.Literal("low")])),
+          quality: schema.Optional(schema.Union([schema.Literal("medium"), schema.Literal("low")], { description: "By default medium for a picture, low for a banner" })),
         }),
         // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer
         // (past that, the drawing goes on here and is charged; camelRun's retry of the call answers it).
