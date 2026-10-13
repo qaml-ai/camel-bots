@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { imageDataUri } from "@/lib/image";
+import { profileImage } from "@/lib/look";
 import { EMOJI_CHOICES, slugName } from "@/lib/naming";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
@@ -410,17 +411,19 @@ function PictureRow({ bot }: { bot: Bot }) {
   );
 }
 
-/** Its own app's picture, in Discord too, and More profile options (About me, presence). */
+/** Its own app's picture and banner, in Discord too, and More profile options (About me, presence). */
 function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
   const own = bot.app!;
   const locked = own.status !== "ready";
   const update = useAppUpdate(own.id, bot.id);
   const file = useRef<HTMLInputElement>(null);
+  const bannerFile = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const banner = app?.bannerUrl ?? null;
   return (
     <Row
-      title="Picture"
-      hint={locked ? "You can change it once Discord accepts its token again." : "Changes it in Discord too."}
+      title="Picture and banner"
+      hint={locked ? "You can change them once Discord accepts its token again." : "Changes them in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
       column
     >
@@ -429,6 +432,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
         <input
           ref={file}
           type="file"
+          name="picture"
           accept="image/png,image/jpeg,image/gif,image/webp"
           className="sr-only"
           tabIndex={-1}
@@ -451,6 +455,46 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
           Upload a picture
         </Button>
       </div>
+      {/* Its banner (PATCH /users/@me, as the picture): what its profile shows above its picture. */}
+      {app ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {banner ? <img src={banner} alt="" className="aspect-[5/2] h-16 rounded-md object-cover" /> : null}
+          <input
+            ref={bannerFile}
+            type="file"
+            name="banner"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden
+            onChange={async (event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = "";
+              if (!picked) return;
+              setProblem(null);
+              try {
+                const uri = await profileImage(picked, "banner");
+                update.mutate({ banner: uri }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is updated in Discord`) });
+              } catch (error) {
+                setProblem(errorText(error));
+              }
+            }}
+          />
+          <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => bannerFile.current?.click()}>
+            {banner ? "Change the banner" : "Add a banner"}
+          </Button>
+          {banner ? (
+            <Button
+              variant="text-link"
+              className={small}
+              disabled={locked || update.isPending}
+              onClick={() => update.mutate({ banner: null }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is removed in Discord`) })}
+            >
+              Remove the banner
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {!locked && app ? <ProfileMore key={app.id} bot={bot} app={app} /> : null}
     </Row>
   );

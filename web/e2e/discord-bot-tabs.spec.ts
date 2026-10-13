@@ -382,8 +382,20 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await expect(panel.getByRole("alert")).toContainText(/Try again in \d+ minutes?/);
 
   // A picture, uploaded to Discord.
-  await panel.locator("input[type=file]").setInputFiles({ name: "juniper.png", mimeType: "image/png", buffer: PNG });
+  await panel.locator("input[name=picture]").setInputFiles({ name: "juniper.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByText("Juniper Three's picture is updated in Discord")).toBeVisible();
+
+  // A banner too (none yet), and back to none.
+  await expect(panel.getByRole("button", { name: "Remove the banner" })).toHaveCount(0);
+  await panel.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
+  await expect(page.getByText("Juniper Three's banner is updated in Discord")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Change the banner" })).toBeVisible();
+  const bannerOf = () => page.evaluate(async () => (await (window as unknown as MockWindow).api.apps()).find((app) => app.id === "1300000000000000099")!.bannerUrl);
+  expect(await bannerOf()).toMatch(/^data:image\/png;base64,/);
+  await panel.getByRole("button", { name: "Remove the banner" }).click();
+  await expect(page.getByText("Juniper Three's banner is removed in Discord")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Add a banner" })).toBeVisible();
+  expect(await bannerOf()).toBeNull();
 
   // About me and custom status, one click away.
   await panel.getByRole("button", { name: "More profile options" }).click();
