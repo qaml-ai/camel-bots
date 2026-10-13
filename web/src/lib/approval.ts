@@ -20,6 +20,8 @@ export interface ApprovalWords {
   /** The button that lets it run, and its colour. */
   confirm: string;
   tone: "green" | "blurple" | "danger";
+  /** The button that says no: Not now, or Keep it for what takes something away. The Discord DM card's are the same. */
+  cancel: string;
   /** While it runs. */
   busy: string;
   /** Once it ran. */
@@ -30,11 +32,6 @@ export interface ApprovalWords {
   failed: string;
   /** Once it ran, anything else worth knowing ("Changes since the last save aren't in it."). */
   note?: string;
-  /**
-   * The button that says no. Every card names it, as the Discord DM card does (src/app/builder-dm.ts, APPROVALS): "Not
-   * now", or "Keep it" for removing or deleting something.
-   */
-  cancel?: string;
   /** Pictures it would set, by the agent's path (set_bot_profile's picture and banner): the card shows them. */
   images?: Array<{ label: "Picture" | "Banner"; path: string }>;
 }
@@ -122,9 +119,9 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
               : live
                 ? `${live} goes back to v${asked}.`
                 : `v${asked} becomes its published version again.`,
-          confirm: "Publish",
-          cancel: "Not now",
+          confirm: `Publish v${asked}`,
           tone: "green",
+          cancel: "Not now",
           busy: "Publishing…",
           done: `You put v${asked} live again`,
           declined: "Not published",
@@ -139,8 +136,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
               ? `${live} switches to its saved changes.`
               : "Makes its saved changes a new version, ready to add to Discord.",
         confirm: "Publish",
-        cancel: "Not now",
         tone: "green",
+        cancel: "Not now",
         busy: "Publishing…",
         done: made === null ? "You published it" : `You published v${made}`,
         declined: "Not published",
@@ -153,10 +150,10 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: asked === null ? `Roll back ${name} to an earlier version?` : `Roll back ${name} to v${asked}?`,
         detail: `${name} uses ${asked === null ? "it" : `v${asked}`} in Discord right away. Saved data stays as it is; only the code goes back.`,
         confirm: "Roll back",
-        cancel: "Not now",
         tone: "blurple",
+        cancel: "Not now",
         busy: "Rolling back…",
-        done: asked === null ? "You rolled it back" : made === null ? `You rolled back to v${asked}` : `You rolled back to v${asked} (as v${made})`,
+        done: asked === null ? "You rolled back" : made === null ? `You rolled back to v${asked}` : `You rolled back to v${asked} (as v${made})`,
         declined: "Kept the current version",
         failed: "Didn't roll back",
       };
@@ -171,8 +168,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: `Remove ${name} from ${from}?`,
         detail: `${name} stops reading and answering in ${from}. Its other channels, code and data stay; you can add it back any time.`,
         confirm: "Remove it",
-        cancel: "Keep it",
         tone: "danger",
+        cancel: "Keep it",
         busy: "Removing…",
         done: `You removed ${name} from ${from}`,
         declined: `${name} stays in ${from}`,
@@ -187,8 +184,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: `Let ${which} see members join and leave?`,
         detail: `Turns on Discord's Server Members intent for ${which}, so ${name} hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.`,
         confirm: "Turn it on",
-        cancel: "Not now",
         tone: "blurple",
+        cancel: "Not now",
         busy: "Turning it on…",
         done: `You turned on Server Members for ${which}`,
         declined: "Left it off",
@@ -206,8 +203,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
           ? `${deleted ? `${app} was deleted on Discord. ` : ""}${name} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. ${app} stops counting toward your 5 apps.`
           : `${app} stops counting toward your 5 apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
         confirm: "Remove it",
-        cancel: "Keep it",
         tone: "danger",
+        cancel: "Keep it",
         busy: "Removing…",
         done: `You removed ${app}`,
         declined: `Kept ${app}`,
@@ -274,8 +271,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: `Delete ${name}?`,
         detail: `This erases ${name} for good: its code, its versions and what it saved. It stops answering in Discord.`,
         confirm: `Delete ${name}`,
-        cancel: "Keep it",
         tone: "danger",
+        cancel: "Keep it",
         busy: "Deleting…",
         done: `You deleted ${name}`,
         declined: `Kept ${name}`,
@@ -288,8 +285,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: `Allow “${what}”?`,
         detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
         confirm: "Allow",
-        cancel: "Not now",
         tone: "blurple",
+        cancel: "Not now",
         busy: "Running…",
         done: "You allowed it",
         declined: "Not allowed",

@@ -62,13 +62,13 @@ export const DM_TOKEN_REFUSED = (publicUrl: string) =>
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
 
 /**
- * The approved tools, as their cards ask: the same buttons as the web card's (web/src/lib/approval.ts). Delete names
- * the bot ("Delete mochi").
+ * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
+ * the bot's name and the version the call asks for.
  */
-const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?: boolean }> = {
-  publish_bot: { verb: "Publish", yes: "Publish", no: "Not now" },
+const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, version?: number) => string); no: string; danger?: boolean }> = {
+  publish_bot: { verb: "Publish", yes: (_, version) => version ? `Publish v${version}` : "Publish", no: "Not now" },
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
-  delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
+  delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
@@ -495,7 +495,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(look?.yes ?? (pictures?.removes ? "Remove it" : tool === "delete_bot" && name ? `Delete ${name}` : known?.yes ?? "Allow"), known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(look?.yes ?? (pictures?.removes ? "Remove it" : typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow"), known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(look?.no ?? (pictures?.removes ? "Keep it" : known?.no ?? "Not now"), ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
         // For its status line once it's approved (callStatus).
