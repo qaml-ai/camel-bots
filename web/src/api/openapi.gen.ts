@@ -1531,21 +1531,23 @@ export interface components {
              * @enum {string}
              */
             reason: "first" | "none";
-            /** @description ISO 8601: when the identity bot was added to the server */
+            /** @description ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept) */
             identityAddedAt: string | null;
             /** @description The reason in words */
             why: string;
             /** @description When this bot isn't the one shown: why, and what would change it, in words */
             notShown: string | null;
             /**
-             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
              * @enum {string}
              */
-            state: "applied" | "pending" | "failed";
+            state: "applied" | "pending" | "failed" | "partial";
             error: string | null;
             appliedAt: string | null;
             /** @description When Discord asked to wait: when it's tried again */
             retryAt: string | null;
+            /** @description partial: Discord's screen that grants camel the bot's permissions there, Change Nickname with them, for someone who manages the server */
+            grantUrl: string | null;
         };
         ServerProfile: {
             /** @description null: none, so its servers show camel's name and picture */

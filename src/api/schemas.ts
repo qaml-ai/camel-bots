@@ -337,11 +337,12 @@ export const ServerIdentity = z.object({
   identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
   others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
   reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
-  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
+  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept)"),
   why: z.string().describe("The reason in words"),
   notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
-  state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
+  state: z.enum(["applied", "pending", "failed", "partial"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
+  grantUrl: z.string().nullable().describe("partial: Discord's screen that grants camel the bot's permissions there, Change Nickname with them, for someone who manages the server"),
 }).meta({ id: "ServerIdentity" });
 export const ServerProfile = z.object({
   profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),

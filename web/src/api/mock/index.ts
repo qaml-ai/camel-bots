@@ -96,21 +96,35 @@ function identityIn(guildId: string) {
 }
 /** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
 const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
+/** What of a bot's look a server shows when only its name was refused, as the server says it. */
+function updatedHere(botId: string): string {
+  const profile = state.bots.find((entry) => entry.bot.id === botId)?.profile;
+  const parts = [profile?.avatarUrl && "picture", profile?.bannerUrl && "banner", profile?.bio && "About me"].filter((part): part is string => !!part);
+  const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return list ? `${list.charAt(0).toUpperCase()}${list.slice(1)} updated here, name not yet.` : "Name not updated here yet.";
+}
 function serverIdentity(guildId: string, botId: string): ServerIdentity {
   const { bots, shown } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
   const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
-  const added = shown ? addedAt(shown) : null;
+  const look = state.looks?.[guildId];
+  const added = shown && !look?.addedUnknown ? addedAt(shown) : null;
+  const partial = !!(shown && look?.nameRefused);
   return {
     guildId, guildName: guild?.name ?? null,
     reason: shown ? "first" : "none", identityAddedAt: added,
-    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
     notShown: shown && shown.id !== botId
-      ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+      ? `This bot shows as ${shown.name} here, because ${shown.name} was added here first. To show this bot's look here, ${shown.mine
+        ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
+        : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
       : null,
     identity: shown ? strip(shown) : null,
     others: bots.filter((bot) => bot !== shown).map(strip),
-    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+    state: partial ? "partial" : "applied",
+    error: partial ? `${updatedHere(shown!.id)} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.` : null,
+    appliedAt: new Date().toISOString(), retryAt: null,
+    grantUrl: partial ? `https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands&permissions=274945100864&integration_type=0&guild_id=${guildId}&disable_guild_select=true` : null,
   };
 }
 function serverProfileOf(entry: MockBot): ServerProfile {

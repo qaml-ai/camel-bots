@@ -51,6 +51,11 @@ export interface MockState {
   tokenRequests?: TokenRequest[];
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
+  /**
+   * How a server's look stands, past the rule (`?mock=looks`): `addedUnknown`, when its look's bot was added isn't known
+   * (added before such times were kept); `nameRefused`, everything but the name is shown (camel lacks Change Nickname).
+   */
+  looks?: Record<string, { addedUnknown?: boolean; nameRefused?: boolean }>;
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -328,7 +333,8 @@ const seedPebble = (now: number) =>
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
- * #general, where camel isn't.
+ * #general, where camel isn't. `?mock=looks`: mochi has a look, and is also in Cozy Corner's #general, where when it was
+ * added isn't known, and Book Club's #reading, where Discord took all of its look but the name.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -441,6 +447,15 @@ export function seedState(scenario: string | null): MockState {
       entry.bot.bindings.push({ guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" });
     }
     state.bots.find((entry) => entry.bot.id === "bot_juniper")!.bot.bindings.push({ guildId: GUILDS[2].id, guildName: GUILDS[2].name, channelId: "930000000000000001", channelName: "general" });
+  }
+  if (scenario === "looks") {
+    const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
+    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: appPicture("bot_mochi", "Mochi"), bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
+    mochi.bot.bindings.push(
+      { guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000001", channelName: "general" },
+      { guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" },
+    );
+    state.looks = { [GUILDS[0].id]: { addedUnknown: true }, [BOOK_CLUB.id]: { nameRefused: true } };
   }
   return state;
 }

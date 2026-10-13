@@ -13,13 +13,20 @@
  * should show (a profile saved or cleared, a bot added, removed, renamed or moved) marks the server due, and
  * every node's worker claims due servers (skip locked), works out what it should show, and sends Discord only the
  * fields that differ from what it last applied. A 429 waits Discord's retry_after; a 5xx or a timeout backs off; a
- * refusal (403, 404, 400) is recorded for the bot page and camel-builder, and tried again on the next change.
+ * refusal (403, 404, 400) is recorded for the bot page and camel-builder, and tried again on the next change. Without
+ * Change Nickname, everything but the name is applied (`partial`), and the name is tried again when camel's roles or
+ * their permissions there change (retryRefusedName, from the gateway), as when someone grants it.
+ *
+ * When a bot was added to a server (discord_bindings.created_at) isn't known (added_known false) for servers it was
+ * added to before those times were kept and recorded nowhere else (migrations/073): those sort first, and no date is
+ * said. created_at itself is never null, so code from before that migration reads it as it did.
  */
 
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { newNameRefusal } from "./known-names.ts";
+import { botPermissions, grantUrl } from "./install.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -122,14 +129,23 @@ export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 export interface ServerBot {
   bot: string;
   name: string;
-  /** When it was first added there. */
-  boundAt: Date;
+  /** When it was first added there; null: not known, before such times were kept (migrations/073), so before any known one. */
+  boundAt: Date | null;
+  /** When the bot was made: which of two added at unknown times counts as first (the older bot). */
+  madeAt?: Date;
   hasProfile: boolean;
 }
 
-/** The server's identity bot: the first one added there that has a profile (ties by id), else none. */
+/** Oldest there first: unknown add times first, then by time; ties by the older bot, then by id. */
+export function byAdded(a: ServerBot, b: ServerBot): number {
+  const time = (entry: ServerBot) => entry.boundAt?.getTime() ?? -Infinity;
+  const made = (entry: ServerBot) => entry.madeAt?.getTime() ?? 0;
+  return (time(a) - time(b) || 0) || made(a) - made(b) || a.bot.localeCompare(b.bot);
+}
+
+/** The server's identity bot: the first one added there that has a profile (byAdded), else none. */
 export function identityOf(bots: ServerBot[]): ServerBot | null {
-  return [...bots].filter(entry => entry.hasProfile).sort((a, b) => a.boundAt.getTime() - b.boundAt.getTime() || a.bot.localeCompare(b.bot))[0] ?? null;
+  return [...bots].filter(entry => entry.hasProfile).sort(byAdded)[0] ?? null;
 }
 
 /** Mark servers due: what they show is worked out again shortly (a server already due keeps its time). */
@@ -139,6 +155,38 @@ export async function queueGuilds(sql: Sql | Db, guilds: Snowflake[]): Promise<v
     insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + interval '${DEBOUNCE}' from unnest($1::text[]) as g (guild)
     on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}')`,
     [[...new Set(guilds)]]);
+}
+
+/**
+ * camel's roles in a server, or a role's permissions, may have changed: where Discord refused its name, try it again.
+ * `role`: a role that now has Change Nickname (or Administrator), tried when camel has it (or it is @everyone, or
+ * camel's roles aren't known); `roles`: camel's roles now (its own member update), tried when they differ from the
+ * ones it had when refused; neither (the gateway's GUILD_CREATE, after events may have been missed): tried.
+ */
+export async function retryRefusedName(sql: Sql | Db, guild: Snowflake, change: { role: Snowflake } | { roles: Snowflake[] } | null): Promise<void> {
+  const role = change && "role" in change ? change.role : null;
+  const roles = change && "roles" in change ? [...new Set(change.roles)].sort() : null;
+  await sql.query(`
+    update guild_bot_profiles set seq = seq + 1, due_at = coalesce(due_at, now() + interval '${DEBOUNCE}'), refused_roles = coalesce($3::text[], refused_roles)
+    where guild = $1 and nick_refused and case
+      when $2::text is not null then refused_roles is null or $2 = any (refused_roles) or $2 = guild
+      when $3::text[] is not null then refused_roles is null or not (refused_roles @> $3::text[] and $3::text[] @> refused_roles)
+      else true end`,
+    [guild, role, roles]);
+}
+
+/**
+ * What the shared app's role in a server should allow: what every camel bot there on the shared app asks for (and
+ * `also`'s), each as its newest version does (botPermissions, Change Nickname with it). A link that grants permissions
+ * asks for all of them, since Discord sets the role to exactly what is ticked: one bot's alone would take away what
+ * the others need (a moderation bot's Kick Members, say).
+ */
+export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = []): Promise<bigint> {
+  const { rows } = await sql.query<{ manifest: Parameters<typeof botPermissions>[0] }>(`
+    select distinct on (bot) manifest from bot_versions
+    where bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[])
+    order by bot, version desc`, [guild, also]);
+  return rows.reduce((all, row) => all | botPermissions(row.manifest, { sharedApp: true }), botPermissions(null, { sharedApp: true }));
 }
 
 /** The servers a bot is in (on any app: one that just moved off the shared app leaves its servers' identity). */
@@ -161,25 +209,49 @@ export interface ServerStatus {
   others: Array<{ id: string; name: string; emoji: string; mine: boolean }>;
   /** Why: the `first` bot added there with a look (on `identityAddedAt`), or `none` there has one (camel's own). */
   reason: "first" | "none";
+  /** When the identity bot was added there; null: not known (added before such times were kept). */
   identityAddedAt: string | null;
-  /** The reason in words, for camel-builder: "the first bot added here with a look (added 2026-10-12)". */
+  /** The reason in words, for camel-builder: "it was added here before any other bot with a look". */
   why: string;
   /** When the bot asked about isn't the one shown: why, and what would change it. */
   notShown: string | null;
-  /** applied: Discord shows it; pending: on its way; failed: Discord refused (`error`). */
-  state: "applied" | "pending" | "failed";
+  /**
+   * applied: Discord shows it; pending: on its way; failed: Discord refused (`error`); partial: Discord shows all of it
+   * but the name, since camel lacks Change Nickname there (`error` says so, `grantUrl` grants it; then it's tried again).
+   */
+  state: "applied" | "pending" | "failed" | "partial";
   error: string | null;
   appliedAt: string | null;
   /** When Discord asked us to wait (a rate limit), when it is tried again. */
   retryAt: string | null;
+  /** partial: the link that grants camel what every camel bot there asks for, Change Nickname with it, for someone who manages it. */
+  grantUrl: string | null;
+}
+
+/** Names in a list, as people say them: "a", "a and b", "a, b and c". */
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** What a partial server's `error` says: what of `member` (what it should show) is updated, and what the name needs. */
+export function nameRefused(member: MemberProfile): string {
+  const parts = [member.avatar && "picture", member.banner && "banner", member.bio && "About me"].filter((part): part is string => !!part);
+  const done = parts.length ? `${listed(parts).replace(/^./, first => first.toUpperCase())} updated here, name not yet.` : "Name not updated here yet.";
+  return `${done} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.`;
 }
 
 interface Claimed { guild: string; seq: string; attempts: number; applied: MemberProfile | null }
+
+/** camel's roles in what Discord answered a member PATCH with (null when it didn't say). */
+const rolesOf = (member: unknown): string[] | null => {
+  const roles = (member as { roles?: unknown } | null)?.roles;
+  return Array.isArray(roles) && roles.every(role => typeof role === "string") ? [...new Set(roles as string[])].sort() : null;
+};
 
 export interface ServerProfilesOptions {
   db: Db;
   /** The shared app's REST client. */
   rest: DiscordRest;
+  /** The shared app's id, for a partial server's grantUrl (none without it). */
+  appId?: Snowflake;
   /** How often due servers are looked for (5 s). */
   tickMs?: number;
   /** Servers applied at once per tick. */
@@ -189,6 +261,7 @@ export interface ServerProfilesOptions {
 export class ServerProfiles {
   readonly #db: Db;
   readonly #rest: DiscordRest;
+  readonly #appId: Snowflake | null;
   readonly #tickMs: number;
   readonly #batch: number;
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -197,6 +270,7 @@ export class ServerProfiles {
   constructor(options: ServerProfilesOptions) {
     this.#db = options.db;
     this.#rest = options.rest;
+    this.#appId = options.appId ?? null;
     this.#tickMs = options.tickMs ?? 5_000;
     this.#batch = options.batch ?? 5;
   }
@@ -274,16 +348,16 @@ export class ServerProfiles {
 
   // Servers.
 
-  /** The shared app's camel bots in a server, oldest there first. */
+  /** The shared app's camel bots in a server, oldest there first (byAdded). */
   async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; profile: Record<string, any> | null }>> {
     const { rows } = await sql.query(`
-      select g.bot, d.name, g.created_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
+      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
       from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
-      where g.guild = $1 and d.app is null order by g.created_at, g.bot`, [guild]);
+      where g.guild = $1 and d.app is null`, [guild]);
     return rows.map(row => ({
-      bot: row.bot, name: row.name, boundAt: row.created_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji,
+      bot: row.bot, name: row.name, boundAt: row.created_at, madeAt: row.made_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji,
       profile: row.has_profile ? row : null,
-    }));
+    })).sort(byAdded);
   }
 
   /** What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one). */
@@ -299,9 +373,9 @@ export class ServerProfiles {
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
   async servers(bot: string, viewer: string): Promise<ServerStatus[]> {
     const { rows: guilds } = await this.#db.query(`
-      select g.guild, gu.name as guild_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
+      select g.guild, gu.name as guild_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at, coalesce(p.nick_refused, false) as nick_refused
       from discord_bindings g join discord_bots d using (bot) left join discord_guilds gu on gu.guild = g.guild left join guild_bot_profiles p on p.guild = g.guild
-      where g.bot = $1 and d.app is null order by g.created_at, g.guild`, [bot]);
+      where g.bot = $1 and d.app is null order by case when g.added_known then g.created_at end nulls first, g.guild`, [bot]);
     const out: ServerStatus[] = [];
     for (const row of guilds) {
       const bots = await this.#serverBots(this.#db, row.guild);
@@ -310,21 +384,29 @@ export class ServerProfiles {
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       const done = FIELDS.every(field => applied[field] === member[field]);
+      // Discord refused the name, everything else is as it should be, nothing more is on its way, and nothing failed
+      // since (a later error shows as itself).
+      const partial = !done && row.nick_refused && !row.due_at && !row.error && FIELDS.every(field => field === "nick" || applied[field] === member[field]);
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
-      const addedAt = shown ? new Date(shown.boundAt).toISOString() : null;
+      const addedAt = shown?.boundAt ? new Date(shown.boundAt).toISOString() : null;
+      // Every camel bot's permissions there, this one's with them: granting one bot's alone would take the others' away.
+      const grant = partial && this.#appId ? grantUrl(this.#appId, row.guild, await sharedAppPermissions(this.#db, row.guild, [bot])) : null;
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
         reason: shown ? "first" : "none", identityAddedAt: addedAt,
-        why: shown ? `the first bot added here with a look (added ${addedAt!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+        why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
         notShown: shown && shown.bot !== bot
-          ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+          ? `This bot shows as ${shown.name} here, because ${shown.name} was added here first. To show this bot's look here, ${shown.owner === viewer
+            ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
+            : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
           : null,
         identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
-        state: done && !row.error ? "applied" : row.error && !row.due_at ? "failed" : "pending",
-        error: row.error ?? null,
+        state: done && !row.error ? "applied" : partial ? "partial" : row.error && !row.due_at ? "failed" : "pending",
+        error: partial ? nameRefused(member) : row.error ?? null,
         appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
         retryAt: waiting ? new Date(row.due_at).toISOString() : null,
+        grantUrl: grant,
       });
     }
     return out;
@@ -364,12 +446,15 @@ export class ServerProfiles {
       await send(body);
       return this.#finish(claimed, { bot, applied: member });
     } catch (error) {
-      // Without Change Nickname, the rest still goes: everything but the name.
-      if (error instanceof DiscordApiError && error.status === 403 && "nick" in body && Object.keys(body).length > 1) {
+      // Without Change Nickname, the rest still goes: everything but the name (partial), which is tried again when
+      // camel's roles there change (retryRefusedName). A name alone refused leaves nothing else to send.
+      if (error instanceof DiscordApiError && error.status === 403 && error.code !== 50001 && "nick" in body) {
         const { nick: _, ...rest } = body;
+        const kept = { ...member, nick: applied.nick };
+        if (!Object.keys(rest).length) return this.#finish(claimed, { bot, applied: kept, nickRefused: true });
         try {
-          await send(rest);
-          return this.#finish(claimed, { bot, applied: { ...member, nick: applied.nick }, error: "Discord didn't let camel change its name in this server: its role needs Change Nickname" });
+          const now = await send(rest);
+          return this.#finish(claimed, { bot, applied: kept, nickRefused: true, roles: rolesOf(now) });
         } catch (again) {
           return this.#failed(claimed, again);
         }
@@ -392,8 +477,8 @@ export class ServerProfiles {
     }
     if (error instanceof DiscordApiError && error.status < 500) {
       const said = typeof (error.body as { message?: unknown } | null)?.message === "string" ? (error.body as { message: string }).message : `${error.status}`;
-      const words = error.status === 404 || error.code === 50001 ? "camel isn't in this server anymore"
-        : error.status === 403 ? `Discord didn't let camel change its profile in this server (${said})`
+      const words = error.status === 404 || error.code === 50001 ? "camelBot isn't in this server anymore"
+        : error.status === 403 ? `Discord didn't let camelBot change its profile in this server (${said})`
         : `Discord didn't take the profile (${said})`;
       return this.#finish(claimed, { error: words });
     }
@@ -405,20 +490,24 @@ export class ServerProfiles {
   }
 
   /**
-   * Record how it went. `applied`: what Discord shows now (and whose). `retryMs`: due again then; else done, unless a
-   * change came in meanwhile (seq moved), which is applied at once.
+   * Record how it went. `applied`: what Discord shows now (and whose); `nickRefused`: all of it but the name, which
+   * Discord refused (camel's `roles` then, when it said them). `retryMs`: due again then; else done, unless a change
+   * came in meanwhile (seq moved), which is applied at once.
    */
-  async #finish(claimed: Claimed, outcome: { bot?: string | null; applied?: MemberProfile; error?: string; retryMs?: number; keepAttempts?: boolean }): Promise<void> {
+  async #finish(claimed: Claimed, outcome: { bot?: string | null; applied?: MemberProfile; nickRefused?: boolean; roles?: string[] | null; error?: string; retryMs?: number; keepAttempts?: boolean }): Promise<void> {
     if (outcome.error) console.log(JSON.stringify({ type: "server_profile_error", guild: claimed.guild, error: outcome.error }));
+    if (outcome.nickRefused) console.log(JSON.stringify({ type: "server_profile_name_refused", guild: claimed.guild }));
     await this.#db.query(`
       update guild_bot_profiles set
         applied = coalesce($3::jsonb, applied), applied_bot = case when $3::jsonb is null then applied_bot else $4 end,
         applied_at = case when $3::jsonb is null then applied_at else now() end,
+        nick_refused = case when $3::jsonb is null then nick_refused else $8 end,
+        refused_roles = case when $3::jsonb is null then refused_roles when $8 then coalesce($9::text[], refused_roles) end,
         error = $5, error_at = case when $5::text is null then null else now() end,
         attempts = case when $7 then attempts else 0 end,
         due_at = case when $6::double precision is not null then now() + make_interval(secs => $6::double precision / 1000) when seq = $2 then null else now() end
       where guild = $1`,
       [claimed.guild, claimed.seq, outcome.applied ? JSON.stringify(outcome.applied) : null, outcome.bot ?? null, outcome.error ?? null,
-        outcome.retryMs === undefined ? null : Math.ceil(outcome.retryMs), outcome.keepAttempts === true]);
+        outcome.retryMs === undefined ? null : Math.ceil(outcome.retryMs), outcome.keepAttempts === true, outcome.nickRefused === true, outcome.roles ?? null]);
   }
 }

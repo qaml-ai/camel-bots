@@ -314,12 +314,21 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // No look yet: camel's own in the preview. Dice Goblins already has another person's camel bot with one, added first.
   await expect(look.getByLabel("Preview")).toContainText("camel");
   const server = look.getByRole("listitem").filter({ hasText: "Dice Goblins" });
-  // Why that one: it was added first with a look, and when.
-  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look (added Oct 1, 2026).");
-  await expect(server).toContainText("Another bot's look is shown here: goblin-gm was added first. To show mochi's look, goblin-gm's look has to be cleared or goblin-gm removed from the server.");
-  await expect(server).toContainText("goblin-gm and mochi share this server's camel identity");
-  // Nothing to pick: the rule is automatic.
-  await expect(server.getByRole("button")).toHaveCount(0);
+  // The rule, said once above the servers; then why that one (it was added first), and who can change it, never whose
+  // bot it is.
+  await expect(look).toContainText("Servers mochi is inAll Camel bots in a server share one look in Discord: the look of the first bot added there that has one.");
+  await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
+  await expect(server).toContainText(
+    "To show mochi's look here, goblin-gm's owner can remove its look, or someone who manages this server can remove goblin-gm. Or connect your own Discord app for mochi.",
+  );
+  await expect(server).not.toContainText("share this server's camel identity");
+  await expect(server).not.toContainText("(added");
+  // Nothing to pick (the rule is automatic): the one button opens Switch app, for its own Discord app.
+  await expect(server.getByRole("button")).toHaveCount(1);
+  await server.getByRole("button", { name: "connect your own Discord app for mochi" }).click();
+  await expect(picker(page, "mochi")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker(page, "mochi")).toHaveCount(0);
 
   // Its emoji as its picture, then a name and an About me.
   await look.getByRole("button", { name: "Use its 🎲" }).click();
@@ -344,7 +353,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
-  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
+  await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
 
   // Back to camel's look.
   await look.getByRole("button", { name: "Use camel's look" }).click();
@@ -353,7 +362,35 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
-  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
+  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner: camelBot's own look shows here. No bot here has a look yet.");
+});
+
+test("Look in Discord: no dates, the bots that show as this one, and a server where only the name didn't change", async ({ page }) => {
+  const look = (await open(page, "bot_mochi", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
+  const line = (name: string) => look.getByRole("listitem").filter({ hasText: name });
+  // No date, known or not (whose date it was wasn't clear): "added here first" says it.
+  await expect(line("Dice Goblins")).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
+  await expect(look).not.toContainText("(added");
+  // Its look, and the surprise: another bot there shows as it too.
+  await expect(line("Cozy Corner")).toContainText("Cozy Corner: mochi's look shows here.quizzy is in this server too, so it also shows as mochi.");
+  // No Change Nickname in Book Club: not a failure. What's updated, what isn't, that it fixes itself, and the link.
+  const book = line("Book Club");
+  await expect(book).toContainText("Book Club: picture and About me updated, name not yet.");
+  await expect(book).toContainText("Name not updated");
+  await expect(book).not.toContainText("Not updated");
+  await expect(book).toContainText("Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.");
+  const grant = book.getByRole("link", { name: "Let camelBot change its name (opens Discord in a new tab)" });
+  await expect(grant).toHaveAttribute("target", "_blank");
+  await expect(grant).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize\?.*guild_id=900000000000000005/);
+  await expect(line("Cozy Corner").getByRole("link")).toHaveCount(0);
+
+  // On quizzy's page, mochi (another of Rowan's) shows in Cozy Corner: removing mochi's look changes mochi everywhere.
+  const quizzy = (await open(page, "bot_quizzy", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
+  const cozy = quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" });
+  await expect(cozy).toContainText("Cozy Corner: quizzy shows as mochi, your other bot, because mochi was added here first.");
+  await expect(cozy).toContainText(
+    "To show quizzy's look here, remove mochi's look (that changes mochi in all its servers), or remove mochi from this server. Or connect your own Discord app for quizzy.",
+  );
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {

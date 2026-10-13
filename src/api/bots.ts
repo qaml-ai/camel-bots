@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -1298,6 +1298,15 @@ export class Bots {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
     const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
     return botPermissions(rows[0]?.manifest, { sharedApp: shared });
+  }
+
+  /**
+   * What a link that adds the bot to a server on the shared app (or grants it more there) asks for: its permissions and
+   * every other shared-app camel bot's there (sharedAppPermissions). When camel is in that server already, Discord sets
+   * its role to exactly what is ticked, so the bot's alone would take away what the others need.
+   */
+  async serverPermissions(guild: string, bot: string): Promise<bigint> {
+    return (await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, [bot]);
   }
 
   /** The bots in a channel, whoever owns them and whichever app they run under. */

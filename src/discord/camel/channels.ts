@@ -26,6 +26,11 @@ export interface ChannelBots {
   /** The permissions a bot asks its servers for (its manifest's: botPermissions). */
   /** What the bot asks its servers for, on the app it runs on (or `on` that kind of app). */
   permissions(bot: string, on?: "shared" | "own"): Promise<bigint>;
+  /**
+   * What the shared app's role in a server should allow: every camel bot's there on it, and `bot`'s
+   * (sharedAppPermissions). A grant link asks for all of it: Discord sets the role to exactly what is ticked.
+   */
+  serverPermissions(guild: Snowflake, bot: string): Promise<bigint>;
   /** The shared camel app: `/camel` installed to a user runs in servers it isn't in. */
   sharedAppId: Snowflake;
   /** Where people make bots. */
@@ -94,13 +99,14 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
       const added = `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
       // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and
       // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
-      // Discord's screen (the app's role gets them).
+      // Discord's screen (the app's role gets them). What's missing is this bot's; the link asks for every camel bot's
+      // there, so granting it takes nothing away from the others.
       if (bot.app || invocation.appPermissions === null) return added;
       const needed = await bots.permissions(bot.id);
       if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
       return {
         content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
-        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed) }] }],
+        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
       };
     },
   };

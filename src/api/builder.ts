@@ -182,6 +182,8 @@ const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall"
 const BOT_ID = BOT_ID_SHAPE;
 
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
+/** A size limit as people say it: "20 MB" when it's whole megabytes, else "700 KB". */
+export const sizeText = (bytes: number) => bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0 ? `${bytes / 1024 / 1024} MB` : `${Math.round(bytes / 1024)} KB`;
 
 /** A check's result with at most MAX_PROBLEMS problems and ignored files, and how many more there were. */
 function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T): T & { moreProblems?: number; moreIgnored?: number } {
@@ -477,7 +479,7 @@ export class Builder {
     if (response.status === 404) throw new Error(`${path}: no such file`);
     if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
+    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`);
     return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
   }
 
@@ -1264,7 +1266,7 @@ export class Builder {
     return listed.map(entry => {
       type Server = {
         id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
-        look?: { shows: string; why: string; notShown?: string; state: string; error?: string };
+        look?: { shows: string; why: string; notShown?: string; state: string; error?: string; grantUrl?: string };
       };
       const servers = new Map<string, Server>();
       const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
@@ -1280,7 +1282,7 @@ export class Builder {
       for (const look of looks.get(entry.id) ?? []) {
         const server = servers.get(look.guildId);
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
-        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}) };
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camelBot's own", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });

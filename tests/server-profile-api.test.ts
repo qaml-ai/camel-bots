@@ -38,6 +38,8 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     v8.close();
     await Promise.all([discord.stop(), camelRun.close()]);
   });
+  // camel without Change Nickname in the server: Discord refuses its name.
+  let noNickname = false;
   discord.handler = async req => {
     const app = await apps.handle(req);
     if (app) return app;
@@ -51,7 +53,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
-    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) return { body: { nick: req.body.nick ?? null } };
+    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) {
+      if (noNickname && "nick" in req.body) return { status: 403, body: { message: "Missing Permissions", code: 50013 } };
+      return { body: { nick: req.body.nick ?? null, roles: [] } };
+    }
     return undefined;
   };
   const { pool } = await testDatabase();
@@ -145,10 +150,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal(patches().length, 1);
   const theirs = (await api(bo, "GET", `/api/bots/${quiz}/profile`)).body.servers[0];
   assert.equal(theirs.reason, "first");
-  assert.match(theirs.why, /^the first bot added here with a look \(added \d{4}-\d{2}-\d{2}\)$/);
+  assert.equal(theirs.why, "it was added here before any other bot with a look");
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
   // quiz isn't shown: its page says why, and what would change that. There is no choosing.
-  assert.equal(theirs.notShown, "another bot's look is shown here: dice was added first; to show this bot's look, dice's look has to be cleared or dice removed from the server");
+  assert.equal(theirs.notShown, "This bot shows as dice here, because dice was added here first. To show this bot's look here, dice's owner can remove its look, or someone who manages this server can remove dice. Or connect your own Discord app for this bot.");
   assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
@@ -186,6 +191,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
+  // Too big a file: its limit as people say it.
+  camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
+  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /\/bot\/huge\.png is over 700 KB, the most a file can be/);
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
@@ -202,14 +210,32 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, banner: null });
   const look = (await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look;
-  assert.deepEqual([look.shows, look.why.startsWith("the first bot added here with a look"), look.notShown],
-    ["@quiz (someone else's)", true, "another bot's look is shown here: quiz was added first; to show this bot's look, quiz's look has to be cleared or quiz removed from the server"]);
+  assert.deepEqual([look.shows, look.why, look.notShown],
+    ["@quiz (someone else's)", "it was added here before any other bot with a look", "This bot shows as quiz here, because quiz was added here first. To show this bot's look here, quiz's owner can remove its look, or someone who manages this server can remove quiz. Or connect your own Discord app for this bot."]);
   // A look for dice again: added first, so it's dice's again. Deleting it takes its profile; quiz's shows.
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Dice" });
+  // Without Change Nickname there: all of it but the name goes. The page and list_installs say only the name is missing,
+  // with Discord's screen that grants it; once granted (its role updated), the name goes by itself.
+  noNickname = true;
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice!", bio: "Rolls." })).status, 200);
+  await apply();
+  assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: "Rolls." }, { bio: "Rolls." }]);
+  const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
+  const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.";
+  assert.deepEqual([partial.state, partial.error], ["partial", nameRefused]);
+  const grant = new URL(partial.grantUrl);
+  assert.deepEqual([grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), (BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n], [APP, GUILD, true]);
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look,
+    { shows: "@dice", why: partial.why, state: "partial", error: nameRefused, grantUrl: partial.grantUrl });
+  noNickname = false;
+  await node!.directory.rolesChanged!(GUILD, { role: GUILD });
+  await apply();
+  assert.deepEqual(patches().at(-1), { nick: "Dice!" });
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0].state, "applied");
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
   await apply();
-  assert.deepEqual(patches().at(-1), { nick: "Quiz Master" });
+  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", bio: null });
   assert.equal((await db.query("select count(*)::int as n from bot_profiles where bot = $1", [dice])).rows[0].n, 0);
 });

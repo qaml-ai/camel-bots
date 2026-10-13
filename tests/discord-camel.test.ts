@@ -11,7 +11,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
-import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, MODERATION_PERMISSIONS, ROLE_PERMISSIONS } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, MESSAGE_PERMISSIONS, MODERATION_PERMISSIONS, ROLE_PERMISSIONS } from "../src/discord/install.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -52,6 +52,8 @@ function fakeBots() {
       bindings.set(channel, new Set([...(bindings.get(channel) ?? []), bot]));
     },
     permissions: async bot => bot === "ticket1" ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS : BOT_PERMISSIONS,
+    // Another camel bot in the server needs Manage Messages: a grant link keeps it.
+    serverPermissions: async () => BOT_PERMISSIONS | MESSAGE_PERMISSIONS,
     inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)! })),
     async remove(bot, guild, channel) {
       calls.push(`remove ${bot} ${guild} ${channel}`);
@@ -163,7 +165,9 @@ test("/camel add: a bot that makes channels and moderates, where the camel app l
   assert.match(lacking.content!, /^ticket is in <#\d+> now\..*It also needs permissions camel bots doesn't have here yet \(Manage Channels, Manage Threads, Create Public Threads, Create Private Threads, Kick Members, Ban Members, Timeout Members, Manage Nicknames, Manage Roles\)/);
   assert.equal(lacking.components![0].components[0].label, "Grant permissions");
   const all = BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS;
-  assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${all}`);
+  // The link asks for the other camel bots' permissions there too (Discord sets the role to what is ticked), not only
+  // what this one is missing.
+  assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${all | MESSAGE_PERMISSIONS}`);
   assert.deepEqual(calls, [`add ${CY.id} ticket1 ${GUILD} ${CHANNEL}`]);
   // Only what is missing is named.
   assert.match((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).content!, /doesn't have here yet \(Kick Members, Ban Members, Timeout Members, Manage Nicknames, Manage Roles\)/);

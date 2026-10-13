@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
-import { migrate } from "../src/db.ts";
+import { MIGRATIONS, migrate } from "../src/db.ts";
 import { BotStore, MemoryObjectStore, Ownership, SqliteWorkers, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
@@ -14,8 +14,8 @@ export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://po
 const cleanups: Array<() => Promise<void> | void> = [];
 after(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); });
 
-/** A fresh schema with every migration applied, so test files running in parallel never share rows. */
-export async function testDatabase() {
+/** A fresh schema with every migration applied (or those up to `upTo`), so test files running in parallel never share rows. */
+export async function testDatabase(options: { upTo?: string } = {}) {
   const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
   try { await admin.connect(); }
   catch (error) { throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`); }
@@ -25,7 +25,14 @@ export async function testDatabase() {
   url.searchParams.set("options", `-c search_path=${schema}`);
   const pools: pg.Pool[] = [];
   const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
-  await migrate(pool());
+  if (options.upTo) {
+    // Only the migrations up to `upTo` (a file name), so a test can lay out the rows a later one changes.
+    const dir = tempDir();
+    for (const name of readdirSync(MIGRATIONS).filter(name => name <= options.upTo!)) copyFileSync(join(MIGRATIONS, name), join(dir, name));
+    await migrate(pool(), dir);
+  } else {
+    await migrate(pool());
+  }
   cleanups.push(async () => {
     for (const created of pools) await created.end().catch(() => {});
     await admin.query(`drop schema ${schema} cascade`);

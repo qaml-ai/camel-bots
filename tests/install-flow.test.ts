@@ -144,6 +144,16 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.deepEqual([again.searchParams.get("guild_id"), again.searchParams.get("disable_guild_select")], [GUILD, null]);
   const locked = await link(`?guildId=${OTHER_GUILD}`);
   assert.deepEqual([locked.searchParams.get("guild_id"), locked.searchParams.get("disable_guild_select")], [OTHER_GUILD, "true"]);
+  // Another camel bot in that server, a moderation bot: the link asks for its permissions too, since camel is in the
+  // server already and Discord sets its role there to exactly what is ticked. Where that bot isn't, only this one's.
+  const mod = "b00000000000000d1";
+  await pool().query("insert into app_bots (bot, owner) values ($1, $2)", [mod, USERS.bo.id]);
+  await pool().query("insert into discord_bots (bot, name) values ($1, 'mod')", [mod]);
+  await pool().query(`insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{"moderation": true}')`, [mod]);
+  await pool().query("insert into discord_bindings (guild, bot, channels) values ($1, $2, '{}')", [GUILD, mod]);
+  assert.equal((await link()).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS));
+  assert.equal((await link(`?guildId=${OTHER_GUILD}`)).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS));
+  for (const table of ["discord_bindings", "bot_versions", "discord_bots", "app_bots"]) await pool().query(`delete from ${table} where bot = $1`, [mod]);
 
   // Already in the server, the same link only adds a channel: no new release when it's live.
   install = { guild: GUILD, webhook: { id: "700000000000000002", token: "t2", channel_id: PLAYGROUND, guild_id: GUILD } };

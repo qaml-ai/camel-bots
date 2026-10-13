@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, definitionKey, sizeText, userAgentKey } from "../src/api/builder.ts";
+import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
+import { PROFILE_LIMITS } from "../src/discord/index.ts";
 
 /** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
 async function fakeCamelRun() {
@@ -114,6 +116,12 @@ test("each user's agent key is per environment too: a dev tunnel never shares pr
   assert.equal(userAgentKey("https://dev-tunnel.trycloudflare.com/", user), dev);
   assert.match(userAgentKey("https://bots-next.camelai.com", "9".repeat(21)), /^[A-Za-z0-9_-]{1,80}$/);
   assert.throws(() => userAgentKey("https://bots.camelai.com", "a/b"));
+});
+
+test("a file's size limit reads as people say it: KB, or MB when it's whole megabytes", () => {
+  assert.equal(sizeText(PROFILE_LIMITS.imageBytes), "700 KB");
+  assert.equal(sizeText(PREVIEW_FILE_LIMITS.bytes), "20 MB");
+  assert.equal(sizeText(1536 * 1024), "1536 KB");
 });
 
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
