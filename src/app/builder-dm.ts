@@ -83,18 +83,19 @@ const listed = (items: string[]) => {
 
 /**
  * What publishing changes for the people using a bot, as the web chat's card says it (web/src/lib/release-cards.ts):
- * the commands it adds and removes (as people type them: `/mochi roll` on Camel's app, `/roll` on its own), else that
- * it updates its code. Never live yet, what it takes for people to use them: publishing, and adding it to a server
- * unless it's in a channel already.
+ * the version that's live, then what the next one does: the commands it adds and removes (as people type them:
+ * `/mochi roll` on Camel's app, `/roll` on its own), else that it updates its code. Never live yet, what it takes for
+ * people to use them: publishing, and adding it to a server unless it's in a channel already.
  */
-export function publishSummary(bot: { name: string; app: unknown; releasedVersion: number | null; bindings: readonly unknown[] }, changes: { files: unknown[]; commands: { added: string[]; removed: string[] } }): string {
+export function publishSummary(bot: { name: string; app: unknown; releasedVersion: number | null; bindings: readonly unknown[] }, changes: { nextVersion: number; files: unknown[]; commands: { added: string[]; removed: string[] } }): string {
   const command = (name: string) => bot.app ? `/${name.trim().toLowerCase()}` : `/${bot.name.toLowerCase()} ${name.trim().toLowerCase()}`;
   const [added, removed] = [changes.commands.added.map(command), changes.commands.removed.map(command)];
   if (bot.releasedVersion === null) {
     return `It isn't live yet.${added.length ? ` People will be able to use ${listed(added)} once you publish it${bot.bindings.length ? "" : " and add it to a server"}.` : ""}`;
   }
   const does = [...added.length ? [`adds ${listed(added)}`] : [], ...removed.length ? [`removes ${listed(removed)}`] : []];
-  return `Live is version ${bot.releasedVersion}.${does.length ? ` This ${does.join(" and ")}.` : changes.files.length ? " This updates its code." : ""}`;
+  const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
+  return `Version ${bot.releasedVersion} is live right now.${what ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
 }
 
 /** A builder tool call as the stream's status line. */

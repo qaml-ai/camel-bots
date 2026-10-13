@@ -74,7 +74,7 @@ test("a bot already in Discord: Publish vN, and nothing after", async ({ page })
   await ask(page, "@mochi add a help command", /Done: @mochi has/);
   const card = page.getByRole("region", { name: "Publish @mochi" });
   await expect(page.getByText(/^Publish @mochi as version \d+\?$/)).toBeVisible();
-  await expect(card.getByText("Live is version 2. This adds /mochi help.")).toBeVisible();
+  await expect(card.getByText("Version 2 is live right now. Version 3 adds /mochi help.")).toBeVisible();
   await card.getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(card).toHaveCount(0);
   await expect(page.getByText("@mochi is published. Add it to Discord?")).toHaveCount(0);

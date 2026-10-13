@@ -235,22 +235,22 @@ test("status lines name what camel-builder is doing", () => {
 });
 
 test("a Publish card says what it changes for people using the bot, as the web chat's does", () => {
-  const changes = (added: string[], removed: string[] = [], files = [{}]) => ({ files, commands: { added, removed } });
+  const changes = (added: string[], removed: string[] = [], files = [{}]) => ({ nextVersion: 3, files, commands: { added, removed } });
   const penny = { name: "penny", app: null, releasedVersion: null, bindings: [] };
   const mochi = { name: "mochi", app: null, releasedVersion: 2, bindings: [{}] };
   assert.equal(publishSummary(penny, changes(["welcome", "Rules"])), "It isn't live yet. People will be able to use /penny welcome and /penny rules once you publish it and add it to a server.");
   // Already in a channel though never published: publishing is all it takes.
   assert.equal(publishSummary({ ...penny, bindings: [{}] }, changes(["welcome"])), "It isn't live yet. People will be able to use /penny welcome once you publish it.");
   assert.equal(publishSummary(penny, changes([])), "It isn't live yet.");
-  assert.equal(publishSummary(mochi, changes(["help"], ["ping"])), "Live is version 2. This adds /mochi help and removes /mochi ping.");
-  assert.equal(publishSummary(mochi, changes(["help"])), "Live is version 2. This adds /mochi help.");
-  assert.equal(publishSummary(mochi, changes([], ["ping"])), "Live is version 2. This removes /mochi ping.");
-  assert.equal(publishSummary(mochi, changes([])), "Live is version 2. This updates its code.");
-  assert.equal(publishSummary(mochi, changes([], [], [])), "Live is version 2.");
-  assert.equal(publishSummary(mochi, changes(["a", "b", "c"])), "Live is version 2. This adds /mochi a, /mochi b and /mochi c.");
-  assert.equal(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"])), "Live is version 2. This adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
+  assert.equal(publishSummary(mochi, changes(["help"], ["ping"])), "Version 2 is live right now. Version 3 adds /mochi help and removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes(["help"])), "Version 2 is live right now. Version 3 adds /mochi help.");
+  assert.equal(publishSummary(mochi, changes([], ["ping"])), "Version 2 is live right now. Version 3 removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes([])), "Version 2 is live right now. Version 3 updates its code.");
+  assert.equal(publishSummary(mochi, changes([], [], [])), "Version 2 is live right now.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b and /mochi c.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
   // On its own app, its commands are top-level.
-  assert.equal(publishSummary({ ...mochi, app: { id: "1" } }, changes(["Roll"])), "Live is version 2. This adds /roll.");
+  assert.equal(publishSummary({ ...mochi, app: { id: "1" } }, changes(["Roll"])), "Version 2 is live right now. Version 3 adds /roll.");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {

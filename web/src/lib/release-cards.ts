@@ -50,17 +50,19 @@ const someOf = (commands: string[]) => listed(commands.length > 4 ? [...commands
 
 /**
  * What publishing changes for the people using a bot, the Publish card's line (the DM's card says the same,
- * src/app/builder-dm.ts publishSummary): the commands it adds and removes, else that it updates its code. Never live
- * yet, what it takes for people to use them: publishing, and adding it to a server unless it's in a channel already.
+ * src/app/builder-dm.ts publishSummary): the version that's live, then what the next one does: the commands it adds
+ * and removes, else that it updates its code (nothing while the changes load, without `nextVersion`). Never live yet,
+ * what it takes for people to use them: publishing, and adding it to a server unless it's in a channel already.
  */
-export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"> & { bindings: readonly unknown[] }, changes: Pick<BotChanges, "files" | "commands">): string {
+export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"> & { bindings: readonly unknown[] }, changes: Pick<BotChanges, "files" | "commands"> & Partial<Pick<BotChanges, "nextVersion">>): string {
   const added = changes.commands.added.map((name) => commandText(bot, name));
   const removed = changes.commands.removed.map((name) => commandText(bot, name));
   if (bot.releasedVersion === null) {
     return `It isn't live yet.${added.length ? ` People will be able to use ${someOf(added)} once you publish it${bot.bindings.length ? "" : " and add it to a server"}.` : ""}`;
   }
   const does = [...(added.length ? [`adds ${someOf(added)}`] : []), ...(removed.length ? [`removes ${someOf(removed)}`] : [])];
-  return `Live is version ${bot.releasedVersion}.${does.length ? ` This ${does.join(" and ")}.` : changes.files.length ? " This updates its code." : ""}`;
+  const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
+  return `Version ${bot.releasedVersion} is live right now.${what && changes.nextVersion !== undefined ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
 }
 
 const KEY = "camel-bots:release-cards";
