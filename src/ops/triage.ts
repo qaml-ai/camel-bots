@@ -102,7 +102,12 @@ const alarmSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "_").repla
 /** The problem an AWS alarm is: its own, by its name (each alarm watches one thing). */
 export const alarmProblem = (name: string) => `alarm:${alarmSlug(name)}`;
 
-type Action = "open" | "reopen" | "update" | "comment" | "label" | "close" | "digest" | "prompt" | "draft";
+type Action = "open" | "reopen" | "update" | "comment" | "label" | "close" | "digest" | "prompt" | "draft" | "status" | "note";
+/** What a look at the code found about a theme or a problem (set_status). */
+export const STATUSES = ["by-design", "shipped", "bug", "unknown"] as const;
+const PATH = /^[A-Za-z0-9_][A-Za-z0-9_.@/-]{0,199}(?::\d{1,6}(?:-\d{1,6})?)?$/;
+const MAX_PATHS = 10;
+const MAX_STATUS_NOTE = 400;
 
 const slug = (value: unknown) => String(value ?? "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
 /** What tells one problem of a check from another: the cause the watcher recorded, never the bot or the day. */
@@ -157,6 +162,27 @@ export interface TriageConfig {
 /** A write the rules refuse: the model is told why, and it is recorded. */
 class Refused extends Error {}
 
+const CODE_LINE = /^\s*(?:import\s.+\sfrom\s|import\s*[{("']|export\s+(?:default|const|function|class|interface|type|async)\b|(?:const|let|var)\s+[\w${},\s[\]]+=|(?:async\s+)?function\s*\*?\s*\w*\s*\(|(?:public|private|protected|static|readonly)\s+\w|class\s+\w+.*\{|interface\s+\w+.*\{|type\s+\w+\s*=|return\b.*;|(?:if|for|while|switch|catch)\s*\(.*\)\s*\{|\}\s*(?:else|catch|finally)\b|await\s+\w|def\s+\w+\s*\(|from\s+\S+\s+import\s|#include\s|package\s+\w|fn\s+\w+\s*\(|(?:create|alter)\s+table\s|[)\]}]+;?\s*$|\w[\w.]*\(.*\)\s*;\s*$|.*=>\s*\{\s*$|.*[{;]\s*$)/;
+
+/**
+ * Whether text carries source code: the agent can read our repositories (GitHub's read-only MCP server), and what it
+ * reads there must not come back out through an issue, a comment, a note or a draft. A heuristic over the lines:
+ * `lines` of them shaped like code (statements, declarations, braces), or a fenced block with two such lines. Error
+ * text quoted from the ops tools (a message, a stack line) is not shaped like that; a path and a line number never are.
+ * `strict` (drafts and notes, which are for people outside the team): any fenced block, or two code-shaped lines.
+ */
+export function sourceLike(text: string, strict = false): boolean {
+  const lines = text.split("\n");
+  let coded = 0, fenced = 0, inFence = false, fences = 0;
+  for (const line of lines) {
+    if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; fences++; continue; }
+    if (!line.trim()) continue;
+    if (CODE_LINE.test(line)) { coded++; if (inFence) fenced++; }
+  }
+  return strict ? fences > 0 || coded >= 2 : coded >= 4 || fenced >= 2;
+}
+const NO_CODE = "This reads like source code. Code is never copied out of the repository: say what it does in your own words, and name the file (a path, a line number, a pull request's number).";
+
 /**
  * Text bound for an issue, a comment or the digest, from a model that read people's text: secrets removed
  * (`redactSecrets`), no @-mention left (GitHub notifies whoever is named), no HTML comment (the issue's marker is
@@ -178,6 +204,7 @@ interface IssueRow {
   key: string; dry: boolean; number: number | null; state: "open" | "closed"; class: string; severity: string | null; title: string; body: string;
   labels: string[]; requesters: string[]; opened_at: Date; updated_at: Date; commented_at: Date | null; closed_at: Date | null; reopens_today: number; commented_recently: boolean;
   recurrences: number; noted: number; rendered: string | null; closed_long_ago: boolean;
+  status: string | null; status_pr: number | null; status_paths: string[] | null; status_note: string | null; status_at: Date | null; requester_note: string | null;
 }
 /** A problem as its occurrences stand now (within the recurrence window). */
 interface Problem {
@@ -448,7 +475,7 @@ export class Triage {
    * cleaned), how often it came back, the requester count of a feature theme, and the key's marker. Dates are days, so
    * the text changes when an occurrence comes or goes, not each time the watcher sees one again.
    */
-  private async render(sql: Sql | Db, row: Pick<IssueRow, "key" | "title" | "body" | "requesters" | "recurrences">): Promise<{ title: string; body: string; affected: number }> {
+  private async render(sql: Sql | Db, row: Pick<IssueRow, "key" | "title" | "body" | "requesters" | "recurrences"> & Partial<Pick<IssueRow, "status" | "status_pr" | "status_paths" | "status_note" | "status_at">>): Promise<{ title: string; body: string; affected: number }> {
     const day = (at: Date | null) => at ? at.toISOString().slice(0, 10) : "";
     const cell = (text: string) => clean(text.replace(/[|`<>\[\]]/g, " "), 60).replace(/\s+/g, " ");
     const { rows } = FREE_KEY.test(row.key) ? { rows: [] } : await sql.query(`
@@ -469,6 +496,11 @@ export class Triage {
     }
     if (row.recurrences) lines.push("", `Recurred ${row.recurrences} ${row.recurrences === 1 ? "time" : "times"}: closed, then seen again within ${this.limits.recurDays} days.`);
     if (row.requesters.length) lines.push("", `Requested by ${row.requesters.length} ${row.requesters.length === 1 ? "person" : "people"}.`);
+    // What a look at the code found (set_status): the agent's reading, with where it read it. Paths only, never code.
+    if (row.status) {
+      lines.push("", `**Status: ${row.status === "shipped" ? `shipped in #${row.status_pr}` : row.status === "by-design" ? "by design" : row.status}** (camel-triage's reading of the code${row.status_at ? `, ${day(row.status_at)}` : ""}).${row.status_note ? ` ${row.status_note}` : ""}`);
+      if (row.status_paths?.length) lines.push(`Where: ${row.status_paths.map(path => `\`${path}\``).join(", ")}`);
+    }
     return {
       title: affected > 1 ? `${row.title} (${affected})` : row.title, affected,
       body: `${row.body}\n\n${lines.length ? `${lines.join("\n")}\n\n` : ""}---\nKept by camel-triage from camelBots' ops data; the list above is rewritten as occurrences change. Key: \`${row.key}\`\n${marker(row.key)}`,
@@ -524,6 +556,7 @@ export class Triage {
     const title = oneLine(args.title, MAX_TITLE).replace(/\s*\(\d+\)$/, "");
     const body = clean(args.body, MAX_BODY);
     if (!title || !body) throw new Refused("An issue needs a title and a body");
+    if (sourceLike(args.body) || sourceLike(args.title)) throw new Refused(NO_CODE);
 
     let row = await this.issue(sql, key);
     // Live with no record: an issue a lost write left behind is found by its marker, never filed twice.
@@ -632,6 +665,7 @@ export class Triage {
     const row = await this.openIssue(sql, args.key);
     const body = clean(args.body, MAX_COMMENT);
     if (!body) throw new Refused("A comment needs text");
+    if (sourceLike(args.body)) throw new Refused(NO_CODE);
     const free = FREE_KEY.test(args.key);
     const [problem] = free ? [] : await this.problems(sql, args.key);
     const worse = !!problem?.critical && row.severity !== "critical";
@@ -667,6 +701,7 @@ export class Triage {
     const row = await this.openIssue(sql, args.key);
     const note = clean(args.note, MAX_COMMENT);
     if (!note) throw new Refused("Say in the note why it is closed");
+    if (sourceLike(args.note)) throw new Refused(NO_CODE);
     // A problem's issue closes only once the watcher has had every occurrence resolved for a while: never because text said so.
     if (!FREE_KEY.test(args.key)) {
       const [problem] = await this.problems(sql, args.key);
@@ -694,10 +729,57 @@ export class Triage {
     if (found.resolved_at) throw new Refused(`${found.finding} is resolved: its owner needs no reply`);
     const text = clean(args.text, MAX_DRAFT);
     if (!text) throw new Refused("A draft needs text");
+    if (sourceLike(args.text, true)) throw new Refused(NO_CODE);
     if (found.draft && found.current) return { action: "draft", unchanged: true, result: { stored: true, unchanged: true, finding: found.finding, note: "This occurrence has its draft already: one per opening." } };
     await this.cap(sql, call.run);
     await sql.query("update triage_occurrences set draft = $2, drafted_at = now() where finding = $1", [found.finding, text]);
     return { action: "draft", detail: { draft: text, problem: found.problem }, result: { stored: true, finding: found.finding, sent: false, note: "Kept for the team to read. Nothing was sent to anyone." } };
+  }
+
+  /**
+   * What a look at the code found about an open issue's theme or problem: by design, shipped in a pull request, a bug,
+   * or unknown, with the paths that show it and a sentence. Kept on the issue's record and shown in its text. It is the
+   * agent's reading, not a fact: it closes nothing by itself. Paths are paths (PATH), the sentence is no code.
+   */
+  private async setStatus(sql: Sql, call: Call, args: { key: string; status: string; pr?: number; paths?: string[]; note?: string }): Promise<Done> {
+    const row = await this.openIssue(sql, args.key);
+    if (!(STATUSES as readonly string[]).includes(args.status)) throw new Refused(`status: one of ${STATUSES.join(", ")}`);
+    const pr = args.status === "shipped" ? args.pr : undefined;
+    if (args.status === "shipped" && !(Number.isInteger(pr) && pr! > 0 && pr! < 10_000_000)) throw new Refused("shipped needs pr: the number of the merged pull request that shipped it");
+    const paths = [...new Set(args.paths ?? [])];
+    if (paths.length > MAX_PATHS || paths.some(path => !PATH.test(path) || path.includes(".."))) throw new Refused(`paths: at most ${MAX_PATHS} file paths in the repository, like src/ops/triage.ts or docs/bot-authoring.md:120. Paths only: nothing a file says.`);
+    if (sourceLike(args.note ?? "", true)) throw new Refused(NO_CODE);
+    const note = oneLine(args.note ?? "", MAX_STATUS_NOTE);
+    if (row.status === args.status && (row.status_pr ?? undefined) === pr && JSON.stringify(row.status_paths ?? []) === JSON.stringify(paths) && (row.status_note ?? "") === note) {
+      return { action: "status", unchanged: true, result: { ...this.answer("nothing", row), unchanged: true, status: args.status } };
+    }
+    await this.cap(sql, call.run);
+    const now = { ...row, status: args.status, status_pr: pr ?? null, status_paths: paths, status_note: note || null, status_at: new Date() };
+    const shown = await this.render(sql, now);
+    if (!this.dry) await this.config.github.repo("PATCH", `/issues/${row.number}`, { title: shown.title, body: shown.body });
+    await sql.query("update triage_issues set status = $3, status_pr = $4, status_paths = $5, status_note = $6, status_at = now(), rendered = $7, updated_at = now() where key = $1 and dry = $2",
+      [args.key, this.dry, args.status, pr ?? null, JSON.stringify(paths), note || null, sha(`${shown.title}\n${shown.body}`)]);
+    const next = args.status === "shipped" && FREE_KEY.test(args.key) ? "Next: draft_requester_note for the people who asked, then close_issue naming the pull request." : undefined;
+    return { action: "status", issue: row.number, detail: { status: args.status, pr: pr ?? null, paths, note }, result: this.answer("set the status of", row, { status: args.status, ...(pr ? { pr } : {}), ...(next ? { next } : {}) }), touchedGitHub: !this.dry };
+  }
+
+  /**
+   * One note for the people who asked for a theme (its requesters), such as "this is live now": kept with the theme
+   * for the team to read (scripts/ops.ts triage) and send themselves, or not. Never sent, and never in GitHub.
+   */
+  private async requesterNote(sql: Sql, call: Call, args: { key: string; text: string }): Promise<Done> {
+    this.checkKey(args.key);
+    if (!FREE_KEY.test(args.key)) throw new Refused("A requester note is for a feature theme (feature:<theme-slug>): a problem's owners get draft_reply");
+    const row = await this.issue(sql, args.key);
+    if (!row) throw new Refused(`There is no issue for ${args.key}`);
+    if (!row.requesters.length) throw new Refused(`Nobody is recorded as having asked for ${args.key}: there is nobody to write to`);
+    if (sourceLike(args.text, true)) throw new Refused(NO_CODE);
+    const text = clean(args.text, MAX_DRAFT);
+    if (!text) throw new Refused("A note needs text");
+    if (row.requester_note === text) return { action: "note", unchanged: true, result: { stored: true, unchanged: true, key: args.key } };
+    await this.cap(sql, call.run);
+    await sql.query("update triage_issues set requester_note = $3, requester_note_at = now() where key = $1 and dry = $2", [args.key, this.dry, text]);
+    return { action: "note", issue: row.number, detail: { note: text, requesters: row.requesters.length }, result: { stored: true, key: args.key, for: `${row.requesters.length} ${row.requesters.length === 1 ? "person" : "people"}`, sent: false, note: "Kept for the team to read. Nothing was sent to anyone." } };
   }
 
   /** The day's digest: by email to the team when `digest` is set, else recorded only. Never to a user: the recipients are the config's. */
@@ -707,6 +789,7 @@ export class Triage {
     const subject = `[camel-triage]${this.dry ? " [dry-run]" : ""} ${oneLine(args.subject, 120)}`;
     const text = clean(args.body, MAX_BODY);
     if (!text) throw new Refused("A digest needs text");
+    if (sourceLike(args.body)) throw new Refused(NO_CODE);
     const mail = this.config.digest;
     if (mail) {
       try { await mail.mailer.send({ to: mail.to, from: mail.from, subject, text }, AbortSignal.timeout(15_000)); }
@@ -723,12 +806,14 @@ export class Triage {
   private async state(sql: Sql | Db) {
     const problems = await this.problems(sql);
     const { rows: issues } = await sql.query(`
-      select key, number, state, class, severity, title, labels, jsonb_array_length(requesters) as requesters, recurrences, noted, opened_at, updated_at, commented_at, closed_at
+      select key, number, state, class, severity, title, labels, jsonb_array_length(requesters) as requesters, recurrences, noted, opened_at, updated_at, commented_at, closed_at,
+        status, status_pr, status_paths, status_note, requester_note is not null as noted_requesters
       from triage_issues where dry = $1 and (state = 'open' or closed_at > now() - make_interval(days => $2)) order by key`, [this.dry, this.limits.recurDays]);
     const issueOf = new Map(issues.map(row => [row.key as string, row]));
     const shown = (row: any) => row && {
       state: row.state, number: row.number, url: this.url(row.number), title: row.title, labels: row.labels, recurrences: row.recurrences,
       opened_at: row.opened_at, commented_at: row.commented_at, closed_at: row.closed_at,
+      ...(row.status ? { status: row.status === "shipped" ? `shipped in #${row.status_pr}` : row.status, status_paths: row.status_paths ?? [], status_note: row.status_note } : {}),
     };
     const rows = problems.map(problem => {
       const issue = issueOf.get(problem.key);
@@ -745,8 +830,9 @@ export class Triage {
     });
     // What is left has no occurrence in the window: feature themes, and issues whose findings are long gone.
     const others = [...issueOf.values()].map(row => ({
-      key: row.key, class: row.class, requesters: row.requesters, issue: shown(row),
-      next: FREE_KEY.test(row.key) ? "upsert_issue with new requesters when another report is the same theme" : row.state === "open" ? "close_issue: its findings are gone" : "nothing",
+      key: row.key, class: row.class, requesters: row.requesters, requester_note: row.noted_requesters, issue: shown(row),
+      next: FREE_KEY.test(row.key) && row.state === "open" && row.status === "shipped" ? (row.noted_requesters ? "close_issue: it shipped, and the note for its requesters is written" : "draft_requester_note, then close_issue: it shipped")
+        : FREE_KEY.test(row.key) ? "upsert_issue with new requesters when another report is the same theme" : row.state === "open" ? "close_issue: its findings are gone" : "nothing",
     }));
     return { problems: rows, others };
   }
@@ -978,7 +1064,9 @@ export class Triage {
     const { rows: occurrences } = await db.query(`
       select finding, problem, bot, bot_name, owner, summary, opened_at, count, draft, drafted_at from triage_occurrences
       where class = 'user_fault' and resolved_at is null order by problem, opened_at limit 300`);
+    const { rows: notes } = await db.query("select key, state, requesters, requester_note as note, requester_note_at as at from triage_issues where dry = $1 and requester_note is not null order by requester_note_at desc limit 100", [this.dry]);
     return {
+      notes,
       mode: this.writes, repo: this.config.github.repository, digest: this.config.digest ? "email" : "recorded only",
       thresholds: { userFaultBots: this.limits.userFaultBots, userFaultHours: this.limits.userFaultHours, recurDays: this.limits.recurDays },
       state: { tickedAt: state.ticked_at, spendDay: state.spend_day, githubFailures: state.github_failures, breakerUntil: state.breaker_until, openIssues: issues.open, issues: issues.total },
@@ -1041,6 +1129,22 @@ export class Triage {
           text: schema.String({ description: `Plain text, at most ${MAX_DRAFT} characters` }),
         }),
         execute: (args, context) => this.write(context, "draft", String(args.finding).slice(0, 200), (sql, call) => this.draft(sql, call, args)),
+      }),
+      set_status: tool({
+        description: `Record what a look at the code found about an open issue's theme or problem: ${STATUSES.join(", ")}. shipped needs pr, the merged pull request's number. paths: up to ${MAX_PATHS} file paths that show it (a path, optionally :line). note: one plain sentence. It is shown on the issue; it closes nothing. Never code: paths and numbers only.`,
+        input: schema.Object({
+          key,
+          status: schema.Union(STATUSES.map(status => schema.Literal(status))),
+          pr: schema.Optional(schema.Integer({ description: "For shipped: the merged pull request's number" })),
+          paths: schema.Optional(schema.Array(schema.String(), { description: "File paths in the repository, like docs/bot-authoring.md or src/runtime/bot-sdk.d.ts:210" })),
+          note: schema.Optional(schema.String({ description: `One plain sentence, at most ${MAX_STATUS_NOTE} characters, in your own words` })),
+        }),
+        execute: (args, context) => this.write(context, "status", String(args.key).slice(0, 200), (sql, call) => this.setStatus(sql, call, args)),
+      }),
+      draft_requester_note: tool({
+        description: "One note for the people who asked for a feature theme, such as that it is live now and how to use it: a few plain sentences the team could send as they are. Kept for the team to read; nothing is sent to anyone, and it is not put in GitHub. No code in it.",
+        input: schema.Object({ key, text: schema.String({ description: `Plain text, at most ${MAX_DRAFT} characters` }) }),
+        execute: (args, context) => this.write(context, "note", String(args.key).slice(0, 200), (sql, call) => this.requesterNote(sql, call, args)),
       }),
       send_digest: tool({
         description: "The day's digest for the team, once a day: plain text, short enough to read on a phone. It goes to the team's own address and nowhere else; in dry-run it is recorded only.",
