@@ -254,8 +254,10 @@ The exchange endpoint (`Triage.exchange`) answers only:
 - from the triage agent itself, or from camelRun saving the triage agent's own definition.
 
 Anything else is a 401 or 403 saying why, and `/ops/triage/mcp` refuses a token that carries the `exchange` claim.
-The app keeps the read token in memory while it has over 15 minutes left, makes at most 12 new ones an hour (a 429
-past that), and logs each answer as `triage_github_token` (who asked, whether a new one was made, when it ends; never
+The app keeps the read token in memory while it has over 15 minutes left, shares one request to GitHub among asks
+that arrive together, and makes at most 12 new ones an hour: past that it refuses for good (a 403, which camelRun does
+not retry), counting only tokens GitHub gave. It answers within 4 seconds or says 503 (camelRun gives an attempt 5
+and asks again). It logs each answer as `triage_github_token` (who asked, whether a new one was made, when it ends; never
 the token). It is not the token the app writes issues with: that one is asked for Issues only.
 
 **What the agent can read**: files, commits and pull requests (titles, text, diffs, review comments) of
@@ -280,8 +282,8 @@ write nothing through GitHub's server. What it reads goes to the model, as the o
 
 ### Turning it on
 
-Needs the camelRun release that has the `exchange` auth type for tool servers; on an older one the script's save is
-refused and nothing changes.
+**The hosted runtime must have qaml-ai/run#147 deployed first** (the `exchange` auth type for tool servers). On an
+older runtime the script's save is refused with a 400, `mcpServers.0.auth: Invalid input`, and nothing changes.
 
 1. **Let the App read.** github.com → the `qaml-ai` organization's Settings → Developer settings → GitHub Apps →
    `camel-triage` → Permissions & events → Repository permissions: **Contents: Read-only** and **Pull requests:

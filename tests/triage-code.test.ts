@@ -44,7 +44,7 @@ const mcp = fakeGitHubMcp({
 });
 let worlds = 0;
 
-async function world(options: Partial<Pick<TriageConfig, "writes" | "limits">> = {}) {
+async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "exchangeDeadlineMs">> = {}) {
   const { pool } = await testDatabase();
   const db = pool();
   const publicUrl = `https://c${++worlds}.code.example`;
@@ -269,13 +269,18 @@ test("the exchange: a new token only near the old one's end, a cap on how many a
   const second = await ask();
   assert.notEqual(second.body.token, first.body.token);
   assert.equal(w.github.tokenRequests.length, 2);
-  // Something asking in a loop for new ones: twelve an hour, then a 429 (which camelRun retries, then gives up on).
+  // Something asking in a loop for new ones: twelve an hour, then refused for good. A 403, not a 429: camelRun
+  // retries a 429 three times and calls a save "down" on one, and no retry changes this.
   for (let n = 0; n < 10; n++) { expire(1); assert.equal((await ask()).status, 200); }
   expire(1);
   const capped = await ask();
-  assert.equal(capped.status, 429);
-  assert.match(capped.body.error!, /12 tokens were made this hour/);
+  assert.equal(capped.status, 403);
+  assert.match(capped.body.error!, /12 GitHub tokens were made this hour, the most in one/);
+  assert.equal((await ask()).status, 403);
   assert.equal(w.github.tokenRequests.length, 12);
+  // An hour on, it gives again.
+  (w.triage as any).minted = (w.triage as any).minted.map((at: number) => at - 3_600_001);
+  assert.equal((await ask()).status, 200);
 
   // GitHub down: a 503, for camelRun to try again. GitHub refusing (the App lacks the permission, or was removed
   // from the repository): a 403 that says so, which is what a definition save then shows.
@@ -285,13 +290,92 @@ test("the exchange: a new token only near the old one's end, a cap on how many a
     const response = await down.triage.exchange(new Request(new URL(GITHUB_TOKEN_PATH, down.publicUrl), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }));
     return { status: response.status, body: await response.json() as { token?: string; error?: string } };
   };
+  const rested = () => { (down.triage as any).mintFailedUntil = 0; };
   down.github.fail("POST", /\/access_tokens$/, 502);
   assert.equal((await askDown()).status, 503);
+  // Just after a failure GitHub is left alone: camelRun's quick retries are answered 503 without asking it again.
+  const asked = down.github.calls.length;
+  assert.equal((await askDown()).status, 503);
+  assert.equal(down.github.calls.length, asked);
+  rested();
+  // GitHub failing for a long while (every one of camelRun's attempts, for many tool calls) uses up nothing: only
+  // tokens GitHub gave count towards the hour's cap, so the moment it recovers there is a token.
+  for (let n = 0; n < 40; n++) { down.github.fail("POST", /\/access_tokens$/, 502); assert.equal((await askDown()).status, 503); rested(); }
+  assert.deepEqual((down.triage as any).minted, [], "forty failures, no slot used");
   down.github.fail("POST", /\/access_tokens$/, 422);
   const refused = await askDown();
   assert.equal(refused.status, 403);
   assert.match(refused.body.error!, /GitHub answered 422 to the read token request/);
+  rested();
   assert.equal((await askDown()).status, 200, "and once GitHub answers, a token");
+});
+
+test("the exchange answers inside camelRun's five seconds or says 503 at once; asks that arrive together share one token", async () => {
+  const w = await world({ exchangeDeadlineMs: 1_000 });
+  const definition = camelRun.definitions.get(triageKey(w.publicUrl))!.id;
+  const ask = async () => {
+    const token = await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" }, definition }, githubTokenAudience("test", w.publicUrl), { claims: { exchange: { server: "github", url: GITHUB_MCP_URL } } });
+    const started = Date.now();
+    const response = await w.triage.exchange(new Request(new URL(GITHUB_TOKEN_PATH, w.publicUrl), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }));
+    return { status: response.status, ms: Date.now() - started, body: await response.json() as { token?: string; error?: string } };
+  };
+  const config = (w.triage as any).config;
+  const mint = config.github.readToken.bind(config.github);
+  const slow = (ms: number) => { config.github.readToken = () => new Promise(resolve => setTimeout(resolve, ms)).then(mint); };
+
+  // Cold, and camelRun asks five times at once (an attempt, its retries, another node): GitHub is asked once.
+  slow(100);
+  const together = await Promise.all([ask(), ask(), ask(), ask(), ask()]);
+  assert.deepEqual(together.map(entry => entry.status), [200, 200, 200, 200, 200]);
+  assert.equal(new Set(together.map(entry => entry.body.token)).size, 1, "one token for all of them");
+  assert.equal(w.github.tokenRequests.length, 1);
+  assert.equal((w.triage as any).minted.length, 1, "and one slot of the hour's twelve");
+
+  // GitHub slow past the deadline: a 503 at once (camelRun's attempt has not timed out yet), not a second request to
+  // GitHub from the retry: the one on its way is kept, and the retry gets it.
+  (w.triage as any).readToken.expiresAt = new Date(Date.now() + 60_000);
+  slow(1_800);
+  const late = await ask();
+  assert.equal(late.status, 503);
+  assert.ok(late.ms < 1_600, `answered in ${late.ms} ms, at the deadline`);
+  const retried = await Promise.all([ask(), ask()]);
+  assert.deepEqual(retried.map(entry => entry.status), [200, 200], "camelRun's retries join the request on its way, and get its token when it lands");
+  assert.equal(new Set(retried.map(entry => entry.body.token)).size, 1);
+  const got = await ask();
+  assert.equal(got.body.token, retried[0]!.body.token);
+  assert.ok(got.ms < 500, "from memory");
+  assert.equal(w.github.tokenRequests.length, 2, "two tokens in all: the retries made none of their own");
+  assert.equal((w.triage as any).minted.length, 2);
+
+  // camelRun's own API slow (who the triage agent is): the same, a 503 at the deadline, nothing asked of GitHub.
+  const cold = await world({ exchangeDeadlineMs: 300 });
+  const coldConfig = (cold.triage as any).config;
+  coldConfig.camelRun.agentId = (_key: string, signal: AbortSignal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("The operation was aborted due to timeout"))));
+  const token = await camelRun.runtime.token({ agent: cold.made.agent.id, context: { triage: "agent" }, definition: camelRun.definitions.get(triageKey(cold.publicUrl))!.id }, githubTokenAudience("test", cold.publicUrl), { claims: { exchange: { server: "github", url: GITHUB_MCP_URL } } });
+  const started = Date.now();
+  const stuck = await cold.triage.exchange(new Request(new URL(GITHUB_TOKEN_PATH, cold.publicUrl), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }));
+  assert.equal(stuck.status, 503);
+  assert.ok(Date.now() - started < 600);
+  assert.equal(cold.github.calls.length, 0);
+});
+
+test("the exchange does not remember that there was no triage agent: made a moment later, it is answered at once", async () => {
+  const { pool } = await testDatabase();
+  const publicUrl = "https://later.code.example";
+  const github = fakeGitHub();
+  const triage = new Triage({ db: pool(), team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config) });
+  const exchange = { server: "github", url: GITHUB_MCP_URL };
+  const ask = async (identity: Record<string, unknown>) => {
+    const token = await camelRun.runtime.token(identity, githubTokenAudience("test", publicUrl), { claims: { exchange } });
+    return (await triage.exchange(new Request(new URL(GITHUB_TOKEN_PATH, publicUrl), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }))).status;
+  };
+  // No agent in camelRun yet: nobody is the triage agent, so nobody gets a token.
+  assert.equal(await ask({ agent: "def_x", subject: "def_x", definition: "def_x" }), 403);
+  // The setup script runs (the definition, the agent, then the definition with GitHub's server, whose save asks here).
+  const made = await setupTriage({ camelRun: runtimeConfig, publicUrl });
+  const definition = made.definition.id;
+  assert.equal(await ask({ agent: definition, subject: definition, definition }), 200, "seconds after a refusal, not a minute");
+  assert.equal(await ask({ agent: made.agent.id, context: { triage: "agent" }, definition }), 200);
 });
 
 test("a theme that already shipped: the status is recorded with paths and the pull request, a note is kept for who asked, and it closes", async () => {
