@@ -127,20 +127,22 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
+  // Headroom, so a few added lines never stop camel-builder's sessions: tighten docs/builder.md past it.
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 30_000, `${BUILDER_INSTRUCTIONS.trim().length} characters: keep 2,000 of headroom`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
-  assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
+  assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
   // BYOB apps had their tokens reset minutes after connecting: a token posted where Discord scans gets reset.
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
   assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
-  assert.match(prompt, /If they paste a token anyway .*never repeat it; tell them at once that Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
-  assert.match(prompt, /An app that `needs_token`: explain the likely reason \(its token was posted somewhere Discord scans.*\), then send the card/);
+  assert.match(prompt, /A token pasted anyway .*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
+  assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
   // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
-  assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. A channel it isn't in: say so, and offer to add it\s+\(`add_channel`; on the camel app, `request_install`\)/);
+  assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. Not in it: say so; offer to add it \(`add_channel`;\s+on the camel app, `request_install`\)/);
   assert.match(BUILDER_INSTRUCTIONS, /View Channel/);
 });
