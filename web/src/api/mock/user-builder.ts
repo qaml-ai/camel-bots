@@ -32,8 +32,8 @@ export interface MockActions {
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
-  /** Its look in Discord on Camel's app (set_bot_profile). */
-  look: (id: string, patch: ProfilePatch) => Promise<Record<string, unknown>>;
+  /** Its look in Discord on Camel's app (set_bot_profile); null removes it (`clear`). */
+  look: (id: string, patch: ProfilePatch | null) => Promise<Record<string, unknown>>;
   /** A preview of the builder's, in the bot's test channel: its draft's `commands`. */
   preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
   /** What the person tried in test channels since the builder was last told: the block that leads their message. */
@@ -281,6 +281,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
               ? await token(target)
               : /\bdraw\b/i.test(text)
                 ? await draw(target, /\bbanner\b/i.test(text))
+              : /\b(remove|clear)\b.*\blook\b/i.test(text) && !target.bot.app
+                ? await unlook(target)
               : /\blook\b/i.test(text) && !target.bot.app
                 ? await look(target)
                 : await build(target, text);
@@ -396,6 +398,16 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           declined: `OK, @${name}'s look stays as it is.`,
           failed: `I couldn't change @${name}'s look`,
         },
+      );
+    }
+    // Its look removed ("remove its look"): set_bot_profile with `clear`, behind its removal card.
+    async function unlook(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      return approved(
+        "bot__set_bot_profile",
+        { bot, clear: true },
+        async () => ({ bot: { id: bot, name }, ...(await actions.look(bot, null)) }),
+        { done: () => `Done: @${name}'s look is removed.`, declined: `OK, @${name} keeps its look.`, failed: `I couldn't remove @${name}'s look` },
       );
     }
     // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.
