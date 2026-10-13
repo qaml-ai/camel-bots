@@ -17,8 +17,8 @@ import { TEAM_SQL, USAGE_SQL } from "./queries.ts";
  *  - previews: a person's test runs' AI, ctx.ai and their preview agents' turns (builder_preview_spend).
  *  - bots: each bot's own AI in production, ctx.ai and its agents' turns (bot_ai_spend).
  *  - the profiler (profiler_spend_daily), reading published bots for the dashboard.
- * The rest of the day's total is "other": what we can't attribute (staging's and dev's, which share the tenant; turns
- * read too late; days before a record began). Our records can come to more than camelRun's meter for a day (a turn
+ * The rest of the day's total is "other" ("not matched to anyone"): staging's and dev's, which share the tenant; turns
+ * read too late; days before a record began. Our records can come to more than camelRun's meter for a day (a turn
  * that crosses midnight, a catalog estimate against the provider's price): never a negative "other", but `over_usd`.
  */
 
@@ -33,21 +33,27 @@ const num = (value: unknown) => Number(value ?? 0) || 0;
 // --- Capture: camel-builder's spend, before its daily limit resets ---
 
 /**
- * A reading of the owner's camel-builder spend for `day` (YYYY-MM-DD): `usd`, the day's total so far (what limits set
- * earlier that day counted, and what `agent`'s counts now). Kept only while their builder_agents row still says that day
- * and agent (a reading taken just before a new day's limit reset is still that day's), and only when it is the highest:
- * a day's total only grows. It replaces a day rebuilt from history. `closed`: the day is over and this is its last.
- * Never throws: a failed write is logged, and whoever called goes on (a message is never held up by it).
+ * A reading of the owner's camel-builder spend for `day` (YYYY-MM-DD) on `agent`: `usd`, that agent's day so far (what
+ * its limits set earlier that day counted, and what its current one counts now). Kept only while their builder_agents
+ * row still says that day and agent (a reading taken just before a new day's limit reset is still that day's), and only
+ * when it is the highest: an agent's day only grows (a person's day is the sum of their agents'). It replaces a day
+ * rebuilt from history or closed unread. `closed`: the day is over and this is its last. With `read` false, the day is
+ * closed without a reading ('unread', what earlier limits counted): it never lowers or replaces a reading or a rebuilt
+ * day. Never throws: a failed write is logged, and whoever called goes on (a message is never held up by it).
  */
-export async function recordBuilderSpend(db: Db, owner: string, agent: string, day: string, usd: number, closed = false): Promise<void> {
+export async function recordBuilderSpend(db: Db, owner: string, agent: string, day: string, usd: number, options: { closed?: boolean; read?: boolean } = {}): Promise<void> {
   try {
     await db.query(`
-      insert into builder_spend_daily (owner, day, usd, source, closed)
-      select $1, $2::date, $3, 'limit', $4 from builder_agents a where a.owner = $1 and a.spend_day = $2::date and a.spend_agent = $5
-      on conflict (owner, day) do update set
-        usd = case when builder_spend_daily.source = 'history' then excluded.usd else greatest(builder_spend_daily.usd, excluded.usd) end,
-        source = 'limit', closed = builder_spend_daily.closed or excluded.closed, updated_at = now()`,
-    [owner, day, micro(Math.max(0, usd)), closed, agent]);
+      insert into builder_spend_daily (owner, day, agent, usd, source, closed)
+      select $1, $2::date, $5, $3, $6, $4 from builder_agents a where a.owner = $1 and a.spend_day = $2::date and a.spend_agent = $5
+      on conflict (owner, day, agent) do update set
+        usd = case
+          when excluded.source = 'limit' and builder_spend_daily.source <> 'limit' then excluded.usd
+          when excluded.source = builder_spend_daily.source then greatest(builder_spend_daily.usd, excluded.usd)
+          else builder_spend_daily.usd end,
+        source = case when excluded.source = 'limit' then 'limit' else builder_spend_daily.source end,
+        closed = builder_spend_daily.closed or excluded.closed, updated_at = now()`,
+    [owner, day, micro(Math.max(0, usd)), options.closed ?? false, agent, options.read === false ? "unread" : "limit"]);
   } catch (error) {
     console.error(JSON.stringify({ type: "builder_spend_record_failed", owner, error: clip(error, 200) }));
   }
@@ -62,8 +68,10 @@ export const SPEND_LIMITS = Object.freeze({
   /** Agents read in a round, at most (`delayMs` apart): the first rounds after a release close everyone's last day. */
   perRound: 100,
   delayMs: 100,
-  /** A day whose read keeps failing (not a 429 or 5xx: those wait) is closed as it stands once it is this many days old. */
+  /** A day whose read keeps being refused (a 4xx but 429) is closed unread once it is this many days old. */
   giveUpDays: 3,
+  /** How long a new day's first message waits, at most, for the day before's reading (Builder.admit). */
+  closeReadMs: 1_000,
 });
 
 export interface CaptureOptions {
@@ -74,14 +82,13 @@ export interface CaptureOptions {
 
 /**
  * The watcher's part (on its lease, src/ops/watcher.ts), each round: read the spend limits camelRun counts for camel-
- * builder, so no day is lost when the next one's first message resets it (Builder.admit itself reads it only as a
- * message comes, before that message's turn). First the days that are over (SPEND_LIMITS.closeAfterMs past midnight)
- * and not closed: each person's last day, read once and closed; then today's of those writing now (the last
- * `activeMs`), so a day's last turns are read before a message just after midnight resets it. A reading is kept only
- * while their row still says that day and agent (recordBuilderSpend), so one taken as their new day began counts for
- * nothing. An agent camelRun no longer has closes its day as it stands; a 429 or 5xx ends the round (the next goes on);
- * another failure leaves the day to the next round, and closes it as it stands once it is `giveUpDays` old. Stops
- * between reads on `signal`.
+ * builder, so no day is lost (Builder.admit reads it as each message comes, and the day before's just before a new
+ * day's first message resets it). First the days that are over (SPEND_LIMITS.closeAfterMs past midnight) and not
+ * closed: each person's last day, read once and closed; then today's of those writing now (the last `activeMs`). A
+ * reading is kept only while their row still says that day and agent (recordBuilderSpend), so one taken as their new
+ * day began counts for nothing. An agent camelRun no longer has closes its day unread; a 429, a 5xx, a timeout or a
+ * network failure ends the round and closes nothing (the next round goes on); a refusal (another 4xx) leaves the day to
+ * the next round, and closes it unread once it is `giveUpDays` old. Stops between reads on `signal`.
  */
 export async function captureBuilderSpend(db: Db, read: (agent: string, signal?: AbortSignal) => Promise<number | null>, options: CaptureOptions = {}) {
   const perRound = options.perRound ?? SPEND_LIMITS.perRound;
@@ -91,7 +98,7 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
       a.spend_day < ${UTC_TODAY} - $3::int as stale, true as closing
     from builder_agents a
     where a.spend_agent is not null and a.spend_day < ((now() - make_interval(secs => $2)) at time zone 'utc')::date
-      and not exists (select 1 from builder_spend_daily s where s.owner = a.owner and s.day = a.spend_day and s.closed)
+      and not exists (select 1 from builder_spend_daily s where s.owner = a.owner and s.day = a.spend_day and s.agent = a.spend_agent and s.closed)
     order by a.spend_day desc, a.owner limit $1`, [perRound, SPEND_LIMITS.closeAfterMs / 1000, SPEND_LIMITS.giveUpDays]);
   const { rows: active } = await db.query(`
     select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before, false as stale, false as closing
@@ -99,8 +106,8 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
     where a.spend_agent is not null and a.spend_day = ${UTC_TODAY}
       and exists (select 1 from builder_sends s where s.owner = a.owner and s.at > now() - make_interval(secs => $2))
     order by a.owner limit $1`, [Math.max(0, perRound - over.length), SPEND_LIMITS.activeMs / 1000]);
-  /** As it stands: the highest reading kept, or what earlier limits that day counted. */
-  const closeAsItStands = (row: any) => recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before), true);
+  /** Unread: the highest reading kept, or what earlier limits that day counted (the history pass may rebuild it). */
+  const closeUnread = (row: any) => recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before), { closed: true, read: false });
   for (const [index, row] of [...over, ...active].entries()) {
     if (options.signal?.aborted) break;
     if (index) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? SPEND_LIMITS.delayMs));
@@ -111,15 +118,16 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
       done.failed++;
       const status = (error as { status?: number }).status ?? 0;
       console.error(JSON.stringify({ type: "builder_spend_read_failed", owner: row.owner, day: row.day, status: status || null, error: clip(error, 200) }));
-      if (status === 429 || status >= 500 || options.signal?.aborted) break;
-      if (row.closing && row.stale) { await closeAsItStands(row); done.closed++; }
+      // camelRun busy or unreachable (no status: a timeout, a network failure): nothing is closed, the next round goes on.
+      if (!status || status === 429 || status >= 500 || options.signal?.aborted) break;
+      if (row.closing && row.stale) { await closeUnread(row); done.closed++; }
       continue;
     }
     if (spent === null) {
-      if (row.closing) { await closeAsItStands(row); done.closed++; }
+      if (row.closing) { await closeUnread(row); done.closed++; }
       continue;
     }
-    await recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before) + spent, row.closing);
+    await recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before) + spent, { closed: row.closing });
     done.read++;
     if (row.closing) done.closed++;
   }
@@ -131,23 +139,39 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
 
 /** ops_state's key for what camelRun's meter has been read back to: { from: YYYY-MM-DD, at }. */
 export const USAGE_KEY = "camelrun_usage";
-/** The first read goes back this many days (camelRun's most); each after, back to the month's first day (and yesterday). */
-export const USAGE_FIRST_DAYS = 365;
+/** Once, the meter is read this far back (camelRun's most), apart from the rounds' reads (backfillUsage). */
+export const USAGE_YEAR_DAYS = 365;
 
-/** How many days of camelRun's meter to read now: a year the first time, then the month so far (yesterday at least). */
-export async function usageDaysDue(db: Db, now = new Date()): Promise<number> {
-  const { rows: [row] } = await db.query("select value from ops_state where key = $1", [USAGE_KEY]);
-  return row ? Math.max(2, now.getUTCDate()) : USAGE_FIRST_DAYS;
-}
+/** What each round reads of camelRun's meter: the month so far, and yesterday at least (its last minutes on the 1st). */
+export const usageMonthDays = (now = new Date()) => Math.max(2, now.getUTCDate());
+
+/** The first day a read of `days` back from `now` covers (YYYY-MM-DD). */
+const firstDay = (days: number, now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1))).toISOString().slice(0, 10);
+
+/** A real calendar day, YYYY-MM-DD (not 2026-02-30, which Postgres refuses as a date). */
+const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value)
+  && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 
 /**
  * camelRun's meter as read (`days` back from `now`'s UTC day, today's included), kept per day, model and kind: a row read
- * again is replaced (today's grows). The first day read is kept too (USAGE_KEY), so a day before it is unknown, and a day
- * after it with no rows cost nothing.
+ * again is replaced (today's grows). Rows that aren't a real day, model and kind are left out, and any the answer has
+ * twice are summed first. The first day read is kept too (USAGE_KEY), so a day before it is unknown, and a day after it
+ * with no rows cost nothing.
  */
 export async function saveUsage(db: Db, rows: UsageDay[], days: number, now = new Date()): Promise<void> {
-  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1))).toISOString().slice(0, 10);
-  const valid = rows.filter(row => /^\d{4}-\d\d-\d\d$/.test(String(row.day)) && typeof row.model === "string" && typeof row.kind === "string");
+  const first = firstDay(days, now);
+  const summed = new Map<string, UsageDay>();
+  for (const row of rows) {
+    if (!isDay(row?.day) || typeof row.model !== "string" || typeof row.kind !== "string") continue;
+    const key = JSON.stringify([row.day, row.model, row.kind]);
+    const kept = summed.get(key);
+    const add = (field: keyof UsageDay) => num(kept?.[field]) + num(row[field]);
+    summed.set(key, {
+      day: row.day, model: row.model, kind: row.kind, cost: add("cost"), platformCost: add("platformCost"), responses: add("responses"),
+      input: add("input"), output: add("output"), cacheRead: add("cacheRead"), cacheWrite: add("cacheWrite"),
+    });
+  }
+  const valid = [...summed.values()];
   const column = (value: (row: UsageDay) => unknown) => valid.map(value);
   await db.query(`
     with kept as (
@@ -165,6 +189,20 @@ export async function saveUsage(db: Db, rows: UsageDay[], days: number, now = ne
     column(row => Math.round(num(row.cacheRead))), column(row => Math.round(num(row.cacheWrite))), column(row => num(row.cost)), column(row => num(row.platformCost)),
     USAGE_KEY, first, now.toISOString(),
   ]);
+}
+
+/**
+ * Once, in the watcher's background work (never holding up its checks or the cap's reading): camelRun's meter a year
+ * back, all it keeps. Due until a read has covered that far (USAGE_KEY's `from`); a failed one is tried again next round.
+ * Whether it read.
+ */
+export async function backfillUsage(db: Db, read: (days: number) => Promise<UsageDay[]>, now = new Date()): Promise<boolean> {
+  const { rows: [row] } = await db.query("select value from ops_state where key = $1", [USAGE_KEY]);
+  let from: string | null = null;
+  try { from = row ? (JSON.parse(row.value).from ?? null) : null; } catch { /* read again */ }
+  if (from && from <= firstDay(USAGE_YEAR_DAYS, now)) return false;
+  await saveUsage(db, await read(USAGE_YEAR_DAYS), USAGE_YEAR_DAYS, now);
+  return true;
 }
 
 // --- Backfill: camel-builder's days before they were read, from its history ---
@@ -190,9 +228,10 @@ export function historyCost(message: any): number {
 }
 
 /**
- * camel-builder's spend per UTC day rebuilt from each person's history (source 'history'), for the days before their
- * counter was read: each priced message by the UTC day of its timestamp, kept for days before their agent's current
- * limit's day (that day is its counter's, read by the watcher) and before today, and never over a day read already.
+ * camel-builder's spend per UTC day rebuilt from each person's history (source 'history', on the agent read), for the
+ * days before their counter was read: each priced message by the UTC day of its timestamp, kept for days before their
+ * agent's current limit's day (that day is its counter's, read by the watcher) and before today, and for a day closed
+ * with no reading ('unread', which it replaces); never over a day read already.
  */
 export const SPEND_PASS: HistoryPass = {
   key: SPEND_BACKFILL_KEY,
@@ -202,15 +241,18 @@ export const SPEND_PASS: HistoryPass = {
     if (!(usd > 0) || typeof message?.timestamp !== "number" || !Number.isFinite(message.timestamp)) return null;
     return { day: new Date(message.timestamp).toISOString().slice(0, 10), amount: usd };
   },
-  async write(db, owner, perDay) {
+  async write(db, owner, agent, perDay) {
     if (!perDay.size) return { days: 0, messages: 0, usd: 0 };
     const days = [...perDay.keys()];
+    // Before their current limit's day (its counter's), or a day closed with no reading at all; and never today.
     const { rows } = await db.query(`
-      insert into builder_spend_daily (owner, day, usd, source, closed)
-      select $1, kept.day, kept.usd, 'history', true from unnest($2::date[], $3::numeric[]) as kept (day, usd)
-      where kept.day < ${UTC_TODAY} and kept.day < coalesce((select a.spend_day from builder_agents a where a.owner = $1), ${UTC_TODAY})
-      on conflict (owner, day) do nothing
-      returning to_char(day, 'YYYY-MM-DD') as day`, [owner, days, days.map(day => micro(perDay.get(day)!.amount))]);
+      insert into builder_spend_daily (owner, day, agent, usd, source, closed)
+      select $1, kept.day, $4, kept.usd, 'history', true from unnest($2::date[], $3::numeric[]) as kept (day, usd)
+      where kept.day < ${UTC_TODAY} and (kept.day < coalesce((select a.spend_day from builder_agents a where a.owner = $1), ${UTC_TODAY})
+        or exists (select 1 from builder_spend_daily s where s.owner = $1 and s.day = kept.day and s.source = 'unread'))
+      on conflict (owner, day, agent) do update set usd = excluded.usd, source = 'history', updated_at = now()
+      where builder_spend_daily.source = 'unread'
+      returning to_char(day, 'YYYY-MM-DD') as day`, [owner, days, days.map(day => micro(perDay.get(day)!.amount)), agent]);
     const kept = rows.map(row => perDay.get(row.day as string)!);
     return { days: kept.length, messages: kept.reduce((sum, day) => sum + day.n, 0), usd: kept.reduce((sum, day) => sum + day.amount, 0) };
   },
@@ -303,7 +345,7 @@ export async function spendReport(db: Db, team: string[], days: number, includeT
       select
         (select count(distinct owner)::int from builder_daily where day >= ${first} and ($3 or not ${TEAM_SQL("owner")})) as builders,
         (select count(distinct e.bot)::int from bot_events e left join app_bots b using (bot)
-          where e.at >= ${first}::timestamp at time zone 'utc' and ${USAGE_SQL("e")} in ('used', 'quiet') and ($3 or not coalesce(${TEAM_SQL("b.owner")}, false))) as bots`,
+          where e.at >= ${first}::timestamp at time zone 'utc' and ${USAGE_SQL("e")} in ('used', 'quiet', 'ai') and ($3 or not coalesce(${TEAM_SQL("b.owner")}, false))) as bots`,
     [team, days, includeTeam]),
     db.query(`
       select to_char(day, 'YYYY-MM-DD') as day, sum(cost) as usd from camelrun_usage_daily

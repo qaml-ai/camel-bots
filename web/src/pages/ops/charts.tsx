@@ -366,14 +366,14 @@ export const spendColor = (kind: SpendKind) => SPEND_COLORS[kind];
 const dollarTick = (value: number) => `$${compact(value)}`;
 
 /**
- * What AI cost per UTC day (today, so far, the last), stacked by what it went to, "not attributed" (grey) on top: what is
+ * What AI cost per UTC day (today, so far, the last), stacked by what it went to, "not matched to anyone" (grey) on top: what is
  * left of camelRun's total. A tooltip says the day's total, or that it isn't known; the table view has every figure.
  */
 export function SpendChart({ data }: { data: SpendDays }) {
   const { bars, kinds } = data;
   const every = Math.max(1, Math.ceil(bars.length / 5));
   const columns: Column[] = bars.map((bar, index) => ({
-    key: bar.day, title: `${dayTitle(bar.day, index === bars.length - 1)} (UTC)`,
+    key: bar.day, title: index === bars.length - 1 ? `${dayLabel(bar.day)}, today so far (UTC)` : `${dayLabel(bar.day)} (UTC)`,
     tick: (bars.length - 1 - index) % every === 0 ? dayLabel(bar.day) : undefined,
     parts: kinds.map((kind) => ({ label: spendLabel(kind), value: bar.parts[kind], color: spendColor(kind) })),
     more: [{ label: "camelRun's total", value: bar.total === null ? "not known" : money(bar.total) }, ...(bar.over > 0 ? [{ label: "We counted more by", value: money(bar.over) }] : [])],

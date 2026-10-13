@@ -158,8 +158,8 @@ export interface HistoryPass {
   name: "builder_backfill" | "builder_spend_backfill";
   /** What one history message adds to its UTC day (YYYY-MM-DD), or null for none. */
   count(message: any, owner: string): { day: string; amount: number } | null;
-  /** One person's days (each one's items counted and their amounts summed), written: the days and items kept, and how much. */
-  write(db: Db, owner: string, perDay: Map<string, { n: number; amount: number }>): Promise<{ days: number; messages: number; usd?: number }>;
+  /** One person's days from `agent`'s history (each day's items counted and their amounts summed), written: the days and items kept, and how much. */
+  write(db: Db, owner: string, agent: string, perDay: Map<string, { n: number; amount: number }>): Promise<{ days: number; messages: number; usd?: number }>;
 }
 
 /** builder_daily's pass: the person's own messages, one each; days before their first counted one, as 'history'. */
@@ -167,7 +167,7 @@ const MESSAGES_PASS: HistoryPass = {
   key: BACKFILL_KEY,
   name: "builder_backfill",
   count: (message, owner) => (ownMessage(message, owner) ? { day: new Date(message.timestamp).toISOString().slice(0, 10), amount: 1 } : null),
-  async write(db, owner, perDay) {
+  async write(db, owner, _agent, perDay) {
     const { rows: [first] } = await db.query("select to_char(min(day), 'YYYY-MM-DD') as day from builder_daily where owner = $1 and source <> 'history'", [owner]);
     const kept = [...perDay].filter(([day]) => !first.day || day < first.day).map(([day, { n }]) => [day, n] as const);
     if (kept.length) {
@@ -307,5 +307,5 @@ async function backfillOne(db: Db, camelRun: Pick<CamelRun, "history">, pass: Hi
     if (typeof next !== "number" || !entries.length || (before !== undefined && next >= before)) break;
     before = next;
   }
-  return { ...await pass.write(db, owner, perDay), pages, truncated };
+  return { ...await pass.write(db, owner, agent, perDay), pages, truncated };
 }

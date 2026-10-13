@@ -674,7 +674,7 @@ export const SPEND_KINDS = [
   { key: "bots_usd", label: "Bots' own AI", definition: "Published bots using AI in Discord: their answers, images, voice notes and agents" },
   { key: "profiler_usd", label: "Bot profiler", definition: "Our tool that reads published bots for this dashboard" },
   { key: "team_usd", label: "Team accounts", definition: "Our own accounts' building, test runs and bots, kept apart unless they're counted in" },
-  { key: "other_usd", label: "Not attributed", definition: "camelRun's total less everything above: test servers that share camelRun, and what we couldn't match to anyone" },
+  { key: "other_usd", label: "Not matched to anyone", definition: "camelRun's total less everything above: our test servers, which share camelRun, and spend we couldn't match to a person, bot or the profiler (a reply just before midnight read too late, or a day before we kept this)" },
 ] as const;
 export type SpendKind = (typeof SPEND_KINDS)[number]["key"];
 export const spendLabel = (kind: SpendKind) => SPEND_KINDS.find((entry) => entry.key === kind)!.label;
@@ -702,7 +702,7 @@ export interface SpendBar {
 
 /**
  * The spend chart's days, oldest first, and the kinds it shows: each one spent on in the window (the team's only while
- * it is kept apart), and "not attributed" whenever a day's total is known (it is what is left of it).
+ * it is kept apart), and "not matched to anyone" whenever a day's total is known (it is what is left of it).
  */
 export interface SpendDays {
   bars: SpendBar[];
@@ -738,13 +738,13 @@ export function spendNotes(spend: OpsSpend): string[] {
     notes.push(summary.builder_rebuilt === "done"
       ? `Before ${shortDay(readFrom)}, camel-builder's spend is rebuilt from its chat history, which leaves out summaries of long chats and voice notes, so it may read a little low.`
       : totals
-        ? `Before ${shortDay(readFrom)} we only know the daily total: camel-builder's part ${rebuilding} rebuilt from its chat history, and shows as not attributed until then.`
+        ? `Before ${shortDay(readFrom)} we only know the daily total: camel-builder's part ${rebuilding} rebuilt from its chat history, and shows as not matched to anyone until then.`
         : `Before ${shortDay(readFrom)}, camel-builder's spend ${rebuilding} rebuilt from its chat history: it shows here once that's done.`);
   }
   const over = rows.filter((row) => (row.over_usd ?? 0) > 0);
   if (over.length) {
     const extra = over.reduce((sum, row) => sum + (row.over_usd ?? 0), 0);
-    notes.push(`On ${over.length === 1 ? shortDay(over[0].day) : `${count(over.length)} days`} we counted ${money(extra)} more than camelRun did (a reply that ran past midnight, or a price estimate), so nothing shows as not attributed there.`);
+    notes.push(`On ${over.length === 1 ? shortDay(over[0].day) : `${count(over.length)} days`} we counted ${money(extra)} more than camelRun did (a reply that ran past midnight, or a price estimate), so nothing shows as not matched to anyone there.`);
   }
   return notes;
 }
@@ -779,7 +779,7 @@ export function spendTiles(spend: OpsSpend): SpendTile[] {
     },
     {
       key: "window", label: window.days === 1 ? "Today so far" : `In these ${count(window.days)} days`, value: window.camelrun_days ? money(window.camelrun_usd) : "—",
-      sub: window.camelrun_days ? `${money(counted)} matched to what it went to · ${money(window.other_usd)} not attributed` : "camelRun's daily total isn't read yet",
+      sub: window.camelrun_days ? `${money(counted)} matched to what it went to · ${money(window.other_usd)} not matched to anyone` : "camelRun's daily total isn't read yet",
       definition: "camelRun's total for the days shown, today's so far included, and how much of it we could match to camel-builder, test runs, bots, the profiler or the team.",
     },
     {
@@ -789,8 +789,8 @@ export function spendTiles(spend: OpsSpend): SpendTile[] {
     },
     {
       key: "bot", label: "Per bot used", value: money(summary.per_bot_used_usd),
-      sub: summary.bots_used != null ? `bots' own AI, ${count(summary.bots_used)} ${summary.bots_used === 1 ? "bot" : "bots"} people used${who}` : "",
-      definition: "What bots' own AI cost in these days, divided by the bots people used in them (a command or button, or something a bot did with a message, schedule or join).",
+      sub: summary.bots_used != null ? `bots' own AI, ${count(summary.bots_used)} ${summary.bots_used === 1 ? "bot" : "bots"} in use${who}` : "",
+      definition: "What bots' own AI cost in these days, divided by the bots in use in them: used by people (a command or button, or something a bot did with a message, schedule or join, quietly too), or with their AI at work.",
     },
   ];
 }

@@ -169,17 +169,17 @@ wrote):
 
 | part | table | from | how far back |
 |---|---|---|---|
-| camelRun's total | `camelrun_usage_daily` (day, model, kind) | the watcher, every round: `GET /v1/usage`, the month so far (yesterday at least), each row replaced as it grows; the first read goes back a year (`ops_state` `camelrun_usage` keeps the first day read). It also gives `camelrun_spend`, the month's, as before. | a year, from the first read |
-| camel-builder | `builder_spend_daily` (owner, day) | each person's agent's spend limit (`spendLimit.spent`, which counts their turns, compactions, audio and their workers' spend), set afresh each UTC day by `Builder.admit`, so it is read before it resets: as a message is let through (admit reads it anyway; the write is never waited for and never fails the message), by the watcher for those writing in the last 20 minutes, and once the day is over (2 minutes past midnight, for turns running across it: `closed`). A day's total only grows, so the highest reading is kept, and only while their `builder_agents` row still says that day and agent: a reading taken as their next day began counts for nothing. | read from `ops_state` `spend_capture_from` (the release), each person's last day before it too; before that, rebuilt from history |
+| camelRun's total | `camelrun_usage_daily` (day, model, kind) | the watcher, every round: `GET /v1/usage`, the month so far (yesterday at least). The month's total is saved first, on its own, as `camelrun_spend` (the cap's 50% and 80% findings read it), then the rows, each replaced as it grows: a failure keeping the rows (`ops_camelrun_usage_failed`) never leaves the cap's reading stale. Rows that aren't a real day are left out; a day, model and kind met twice is summed. Once, in the watcher's background reads, a year back (a two-minute read; `ops_state` `camelrun_usage` keeps the first day read). | a year, from the first read |
+| camel-builder | `builder_spend_daily` (owner, day, agent) | each person's agent's spend limit (`spendLimit.spent`, which counts their turns, compactions, audio and their workers' spend), set afresh each UTC day by `Builder.admit`, so it is read before it resets: as a message is let through (admit reads it anyway; the write is never waited for and never fails the message); just before a new day's first message resets it (read alongside that message's other reads, at most 1 s; a read that fails or is late is skipped, `builder_spend_close_skipped`, and the reset goes on); by the watcher for those writing in the last 20 minutes; and once the day is over (2 minutes past midnight: `closed`). An agent's day only grows, so its highest reading is kept, and only while their `builder_agents` row still says that day and agent: a reading taken as their next day began counts for nothing. An agent made again mid-day has its own row; the day's is their sum. A day closed with no reading (camelRun no longer has the agent, or refused its read for 3 days) is `unread`: what earlier limits that day counted. A timeout or network failure closes nothing: the round stops, and the next goes on. | read from `ops_state` `spend_capture_from` (the release), each person's last day before it too; before that, rebuilt from history |
 | test runs | `builder_preview_spend` (owner, day) | ctx.ai and preview agents' turns, as they are charged to the person's builder budget | all time |
 | bots' own AI | `bot_ai_spend` (bot, day) | ctx.ai, audio, images and agents' turns in production | all time (a deleted bot's stays, with no owner) |
 | the profiler | `profiler_spend_daily` (day) | each run, as its month's spend is added | from its start (2026-10-12; seeded from its `bot_insight` events) |
-| not attributed | (the rest) | camelRun's total less all of the above | |
+| not matched to anyone | (the rest) | camelRun's total less all of the above | |
 
-"Not attributed" is staging and dev (they share the tenant), a builder turn read too late (a message just after midnight
-resets the limit before the watcher's next round: the last minutes before it), and any day before a record began. Our
-records can come to more than camelRun's meter for a day (a reply that crosses midnight, a catalog estimate against the
-provider's price): "not attributed" is then 0, never negative, and `over_usd` says by how much.
+"Not matched to anyone" (the tool's `other_usd`) is staging and dev (they share the tenant), a builder day whose last
+reading was skipped (camelRun slow or down just as a new day's first message came), and any day before a record began.
+Our records can come to more than camelRun's meter for a day (a reply that crosses midnight, a catalog estimate against
+the provider's price): it is then 0, never negative, and `over_usd` says by how much.
 
 **The spend backfill.** Once, after `builder_daily`'s backfill and the same way (claimed in `ops_state`
 `builder_spend_backfill`, a person a second, resumable after a drain, a failing person tried 5 times then given up on,
@@ -187,14 +187,14 @@ provider's price): "not attributed" is then 0, never negative, and `over_usd` sa
 each model response's `usage.cost.total` by the UTC day of its timestamp, and a worker's notification by the day it
 reported (its `usage.costUsd`, with its sub-agents' and images': camelRun rolls a worker's spend into camel-builder's
 limit then). Kept as `history` for days before the person's current limit's day (that day is its counter's) and before
-today, never over a day read already; a later reading replaces it. It leaves out compactions and transcribed audio (not
+today, and for a day closed `unread` (which it replaces), never over a day read already; a later reading replaces it. It leaves out compactions and transcribed audio (not
 in the history), so a rebuilt day can read a little low; an agent made again (`forgetAgent`) has only its own history;
 a deleted account's spend went with it. To run it again, delete its `ops_state` row.
 
 **Not yet (a decision for the founder).** Exact per-agent attribution from camelRun itself would need a
 `usage.recorded` webhook endpoint (`POST /v1/webhooks`, a public route here with its signing secret): exact from the day
 it is registered, nothing before, and staging's would arrive too unless filtered. Until then camel-builder's split
-rests on its spend limit, which is exact for its turns but read on a timer.
+rests on its spend limit, which is exact for its turns, read as messages come and before each day's reset.
 
 ### Sign-ins with Discord
 
@@ -303,7 +303,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
-| `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used event), and how far back each part is known |
+| `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used, quiet or AI event), and how far back each part is known |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
@@ -458,7 +458,7 @@ switch).
   nodes. Then Spend (`spend`, over 7, 30 or 90 UTC days, the team's accounts kept apart unless counted in on a
   switch): the month at its recent pace against camelRun's cap, the days' total and how much of it is matched, spend
   per active builder and per bot used; each day's total stacked by what it went to (camel-builder, test runs, bots'
-  own AI, the profiler, the team's accounts, and "not attributed" in grey), with a table view and calm notes for what
+  own AI, the profiler, the team's accounts, and "not matched to anyone" in grey), with a table view and calm notes for what
   the days can't say (before camelRun's meter was read, before camel-builder's spend was read as it went, a day we
   counted more than camelRun did); Top spenders and Most expensive bots, each name opening its row in Usage. Last,
   the profiler's spend this month against its own cap (`bot_insights`' summary).

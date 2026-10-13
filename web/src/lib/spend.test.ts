@@ -23,7 +23,7 @@ describe("spend", () => {
     expect([dollars(1350.4), dollars(99.5), dollars(null)]).toEqual(["$1,350", "$99.50", "—"]);
   });
 
-  it("each day's parts by kind; the kinds shown are the ones spent on, not attributed while a total is known, the team's only when apart", () => {
+  it("each day's parts by kind; the kinds shown are the ones spent on, not matched to anyone while a total is known, the team's only when apart", () => {
     const { bars, kinds, unknown } = spendBars(report([
       day({ day: "2026-10-11", camelrun_usd: null, builder_usd: 0.4, other_usd: null }),
       day({ day: "2026-10-12", camelrun_usd: 2, builder_usd: 0.5, previews_usd: 0.1, bots_usd: 0.3, team_usd: 0.2, other_usd: 0.9 }),
@@ -35,7 +35,7 @@ describe("spend", () => {
     // A known day's parts add up to its total, over aside.
     const known = bars[1];
     expect(Object.values(known.parts).reduce((sum, usd) => sum + usd, 0)).toBeCloseTo(known.total!, 9);
-    // Nothing known: no "not attributed" to show; the team counted in: no team part.
+    // Nothing known: no "not matched to anyone" to show; the team counted in: no team part.
     expect(spendBars(report([day({ day: "2026-10-13", camelrun_usd: null, other_usd: null, bots_usd: 1 })])).kinds).toEqual(["bots_usd"]);
     // Every kind has a label and says what it counts.
     expect(SPEND_KINDS.every((kind) => kind.label && kind.definition)).toBe(true);
@@ -60,10 +60,10 @@ describe("spend", () => {
     expect(spendNotes(report(rows, { camelrun_known_from: "2026-10-12" }))).toEqual([
       "camelRun's daily total starts on Oct 12: before then, only what we counted ourselves shows.",
       "Before Oct 13, camel-builder's spend is rebuilt from its chat history, which leaves out summaries of long chats and voice notes, so it may read a little low.",
-      "On Oct 13 we counted $0.10 more than camelRun did (a reply that ran past midnight, or a price estimate), so nothing shows as not attributed there.",
+      "On Oct 13 we counted $0.10 more than camelRun did (a reply that ran past midnight, or a price estimate), so nothing shows as not matched to anyone there.",
     ]);
     expect(spendNotes(report(rows.slice(1, 2), { builder_rebuilt: "running" }))).toEqual([
-      "Before Oct 13 we only know the daily total: camel-builder's part is being rebuilt from its chat history, and shows as not attributed until then.",
+      "Before Oct 13 we only know the daily total: camel-builder's part is being rebuilt from its chat history, and shows as not matched to anyone until then.",
     ]);
     expect(spendNotes(report(rows.slice(0, 1), { camelrun_known_from: null, builder_rebuilt: "not_started" }))).toEqual([
       "camelRun's daily total hasn't been read yet (it is read every 5 minutes): for now, only what we counted ourselves shows.",
@@ -80,8 +80,8 @@ describe("spend", () => {
     ]);
     expect(tiles[0].sub).toBe("$312 so far of the $10,000 cap · $45.50 a day, the last 7 days");
     expect(tiles[0].share).toBeCloseTo(0.119965, 6);
-    expect(tiles[1].sub).toBe("$2.12 matched to what it went to · $0.88 not attributed");
-    expect([tiles[2].sub, tiles[3].sub]).toEqual(["camel-builder and test runs, 4 people messaged it, team accounts left out", "bots' own AI, 5 bots people used, team accounts left out"]);
+    expect(tiles[1].sub).toBe("$2.12 matched to what it went to · $0.88 not matched to anyone");
+    expect([tiles[2].sub, tiles[3].sub]).toEqual(["camel-builder and test runs, 4 people messaged it, team accounts left out", "bots' own AI, 5 bots in use, team accounts left out"]);
     // The team counted in; no full day of the meter yet (the month's pace so far); no cap known.
     const early = spendTiles(report([], { team_included: true, rate_days: 0, daily_rate_usd: 20, cap_usd: null, active_builders: 1, bots_used: 1 }));
     expect(early[0].sub).toBe("$312 so far · $20.00 a day so far");

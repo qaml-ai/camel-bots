@@ -9,7 +9,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { refreshExternal } from "../src/ops/watcher.ts";
-import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, captureBuilderSpend, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
+import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, backfillUsage, captureBuilderSpend, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -83,7 +83,7 @@ const dayAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString(
 const sqlDay = (n: number) => `((now() at time zone 'utc')::date - ${n})`;
 /** builder_spend_daily's rows of `owner`, oldest first. */
 const spendRows = async (owner: string) => (await db.query(
-  "select to_char(day, 'YYYY-MM-DD') as day, usd::float8 as usd, source, closed from builder_spend_daily where owner = $1 order by day", [owner])).rows;
+  "select to_char(day, 'YYYY-MM-DD') as day, usd::float8 as usd, source, closed from builder_spend_daily where owner = $1 order by day, agent", [owner])).rows;
 
 test("camel-builder's spend is read as each message comes, and again before the next day's first message resets it: each day once, its highest reading", async () => {
   // The day's first message sets the limit afresh (counting from zero): nothing spent yet, nothing kept.
@@ -132,9 +132,41 @@ test("camel-builder's spend is read as each message comes, and again before the 
   await eventually(async () => (await spendRows(EVE.id))[1].usd === 0.35);
 });
 
-test("the watcher's reads: an agent camelRun no longer has closes its day as it stands; a 429 or 5xx ends the round; another failure closes the day after 3 days", async () => {
-  // Bea's agent is gone; Cid's read is refused (403) on a day 5 days old; Dee's camelRun is busy (503), then answers.
-  // (Eve isn't writing now.)
+test("a chat across midnight keeps its last minutes on the day before: the new day's first message reads the limit before resetting it; a read that fails is skipped, never the message", async () => {
+  // As if Eve's limit was set yesterday (10 cents under an earlier limit), read at 23:55 as a message came (60 cents),
+  // and her turns until 00:01 brought it to 90 cents: nothing has read those since.
+  await db.query("delete from builder_spend_daily where owner = $1", [EVE.id]);
+  await db.query("update builder_agents set spend_day = spend_day - 1, spend_before = 0.1 where owner = $1", [EVE.id]);
+  await recordBuilderSpend(db, EVE.id, eveAgent().id, dayAgo(1), 0.6);
+  eveAgent().spendLimit!.spent = 0.9;
+  await send(eve, "at 00:01, one more thing");
+  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 1, source: "limit", closed: true }]);
+  // Then reset for today, counting from zero.
+  assert.equal(eveAgent().spendLimit!.spent, 0);
+  assert.equal((await db.query("select to_char(spend_day, 'YYYY-MM-DD') as day from builder_agents where owner = $1", [EVE.id])).rows[0].day, dayAgo(0));
+
+  // camelRun fails that read: the message goes on, the limit is still reset, and the day before's reading stands.
+  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [EVE.id]);
+  eveAgent().spendLimit!.spent = 0.4;
+  camelRun.fail("GET", new RegExp(`^/v1/agents/${eveAgent().id.replace(/[^\w-]/g, "\\$&")}$`));
+  const logged: string[] = [];
+  const error = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+  try {
+    await send(eve, "and another");
+  } finally {
+    console.error = error;
+    camelRun.heal();
+  }
+  assert.ok(eveAgent().prompts.some(prompt => prompt.text === "and another"));
+  assert.equal(eveAgent().spendLimit!.spent, 0);
+  assert.match(logged.join("\n"), /builder_spend_close_skipped/);
+  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 1, source: "limit", closed: true }]);
+});
+
+test("the watcher's reads: a blip closes nothing; an agent camelRun no longer has closes its day unread; a 429 or 5xx ends the round; a refusal closes the day after 3 days", async () => {
+  // Bea's agent is gone (after a network blip); Cid's read is refused (403) on a day 5 days old; Dee's camelRun is busy
+  // (503), then answers. (Eve isn't writing now.)
   await db.query("delete from builder_sends");
   for (const [id, name] of [["300000000000000041", "Bea"], ["300000000000000042", "Cid"], ["300000000000000043", "Dee"]]) {
     await db.query("insert into users (id, name) values ($1, $2)", [id, name]);
@@ -143,10 +175,11 @@ test("the watcher's reads: an agent camelRun no longer has closes its day as it 
     ('300000000000000041', 'agent-bea', '[]', ${sqlDay(1)}, 'agent-bea', 0.1),
     ('300000000000000042', 'agent-cid', '[]', ${sqlDay(5)}, 'agent-cid', 0.2),
     ('300000000000000043', 'agent-dee', '[]', ${sqlDay(1)}, 'agent-dee', 0)`);
-  await db.query("insert into builder_spend_daily (owner, day, usd, source) values ('300000000000000043', $1, 0.4, 'limit')", [dayAgo(1)]);
+  await db.query("insert into builder_spend_daily (owner, day, agent, usd, source) values ('300000000000000043', $1, 'agent-dee', 0.4, 'limit')", [dayAgo(1)]);
   let dee: "busy" | "ok" = "busy";
+  let bea: "blip" | "gone" = "blip";
   const reading = async (agent: string) => {
-    if (agent === "agent-bea") return null;
+    if (agent === "agent-bea") { if (bea === "blip") throw new TypeError("fetch failed"); return null; }
     if (agent === "agent-cid") throw new CamelRunError(403, "forbidden");
     if (agent === "agent-dee") { if (dee === "busy") throw new CamelRunError(503, "busy"); return 0.6; }
     return read(agent);
@@ -154,16 +187,23 @@ test("the watcher's reads: an agent camelRun no longer has closes its day as it 
   const error = console.error;
   console.error = () => {};
   try {
-    // Most recent first: Bea closed as she stood, Dee's 503 ends the round before Cid.
+    // A network blip (no status: a timeout reads the same) ends the round and closes nothing: never a day at $0.
+    assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 0, read: 0, failed: 1 });
+    for (const owner of ["300000000000000041", "300000000000000042"]) assert.deepEqual(await spendRows(owner), []);
+    // Most recent first: Bea closed unread (what her earlier limit counted), Dee's 503 ends the round before Cid.
+    bea = "gone";
     assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 1, read: 0, failed: 1 });
-    assert.deepEqual(await spendRows("300000000000000041"), [{ day: dayAgo(1), usd: 0.1, source: "limit", closed: true }]);
+    assert.deepEqual(await spendRows("300000000000000041"), [{ day: dayAgo(1), usd: 0.1, source: "unread", closed: true }]);
     assert.deepEqual(await spendRows("300000000000000043"), [{ day: dayAgo(1), usd: 0.4, source: "limit", closed: false }]);
     assert.deepEqual(await spendRows("300000000000000042"), []);
-    // The next round: Dee's read (her 60 cents), and Cid's day, refused and 5 days old, closed as it stands.
+    // The next round: Dee's read (her 60 cents), and Cid's day, refused and 5 days old, closed unread.
     dee = "ok";
     assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 2, read: 1, failed: 1 });
     assert.deepEqual(await spendRows("300000000000000043"), [{ day: dayAgo(1), usd: 0.6, source: "limit", closed: true }]);
-    assert.deepEqual(await spendRows("300000000000000042"), [{ day: dayAgo(5), usd: 0.2, source: "limit", closed: true }]);
+    assert.deepEqual(await spendRows("300000000000000042"), [{ day: dayAgo(5), usd: 0.2, source: "unread", closed: true }]);
+    // A reading after an unread close replaces it; an unread close never lowers a reading.
+    await recordBuilderSpend(db, "300000000000000043", "agent-dee", dayAgo(1), 0, { closed: true, read: false });
+    assert.equal((await spendRows("300000000000000043"))[0].usd, 0.6);
     // A drain stops it between reads.
     await db.query("update builder_spend_daily set closed = false where owner in ('300000000000000041', '300000000000000043')");
     const drain = new AbortController();
@@ -190,40 +230,68 @@ test("a failing spend write never fails the message: it goes to camel-builder, a
   }
 });
 
-test("camelRun's meter: a year the first time, then the month so far; kept per day, model and kind; the month's spend summed from it", async () => {
+test("camelRun's meter: the month so far each round, the cap's reading first and on its own; a year once, apart; real days only, rows met twice summed", async () => {
   await db.query("delete from ops_state where key in ($1, 'camelrun_spend')", [USAGE_KEY]);
   const now = new Date("2026-10-12T12:00:00Z");
   const asked: number[] = [];
-  let answer = [
+  const year = [
     { day: "2026-09-30", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 4, platformCost: 4, responses: 10, input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 },
     { day: "2026-10-11", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 2.5, platformCost: 2.5, responses: 5, input: 500, output: 50, cacheRead: 10, cacheWrite: 5 },
-    { day: "2026-10-11", model: "openai/gpt-transcribe", kind: "transcription", cost: 0.25, responses: 2 },
-    { day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 1, responses: 1 },
   ];
-  const reads = { usage: async (days: number) => { asked.push(days); return answer; }, capUsd: 1000 };
+  let month = [
+    { day: "2026-10-11", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 2.5, platformCost: 2.5, responses: 5, input: 500, output: 50, cacheRead: 10, cacheWrite: 5 },
+    { day: "2026-10-11", model: "openai/gpt-transcribe", kind: "transcription", cost: 0.25, responses: 2 },
+    // The same day, model and kind twice: summed.
+    { day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 0.6, responses: 1 },
+    { day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 0.4, responses: 1 },
+    // Not a real day: left out (Postgres would refuse it, and the whole write with it).
+    { day: "2026-02-30", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 9, responses: 1 },
+  ];
+  const usage = async (days: number) => { asked.push(days); return days > 31 ? year : month; };
+  const reads = { usage, capUsd: 1000 };
   await refreshExternal(db, reads, now);
   const kept = async () => (await db.query("select to_char(day, 'YYYY-MM-DD') as day, model, kind, cost::float8 as cost, responses::int as responses from camelrun_usage_daily order by day, model")).rows;
   const state = async (key: string) => JSON.parse((await db.query("select value from ops_state where key = $1", [key])).rows[0].value);
-  assert.deepEqual(asked, [365]);
-  assert.deepEqual((await kept()).map(row => [row.day, row.kind, row.cost]), [["2026-09-30", "turn", 4], ["2026-10-11", "turn", 2.5], ["2026-10-11", "transcription", 0.25], ["2026-10-12", "turn", 1]]);
-  assert.equal((await state(USAGE_KEY)).from, "2025-10-13");
-  // The month's: October's days only.
+  // Each round: the month so far (yesterday at least). The month's spend: October's days.
+  assert.deepEqual(asked, [12]);
   assert.deepEqual(await state("camelrun_spend"), { month: "2026-10", spentUsd: 3.75, capUsd: 1000, at: now.toISOString() });
+  assert.deepEqual((await kept()).map(row => [row.day, row.kind, row.cost, row.responses]), [["2026-10-11", "turn", 2.5, 5], ["2026-10-11", "transcription", 0.25, 2], ["2026-10-12", "turn", 1, 2]]);
+  assert.equal((await state(USAGE_KEY)).from, "2026-10-01");
 
-  // Then the month so far (yesterday at least): today's row grows, and is replaced.
-  answer = [{ ...answer[3], cost: 1.5, responses: 2 }];
-  await refreshExternal(db, reads, now);
-  assert.deepEqual(asked, [365, 12]);
-  assert.deepEqual((await kept()).at(-1), { day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 1.5, responses: 2 });
+  // Once, apart (the watcher's background reads, a long read of its own): a year back; then never again.
+  assert.equal(await backfillUsage(db, usage, now), true);
+  assert.deepEqual(asked, [12, 365]);
   assert.equal((await state(USAGE_KEY)).from, "2025-10-13");
+  assert.equal((await kept())[0].day, "2026-09-30");
+  assert.equal(await backfillUsage(db, usage, now), false);
+  assert.deepEqual(asked, [12, 365]);
+
+  // Today's row grows, and is replaced; on the 1st, yesterday is read too.
+  month = [{ day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 1.5, responses: 3 }];
+  await refreshExternal(db, reads, now);
+  assert.deepEqual((await kept()).at(-1), { day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 1.5, responses: 3 });
   await refreshExternal(db, reads, new Date("2026-11-01T00:10:00Z"));
   assert.equal(asked.at(-1), 2);
-  // A failed read keeps what was read.
+
+  // The cap's reading never waits on the new tables: keeping the rows fails, the month's spend is still read.
   const error = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+  await db.query("alter table camelrun_usage_daily add constraint refuse_all check (false) not valid");
+  month = [{ day: "2026-10-12", model: "anthropic/claude-sonnet-5", kind: "turn", cost: 7, responses: 4 }];
+  try { await refreshExternal(db, reads, now); }
+  finally {
+    console.error = error;
+    await db.query("alter table camelrun_usage_daily drop constraint refuse_all");
+  }
+  assert.equal((await state("camelrun_spend")).spentUsd, 7);
+  assert.match(logged.join("\n"), /ops_camelrun_usage_failed/);
+  assert.equal((await kept()).at(-1).cost, 1.5);
+  // A failed read keeps what was read.
   console.error = () => {};
   try { await refreshExternal(db, { usage: async () => { throw new Error("camelRun down"); } }, now); }
   finally { console.error = error; }
-  assert.equal((await kept()).length, 4);
+  assert.equal((await state("camelrun_spend")).spentUsd, 7);
   await db.query("delete from camelrun_usage_daily");
   await db.query("delete from ops_state where key in ($1, 'camelrun_spend')", [USAGE_KEY]);
 });
@@ -232,8 +300,10 @@ test("camel-builder's days before they were read are rebuilt from its history: e
   const ZOE = "300000000000000051";
   await db.query("insert into users (id, name) values ($1, 'Zoe')", [ZOE]);
   await db.query(`insert into builder_agents (owner, agent, setup, spend_day, spend_agent) values ($1, 'agent-zoe', '[]', ${sqlDay(2)}, 'agent-zoe')`, [ZOE]);
-  // Day 5 was read from her counter (her last day before this release): it stays.
-  await db.query("insert into builder_spend_daily (owner, day, usd, source, closed) values ($1, $2, 0.9, 'limit', true)", [ZOE, dayAgo(5)]);
+  // Day 5 was read from her counter (her last day before this release): it stays. Her counter's own day was closed with
+  // no reading (camelRun said her agent was gone): history fills it in.
+  await db.query("insert into builder_spend_daily (owner, day, agent, usd, source, closed) values ($1, $2, 'agent-zoe', 0.9, 'limit', true), ($1, $3, 'agent-zoe', 0, 'unread', true)",
+    [ZOE, dayAgo(5), dayAgo(2)]);
   const at = (days: number, hour = 12) => Date.parse(`${dayAgo(days)}T${String(hour).padStart(2, "0")}:00:00Z`);
   const PRIVATE = "PRIVATE-PROMPT-TEXT";
   const history = [
@@ -263,19 +333,22 @@ test("camel-builder's days before they were read are rebuilt from its history: e
   try {
     const result = await backfillBuilderSpend(db, histories, { delayMs: 0, pageDelayMs: 0, pageSize: 3, node: "ops-spend-node" });
     assert.ok(result.state === "ran", JSON.stringify(result));
-    assert.deepEqual({ ...result.counts, users: 0, pages: 0 }, { users: 0, days: 2, messages: 3, usd: 0.36, pages: 0, truncated: 0 });
+    assert.deepEqual({ ...result.counts, users: 0, pages: 0 }, { users: 0, days: 3, messages: 4, usd: 0.43, pages: 0, truncated: 0 });
     assert.deepEqual(await spendRows(ZOE), [
       { day: dayAgo(5), usd: 0.9, source: "limit", closed: true },
       { day: dayAgo(4), usd: 0.15, source: "history", closed: true },
       { day: dayAgo(3), usd: 0.21, source: "history", closed: true },
+      { day: dayAgo(2), usd: 0.07, source: "history", closed: true },
     ]);
     // Once over, never again.
     assert.deepEqual(await backfillBuilderSpend(db, histories, { delayMs: 0 }), { state: "done" });
     const { rows: [event] } = await db.query("select detail from ops_events where kind = 'builder_spend_backfill'");
-    assert.deepEqual({ ...event.detail, users: 0, pages: 0 }, { users: 0, days: 2, messages: 3, usd: 0.36, pages: 0, truncated: 0, gaveUp: 0 });
-    // A reading of the counter replaces a rebuilt day, lower or not.
+    assert.deepEqual({ ...event.detail, users: 0, pages: 0 }, { users: 0, days: 3, messages: 4, usd: 0.43, pages: 0, truncated: 0, gaveUp: 0 });
+    // A reading of the counter replaces a rebuilt day, lower or not; an unread close never does.
     await db.query(`update builder_agents set spend_day = ${sqlDay(4)} where owner = $1`, [ZOE]);
-    await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0.12, true);
+    await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0, { closed: true, read: false });
+    assert.deepEqual((await spendRows(ZOE))[1], { day: dayAgo(4), usd: 0.15, source: "history", closed: true });
+    await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0.12, { closed: true });
     assert.deepEqual((await spendRows(ZOE))[1], { day: dayAgo(4), usd: 0.12, source: "limit", closed: true });
   } finally {
     console.log = log;
@@ -296,10 +369,10 @@ test("spend: each dollar in one kind and the rest other (never below 0: over say
   await db.query(`insert into camelrun_usage_daily (day, model, kind, cost) values
     (${sqlDay(3)}, 'anthropic/claude-sonnet-5', 'turn', 1.5), (${sqlDay(3)}, 'openai/gpt-6-luna', 'turn', 0.5),
     (${sqlDay(2)}, 'anthropic/claude-sonnet-5', 'turn', 1), (${sqlDay(1)}, 'anthropic/claude-sonnet-5', 'turn', 0.4), (${sqlDay(0)}, 'anthropic/claude-sonnet-5', 'turn', 3)`);
-  // Eve's camel-builder (day 4 rebuilt from history, before the meter), previews, and her bot's AI; Miguel's, the team's;
-  // a bot deleted since, whose spend stays; the profiler.
-  await db.query(`insert into builder_spend_daily (owner, day, usd, source) values ($1, ${sqlDay(4)}, 0.4, 'history'), ($1, ${sqlDay(3)}, 0.5, 'limit'),
-    ($1, ${sqlDay(1)}, 0.3, 'limit'), ($2, ${sqlDay(3)}, 0.2, 'limit')`, [EVE.id, MIGUEL.id]);
+  // Eve's camel-builder (day 4 rebuilt from history, before the meter; day 3 on two agents, her first gone mid-day: they
+  // add up), previews, and her bot's AI; Miguel's, the team's; a bot deleted since, whose spend stays; the profiler.
+  await db.query(`insert into builder_spend_daily (owner, day, agent, usd, source) values ($1, ${sqlDay(4)}, 'a1', 0.4, 'history'), ($1, ${sqlDay(3)}, 'a1', 0.3, 'limit'),
+    ($1, ${sqlDay(3)}, 'a2', 0.2, 'limit'), ($1, ${sqlDay(1)}, 'a2', 0.3, 'limit'), ($2, ${sqlDay(3)}, 'm1', 0.2, 'limit')`, [EVE.id, MIGUEL.id]);
   await db.query(`insert into builder_preview_spend (owner, day, usd) values ($1, ${sqlDay(3)}, 0.1), ($2, ${sqlDay(2)}, 0.05)`, [EVE.id, MIGUEL.id]);
   await db.query("insert into discord_bots (bot, name) values ('b0000000000000e01', 'mochi'), ('b0000000000000a01', 'teambot') on conflict do nothing");
   await db.query("insert into app_bots (bot, owner) values ('b0000000000000e01', $1), ('b0000000000000a01', $2) on conflict do nothing", [EVE.id, MIGUEL.id]);
@@ -309,7 +382,9 @@ test("spend: each dollar in one kind and the rest other (never below 0: over say
   // Who built and which bots were used in the window.
   await db.query(`insert into builder_daily (owner, day, source, messages) values ($1, ${sqlDay(1)}, 'web', 2), ($2, ${sqlDay(1)}, 'web', 1)`, [EVE.id, MIGUEL.id]);
   await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, at) values
-    ('b0000000000000e01', 1, 'command', true, 5, 'n', now() - interval '1 day'), ('b0000000000000a01', 1, 'command', true, 5, 'n', now() - interval '1 day')`);
+    ('b0000000000000e01', 1, 'command', true, 5, 'n', now() - interval '1 day'), ('b0000000000000a01', 1, 'command', true, 5, 'n', now() - interval '1 day'),
+    -- The deleted bot's AI at work (an agent's turn): in use too, as its AI spend is.
+    ('b00000000000gone1', 1, 'agent', true, 5, 'n', now() - interval '1 day')`);
 
   const report = await spendReport(db, [MIGUEL.id], 7);
   const pick = (row: any) => [row.day, row.camelrun_usd, row.builder_usd, row.previews_usd, row.bots_usd, row.profiler_usd, row.team_usd, row.other_usd, row.over_usd];
@@ -338,7 +413,7 @@ test("spend: each dollar in one kind and the rest other (never below 0: over say
   assert.deepEqual(summary.window, {
     days: 7, camelrun_usd: 6.4, camelrun_days: 4, builder_usd: 1.2, previews_usd: 0.1, bots_usd: 0.75, profiler_usd: 0.02, team_usd: 0.35, other_usd: 4.48, over_usd: 0.1,
   });
-  assert.deepEqual([summary.active_builders, summary.per_active_builder_usd, summary.bots_used, summary.per_bot_used_usd], [1, 1.3, 1, 0.75]);
+  assert.deepEqual([summary.active_builders, summary.per_active_builder_usd, summary.bots_used, summary.per_bot_used_usd], [1, 1.3, 2, 0.375]);
   // The month: camelRun's reading against its cap, at the 3 full days the meter knows ($1.40 / 3 a day... $3.40 / 3).
   assert.deepEqual([summary.month_spent_usd, summary.cap_usd, summary.cap_share, summary.rate_days, summary.daily_rate_usd], [12.34, 1000, 0.0123, 3, 1.1333]);
   assert.ok(Math.abs(summary.projected_month_usd! - (12.34 + (3.4 / 3) * summary.days_left)) < 0.01, String(summary.projected_month_usd));
@@ -350,7 +425,7 @@ test("spend: each dollar in one kind and the rest other (never below 0: over say
   assert.deepEqual(all.rows.map(pick).slice(3, 5), [[dayAgo(3), 2, 0.7, 0.1, 0.3, 0, 0, 0.9, 0], [dayAgo(2), 1, 0, 0.05, 0.35, 0.02, 0, 0.58, 0]]);
   assert.deepEqual(all.people.map(person => [person.name, person.team, person.total_usd]), [["Eve", false, 1.85], ["Miguel", true, 0.35]]);
   assert.deepEqual(all.bots.map(bot => [bot.name, bot.team, bot.usd]), [["mochi", false, 0.55], [null, false, 0.2], ["teambot", true, 0.1]]);
-  assert.deepEqual([all.summary.active_builders, all.summary.bots_used, all.summary.window.team_usd, all.summary.team_included], [2, 2, 0, true]);
+  assert.deepEqual([all.summary.active_builders, all.summary.bots_used, all.summary.window.team_usd, all.summary.team_included], [2, 3, 0, true]);
 
   // The same over GET /api/ops/spend, for the team's session: `team` from the query, its limits.
   const get = (path: string) => fetch(`${base}${path}`, { headers: { cookie: miguel } });

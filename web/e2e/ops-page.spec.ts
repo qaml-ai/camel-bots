@@ -248,12 +248,12 @@ test("Health's spend: the month at its pace, per builder and per bot, each day b
   await expect(figures.getByText(/^\$521 so far of the \$1,000 cap · \$[\d.,]+ a day, the last 7 days$/)).toBeVisible();
   await expect(figures.getByRole("meter", { name: "This month's spend at this pace, of camelRun's cap" })).toBeVisible();
   await expect(figures.getByText(/^camel-builder and test runs, \d+ people messaged it, team accounts left out$/)).toBeVisible();
-  await expect(figures.getByText(/^bots' own AI, \d+ bots people used, team accounts left out$/)).toBeVisible();
+  await expect(figures.getByText(/^bots' own AI, \d+ bots in use, team accounts left out$/)).toBeVisible();
 
   const perDay = card(page, "Spend per day");
   await expect(perDay.getByRole("img", { name: /^AI spend per day: \$[\d,]+\.\d\d in 30 days$/ })).toBeVisible();
   const legend = perDay.getByRole("list", { name: "Legend" });
-  for (const part of ["camel-builder", "Test runs", "Bots' own AI", "Team accounts", "Not attributed"]) await expect(legend.getByText(part, { exact: true })).toBeVisible();
+  for (const part of ["camel-builder", "Test runs", "Bots' own AI", "Team accounts", "Not matched to anyone"]) await expect(legend.getByText(part, { exact: true })).toBeVisible();
   // What the days can't say, plainly.
   await expect(perDay.getByText(/^Before \w+ \d+, camel-builder's spend is rebuilt from its chat history/)).toBeVisible();
   await expect(perDay.getByText(/we counted \$[\d.]+ more than camelRun did/)).toBeVisible();
@@ -299,7 +299,7 @@ test("Health's spend just after the release, and on a server without it: calm, t
   await expect(perDay.getByRole("img", { name: "AI spend per day: camelRun's total not known for these 30 days" })).toBeVisible();
   await expect(perDay.getByText(/^camelRun's daily total hasn't been read yet \(it is read every 5 minutes\)/)).toBeVisible();
   await expect(perDay.getByText(/^Before \w+ \d+, camel-builder's spend will be rebuilt from its chat history: it shows here once that's done\.$/)).toBeVisible();
-  await expect(perDay.getByRole("list", { name: "Legend" }).getByText("Not attributed")).toHaveCount(0);
+  await expect(perDay.getByRole("list", { name: "Legend" }).getByText("Not matched to anyone")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Spend figures" }).getByText("camelRun's daily total isn't read yet")).toBeVisible();
 
   await page.goto("/ops?mock=seeded&fast&mockOps=old&tab=health");

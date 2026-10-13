@@ -1,14 +1,16 @@
 -- Spend, for the team's dashboard (the ops tool `spend`, src/ops/spend.ts; docs/operations/observability.md, "Spend"):
 -- what camelBots' AI cost each UTC day, and who and what it went to. Money and days only, never a prompt or a reply.
---   builder_spend_daily: what a person's camel-builder turns cost a UTC day, its workers' included. Their agent's camelRun
---     spend limit counts it, set afresh (counting from zero) on each day's first message (Builder.admit), so no past day
---     was kept anywhere. 'limit': read from that counter, with what earlier limits that day counted (spend_before): as a
---     message is let through (what was spent before it), by the watcher every round for those writing in the last
---     minutes, and once the day is over (`closed`: its last reading, before their next day's first message resets it).
---     A day's total only grows, so a reading is kept when it is the highest. 'history': rebuilt once from the person's
---     camel-builder history in camelRun (backfillBuilderSpend), for days no counter reading has: each model response's
---     cost by the UTC day it came, a worker's by the day it reported. It leaves out summaries of long chats and audio
---     transcribed, so it can read a little low. A reading of the counter replaces it.
+--   builder_spend_daily: what a person's camel-builder turns cost a UTC day, its workers' included, one row per agent
+--     (an agent made again mid-day has a row of its own; the day's is their sum). Their agent's camelRun spend limit
+--     counts it, set afresh (counting from zero) on each day's first message (Builder.admit), so no past day was kept
+--     anywhere. 'limit': read from that counter, with what earlier limits that day counted (spend_before): as a message
+--     is let through (what was spent before it), just before a new day's first message resets it, by the watcher every
+--     round for those writing in the last minutes, and once the day is over (`closed`: its last reading). An agent's day
+--     only grows, so a reading is kept when it is the highest. 'unread': a day closed without a reading (the agent gone,
+--     or its read refused for days): what earlier limits that day counted, if anything. 'history': rebuilt once from the
+--     person's camel-builder history in camelRun (backfillBuilderSpend), for days no counter reading has: each model
+--     response's cost by the UTC day it came, a worker's by the day it reported. It leaves out summaries of long chats
+--     and audio transcribed, so it can read a little low. A reading of the counter replaces it; it replaces 'unread'.
 --   camelrun_usage_daily: camelRun's own meter (GET /v1/usage): AI spend per UTC day, model and kind (turn, compaction,
 --     transcription, image), the whole tenant's (staging's and dev's too: they share it). What its monthly cap counts.
 --     Written as the watcher reads it each round; its first read goes back a year. ops_state 'camelrun_usage' keeps the
@@ -22,11 +24,12 @@
 create table builder_spend_daily (
   owner text not null references users (id) on delete cascade,
   day date not null,
+  agent text not null,
   usd numeric not null default 0,
-  source text not null check (source in ('limit', 'history')),
+  source text not null check (source in ('limit', 'unread', 'history')),
   closed boolean not null default false,
   updated_at timestamptz not null default now(),
-  primary key (owner, day)
+  primary key (owner, day, agent)
 );
 create index builder_spend_daily_day on builder_spend_daily (day);
 

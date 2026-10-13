@@ -186,7 +186,9 @@ export class CamelRun {
    * says nothing of which agent spent it.
    */
   async usage(days: number): Promise<UsageDay[]> {
-    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v1/usage?days=${Math.min(365, Math.max(1, Math.floor(days)))}`);
+    const count = Math.min(365, Math.max(1, Math.floor(days)));
+    // A year of it (read once) is a long answer: two minutes, against the usual 40 s.
+    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v1/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
     return usage?.days ?? [];
   }
 

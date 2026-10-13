@@ -7,7 +7,7 @@ import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
-import { backfillBuilderSpend, captureBuilderSpend, saveUsage, usageDaysDue } from "./spend.ts";
+import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, saveUsage, usageMonthDays } from "./spend.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -118,8 +118,8 @@ export const THRESHOLDS = Object.freeze({
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
  * this month (every round), and the shared app's reach (once a day). With `usage`, camelRun's meter per day and model
- * (GET /v1/usage), kept for the `spend` tool (camelrun_usage_daily, src/ops/spend.ts), gives the month's spend too: a
- * year of it the first time, then the month so far.
+ * (GET /v1/usage), the month so far each round: it gives the month's spend, and is kept for the `spend` tool
+ * (camelrun_usage_daily, src/ops/spend.ts); a year of it is read once apart (OpsWatcher's background reads).
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
@@ -149,13 +149,19 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
     insert into ops_state (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
     [key, JSON.stringify(value), now]);
   if (reads.usage) {
+    // The cap's reading first, on its own (the 50% and 80% findings read it), then the meter's rows for the spend tool:
+    // a failure keeping the rows never keeps the cap's reading stale.
+    const days = usageMonthDays(now);
+    let rows: UsageDay[] | null = null;
     try {
-      const days = await usageDaysDue(db, now);
-      const rows = await reads.usage(days);
-      await saveUsage(db, rows, days, now);
+      rows = await reads.usage(days);
       await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: monthTotal(rows, now), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() });
     }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
+    if (rows) {
+      try { await saveUsage(db, rows, days, now); }
+      catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_usage_failed", error: clip(error, 200) })); }
+    }
   } else if (reads.monthSpend) {
     try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
@@ -1034,16 +1040,24 @@ export class OpsWatcher {
   }
 
   /**
-   * camel-builder's spend limits read before their next day resets them (captureBuilderSpend), by the lease holder each
-   * round: in the background, a camelRun read at a time, so a slow camelRun never holds up the checks.
+   * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
+   * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend limits, read before their next
+   * day resets them (captureBuilderSpend), a camelRun read at a time.
    */
   private startSpendCapture() {
     const { camelRun, db } = this.options;
-    if (!camelRun || this.capturing) return;
-    this.capturing = captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), { signal: this.stopping.signal })
-      .then(() => undefined)
-      .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })))
-      .finally(() => { this.capturing = undefined; });
+    const usage = this.options.external?.usage;
+    if ((!camelRun && !usage) || this.capturing) return;
+    this.capturing = (async () => {
+      // Once: camelRun's meter a year back, a long read of its own.
+      if (usage) {
+        await backfillUsage(db, usage).catch(error => console.error(JSON.stringify({ type: "ops_camelrun_usage_backfill_failed", error: clip(error, 200) })));
+      }
+      if (camelRun && !this.stopping.signal.aborted) {
+        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), { signal: this.stopping.signal })
+          .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
+      }
+    })().finally(() => { this.capturing = undefined; });
   }
 }
 

@@ -20,7 +20,7 @@ import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
-import { recordBuilderSpend } from "../ops/spend.ts";
+import { SPEND_LIMITS, recordBuilderSpend } from "../ops/spend.ts";
 import { tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
@@ -503,7 +503,9 @@ export class Builder {
    * since (a deploy raised or lowered it), the next message sets it again to what is left, keeping what was spent. A
    * message that is let through counts towards the rate, and for operations by where it came from (`source`). What the
    * day's turns spent so far, read here anyway, is kept for the team's dashboard (recordBuilderSpend, not waited for:
-   * it never holds up nor fails the message); the watcher reads the rest before the next day's limit resets it.
+   * it never holds up nor fails the message). A new day's (or a new agent's) first message reads what the limit it is
+   * about to reset counted, alongside the previews' read and before the reset, and closes that day with it: at most
+   * SPEND_LIMITS.closeReadMs, and a read that fails or is late is skipped (the reset goes on; the message never fails).
    */
   async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
     const { db } = this.config;
@@ -513,10 +515,12 @@ export class Builder {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
-    const previews = await previewSpent(db, owner);
     const { rows: [limit] } = await db.query(`
-      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_usd, spend_before
+      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent,
+        spend_usd, spend_before
       from builder_agents where owner = $1`, [owner, agent]);
+    const closing = limit && !limit.current && limit.spend_agent && limit.spend_day ? this.closeSpendDay(owner, limit) : null;
+    const previews = await previewSpent(db, owner);
     // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
     let before = 0;
     if (limit?.current) {
@@ -528,10 +532,29 @@ export class Builder {
       // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
       before += spent;
     } else if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
+    // The day before's last reading, before the reset below starts its counter again.
+    await closing;
     // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
     await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
     return this.counted(owner, source);
+  }
+
+  /**
+   * The day (and agent) a limit about to be reset was set for, closed with what it counted (with that day's earlier
+   * limits'): one read, at most SPEND_LIMITS.closeReadMs and never asked again, then recorded. Never throws: a read that
+   * fails or is late is logged and skipped, and the watcher's reading of that day stands.
+   */
+  private async closeSpendDay(owner: string, limit: { spend_agent: string; spend_day: string; spend_before: unknown }): Promise<void> {
+    let spent: number;
+    try {
+      const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(limit.spend_agent)}`, undefined, SPEND_LIMITS.closeReadMs, "read the agent", 1) as { spendLimit?: { spent: number } | null };
+      spent = Number(found?.spendLimit?.spent ?? 0);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_spend_close_skipped", owner, day: limit.spend_day, error: clipError(error, 200) }));
+      return;
+    }
+    await recordBuilderSpend(this.config.db, owner, limit.spend_agent, limit.spend_day, Number(limit.spend_before) + spent, { closed: true });
   }
 
   /** A message let through: it counts towards the rate. */
