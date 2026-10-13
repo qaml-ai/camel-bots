@@ -64,14 +64,14 @@ function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
     <div
       role="tooltip"
       className="pointer-events-none absolute z-10 min-w-36 rounded-md border border-input bg-popover px-2.5 py-1.5 text-xs shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
-      style={{ left: Math.max(0, Math.min(tip.x + 12, width - 160)), top: Math.max(0, tip.y - 12) }}
+      style={{ left: Math.max(0, Math.min(tip.x + 12, width - 200)), top: Math.max(0, tip.y - 12) }}
     >
       <div className="mb-0.5 text-muted-foreground">{tip.title}</div>
       {tip.lines.map((line) => (
         <div key={line.label} className="flex items-center gap-1.5 text-popover-foreground">
           {line.color ? <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: line.color }} /> : null}
-          <span className="flex-1">{line.label}</span>
-          <span className="tabular-nums">{line.value}</span>
+          <span className="flex-1 whitespace-nowrap">{line.label}</span>
+          <span className="pl-3 tabular-nums">{line.value}</span>
         </div>
       ))}
     </div>

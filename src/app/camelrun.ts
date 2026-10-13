@@ -192,10 +192,12 @@ export class CamelRun {
 
   /**
    * What the agent's spend limit has counted since it was last set (GET /v1/agents/:id's `spendLimit.spent`): 0 with no
-   * limit, null when camelRun has no such agent.
+   * limit, null when camelRun has no such agent. Given up on after 15 s, or on `signal`.
    */
   async agentSpent(agentId: string, signal?: AbortSignal): Promise<number | null> {
-    const agent = await this.call<{ spendLimit?: { spent?: number } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
+    const agent = await this.call<{ spendLimit?: { spent?: number } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, {
+      ok404: true, signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
+    });
     return agent ? Number(agent.spendLimit?.spent ?? 0) : null;
   }
 
