@@ -553,3 +553,71 @@ test("two nodes looking at once send each email once", async () => {
   const { rows } = await qdb.query("select email_attempts, count(*)::int as n from issue_reports where id = any($1) group by 1", [ids]);
   assert.deepEqual(rows, [{ email_attempts: 1, n: 12 }]);
 });
+
+test("a slow round sends nothing another node took over: each request's emails go once", async () => {
+  // 10 requests, as in the review's run: 7 with an email (both emails), 3 without (the team's only).
+  const ids: string[] = [];
+  const expected: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const owner = await quietUser(i % 3 === 2 ? null : `gil${i}@example.com`);
+    const { id } = await helpOn(null).submit(owner, input());
+    ids.push(id);
+    expected.push(`${id} internal`, ...(i % 3 === 2 ? [] : [`${id} confirmation`]));
+  }
+  const got: OutgoingMail[] = [];
+  // Node A's round stalls in its third email (the second request's team email).
+  let stalled!: (id: string) => void;
+  const atStall = new Promise<string>(resolve => { stalled = resolve; });
+  let resume!: () => void;
+  const resumed = new Promise<void>(resolve => { resume = resolve; });
+  let fromA = 0;
+  const a = helpOn(async message => {
+    if (++fromA === 3) { stalled(message.tags!.help_request); await resumed; }
+    got.push(message);
+  });
+  const roundA = a.deliver();
+  const current = await atStall;
+  // Minutes on, as if its emails had been slow: every claim but the one whose email is under way has run out (an email
+  // gives up in 15 s, well within its claim; a round that claimed all 10 at its start would have lost the other 8
+  // here). Node B's round takes the rest over meanwhile; then A goes on.
+  await qdb.query("update issue_reports set email_claimed_until = now() - interval '1 second' where id = any($1) and id <> $2 and email_claimed_until is not null", [ids, current]);
+  await helpOn(async message => { got.push(message); }).deliver();
+  resume();
+  await roundA;
+  await a.deliver();
+  assert.deepEqual(kinds(got.filter(message => ids.includes(message.tags!.help_request))), expected.sort());
+  const { rows } = await qdb.query("select email_attempts, email_claimed_until, count(*)::int as n from issue_reports where id = any($1) and emailed_at is not null group by 1, 2", [ids]);
+  assert.deepEqual(rows, [{ email_attempts: 1, email_claimed_until: null, n: 10 }]);
+});
+
+test("a node whose claim was taken over writes nothing over the new holder's, and sends no more of that request", async () => {
+  for (const fails of [true, false]) {
+    const owner = await quietUser("gil@example.com");
+    const { id } = await helpOn(null).submit(owner, input());
+    const got: OutgoingMail[] = [];
+    // Node A's team email hangs (its node stalled past the claim), then fails or goes.
+    let stalled!: () => void;
+    const atStall = new Promise<void>(resolve => { stalled = resolve; });
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => { resume = resolve; });
+    const a = helpOn(async message => {
+      stalled();
+      await resumed;
+      if (fails) throw new Error("SES said no");
+      got.push(message);
+    });
+    const roundA = a.deliver();
+    await atStall;
+    // Its claim ran out: node B takes the request over and sends both.
+    await qdb.query("update issue_reports set email_claimed_until = now() - interval '1 second' where id = $1", [id]);
+    await helpOn(async message => { got.push(message); }).deliver();
+    const taken = await quietRow(id);
+    assert.ok(taken.emailed_at && taken.confirm_emailed_at);
+    assert.deepEqual([taken.email_attempts, taken.email_claimed_until, taken.email_error], [2, null, null]);
+    await errorsOf(async () => { resume(); await roundA; });
+    // A's failure (its error and wait) or its sent email isn't written over B's; nor does A send the confirmation. The
+    // email it had under way when it stalled went twice, as any sender's can when a send outlives its claim.
+    assert.deepEqual(await quietRow(id), taken, fails ? "failed" : "went");
+    assert.deepEqual(kinds(got), fails ? [`${id} confirmation`, `${id} internal`] : [`${id} confirmation`, `${id} internal`, `${id} internal`]);
+  }
+});

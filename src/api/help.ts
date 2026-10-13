@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
@@ -24,7 +24,8 @@ import type { HelpRequest, HelpSent as HelpSentSchema } from "./schemas.ts";
  * changed one is refused), and at most HELP_PER_HOUR an hour.
  * What is unsent is in the row, so it goes whatever happens to the node that stored it: every node looks as it starts
  * and every intervalMs (`start`), and with each request, and a request sent again looks too. Each try claims the row,
- * so one node sends each email; a node that stops mid-send leaves its claim to expire, and another takes it over.
+ * so one node sends each email; a node that stops mid-send leaves its claim to expire, and another takes it over. A
+ * node sends and writes only while the claim (email_claim) is still its own, so one that stalled past it does neither.
  * An email that fails is logged (`help_email_failed`, no addresses) and tried again later, by whichever node looks
  * first: 1, 5, 15 and 30 minutes on, then hourly (RETRY_MS), about 6 hours in all (EMAIL_ATTEMPTS). Past that it is
  * logged once as `help_email_given_up`, and only the digest lists the request. Without a mailer the request is only
@@ -35,9 +36,15 @@ export const HELP_PER_HOUR = 5;
 export const HELP_TO_DEFAULT = "support@camelai.com";
 /** Tries at a request's emails: the first and 9 more, RETRY_MS apart, so an SES outage of about 6 hours loses none. */
 const EMAIL_ATTEMPTS = 10;
-/** How long a node holds a request it is sending: no other sends it meanwhile, and one that stops lets it go then. */
+/**
+ * How long a node holds a request it is sending: no other sends it meanwhile, and one that stops lets it go then. A
+ * request's worst case is both its emails timing out (2 × EMAIL_TIMEOUT_MS = 30 s) and their writes: 2 minutes is four
+ * times that, and the claim is renewed before each email besides.
+ */
 const EMAIL_CLAIM = "2 minutes";
 const EMAIL_TIMEOUT_MS = 15_000;
+/** The requests a round sends at most, each claimed only as its turn comes; the next round takes the rest. */
+const ROUND_MAX = 10;
 /** The wait after each failed try, the last repeating: soon for a blip, then hourly (1+5+15+30+5×60 min = 5 h 51). */
 const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 const INTERVAL_MS = 60_000;
@@ -204,43 +211,64 @@ export class Help {
   private async sendPending() {
     const { db, mailer, from } = this.config;
     if (!mailer || !from || !this.to.length) return;
-    // Claimed, so two nodes don't send the same one (a claim past its time, or a failure's wait over, is free again);
-    // each claim is a try (of whichever email is still unsent).
-    const { rows } = await db.query<HelpRow & { emailed_at: Date | null; confirm_emailed_at: Date | null; email_attempts: number }>(`
-      update issue_reports set email_attempts = email_attempts + 1, email_claimed_until = now() + interval '${EMAIL_CLAIM}'
-      where id in (
-        select id from issue_reports
-        where kind = 'help' and email_attempts < ${EMAIL_ATTEMPTS} and (email_claimed_until is null or email_claimed_until < now())
-          and ${UNSENT_SQL}
-        order by created_at limit 10 for update skip locked)
-      returning id, summary, details, context, created_at, reply_email, reply_email_source, emailed_at, confirm_emailed_at, email_attempts`);
-    for (const row of rows) {
-      const tags = { product: "camel-bots-help", help_request: row.id };
-      const sender = camelBotsFrom(from);
-      let mail: "internal" | "confirmation" = "internal";
-      try {
-        if (!row.emailed_at) {
-          await mailer.send({ to: this.to, replyTo: this.to, from: sender, tags, ...helpInternalEmail(row) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
-          await db.query("update issue_reports set emailed_at = now() where id = $1", [row.id]);
-        }
-        if (row.reply_email && !row.confirm_emailed_at) {
-          mail = "confirmation";
-          const copied = this.to.some(address => address.toLowerCase() === row.reply_email!.toLowerCase());
-          await mailer.send({ to: this.to, ...(copied ? {} : { cc: [row.reply_email] }), replyTo: this.to, from: sender, tags, ...helpConfirmationEmail(row) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
-          await db.query("update issue_reports set confirm_emailed_at = now() where id = $1", [row.id]);
-        }
-        await db.query("update issue_reports set email_claimed_until = null, email_error = null where id = $1", [row.id]);
-      } catch (error) {
-        // No addresses in the log (scrub removes them); the row keeps the error.
-        console.error(JSON.stringify({ type: "help_email_failed", report: row.id, mail, attempt: row.email_attempts, error: scrub(error, 200) }));
-        if (row.email_attempts >= EMAIL_ATTEMPTS) {
-          console.error(JSON.stringify({ type: "help_email_given_up", report: row.id, mail, attempts: row.email_attempts, error: scrub(error, 200) }));
-        }
-        // Held for its wait on every node, so the rounds don't spend its tries at once.
-        const waits = this.config.retryMs ?? RETRY_MS;
-        await db.query("update issue_reports set email_claimed_until = now() + make_interval(secs => $3), email_error = $2 where id = $1",
-          [row.id, `${mail}: ${(error as Error).message}`.slice(0, 500), waits[Math.min(row.email_attempts, waits.length) - 1] / 1000]);
+    // One request at a time, each claimed only as its turn comes: claims taken for a whole round could run out behind
+    // the emails before them, and another node take over what this one still means to send. Each once a round at most.
+    const tried: string[] = [];
+    while (tried.length < ROUND_MAX) {
+      // Claimed, so two nodes don't send the same one (a claim past its time, or a failure's wait over, is free again);
+      // each claim is a try (of whichever email is still unsent), with an email_claim of its own.
+      const claim = randomUUID();
+      const { rows: [row] } = await db.query<Claimed>(`
+        update issue_reports set email_attempts = email_attempts + 1, email_claimed_until = now() + interval '${EMAIL_CLAIM}', email_claim = $1
+        where id in (
+          select id from issue_reports
+          where kind = 'help' and email_attempts < ${EMAIL_ATTEMPTS} and (email_claimed_until is null or email_claimed_until < now())
+            and ${UNSENT_SQL} and id <> all($2::text[])
+          order by created_at limit 1 for update skip locked)
+        returning id, summary, details, context, created_at, reply_email, reply_email_source, emailed_at, confirm_emailed_at, email_attempts`,
+      [claim, tried]);
+      if (!row) return;
+      tried.push(row.id);
+      await this.sendRequest(row, claim, mailer, from);
+    }
+  }
+
+  /** A claimed request's unsent emails. Each is sent, and each write made, only while the claim is still `claim`. */
+  private async sendRequest(row: Claimed, claim: string, mailer: Mailer, from: string) {
+    const { db } = this.config;
+    // `set` written, if the claim is still this one: one that ran out (this node stalled, say) may be another node's
+    // now, and the row's state with it.
+    const ours = async (set: string, ...values: unknown[]) =>
+      (await db.query(`update issue_reports set ${set} where id = $1 and email_claim = $2`, [row.id, claim, ...values])).rowCount === 1;
+    // Before each email: still ours, and held for the claim's time again, well past the email's EMAIL_TIMEOUT_MS.
+    const hold = () => ours(`email_claimed_until = now() + interval '${EMAIL_CLAIM}'`);
+    const tags = { product: "camel-bots-help", help_request: row.id };
+    const sender = camelBotsFrom(from);
+    let mail: "internal" | "confirmation" = "internal";
+    try {
+      if (!row.emailed_at) {
+        if (!await hold()) return;
+        await mailer.send({ to: this.to, replyTo: this.to, from: sender, tags, ...helpInternalEmail(row) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
+        if (!await ours("emailed_at = now()")) return;
       }
+      if (row.reply_email && !row.confirm_emailed_at) {
+        mail = "confirmation";
+        if (!await hold()) return;
+        const copied = this.to.some(address => address.toLowerCase() === row.reply_email!.toLowerCase());
+        await mailer.send({ to: this.to, ...(copied ? {} : { cc: [row.reply_email] }), replyTo: this.to, from: sender, tags, ...helpConfirmationEmail(row) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
+        if (!await ours("confirm_emailed_at = now()")) return;
+      }
+      await ours("email_claimed_until = null, email_claim = null, email_error = null");
+    } catch (error) {
+      // No addresses in the log (scrub removes them); the row keeps the error.
+      console.error(JSON.stringify({ type: "help_email_failed", report: row.id, mail, attempt: row.email_attempts, error: scrub(error, 200) }));
+      if (row.email_attempts >= EMAIL_ATTEMPTS) {
+        console.error(JSON.stringify({ type: "help_email_given_up", report: row.id, mail, attempts: row.email_attempts, error: scrub(error, 200) }));
+      }
+      // Held for its wait on every node, so the rounds don't spend its tries at once.
+      const waits = this.config.retryMs ?? RETRY_MS;
+      await ours("email_claimed_until = now() + make_interval(secs => $4), email_claim = null, email_error = $3",
+        `${mail}: ${(error as Error).message}`.slice(0, 500), waits[Math.min(row.email_attempts, waits.length) - 1] / 1000);
     }
   }
 
@@ -355,6 +383,9 @@ export class Help {
 
 /** A stored request, as its call answers, and whether an email of it is still to send. */
 interface Replay { sent: HelpSent; unsent: boolean }
+
+/** A request claimed for its emails: what they say, which went already, and the tries so far (this one too). */
+type Claimed = HelpRow & { emailed_at: Date | null; confirm_emailed_at: Date | null; email_attempts: number };
 
 /**
  * The request this user stored with `input.requestId` already, if any. One that asked something else (its topic, bot,

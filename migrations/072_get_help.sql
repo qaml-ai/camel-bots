@@ -6,6 +6,8 @@
 --     sent_at: when its email went; null while it is being sent, when confirm never takes it.
 --   issue_reports kind 'help': id is the public HR-XXXX; client_key the page's requestId; reply_email(_source) the
 --     effective email when sent (null: none); emailed_at = internal email, confirm_emailed_at = confirmation.
+--     email_claim: the id of the claim on its emails (a new uuid each claim): a node sends and writes only while the
+--     row's is still its own, so one whose claim ran out and was taken over does neither. Null when none holds it.
 
 -- migrate() (src/db.ts) applies every pending file in one transaction, each statement under the pool's 30 s
 -- statement_timeout. The alter tables below take access exclusive locks on users and issue_reports; one waiting
@@ -43,6 +45,7 @@ alter table issue_reports
   add column reply_email text,
   add column reply_email_source text check (reply_email_source in ('discord', 'added')),
   add column confirm_emailed_at timestamptz,
+  add column email_claim uuid,
   add constraint issue_reports_reply_source check ((reply_email is null) = (reply_email_source is null));
 create unique index issue_reports_client_key on issue_reports (owner, client_key) where client_key is not null;
 create index issue_reports_help_owner on issue_reports (owner, created_at) where kind = 'help';
