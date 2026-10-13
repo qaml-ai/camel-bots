@@ -1,5 +1,6 @@
 import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
+import { usesInLastDay } from "@/lib/activity";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -101,9 +102,13 @@ export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji:
 
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
-/** A bot as the server sends it, with whether camel is in each of its channels' servers now. */
+/** A bot as the server sends it, with whether camel is in each of its channels' servers now, and its uses of the day. */
 export function botView(state: MockState, bot: StoredBot): Bot {
-  return structuredClone({ ...bot, notAddedChannels: bot.notAddedChannels ?? [], bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })) });
+  const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
+  return structuredClone({
+    ...bot, usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
+  });
 }
 export const CHANNELS: Record<string, Channel[]> = {
   "900000000000000001": [
@@ -170,6 +175,20 @@ function seedActivity(bot: string, commands: string[], now: number, count: numbe
     logs.push({ id: `${id}-log`, at: at + 5, level: failed ? "error" : "info", message: failed ? `/${name} failed: TypeError: Cannot read properties of undefined (reading 'length')` : `/${name} by ${users[index % users.length].name}`, eventId: id });
   }
   return { events, logs };
+}
+
+/**
+ * What a bot saw in its channel and let be (`ignored`), among its uses: people chatting, a reaction, someone joining. Not
+ * uses, so its "Last used" stays its latest command's.
+ */
+function withIgnored(entry: MockBot, now: number, channelName: string): MockBot {
+  const [kit, ozzie, marlowe] = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+  const seen = (index: number, at: number, kind: string, user: { id: string; name: string }, name: string | null = null): Activity => ({
+    id: `${entry.bot.id}-seen-${index}`, at, version: entry.bot.releasedVersion, kind, name, user, channelName: kind === "member" ? null : channelName, ok: true, wallMs: 3, ignored: true, used: false,
+  });
+  const ignored = [seen(0, now - 2 * MIN, "message", ozzie), seen(1, now - 4 * MIN, "message", marlowe), seen(2, now - 11 * MIN, "reaction", kit, "add 🎲"), seen(3, now - 25 * MIN, "member", marlowe, "join")];
+  entry.events = [...entry.events, ...ignored].sort((a, b) => b.at - a.at);
+  return entry;
 }
 
 function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<StoredBot>): MockBot {
@@ -343,6 +362,19 @@ export function seedState(scenario: string | null): MockState {
     );
   }
   // `?mock=not-installed`: penny published, but in no channel yet.
+  // `?mock=chatty`: mochi last used 2 hours ago, and since then people chatted in #dice-tower: 60 messages it didn't
+  // reply to, more than a page of events.
+  if (scenario === "chatty") {
+    const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
+    const people = [{ id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+    const chat = Array.from({ length: 60 }, (_, index): Activity => ({
+      id: `bot_mochi-chat-${index}`, at: now - 30_000 * (index + 1), version: 2, kind: "message", name: null, user: people[index % 2], channelName: "dice-tower", ok: true, wallMs: 3, ignored: true, used: false,
+    }));
+    const earlier = mochi.events.map((event) => ({ ...event, at: event.at - 120 * MIN }));
+    mochi.events = [...chat, ...earlier];
+    mochi.logs = mochi.logs.map((line) => ({ ...line, at: line.at - 120 * MIN }));
+    mochi.bot.lastActivityAt = earlier.find((event) => !event.ignored)?.at ?? null;
+  }
   if (scenario === "not-installed") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
     penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
@@ -420,10 +452,14 @@ function seeded(now: number): MockState {
     apps: [],
     seq: 10,
     bots: [
-      seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
-        status: "live", releasedVersion: 2,
-        bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
-      }),
+      withIgnored(
+        seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
+          status: "live", releasedVersion: 2,
+          bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
+        }),
+        now,
+        "dice-tower",
+      ),
       seedBot("bot_quizzy", "quizzy", "🧠", "Posts a trivia question when asked and keeps score.", "trivia", 3, now, {
         status: "paused", releasedVersion: 3,
         bindings: [{ guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000002", channelName: "bot-playground" }],

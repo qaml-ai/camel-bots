@@ -181,10 +181,10 @@ Name a query's row shape: `await ctx.sql.query<{ user: string; points: number }>
 Every handler is optional and async. Every event has `bot`, `guild`, `channel`, `user` (`{ id, name }`) and `at`
 (ms); a schedule has none of guild, channel or user. A message event has `message: { id, content, mentionsBot,
 replyTo?, attachments? }`; a voice message's `content` is "" with one `voice` attachment. Up to 25 commands, 25 options
-each, 25 choices each. An `attachment` option gives a file that `ctx.fetch`, `ctx.transcribe` and `ctx.images` take;
-its `fileTypes` limits the picker by extension only, so check `contentType`. `user`, `channel`, `role` and
-`mentionable` options give ids, which `event.resolved` names. A command's `requires: ["manageMessages"]` keeps it to
-members with those permissions.
+each, 25 choices each. An `attachment` option gives a file that `ctx.fetch`, `ctx.transcribe`, `ctx.ai` and
+`ctx.images` take; its `fileTypes` limits the picker by extension only, so check `contentType`. `user`, `channel`,
+`role` and `mentionable` options give ids, which `event.resolved` names. A command's `requires: ["manageMessages"]`
+keeps it to members with those permissions.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.
@@ -216,6 +216,9 @@ Every call's options and limits are in `read_sdk_reference`.
   the person's camel-builder budget).
 - `ctx.transcribe(attachment)`: what audio says (same budget). `ctx.ai` and `agent.send` take `audio: [attachment]`
   and transcribe it first: `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
+- `ctx.ai({ prompt, images })` shows the model pictures: attachments, or images made or bytes (PNG, JPEG, GIF or
+  WebP), with a prompt (or messages or audio) saying what to do with them:
+  `ctx.ai({ prompt: "Describe this picture", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
 - `ctx.images.generate({ prompt, images? })`: an image (AI budget; about $0.01, $0.05 at `quality: "high"`), to attach
   (or edit again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.
 - `ctx.schedule.at(name, when, data?)` runs the `schedule` handler once, later (reminders, timeouts, follow-ups):

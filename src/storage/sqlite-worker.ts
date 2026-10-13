@@ -32,7 +32,8 @@ function run({ handle, op, args }: Request): unknown {
     case "beginTransaction": return database.beginTransaction();
     case "commitTransaction": return database.commitTransaction();
     case "rollbackTransaction": return database.rollbackTransaction();
-    case "prepareCommit": return database.prepareCommit();
+    case "delivered": return database.delivered(args[0] as string);
+    case "prepareCommit": return database.prepareCommit(args[0] as string | undefined);
     case "finishCommit": return database.finishCommit(args[0] as never);
     case "abort": return database.abort();
     case "snapshot": return database.snapshot(args[0] as number);

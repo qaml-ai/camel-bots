@@ -356,14 +356,28 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     ($1, $4, 'Ana''s other place', true, 8, null, null, $7, null, null, ${old}),
     ($1, $8, 'Left too', false, 9, null, null, null, null, null, ${old}),
     ($9, $10, 'Broken app''s', true, 99999, null, null, null, null, null, ${old})`, [DICEY, ZED, big, appOnly, STRANGER, BEN, ANA, guildId(16), BROKEN, guildId(17)]);
-  // Reader one used dice and zed: one person reached, not two. Used events only (the bots tool's): a failure, and a
-  // message dice only heard, aren't.
+  // Reader one used dice and zed: one person reached, not two. Used events only (the bots tool's), quiet ones included
+  // (dice saved what reader six said without answering, though reader six, who saw nothing, isn't reached): a failure,
+  // and messages dice only heard, aren't.
   await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, at) values
     ('b1', 1, 'command', true, 1, 'n', '400000000000000001', false, now() - interval '1 hour'), ('b1', 1, 'message', true, 1, 'n', '400000000000000002', true, now() - interval '2 days'),
     ('b1', 1, 'message', false, 1, 'n', '400000000000000001', false, now() - interval '3 days'), ('b1', 1, 'message', true, 1, 'n', '400000000000000003', true, now() - interval '10 days'),
     ('b1', 1, 'message', true, 1, 'n', '400000000000000005', false, now() - interval '2 days'),
     ('b1', 1, 'schedule', true, 1, 'n', null, true, now() - interval '1 day'), ('b3', 1, 'command', true, 1, 'n', '400000000000000004', false, now() - interval '1 hour'),
     ('b4', 1, 'command', true, 1, 'n', '400000000000000001', false, now() - interval '1 hour')`);
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at) values
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000006', false, true, now() - interval '2 days'),
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000007', false, false, now() - interval '2 days')`);
+  // What happened in each server, as events say since they record it: in the big one, a command and a message dice
+  // answered, two it only heard, one it failed on, and one older than a week; in Ana's, one heard. Two answered in a DM
+  // (no server) count nowhere.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, guild, at) values
+    ('b1', 1, 'command', true, 1, 'n', '400000000000000005', false, $1, now() - interval '1 hour'), ('b1', 1, 'message', true, 1, 'n', '400000000000000005', true, $1, now() - interval '2 hours'),
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000006', false, $1, now() - interval '2 hours'), ('b3', 1, 'reaction', true, 1, 'n', '400000000000000006', false, $1, now() - interval '3 hours'),
+    ('b1', 1, 'message', false, 1, 'n', '400000000000000006', true, $1, now() - interval '3 hours'), ('b1', 1, 'message', true, 1, 'n', '400000000000000006', true, $1, now() - interval '8 days'),
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000007', false, $2, now() - interval '1 hour'),
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000007', true, null, now() - interval '1 hour'), ('b1', 1, 'command', true, 1, 'n', '400000000000000007', false, null, now() - interval '1 hour')`,
+  [big, personal]);
 
   const rows = await dashboardServers(db, [BEN]);
   assert.deepEqual(rows.map(row => [row.guild, row.apps]), [
@@ -374,11 +388,12 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     guild: big, name: "Big community!", apps: ["shared camel app", "own app: Dicey", "own app: Zed"],
     members: 11990, online: 880, locale: "fr", community: true, verified_or_partnered: true, boost_tier: 3,
     created: new Date(Number((BigInt(big) >> 22n) + 1420070400000n)).toISOString(), joined_at: "2026-09-01T00:00:00.000Z", counted_at: merged.counted_at,
-    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 5, people_reached_7d: 3, team: false,
+    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 10, people_reached_7d: 5, used_7d: 2, heard_7d: 2, team: false,
   }, "the freshest name and locale, the latest counted members, features from the row that has them, the first app's join, all bots");
   assert.ok(Date.now() - Date.parse(merged.counted_at!) < 3700_000 && Date.now() - Date.parse(merged.counted_at!) > 3500_000);
   assert.deepEqual([other.bots, other.owner_is_builder, other.events_7d], [["dicey"], true, 1], "the app's bot's owner owns the server");
-  assert.deepEqual([mine.owner_is_builder, mine.community, mine.verified_or_partnered, mine.locale, mine.team, mine.events_7d], [true, false, false, "pt-BR", false, 3]);
+  assert.deepEqual([mine.owner_is_builder, mine.community, mine.verified_or_partnered, mine.locale, mine.team, mine.events_7d], [true, false, false, "pt-BR", false, 6]);
+  assert.deepEqual([mine.used_7d, mine.heard_7d, other.used_7d, other.heard_7d], [0, 1, 0, 0], "a server's own events only, never its bots' elsewhere");
   assert.deepEqual([team.owner_is_builder, team.members, team.community, team.bots, team.team, team.events_7d], [null, null, null, ["teamtest"], true, 0], "an owner not known yet is null");
   const text = JSON.stringify(rows);
   assert.ok(!text.includes(STRANGER) && !text.includes(ANA) && !text.includes(BEN) && !text.includes("SEALED") && !text.includes("400000000000000001"), "no owner ids, tokens or end users");

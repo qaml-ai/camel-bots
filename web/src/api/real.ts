@@ -3,8 +3,8 @@ import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsBotInsightsSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
+  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
@@ -116,7 +116,10 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}/bindings/${enc(guildId)}/${enc(channelId)}`);
   },
 
-  events: (id, cursor) => json(pageSchema(activitySchema), "GET", `/api/bots/${enc(id)}/events${cursor ? `?cursor=${enc(cursor)}` : ""}`),
+  events: (id, cursor, options) => {
+    const query = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(options?.hideIgnored ? { ignored: "hide" } : {}) }).toString();
+    return json(eventPageSchema, "GET", `/api/bots/${enc(id)}/events${query ? `?${query}` : ""}`);
+  },
   logs: (id, cursor) => json(pageSchema(logSchema), "GET", `/api/bots/${enc(id)}/logs${cursor ? `?cursor=${enc(cursor)}` : ""}`),
   live(id, onMessage) {
     // The server ends the stream after a while; EventSource reconnects by itself.
@@ -197,5 +200,6 @@ export const realApi: Api = {
       const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
       return json(opsBotInsightsSchema, "GET", `/api/ops/bot_insights${query.size ? `?${query}` : ""}`);
     },
+    cohorts: async (weeks) => (await json(rowsOf(opsCohortSchema), "GET", `/api/ops/cohorts?weeks=${weeks}`)).rows,
   },
 };

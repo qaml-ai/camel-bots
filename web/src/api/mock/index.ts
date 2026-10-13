@@ -1,3 +1,4 @@
+import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
@@ -533,9 +534,14 @@ export const mockApi: Api = {
     touch(entry);
   },
 
-  async events(id) {
+  async events(id, _cursor, options) {
     await latency();
-    return { items: clone(find(id).events.slice(0, 50)), nextCursor: null };
+    // As the server: with hideIgnored, a page of only what shows, saying whether it left any out of what it covers.
+    const events = find(id).events;
+    if (!options?.hideIgnored) return { items: clone(events.slice(0, 50)), nextCursor: null };
+    const shown = events.filter((event) => !wasIgnored(event)).slice(0, 50);
+    const reach = shown.length === 50 ? shown[49].at : -Infinity;
+    return { items: clone(shown), nextCursor: null, hidden: events.some((event) => wasIgnored(event) && event.at >= reach) };
   },
   async logs(id, cursor) {
     countCall("logs");

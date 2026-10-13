@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsBotInsights, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
-  Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -98,7 +98,8 @@ export interface Api {
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 
-  events(id: string, cursor?: string): Promise<Page<Activity>>;
+  /** Newest first; `hideIgnored` leaves out what the bot ignored (an older server ignores it and returns everything). */
+  events(id: string, cursor?: string, options?: { hideIgnored?: boolean }): Promise<EventPage>;
   logs(id: string, cursor?: string): Promise<Page<LogLine>>;
   /** Streams the bot's events and logs; returns the unsubscribe. */
   live(id: string, onMessage: (message: LiveMessage) => void): () => void;
@@ -155,5 +156,7 @@ export interface Api {
     servers(): Promise<OpsServer[]>;
     /** What published bots do (`bot_insights`): all of them, or one category, or only those that need a look. */
     botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
+    /** Do people come back: outside sign-ups by week, the last `weeks` (1 to 12), and how many came back each week since. */
+    cohorts(weeks: number): Promise<OpsCohort[]>;
   };
 }

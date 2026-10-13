@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { Agents } from "@camelai/run";
-import type { AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
+import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
@@ -49,6 +49,40 @@ export const imageEstimate = (request: ImageRequest) =>
   IMAGE_USD[request.quality ?? "medium"] + (request.images?.length ?? 0) * USD_PER_IMAGE_INPUT + request.prompt.length * USD_PER_PROMPT_CHARACTER;
 /** One image request, waited for past the event's end so its cost is still recorded (camelRun gives the provider 3 minutes). */
 const IMAGE_TIMEOUT_MS = 200_000;
+
+/**
+ * Images `ctx.ai`'s model sees: 4 a call (as ctx.images takes), and camelRun's limits (docs/guides/files.md): PNG, JPEG,
+ * GIF or WebP, 5 MiB each (and 8,000 px a side, which it checks), and bytes sent with the run 4 MiB in all.
+ */
+const AI_IMAGES = Object.freeze({ images: 4, bytes: 5 * 1024 * 1024, inlineBytes: 4 * 1024 * 1024 });
+const AI_IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+/**
+ * `ctx.ai`'s images as camelRun's files (by URL, for it to fetch, or bytes), refused first when over its limits. Each
+ * is named apart: Discord names every pasted image "image.png".
+ */
+function aiFiles(images: AiImage[]) {
+  if (images.length > AI_IMAGES.images) throw new HostError(`ctx.ai takes ${AI_IMAGES.images} images at most`);
+  let inline = 0;
+  const names = new Set<string>();
+  return images.map((image, index) => {
+    const at = `images[${index}]`;
+    const extension = /\.(\w+)$/.exec(image.name?.toLowerCase() ?? "")?.[1];
+    // None, or octet-stream (a preview's file from a camelRun volume may say so), is the name's.
+    const given = image.contentType?.split(";")[0]!.trim().toLowerCase();
+    const type = given && given !== "application/octet-stream" ? given : extension ? AI_IMAGE_TYPES[extension] : undefined;
+    if (!type || !Object.values(AI_IMAGE_TYPES).includes(type)) throw new HostError(`${at} is ${type ?? "of no known type"}; the model sees PNG, JPEG, GIF or WebP images`);
+    if ("data" in image) {
+      // Bytes go with the run, 4 MiB in all: one over that is too large alone.
+      if (image.data.byteLength > AI_IMAGES.inlineBytes) throw new HostError(`${at} is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment`);
+      if ((inline += image.data.byteLength) > AI_IMAGES.inlineBytes) throw new HostError("ctx.ai's files (images made or bytes) are 4 MiB in all at most: pass fewer, or a message's attachments");
+    } else if (image.size !== undefined && image.size > AI_IMAGES.bytes) throw new HostError(`${at} is over 5 MiB, the most an image the model sees may be`);
+    let name = image.name;
+    for (let n = 2; name !== undefined && names.has(name); n++) name = image.name!.replace(/(\.\w+)?$/, `-${n}$1`);
+    if (name !== undefined) names.add(name);
+    return { ...("data" in image ? { data: image.data } : { url: image.url }), ...(name !== undefined ? { name } : {}), contentType: type };
+  });
+}
 
 const clock = (seconds: number) => { const s = Math.round(seconds); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -200,21 +234,27 @@ export class CamelRunAi implements Ai {
     return Number(rows[0]?.usd ?? 0);
   }
 
+  /**
+   * `ctx.ai`. Its images go along as files, which its model sees (as the run's input tokens, within its spend limit);
+   * they need words with them (camelRun takes an input of files alone only for audio, its transcript then the text).
+   */
   async run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }> {
+    const files = aiFiles(request.images ?? []);
+    // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
+    const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
+    if (files.length && !asked.trim() && !request.audio?.length) throw new HostError("ctx.ai needs a prompt with its images, saying what to do with them (or messages or audio)");
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
-    // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
-    const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     const timeoutS = Math.max(1, Math.floor((this.options.timeoutMs ?? 25_000) / 1000));
     let run;
     try {
       run = await this.agents.run({
-        input, codeMode: false, spendLimit: { usd: Math.round(left * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
+        input, ...(files.length ? { files } : {}), codeMode: false, spendLimit: { usd: Math.round(left * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
         ...(request.system ? { instructions: request.system } : {}),
         ...(request.model ? { model: request.model } : {}),
         ...(request.json ? { output: ANY_OBJECT } : {}),
@@ -225,7 +265,10 @@ export class CamelRunAi implements Ai {
     } catch (error) {
       console.error(JSON.stringify({ type: "ai_failed", bot, error: (error as Error).message }));
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
-      if ((error as { status?: number }).status === 402) throw new HostError(SERVICE_LIMIT);
+      const { status } = error as { status?: number };
+      if (status === 402) throw new HostError(SERVICE_LIMIT);
+      // camelRun's own words for images it won't take: too large, of a type it can't read, a URL it can't fetch.
+      if (files.length && (status === 400 || status === 413 || status === 415)) throw new HostError(`The AI request was refused: ${(error as Error).message}`);
       throw new HostError("The AI request failed; try again");
     }
     const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
