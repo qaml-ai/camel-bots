@@ -9,6 +9,7 @@ it("words publishing from the call, never the input's message", () => {
     detail: "mochi in #dice-tower switches to its saved changes.",
     confirm: "Publish",
     tone: "green",
+    cancel: "Not now",
     declined: "Not published",
   });
   // publish_bot answers with the version itself ({version, …}), and whether the draft changed since the last save.
@@ -25,15 +26,18 @@ it("words publishing an earlier version as putting it live again", () => {
     title: "Put v2 of mochi live again?",
     detail: "mochi in #dice-tower goes back to v2.",
     confirm: "Publish v2",
+    cancel: "Not now",
     done: "You put v2 live again",
   });
   expect(approvalWords("bot__publish_bot", { bot: "b1", version: 1 }, { ...mochi, status: "paused" }).detail).toBe("v1 becomes its published version again. mochi stays paused until you resume it.");
 });
 
 it("words rolling back and deleting, a deleted bot's name from its result", () => {
-  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Go back to v1?", confirm: "Go back to v1", done: "You went back to v1", tone: "blurple" });
-  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi, { version: { version: 5 } }).done).toBe("You went back to v1 (as v5)");
-  expect(approvalWords("bot__delete_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Delete mochi?", confirm: "Delete mochi", tone: "danger", done: "You deleted mochi" });
+  // The same buttons as the Discord DM card's: Roll back / Not now, Delete <name> / Keep it.
+  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Roll back mochi to v1?", confirm: "Roll back", cancel: "Not now", done: "You rolled back to v1", tone: "blurple" });
+  expect(approvalWords("bot__rollback_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Roll back mochi to an earlier version?", confirm: "Roll back", cancel: "Not now" });
+  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi, { version: { version: 5 } }).done).toBe("You rolled back to v1 (as v5)");
+  expect(approvalWords("bot__delete_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Delete mochi?", confirm: "Delete mochi", cancel: "Keep it", tone: "danger", done: "You deleted mochi" });
   // delete_bot answers {deleted: {id, name}}, and the bot is gone from the list.
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { deleted: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");
 });
@@ -41,7 +45,7 @@ it("words rolling back and deleting, a deleted bot's name from its result", () =
 it("remove_app names the app (its bot's, or the result's) and what happens to its bot", () => {
   const under = { ...mochi, app: { id: "1300", name: "Pebble", avatarUrl: null, status: "deleted" as const } };
   const words = approvalWords("bot__remove_app", { app: "1300" }, under);
-  expect(words).toMatchObject({ title: "Remove Pebble from Camel?", confirm: "Remove it", tone: "danger", done: "You removed Pebble" });
+  expect(words).toMatchObject({ title: "Remove Pebble from Camel?", confirm: "Remove it", cancel: "Keep it", tone: "danger", done: "You removed Pebble" });
   expect(words.detail).toBe("Pebble was deleted on Discord. mochi moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. Pebble stops counting toward your 5 apps.");
   // An app that runs no bot, named once it ran by its result.
   expect(approvalWords("bot__remove_app", { app: "1300" }, null).title).toBe("Remove this Discord app from Camel?");
@@ -53,6 +57,7 @@ it("asks plainly for any other tool that waits for an approval", () => {
     title: "Allow “switch app”?",
     detail: "camel-builder wants to run this for mochi. It runs only if you allow it.",
     confirm: "Allow",
+    cancel: "Not now",
     tone: "blurple",
   });
   expect(approvalWords("web_search", { query: "dice" }, null).detail).toBe("camel-builder wants to run this. It runs only if you allow it.");
@@ -71,6 +76,7 @@ it("words taking a bot out of a channel by the channel's name, from the bot, or 
     title: "Remove mochi from #dice-tower on Dice Goblins?",
     detail: "mochi stops reading and answering in #dice-tower on Dice Goblins. Its other channels, code and data stay; you can add it back any time.",
     confirm: "Remove it",
+    cancel: "Keep it",
     tone: "danger",
     declined: "mochi stays in #dice-tower on Dice Goblins",
   });
@@ -86,6 +92,7 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
     title: "Let mochi's Discord app see members join and leave?",
     detail: "Turns on Discord's Server Members intent for mochi's Discord app, so mochi hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.",
     confirm: "Turn it on",
+    cancel: "Not now",
     tone: "blurple",
   });
   expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
