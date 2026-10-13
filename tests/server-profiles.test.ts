@@ -410,6 +410,21 @@ test("the made-with line: servers whose look was set before it get it once after
   }
 });
 
+test("migrations 073 and 074 also start a database that ran them as 072_bot_pictures and 073_server_profile_fixes, and leave its add times", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
+  const bot = "b00000000000000aa";
+  await db.query("insert into app_bots (bot, owner, created_at) values ($1, $2, now() - interval '30 days')", [bot, ANA]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'old')", [bot]);
+  // Known when the old file ran; no bot_bound for it now, so working it out again would make it unknown.
+  await db.query("insert into discord_bindings (guild, bot, channels, created_at, added_known) values ($1, $2, '{}', now() - interval '20 days', true)", [G1, bot]);
+  await db.query("delete from schema_migrations where name in ('073_bot_pictures.sql', '074_server_profile_fixes.sql')");
+  await db.query("insert into schema_migrations (name) values ('072_bot_pictures.sql'), ('073_server_profile_fixes.sql')");
+  assert.deepEqual(await migrate(db), ["073_bot_pictures.sql", "074_server_profile_fixes.sql"]);
+  assert.equal((await db.query("select added_known from discord_bindings where bot = $1", [bot])).rows[0].added_known, true);
+});
+
 test("migration 074: each binding's best time on record, unknown only where nothing says; created_at stays non-null for the old code", async () => {
   const { pool } = await testDatabase({ upTo: "070_triage_status.sql" });
   const db = pool();

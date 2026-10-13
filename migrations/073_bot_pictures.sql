@@ -5,4 +5,6 @@
 --   app_bots.picture, picture_type, picture_hash: the uploaded picture (PNG, JPEG or GIF, 700 KB at most), served by its
 --     hash at /bot-pictures/{bot}/{hash}, as its server profile's images are. Removing its server profile ("Use camel's
 --     look") removes it too: Camel shows its emoji again.
-alter table app_bots add column avatar_color text, add column picture bytea, add column picture_type text, add column picture_hash text;
+-- If not exists: a database that ran this branch while it was 072_bot_pictures (before main's 072_get_help) starts too.
+alter table app_bots add column if not exists avatar_color text, add column if not exists picture bytea,
+  add column if not exists picture_type text, add column if not exists picture_hash text;

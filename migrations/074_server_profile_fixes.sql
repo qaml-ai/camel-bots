@@ -21,10 +21,12 @@
 --     under 053 are tried again, which records it so.
 -- Both are due in 5 minutes, not now: by then the old task of a deploy has stopped (the new task starts first), so it's
 -- this code that applies them.
+-- A database that ran this while it was 073_server_profile_fixes (before main's 072_get_help) starts too: its columns
+-- are there already, and its add times aren't worked out again (bot_bound events older than 14 days are gone by now).
 
 set local lock_timeout = '10s';
 
-alter table discord_bindings add column added_known boolean not null default true;
+alter table discord_bindings add column if not exists added_known boolean not null default true;
 
 with made as (select applied_at from schema_migrations where name = '053_server_profiles.sql'),
 recorded as (select greatest(applied_at, now() - interval '14 days') as since from schema_migrations where name = '035_ops.sql'),
@@ -38,9 +40,10 @@ legacy as (
   where g.created_at <= (select applied_at from made)
 )
 update discord_bindings g set created_at = coalesce(l.first_at, g.created_at), added_known = l.first_at is not null or l.all_recorded
-from legacy l where l.guild = g.guild and l.bot = g.bot;
+from legacy l where l.guild = g.guild and l.bot = g.bot
+  and not exists (select from schema_migrations where name = '073_server_profile_fixes.sql');
 
-alter table guild_bot_profiles add column nick_refused boolean not null default false, add column refused_roles text[];
+alter table guild_bot_profiles add column if not exists nick_refused boolean not null default false, add column if not exists refused_roles text[];
 
 insert into guild_bot_profiles (guild, seq, due_at)
 select g.guild, 1, now() + interval '5 minutes' from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot)
