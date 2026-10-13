@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { TEMPLATE_HASH } from "../src/api/bots.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import {
-  BotProfiler, INSTRUCTIONS, PROFILER_LIMITS, chooseModel, cleanSummary, echoes, featuresOf, givesOrders, privateTexts, profilerFromEnv, readAnswer, runPlan,
+  BotProfiler, INSTRUCTIONS, PROFILER_LIMITS, chooseModel, cleanSummary, echoes, featuresOf, givesOrders, isLuna, privateTexts, profilerFromEnv, readAnswer, runPlan,
+  wantedModels,
 } from "../src/ops/profiler.ts";
 import type { BotManifest } from "../src/types.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -26,8 +27,10 @@ await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Rowan')",
 /** The node's lease, always this one's unless a test takes it away. */
 let holding = true;
 const ownership = { holds: () => holding, acquire: async () => ({ claim: { bot: "ops:profiler", session: "s", epoch: 1 } }) } as any;
-const profiler = (options: { monthlyUsd?: number; perRound?: number; model?: string; now?: () => number } = {}) =>
+const profiler = (options: { monthlyUsd?: number; perRound?: number; model?: string; botModel?: string; now?: () => number } = {}) =>
   new BotProfiler({ db, ownership, url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, ...options });
+/** GPT-6 Luna on the platform's Azure OpenAI resource, as camelRun's catalog lists it (its API is Azure's Responses API). */
+const azureLuna = (available = true, cost?: { input: number; output: number }) => ({ ...camelRun.model("azure/gpt-6-luna", available, cost), api: "azure-openai-responses" });
 
 const ANSWER = { category: "support", tags: ["roblox"], summary: "Opens support tickets and logs who closed them", risk: "none", risk_reasons: [] };
 /** What the model answers each bot, by the name its input gives; ANSWER by default, at $0.0031. */
@@ -499,15 +502,18 @@ test("stopped (a drain) or its lease lost, a round ends at its next bot, its mod
   }
 });
 
-test("the model: GPT-6 Luna on our OpenAI key, else through OpenRouter, or PROFILER_MODEL when listed; never one camelRun doesn't list", async () => {
+test("the model: GPT-6 Luna on Azure, else our OpenAI key, else through OpenRouter, or PROFILER_MODEL when listed; never one camelRun doesn't list", async () => {
   const { model } = camelRun;
-  const luna = model("openai/gpt-6-luna"), routed = model("openrouter/openai/gpt-6-luna"), sonnet = model("anthropic/claude-sonnet-5-5");
+  const azure = azureLuna(), luna = model("openai/gpt-6-luna"), routed = model("openrouter/openai/gpt-6-luna"), sonnet = model("anthropic/claude-sonnet-5-5");
+  assert.deepEqual(wantedModels(), ["azure/gpt-6-luna", "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]);
+  assert.equal(chooseModel([sonnet, routed, luna, azure])?.id, "azure/gpt-6-luna");
   assert.equal(chooseModel([sonnet, routed, luna])?.id, "openai/gpt-6-luna");
+  assert.equal(chooseModel([sonnet, routed, luna, azureLuna(false)])?.id, "openai/gpt-6-luna");
   assert.equal(chooseModel([sonnet, routed])?.id, "openrouter/openai/gpt-6-luna");
-  assert.equal(chooseModel([sonnet, model("openai/gpt-6-luna", false)]), null);
+  assert.equal(chooseModel([sonnet, azureLuna(false), model("openai/gpt-6-luna", false)]), null);
   assert.equal(chooseModel([sonnet]), null);
-  assert.equal(chooseModel([sonnet, routed], "anthropic/claude-sonnet-5-5")?.id, "anthropic/claude-sonnet-5-5");
-  assert.equal(chooseModel([routed], "openai/gpt-7")?.id, "openrouter/openai/gpt-6-luna");
+  assert.equal(chooseModel([sonnet, azure], "anthropic/claude-sonnet-5-5")?.id, "anthropic/claude-sonnet-5-5");
+  assert.equal(chooseModel([routed, azure], "openai/gpt-7")?.id, "azure/gpt-6-luna");
 
   // Only OpenRouter's listed: the round runs on it, and says so.
   camelRun.settings.models = [sonnet, routed, model("openai/gpt-6-luna", false)];
@@ -518,13 +524,101 @@ test("the model: GPT-6 Luna on our OpenAI key, else through OpenRouter, or PROFI
   assert.equal((await insightOf(id)).model, "openrouter/openai/gpt-6-luna");
 });
 
-test("with none of its models listed, a round does nothing, logged once an hour; the list is read at most hourly", async (t) => {
+test("BOT_MODEL: used after PROFILER_MODEL when it is GPT-6 Luna and listed (Azure's, as production's is); any other bots' model is ignored", async (t) => {
+  const { model } = camelRun;
+  const azure = azureLuna(), luna = model("openai/gpt-6-luna"), routed = model("openrouter/openai/gpt-6-luna"), sonnet = model("anthropic/claude-sonnet-5-5");
+  for (const id of ["azure/gpt-6-luna", "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]) assert.equal(isLuna(id), true, id);
+  for (const id of ["anthropic/claude-sonnet-5-5", "azure/gpt-6-sol", "azure/gpt-6.1-luna", "openrouter/openai/gpt-6-luna-pro", "openrouter/openai/gpt-6-luna:online", "gpt-6-luna", ""]) {
+    assert.equal(isLuna(id), false, id);
+  }
+  // Azure's Luna as the bots' model: first, and named once.
+  assert.deepEqual(wantedModels(undefined, "azure/gpt-6-luna"), ["azure/gpt-6-luna", "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]);
+  assert.equal(chooseModel([sonnet, routed, luna, azure], undefined, "azure/gpt-6-luna")?.id, "azure/gpt-6-luna");
+  // Another provider's Luna as the bots' model: before the preferred ones, after PROFILER_MODEL; skipped when unlisted.
+  assert.equal(chooseModel([azure, luna, routed], undefined, "openrouter/openai/gpt-6-luna")?.id, "openrouter/openai/gpt-6-luna");
+  assert.equal(chooseModel([azure, luna, routed], "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna")?.id, "openai/gpt-6-luna");
+  assert.equal(chooseModel([azure, luna], undefined, "openrouter/openai/gpt-6-luna")?.id, "azure/gpt-6-luna");
+  // Not Luna: ignored, listed or not.
+  assert.deepEqual(wantedModels(undefined, "anthropic/claude-sonnet-5-5"), wantedModels());
+  assert.equal(chooseModel([sonnet, luna], undefined, "anthropic/claude-sonnet-5-5")?.id, "openai/gpt-6-luna");
+  assert.equal(chooseModel([sonnet], undefined, "anthropic/claude-sonnet-5-5"), null);
+
+  // In a round: Azure's Luna as the bots' model is the one run on.
+  camelRun.settings.models = [sonnet, luna, routed, azure];
+  const id = await bot({ name: "bots-model" });
+  assert.equal((await profiler({ botModel: "azure/gpt-6-luna" }).run())?.model, "azure/gpt-6-luna");
+  assert.equal((await insightOf(id)).model, "azure/gpt-6-luna");
+  // Another bots' model isn't: never run on, nor named as wanted when nothing is listed.
+  const errors: string[] = [];
+  t.mock.method(console, "error", (line: string) => { errors.push(line); });
+  camelRun.settings.models = [sonnet, luna];
+  await bot({ name: "not-luna" });
+  assert.equal((await profiler({ botModel: "anthropic/claude-sonnet-5-5" }).run())?.model, "openai/gpt-6-luna");
+  assert.deepEqual(camelRun.runs.filter(run => /\nName: not-luna\n/.test(run.input)).map(run => run.model), ["openai/gpt-6-luna"]);
+  camelRun.settings.models = [sonnet];
+  assert.equal((await profiler({ botModel: "anthropic/claude-sonnet-5-5" }).run())?.model, null);
+  assert.deepEqual(JSON.parse(errors.find(line => line.includes("bot_profiler_no_model"))!).wanted, wantedModels());
+});
+
+test("on Azure's GPT-6 Luna: the same run as on OpenAI's (its output schema, low reasoning, 6,000 tokens); its cost as camelRun reports it, $0 too", async () => {
+  camelRun.settings.models = [camelRun.model("openai/gpt-6-luna"), camelRun.model("openrouter/openai/gpt-6-luna"), azureLuna()];
+  const credits = await bot({ name: "credits" });
+  answers.set("credits", { output: ANSWER, usage: { costUsd: 0 } });
+  const billed = await bot({ name: "billed" });
+  answers.set("billed", { output: ANSWER, usage: { costUsd: 0.0007 } });
+  const round = await profiler().run();
+  assert.deepEqual([round?.model, round?.profiled, round?.spentUsd], ["azure/gpt-6-luna", 2, 0.0007]);
+  assert.equal(camelRun.runs.length, 2);
+  for (const asked of camelRun.runs) {
+    assert.deepEqual([asked.model, asked.systemPrompt, asked.codeMode, asked.fileTools, asked.thinkingLevel, asked.maxOutputTokens, asked.runLimits, asked.builtins, asked.mcpServers],
+      ["azure/gpt-6-luna", INSTRUCTIONS, false, false, "low", 6000, { maxSeconds: 90 }, undefined, undefined]);
+    assert.deepEqual(asked.output.schema.required, ["category", "tags", "summary", "risk", "risk_reasons"]);
+  }
+  for (const [id, usd] of [[credits, 0], [billed, 0.0007]] as const) {
+    const row = await insightOf(id);
+    assert.deepEqual([row.status, row.category, row.model, Number(row.cost_usd)], ["done", "support", "azure/gpt-6-luna", usd]);
+  }
+  assert.equal((await spend()).usd, 0.0007);
+});
+
+test("Azure's content filter is a refusal: tried again after a day, then the bot needs a look (model_refused); Azure's other failures are failures", async () => {
+  camelRun.settings.models = [azureLuna()];
+  // The prompt filtered: Azure's HTTP 400, its body as pi words it.
+  const prompt = await bot({ name: "prompt-filtered" });
+  answers.set("prompt-filtered", { status: "failed", output: null, error: { code: "model_error", message: "Azure OpenAI API error (400): {\"message\":\"The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.\",\"type\":null,\"param\":\"prompt\",\"code\":\"content_filter\",\"status\":400,\"innererror\":{\"code\":\"ResponsibleAIPolicyViolation\",\"content_filter_result\":{\"violence\":{\"filtered\":true,\"severity\":\"high\"}}}}" }, usage: { costUsd: 0 } });
+  // The answer filtered: the stream's error event.
+  const stream = await bot({ name: "stream-filtered" });
+  answers.set("stream-filtered", { status: "failed", output: null, error: { code: "model_error", message: "Azure OpenAI API error: Error Code content_filter: The response was filtered" }, usage: { costUsd: 0.0002 } });
+  const limited = await bot({ name: "rate-limited" });
+  answers.set("rate-limited", { status: "failed", output: null, error: { code: "model_error", message: "Azure OpenAI API error (429): Requests to the Responses API have exceeded the rate limit." }, usage: { costUsd: 0 } });
+
+  const first = await profiler().run();
+  assert.deepEqual([first?.model, first?.refused, first?.failed], ["azure/gpt-6-luna", 0, 3]);
+  for (const id of [prompt, stream]) {
+    assert.ok(Math.abs(await retryIn(id) - 24) < 0.01);
+    assert.notEqual((await insightOf(id)).refused_hash, null);
+  }
+  assert.ok(Math.abs(await retryIn(limited) - 1) < 0.01);
+  assert.equal((await insightOf(limited)).refused_hash, null);
+
+  for (const id of [prompt, stream, limited]) await retryNow(id);
+  const again = await profiler().run();
+  assert.deepEqual([again?.refused, again?.review, again?.failed], [2, 2, 1]);
+  for (const id of [prompt, stream]) {
+    const row = await insightOf(id);
+    assert.deepEqual([row.status, row.risk, row.risk_reasons, row.category, row.model], ["refused", "review", ["model_refused"], null, "azure/gpt-6-luna"]);
+  }
+  assert.equal(Number((await insightOf(stream)).cost_usd), 0.0002);
+  assert.deepEqual([(await insightOf(limited)).status, (await insightOf(limited)).attempts], ["failed", 2]);
+});
+
+test("with none of its models listed, a round does nothing, logged once an hour; the list is read at most hourly, Azure's taken once listed", async (t) => {
   let now = Date.parse("2026-10-12T12:00:00Z");
   const errors: string[] = [];
   t.mock.method(console, "error", (line: string) => { errors.push(line); });
   const modelReads = () => camelRun.calls.filter(call => call.path === "/v1/models?available=true").length;
   const before = modelReads();
-  camelRun.settings.models = [camelRun.model("anthropic/claude-sonnet-5-5"), camelRun.model("openai/gpt-6-luna", false)];
+  camelRun.settings.models = [camelRun.model("anthropic/claude-sonnet-5-5"), azureLuna(false), camelRun.model("openai/gpt-6-luna", false)];
   await bot({ name: "waiting" });
   const sweep = profiler({ now: () => now });
   for (let round = 0; round < 3; round++) {
@@ -534,6 +628,7 @@ test("with none of its models listed, a round does nothing, logged once an hour;
   assert.equal(camelRun.runs.length, 0);
   assert.equal(modelReads() - before, 1);
   assert.equal(errors.filter(line => line.includes("bot_profiler_no_model")).length, 1);
+  assert.deepEqual(JSON.parse(errors.find(line => line.includes("bot_profiler_no_model"))!).wanted, ["azure/gpt-6-luna", "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]);
 
   // An hour on: read again, and now it's listed. The insight names it; a change of model profiles the bot again.
   camelRun.settings.models.push(camelRun.model("openrouter/openai/gpt-6-luna"));
@@ -546,11 +641,18 @@ test("with none of its models listed, a round does nothing, logged once an hour;
   assert.equal((await sweep.run())?.profiled, 0);
   now += 31 * 60_000;
   assert.deepEqual([(await sweep.run())?.model, camelRun.runs.length, modelReads() - before], ["openai/gpt-6-luna", 2, 3]);
+  // Azure deployed: taken over OpenAI at the next read, an hour on, and the bot profiled on it.
+  camelRun.settings.models = camelRun.settings.models.map(entry => entry.id === "azure/gpt-6-luna" ? azureLuna() : entry);
+  now += 30 * 60_000;
+  assert.deepEqual([(await sweep.run())?.model, camelRun.runs.length], ["openai/gpt-6-luna", 2]);
+  now += 31 * 60_000;
+  assert.deepEqual([(await sweep.run())?.model, camelRun.runs.length, modelReads() - before], ["azure/gpt-6-luna", 3, 4]);
+  assert.equal(camelRun.runs.at(-1).model, "azure/gpt-6-luna");
 
   // A list that can't be read: the last one serves.
   camelRun.fail("GET", /^\/v1\/models$/, 500);
   now += 61 * 60_000;
-  assert.equal((await sweep.run())?.model, "openai/gpt-6-luna");
+  assert.equal((await sweep.run())?.model, "azure/gpt-6-luna");
   assert.ok(errors.some(line => line.includes("bot_profiler_models_unread")));
 });
 

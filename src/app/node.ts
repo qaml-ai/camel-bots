@@ -135,7 +135,8 @@ export interface NodeConfig {
   /**
    * What published bots do, for the team's dashboard (src/ops/profiler.ts): every 15 minutes on the node holding
    * `ops:profiler`, a model run per changed live bot on the node's camelRun key, under `monthlyUsd` (PROFILER_MONTHLY_USD,
-   * $20). Off without it, so tests never run it; main.ts sets it unless PROFILER=off. `model`: PROFILER_MODEL.
+   * $20). Off without it, so tests never run it; main.ts sets it unless PROFILER=off. `model`: PROFILER_MODEL, used
+   * first when listed; then `camelRun.botModel` when it is GPT-6 Luna, then Azure's, OpenAI's and OpenRouter's.
    */
   profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
   /**
@@ -583,7 +584,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   });
   if (config.ops?.watch !== false) watcher.start();
   // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.
-  const profiler = config.profiler ? new BotProfiler({ db, ownership, ...camelRunConfig, ...config.profiler }) : undefined;
+  // The bots' model too (BOT_MODEL): the profiler uses it when it is GPT-6 Luna (src/ops/profiler.ts `wantedModels`).
+  const profiler = config.profiler
+    ? new BotProfiler({ db, ownership, ...camelRunConfig, ...(config.camelRun.botModel ? { botModel: config.camelRun.botModel } : {}), ...config.profiler })
+    : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   if (config.triage?.spend !== false) triage?.start();

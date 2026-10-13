@@ -23,8 +23,9 @@ import { TEAM_SQL } from "./queries.ts";
  * to the node's key under a monthly cap of its own (ops_state 'profiler_spend'; each UTC day's in profiler_spend_daily,
  * for the `spend` tool), never to the bot's or its owner's budget. "Needs a look" is the dashboard's only: nothing is emailed or enforced. Publishing never waits on it.
  *
- * The model is GPT-6 Luna (the founder's choice), the first of PREFERRED_MODELS that camelRun lists for the tenant
- * (GET /v1/models?available=true, read at most hourly), or PROFILER_MODEL when it is listed. With none, rounds wait.
+ * The model is GPT-6 Luna (the founder's choice), the first of `wantedModels` that camelRun lists for the tenant
+ * (GET /v1/models?available=true, read at most hourly): PROFILER_MODEL, the bots' model (BOT_MODEL) when it is GPT-6
+ * Luna, then PREFERRED_MODELS, Azure's first (our Azure credits pay for it). With none, rounds wait.
  * It runs on production only by default (`profilerFromEnv`): staging and dev share production's camelRun tenant.
  *
  * Its line is AI-written from untrusted bot code, and the team's own agents read it (the ops MCP, beside their mail and
@@ -36,9 +37,13 @@ export const PROFILER_ACTOR = "ops:profiler";
 export const PROMPT_VERSION = 1;
 /**
  * The models the profiler uses, most preferred first, as camelRun names them (provider/model-id): GPT-6 Luna on the
- * tenant's OpenAI key, else through OpenRouter (camelRun's own fallback default). No Anthropic fallback.
+ * platform's Azure OpenAI resource (camelRun's `azure/<model>` catalog entries, listed only where its operator deployed
+ * them; our Azure credits pay for it), else on the tenant's OpenAI key, else through OpenRouter (camelRun's own fallback
+ * default). No Anthropic fallback.
  */
-export const PREFERRED_MODELS = ["openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"] as const;
+export const PREFERRED_MODELS = ["azure/gpt-6-luna", "openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"] as const;
+/** GPT-6 Luna through any provider, as camelRun names it (`azure/gpt-6-luna`, `openrouter/openai/gpt-6-luna`): not Pro, nor another version. */
+export const isLuna = (id: string) => /^[a-z0-9-]+\/(?:[a-z0-9-]+\/)*gpt-6-luna$/.test(id);
 /** Where the profiler runs unless told otherwise (PROFILER=on or off): production's public URL. */
 export const PRODUCTION_HOST = "bots.camelai.com";
 
@@ -309,12 +314,23 @@ risk: "none" for almost every bot. "review" only when the bot is built for one o
 Ordinary moderation is not a risk: a bot that warns, times out, kicks or bans people who break the rules, deletes spam, or locks channels during a raid is "none". So are games, economies, roleplay, jokes, rough language and code you can't fully follow. When unsure, answer "none".`;
 
 /**
- * The model camelRun lists for the tenant that the profiler uses: `configured` (PROFILER_MODEL) when listed, else the
- * first of PREFERRED_MODELS listed; null when none is.
+ * The models the profiler would use, most preferred first: `configured` (PROFILER_MODEL), then `botModel` (BOT_MODEL,
+ * what the bots' own AI runs on) when it is GPT-6 Luna, then PREFERRED_MODELS.
+ *
+ * Any other bots' model is passed over. Every setting here is tuned for GPT-6 Luna, the founder's choice: low reasoning
+ * with room for it in `maxOutputTokens`, `final_output` forced while it reasons (Anthropic's API refuses a forced tool
+ * with thinking on), OpenAI's refusals said in words (`DECLINED`), a run's limit from Luna's prices. And the model is
+ * in each bot's input hash, so following an unrelated change of the bots' model would profile every bot again on a
+ * model nobody chose for this. PROFILER_MODEL is the way to pick another on purpose.
  */
-export function chooseModel(listed: CamelRunModel[], configured?: string): CamelRunModel | null {
+export function wantedModels(configured?: string, botModel?: string): string[] {
+  return [...new Set([...(configured ? [configured] : []), ...(botModel && isLuna(botModel) ? [botModel] : []), ...PREFERRED_MODELS])];
+}
+
+/** The model camelRun lists for the tenant that the profiler uses: the first of `wantedModels` listed; null when none is. */
+export function chooseModel(listed: CamelRunModel[], configured?: string, botModel?: string): CamelRunModel | null {
   const available = new Map(listed.filter(model => model.available !== false).map(model => [model.id, model]));
-  for (const id of [...(configured ? [configured] : []), ...PREFERRED_MODELS]) {
+  for (const id of wantedModels(configured, botModel)) {
     const model = available.get(id);
     if (model) return model;
   }
@@ -398,7 +414,7 @@ interface Due {
  * insight of their live version from their inputs' hash, and not waiting to retry those inputs after a failure. The
  * hash is Postgres's, over the prompt's version, the model, the name, the description, the version's sources' hash (its
  * id when it has none: versions never change) and its manifest, so no bundle is read but the due bots'. The model is
- * in it: a change of model (an OpenAI key added, say) profiles every bot again.
+ * in it: a change of model (Azure's listed, or an OpenAI key added) profiles every bot again.
  */
 async function dueBots(db: Db, model: string, limit: number): Promise<Due[]> {
   const { rows } = await db.query(`
@@ -471,6 +487,8 @@ const DECLINED = /^\s*(?:I['’]m sorry|I am sorry|Sorry|I apologi[sz]e|I can(?:
 export interface ProfilerOptions extends ProfilerSettings {
   db: Db;
   ownership: Ownership;
+  /** The bots' model (BOT_MODEL, the node's `camelRun.botModel`): used when it is GPT-6 Luna and listed (`wantedModels`). */
+  botModel?: string;
   /** camelRun's origin and the node's key: what the runs are billed to, never a bot's or its owner's budget. */
   url: string;
   apiKey: string;
@@ -565,8 +583,8 @@ export class BotProfiler {
         if (!this.catalog) return null;
       }
     }
-    const chosen = chooseModel(this.catalog.models, this.options.model);
-    if (!chosen) complain({ type: "bot_profiler_no_model", wanted: [...(this.options.model ? [this.options.model] : []), ...PREFERRED_MODELS], listed: this.catalog.models.length });
+    const chosen = chooseModel(this.catalog.models, this.options.model, this.options.botModel);
+    if (!chosen) complain({ type: "bot_profiler_no_model", wanted: wantedModels(this.options.model, this.options.botModel), listed: this.catalog.models.length });
     return chosen;
   }
 
@@ -670,11 +688,13 @@ export class BotProfiler {
 
   /**
    * One bot's insight from the model: a stateless run with no tools (no builtins, files, MCP or js_exec), so it sees only
-   * the instructions and the bot, and camelRun forces its one tool, final_output, from the first request (OpenAI's APIs
-   * take a forced tool at any reasoning effort). A reasoning model reasons at low effort, which its catalog entry maps to
-   * OpenAI's own ("minimal" maps to none for GPT-6 Luna); one that doesn't reason gets thinking off. A run that throws
-   * counts as having spent its whole limit (what camelRun charged is unknown). `stop`: camelRun refused for all (out
-   * of credit, the tenant's cap, rate limited), so the round goes no further.
+   * the instructions and the bot, and camelRun forces its one tool, final_output, from the first request (OpenAI's APIs,
+   * Azure's Responses API among them, take a forced tool at any reasoning effort). A reasoning model reasons at low
+   * effort, which its catalog entry maps to OpenAI's own ("minimal" maps to none for GPT-6 Luna; Azure's take the same
+   * levels); one that doesn't reason gets thinking off. Its cost is what camelRun's usage says (Azure's models at
+   * OpenAI's price for the same model, or 0), never assumed. A run that throws counts as having spent its whole limit
+   * (what camelRun charged is unknown). `stop`: camelRun refused for all (out of credit, the tenant's cap, rate
+   * limited), so the round goes no further.
    */
   private async ask(due: Due, model: CamelRunModel, plan: RunPlan, signal: AbortSignal): Promise<{ outcome: Outcome; stop: boolean }> {
     const { runSeconds, maxOutputTokens, retentionSeconds } = PROFILER_LIMITS;
@@ -698,8 +718,8 @@ export class BotProfiler {
     if (signal.aborted) return { outcome: { error: "Stopped", costUsd: Math.max(costUsd, plan.spendUsd) }, stop: true };
     if (run.error) {
       const { code, message } = run.error;
-      // The provider's refusal: Anthropic's words, a content filter (OpenAI's included), a refusal stop reason, or
-      // OpenAI's refusal text in place of the output.
+      // The provider's refusal: Anthropic's words, a content filter (OpenAI's and Azure's included), a refusal stop
+      // reason, or OpenAI's refusal text in place of the output.
       if (providerRefusal(message, code === "refusal" ? "refusal" : undefined) || (code === "output_missing" && DECLINED.test(run.text ?? "") && (run.text ?? "").length < 600)) {
         return { outcome: { error: `refused: ${message || code}`, refused: true, costUsd }, stop: false };
       }
