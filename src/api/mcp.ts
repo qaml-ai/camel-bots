@@ -10,7 +10,7 @@ import { MAX_MESSAGE, led, type Builder } from "./builder.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import { ApiError } from "./http.ts";
-import { nameFromApp, uniqueName } from "./names.ts";
+import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { OAuth } from "./oauth.ts";
 import { WIDGET_HTML } from "./mcp-widget.ts";
 
@@ -267,7 +267,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     async run(owner, args) {
       if (containsToken(args.description)) throw new ToolError(TOKEN_IN_MESSAGE);
       const taken = (await bots.list(owner.id)).map(bot => bot.name);
-      const base = nameFromApp(args.name || args.description.split(/\s+/).filter(word => word.length > 2).slice(0, 2).join(" ") || "bot");
+      // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
+      const base = args.name ? nameFromApp(args.name) : nameFromWords(args.description);
       const name = uniqueName(base, taken);
       const summary = clip(args.description.replace(/\s+/g, " "), 100);
       const created = await bots.create(owner.id, { name, description: summary, ...(args.emoji ? { avatarEmoji: args.emoji } : {}) });

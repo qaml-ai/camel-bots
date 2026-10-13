@@ -1,58 +1,74 @@
-import { Check, ChevronDown, KeyRound } from "lucide-react";
+import { Check, ChevronDown, KeyRound, Link as LinkIcon, Lock } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import type { CamelBotProfile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { AppChoice, KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
 import { AppTag, clock, Pill } from "./discord-bits";
-import { BotFace, type Look } from "./scenes";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
+import { BotFace, camelBanner, type Look } from "./scenes";
 
 interface Who {
   /** The command name (`mochi`), and its own app's name (`Mochi`) and look. */
   name: string;
   appName: string;
   look: Look;
+  /** Its look on Camel's app: in its servers, camelBot takes on its name and this picture. */
+  camelLook: Look;
+  /** camelBot, Camel's app's own Discord user (what DMs and Discord's add screen show). */
+  camel: CamelBotProfile;
 }
 
-const face = (own: boolean, who: Who, size: number) => (own ? <BotFace look={who.look} size={size} /> : <CamelAvatar style={{ width: size, height: size }} />);
+/** How it shows in a server: its look on Camel's app, or its own app. */
+const face = (own: boolean, who: Who, size: number) => <BotFace look={own ? who.look : who.camelLook} size={size} />;
+/** The app itself, as DMs and Discord's add screen show it: camelBot, or its own app. */
+const appFace = (own: boolean, who: Who, size: number) => (own ? <BotFace look={who.look} size={size} /> : <CamelBotFace camel={who.camel} size={size} />);
 
-/** Who's talking: picture, name, APP and the time. */
+/** Who's talking in a server: picture, name, APP and the time. */
 function MiniAuthor({ own, who }: { own: boolean; who: Who }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-dc-strong">
       {face(own, who, 24)}
-      <strong className="font-semibold">{own ? who.appName : "camel"}</strong>
+      <strong className="font-semibold">{own ? who.appName : who.name}</strong>
       <AppTag />
       <span className="text-xs text-muted-foreground">{clock()}</span>
     </span>
   );
 }
 
-/** A member row, as in Discord's member list or DMs. */
+/** The app as a member row, as in DMs or Discord's add screen. */
 function MiniRow({ own, who }: { own: boolean; who: Who }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 text-foreground">
-      {face(own, who, 24)}
-      <span>{own ? who.appName : "camel"}</span>
+      {appFace(own, who, 24)}
+      <span>{own ? who.appName : who.camel.name}</span>
       <AppTag />
     </span>
   );
 }
 
-/** A small profile card. */
+/**
+ * A small profile card, as it opens in a server. On Camel's app: its picture and name, camelBot's tag in small print,
+ * and camelBot's banner, which a look without one of its own shows.
+ */
 function MiniProfile({ own, who, kind }: { own: boolean; who: Who; kind: KindInfo }) {
   return (
     <span className="grid w-[190px] overflow-hidden rounded-lg bg-[#111214]">
-      <span className={cn("h-[26px]", own ? "bg-[#4e5058]" : "bg-brand")} />
+      <span className={cn("h-[26px]", own ? "bg-[#4e5058]" : "bg-brand")} style={own ? undefined : camelBanner(who.camel)} />
       <span className="-mt-4 ml-2.5 w-fit rounded-full outline-[3px] outline-[#111214]">{face(own, who, 32)}</span>
       <span className="flex items-center gap-1 px-2.5 pt-0.5 font-bold text-dc-strong">
-        {own ? who.appName : "camel"} <AppTag />
+        <span className="min-w-0 truncate">{own ? who.appName : who.name}</span> <AppTag />
       </span>
-      <span className="px-2.5 pb-2 text-xs text-muted-foreground">{own ? kind.profile.status : "Camel's shared bot"}</span>
+      <span className="px-2.5 pb-2 text-xs text-muted-foreground">{own ? kind.profile.status : who.camel.tag}</span>
     </span>
   );
 }
+
+/** A small grey chip with an icon: "Token", "Only you". */
+const Chip = ({ children }: { children: ReactNode }) => (
+  <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[12.5px] text-foreground [&_svg]:size-3.5">{children}</span>
+);
 
 const Text = ({ children }: { children: ReactNode }) => <span className="inline-flex flex-wrap items-center gap-1.5 text-dc-strong">{children}</span>;
 
@@ -65,17 +81,58 @@ interface Row {
 function rows(who: Who, kind: KindInfo): Row[] {
   const { name, appName } = who;
   const command = kind.command.name;
+  const camelBot = who.camel.name;
   const dms = (own: boolean) => (
     <span className="grid gap-1">
       <span className="text-[11px] font-bold text-muted-foreground uppercase">Direct Messages</span>
       <MiniRow own={own} who={who} />
     </span>
   );
+  // Camel bots sharing a server: this one and two others, by their commands.
+  const sharing = [name, ...["mochi", "penny", "quizzy"].filter((other) => other !== name).slice(0, 2)];
   return [
     {
       label: "Who replies",
-      camel: [<MiniAuthor own={false} who={who} />, "Every reply comes from camel, Camel's shared bot."],
-      own: [<MiniAuthor own who={who} />, `Replies come from ${appName}, with its own name and picture.`],
+      camel: [<MiniAuthor own={false} who={who} />, `In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's ${camelBot}.`],
+      own: [<MiniAuthor own who={who} />, `${appName} replies with its own name and picture everywhere, DMs too.`],
+    },
+    {
+      label: "Its profile",
+      camel: [
+        <MiniProfile own={false} who={who} kind={kind} />,
+        `In its servers, clicking it shows its own picture, name and About me, with ${who.camel.tag} in small print. Its banner is ${camelBot}'s unless you add one in Settings or ask camel-builder.`,
+      ],
+      own: [<MiniProfile own who={who} kind={kind} />, "Its own profile everywhere: picture, About me and status. Camel adds a short “Made with camelBots” line to its About me."],
+    },
+    {
+      label: "Letting others add it",
+      camel: [
+        <Chip>
+          <Lock /> Only you
+        </Chip>,
+        "Only you can add it to servers. It can't be listed in Discord's App Directory.",
+      ],
+      own: [
+        <Chip>
+          <LinkIcon /> Its link
+        </Chip>,
+        "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.",
+      ],
+    },
+    {
+      label: "Setting it up",
+      camel: [
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-success/18 px-2 py-0.5 text-[12.5px] text-dc-green-text">
+          <Check className="size-3.5" /> Ready now
+        </span>,
+        "Nothing to set up or look after.",
+      ],
+      own: [
+        <Chip>
+          <KeyRound /> Token
+        </Chip>,
+        "Make it on Discord's developer site (about 5 minutes), then paste its token here once: a token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
+      ],
     },
     {
       label: "Slash commands",
@@ -98,28 +155,11 @@ function rows(who: Who, kind: KindInfo): Row[] {
       ],
     },
     {
-      label: "Setup and upkeep",
-      camel: [
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-success/18 px-2 py-0.5 text-[12.5px] text-dc-green-text">
-          <Check className="size-3.5" /> Ready now
-        </span>,
-        "Nothing to set up or look after.",
-      ],
-      own: [
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[12.5px] text-foreground">
-          <KeyRound className="size-3.5" /> Bot token
-        </span>,
-        "Create it on Discord's developer site and paste its token (about 5 minutes). If you reset the token there, paste the new one here.",
-      ],
-    },
-    {
-      label: "Its profile",
-      camel: [<MiniProfile own={false} who={who} kind={kind} />, "Clicking it shows camel's profile, the same for every Camel bot."],
-      own: [<MiniProfile own who={who} kind={kind} />, "It has its own profile: picture, About me and status."],
-    },
-    {
       label: "Direct messages",
-      camel: [dms(false), "People can message camel, which passes the message to the Camel bot they used last."],
+      camel: [
+        dms(false),
+        `DMs show ${camelBot}, not its look. ${camelBot} answers each person's DMs for the Camel bot they used last.`,
+      ],
       own: [dms(true), `People message ${appName} directly, and only ${appName} answers.`],
     },
     {
@@ -128,26 +168,26 @@ function rows(who: Who, kind: KindInfo): Row[] {
         <Text>
           <MiniRow own={false} who={who} /> <Pill>#{kind.channel}</Pill>
         </Text>,
-        "camel joins a server once. After that, you pick a channel for each bot.",
+        `Discord's add screen shows ${camelBot}. ${camelBot} joins each server once, for every Camel bot there, yours or not.`,
       ],
       own: [
         <Text>
           <MiniRow own who={who} /> <Pill>#{kind.channel}</Pill>
         </Text>,
-        `${appName} joins each server you add it to, with your approval.`,
+        `You add ${appName} to each server yourself, on Discord's add screen.`,
       ],
     },
     {
       label: "Sharing a server with other Camel bots",
       camel: [
         <Text>
-          {[name, ...["mochi", "penny", "quizzy"].filter((other) => other !== name).slice(0, 2)].map((other) => (
+          {sharing.map((other) => (
             <Pill key={other}>/{other}</Pill>
           ))}
         </Text>,
-        "Camel bots in one server all reply as camel, so each needs a different name there.",
+        `In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /${sharing[0]} and /${sharing[1]}.`,
       ],
-      own: [<MiniRow own who={who} />, `${appName} is its own member, so its name and commands never clash with Camel bots.`],
+      own: [<MiniRow own who={who} />, `${appName} always shows its own name and picture, and its commands never clash with Camel bots.`],
     },
   ];
 }

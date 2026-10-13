@@ -12,7 +12,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
-import { LocalTokenVault, Permissions } from "../src/discord/index.ts";
+import { LocalTokenVault, MADE_WITH_LINE, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -262,10 +262,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -868,7 +868,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const edited = await call(ana, "PATCH", `/api/apps/${own.id}`, { name: "Counter Max", description: "Counts things", activity: "Counting sheep" });
   assert.equal(edited.status, 200, JSON.stringify(edited.body));
   assert.deepEqual([edited.body.name, edited.body.description, edited.body.activity], ["Counter Max", "Counts things", "Counting sheep"]);
-  assert.deepEqual([own.username, own.description], ["Counter Max", "Counts things"]);
+  // Discord gets the made-with line after the About me; the API gives the text as written.
+  assert.deepEqual([own.username, own.description], ["Counter Max", `Counts things\n\n${MADE_WITH_LINE}`]);
   // Its presence: a status, and an activity of a kind (a stream with its link).
   assert.deepEqual([edited.body.presenceStatus, edited.body.activityType, edited.body.activityUrl], ["online", "custom", null]);
   const streaming = await call(ana, "PATCH", `/api/apps/${own.id}`, { presenceStatus: "idle", activityType: "streaming", activity: "Speedruns", activityUrl: "https://twitch.tv/kit" });
@@ -1052,7 +1053,7 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${dice}`, { name: "mochi" })), [409, "name_taken"]);
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dice", description: "Rolls dice" })).status, 200);
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dicey" })).body.name, "dicey");
-  assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "camel", description: "x" })), [409, "conflict"]);
+  assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "help", description: "x" })), [409, "conflict"]);
   // The per-server check still applies: two bots of Camel's app in one server can't share a name.
   await bind(ana, dice);
   await bind(bo, bosMochi);
@@ -1137,6 +1138,70 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dicey" })).body.name, "dicey");
 });
 
+test("known names (a popular bot's, Discord's, camel's own): refused when new; a bot that has one keeps it", { timeout: 60_000 }, async t => {
+  const { apps, db, call, create, ana } = await appsNode(t);
+  const refusal = async (answer: Promise<{ status: number; body: any }>) => { const { status, body } = await answer; return [status, body?.error?.code, body?.error?.message]; };
+
+  // Made or renamed on the camel app: refused in plain words, with no copy of it suggested.
+  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "MEE6", description: "x" })),
+    [409, "known_name", "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);
+  const dice = await create(ana, "dice");
+  for (const name of ["carl-bot", "Carl Bot", "carlbot", "dyno-bot", "poketwo", "midjourney", "ticket_tool"]) {
+    assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${dice}`, { name })), [409, "known_name"], name);
+  }
+  assert.deepEqual(await refusal(call(ana, "PATCH", `/api/bots/${dice}`, { name: "clyde" })),
+    [409, "known_name", "clyde is a name Discord uses for itself. Pick another."]);
+  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "camel-builder", description: "x" })), [409, "known_name", "camel-builder is a name Camel uses for itself. Pick another."]);
+  assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "camel", description: "x" })), [409, "known_name"]);
+  // Only the whole name: a name with one in it is fine.
+  for (const name of ["dynamo", "mudae-fan", "craigslist-helper", "carl"]) assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name })).status, 200, name);
+
+  // A bot that has one already (named before the list had it) keeps working: changed, and added to a server, as before.
+  await db.query("update discord_bots set name = 'dyno' where bot = $1", [dice]);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dyno", description: "Still dyno" })).status, 200);
+  assert.equal((await call(ana, "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
+  assert.deepEqual([(await call(ana, "GET", `/api/bots/${dice}`)).body.name, (await call(ana, "GET", `/api/bots/${dice}`)).body.description], ["dyno", "Still dyno"]);
+  // Written another way, it's the same name: kept. Another known one isn't.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "Dyno_" })).body.name, "dyno_");
+  assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${dice}`, { name: "wick" })), [409, "known_name"]);
+
+  // Its own app: connecting one keeps the name it has on Discord, and so does saving it; a new name that's known is
+  // refused before Discord is asked.
+  const arcane = apps.add({ username: "Arcane" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: arcane.token })).status, 200);
+  assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Arcane", description: "Levels" })).status, 200);
+  // The same name written another way stays too (camel-builder sends a bot's name lowercase).
+  assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "arcane", description: "Levels up" })).status, 200);
+  assert.deepEqual(await refusal(call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Dank Memer" })),
+    [400, "known_name", "Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);
+  assert.equal(arcane.username, "arcane");
+  // A bot under it takes its name; back on the camel app that would be its command there, so it waits for a new one,
+  // and says how to get one.
+  const pebble = await create(ana, "pebble");
+  assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: arcane.id })).body.name, "arcane");
+  const back = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
+  assert.deepEqual(code(back), [409, "known_name"]);
+  assert.equal(back.body.error.message, "arcane is a well-known bot's name, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.");
+  // Its app deleted on Discord, it can't be renamed: removing the app is the way, with the button's name.
+  await db.query("update discord_apps set status = 'deleted' where application_id = $1", [arcane.id]);
+  assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null })).body.error.message,
+    "Your Discord app was deleted. Click Remove app on your bot's page to move it back to Camel's app. arcane is a well-known bot's name, so your bot gets a new one, which you can change in Settings.");
+  await db.query("update discord_apps set status = 'ready' where application_id = $1", [arcane.id]);
+  assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Arcana" })).status, 200);
+  const moved = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
+  assert.deepEqual([moved.status, moved.body.name, moved.body.app], [200, "arcana", null]);
+
+  // Removing an app whose name is a known one (connecting isn't checked: Discord has the name already): its bot goes
+  // back to the camel app named after what it does, never as the known bot.
+  const mee6 = apps.add({ username: "MEE6" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: mee6.token })).status, 200);
+  const levels = await call(ana, "POST", "/api/bots", { appId: mee6.id, description: "Levels up chatty members" });
+  assert.deepEqual([levels.status, levels.body.name], [201, "mee6"]);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${mee6.id}`)).status, 204);
+  const after = (await call(ana, "GET", `/api/bots/${levels.body.id}`)).body;
+  assert.deepEqual([after.name, after.app], ["levels-chatty", null]);
+});
+
 test("a bot created under its own app: named after it, there from the start, never on the camel app", { timeout: 60_000 }, async t => {
   const { node, discord, apps, db, call, create, ana, bo } = await appsNode(t);
   const pebble = apps.add({ username: "Pebble" });
@@ -1196,7 +1261,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   const created = await make(ana, { appId: pebble.id, avatarEmoji: "🪨" });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
-    id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", status: "draft", releasedVersion: null, draftChanged: true,
+    id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
     lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);

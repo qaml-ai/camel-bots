@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { HANDLERS } from "../types.ts";
 
 /**
@@ -23,7 +24,7 @@ export const Me = z.object({
   // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
   email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
-  notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
+  notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
@@ -33,6 +34,13 @@ export const OpsRows = z.object({
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+
+export const CamelBot = z.object({
+  name: z.string().describe("Its name as Discord shows it: camelBot"),
+  tag: z.string().describe("Its username as profiles show it in small print: camelBot#8972"),
+  avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  bio: z.string().nullable().describe("Its About me"),
+}).meta({ id: "CamelBot" });
 
 // An email the user adds themselves, confirmed with a 6-digit code (src/api/contact-email.ts).
 export const EmailCodeRequest = z.object({ address: z.string().trim().max(254).pipe(z.email("Enter a valid email address")) }).meta({ id: "EmailCodeRequest" });
@@ -90,6 +98,8 @@ export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
   description: z.string(), avatarEmoji: z.string(),
+  avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),
+  picture: z.string().nullable().describe("On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its"),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
@@ -103,6 +113,11 @@ export const Bot = z.object({
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
+/** The colour behind a bot's emoji. */
+const avatarColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour as #rrggbb").transform(color => color.toLowerCase());
+/** A bot's picture, as a data: URI (PNG, JPEG or GIF, 700 KB at most). */
+const botPicture = z.string().max(1_000_000);
+
 /** Bot names are its slash command (`/mochi`): lowercase letters, digits, - and _. Spaces become dashes. */
 const botName = z.string().trim().min(1).max(32).transform(name => name.toLowerCase().replace(/\s+/g, "-"))
   .pipe(z.string().regex(/^[a-z0-9_-]{1,32}$/, "1-32 letters, digits, - or _"));
@@ -111,6 +126,8 @@ export const CreateBot = z.object({
   name: botName.optional().describe("On the camel app: its name, free among the user's bots"),
   description: z.string().trim().min(1).max(100),
   avatarEmoji: z.string().min(1).max(16).optional(),
+  avatarColor: avatarColor.optional(),
+  picture: botPicture.optional().describe("On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most)"),
   appId: snowflake.optional().describe("Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app"),
 }).refine(input => (input.name === undefined) !== (input.appId === undefined), "Give either name (a bot on the camel app) or appId (a bot under your own Discord app)")
   .meta({ id: "CreateBot", description: "Exactly one of name and appId" });
@@ -122,6 +139,7 @@ export const StartIdea = z.object({
   name: botName.describe("Its name: numbered (name-2, …) when the user has a bot by that name"),
   description: z.string().trim().min(1).max(100),
   avatarEmoji: z.string().min(1).max(16).optional(),
+  avatarColor: avatarColor.optional(),
 }).meta({ id: "StartIdea" });
 export const IdeaStarted = z.object({
   bot: Bot,
@@ -130,6 +148,8 @@ export const IdeaStarted = z.object({
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
+  avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
+  picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
 }).meta({ id: "UpdateBot" });
 
 export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).meta({ id: "FileEntry" });
@@ -302,7 +322,7 @@ const ActivityType = z.enum(["custom", "playing", "streaming", "listening", "wat
 export const DiscordApp = z.object({
   id: snowflake.describe("The application id"), botUserId: snowflake,
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
-  description: z.string().describe("The application's description (its About me)"),
+  description: z.string().describe(`The application's description (its About me), as its owner wrote it: Camel adds "${MADE_WITH_LINE}" at its end in Discord`),
   activity: z.string().nullable().describe("Its activity's text on Discord: a custom status, or what activityType says it is doing"),
   presenceStatus: PresenceStatus,
   activityType: ActivityType,
@@ -352,35 +372,42 @@ export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).des
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
-  banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
+  banner: image.optional(),
+  // Loose here (zod counts UTF-16 units: an emoji is two); apps.ts checks it by character (made-with.ts).
+  description: z.string().max(2 * DISCORD_ABOUT_ME_MAX.ownApp).optional()
+    .describe(`Its About me: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
+  activity: z.string().max(128).nullable().optional(),
   presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
   activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
 }).meta({ id: "UpdateApp" });
 // A bot's per-server profile on the camel app (src/discord/server-profiles.ts).
 export const UpdateBotProfile = z.object({
   displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
-  bio: z.string().max(400).nullable().optional().describe("Its About me in its servers: 190 characters at most"),
-  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
+  bio: z.string().max(400).nullable().optional()
+    .describe(`Its About me in its servers: it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
+  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
 export const BotProfile = z.object({
   displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "BotProfile" });
-const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
+const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it"), picture: z.string().nullable().optional().describe("Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji") });
 export const ServerIdentity = z.object({
   guildId: snowflake, guildName: z.string().nullable(),
-  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
+  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look"),
   others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
-  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
-  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
+  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camelBot's own look)"),
+  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept)"),
   why: z.string().describe("The reason in words"),
   notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
-  state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
+  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional().describe("Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show"),
+  state: z.enum(["applied", "pending", "failed", "partial"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
+  grantUrl: z.string().nullable().describe("partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server"),
 }).meta({ id: "ServerIdentity" });
 export const ServerProfile = z.object({
-  profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
+  profile: BotProfile.nullable().describe("null: none, so its servers show camelBot's name and picture"),
   servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
 }).meta({ id: "ServerProfile" });
 

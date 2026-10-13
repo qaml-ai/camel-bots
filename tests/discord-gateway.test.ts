@@ -308,6 +308,31 @@ test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failin
   assert.deepEqual(events.map((e) => e.bot), ["mochi1"]);
 });
 
+test("a role that could let the app change its name, its own member update and GUILD_CREATE tell the directory (a refused name is tried again)", async () => {
+  const GUILD = "100000000000000001";
+  const SELF = "999000000000000001";
+  const changes: unknown[][] = [];
+  const directory = Object.assign(new MemoryBotDirectory(), { rolesChanged: async (...args: unknown[]) => void changes.push(args) });
+  const handle = gatewayHandler({ directory, self: async () => SELF, dispatch: () => {} });
+  // A role that now has Change Nickname (1 << 26) or Administrator (1 << 3); one with neither can't be what allows it.
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000001", permissions: String((1n << 26n) | (1n << 10n)) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000002", permissions: String(1n << 3n) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000003", permissions: String(1n << 10n) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000004", permissions: "not a number" } });
+  // The app's own member's roles; someone else's member update isn't it.
+  await handle("GUILD_MEMBER_UPDATE", { guild_id: GUILD, user: { id: SELF }, roles: ["700000000000000001", "x"] });
+  await handle("GUILD_MEMBER_UPDATE", { guild_id: GUILD, user: { id: "300000000000000001" }, roles: [] });
+  // A new session's GUILD_CREATE (role changes made while it was away never come); GUILD_UPDATE isn't one.
+  await handle("GUILD_CREATE", { id: GUILD, name: "Cafe" });
+  await handle("GUILD_UPDATE", { id: GUILD, name: "Café" });
+  assert.deepEqual(changes, [
+    [GUILD, { role: "700000000000000001" }],
+    [GUILD, { role: "700000000000000002" }],
+    [GUILD, { roles: ["700000000000000001"] }],
+    [GUILD, null],
+  ]);
+});
+
 test("end to end: a gateway MESSAGE_CREATE becomes a bot's MessageEvent", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi1", name: "mochi" });

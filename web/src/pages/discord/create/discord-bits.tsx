@@ -86,15 +86,34 @@ export function PeekMessage({ face, name, app, tag, children, className }: { fac
   );
 }
 
-/** A command in Discord's "/" picker: the command, what it does, and the app it belongs to. */
-export function SlashRow({ command, description, app, className }: { command: ReactNode; description: string; app: ReactNode; className?: string }) {
+/**
+ * A command in Discord's "/" picker, as Discord shows it: a header with the app's picture and name, then the row: the
+ * picture, the command (bold) with what it does under it, and on the right the name it shows as. On Camel's app with a
+ * look, the pictures and that name are the look's, and the header still says camelBot.
+ */
+export function SlashRow({ picture, header, command, description, app, className }: {
+  /** The picture, `px` across. */
+  picture: (px: number) => ReactNode;
+  header: ReactNode;
+  command: ReactNode;
+  description: string;
+  app: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className={cn("flex min-w-0 items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1.5", className)}>
-      <span className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap">
-        <b className="min-w-0 truncate font-bold text-dc-strong">{command}</b>
-        <span className="truncate text-[12.5px] text-muted-foreground">{description}</span>
-      </span>
-      <span className="flex flex-none items-center gap-1.5 text-[12.5px] text-muted-foreground">{app}</span>
+    <div className={cn("grid gap-1", className)}>
+      <div className="flex min-w-0 items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground">
+        {picture(16)}
+        <span className="truncate">{header}</span>
+      </div>
+      <div className="flex min-w-0 items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1.5">
+        {picture(24)}
+        <span className="grid min-w-0 flex-1 leading-tight">
+          <b className="truncate font-bold whitespace-nowrap text-dc-strong">{command}</b>
+          <span className="truncate text-[12.5px] whitespace-nowrap text-muted-foreground">{description}</span>
+        </span>
+        <span className="max-w-[40%] flex-none truncate text-[12.5px] text-muted-foreground">{app}</span>
+      </div>
     </div>
   );
 }

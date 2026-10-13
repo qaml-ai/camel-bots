@@ -18,29 +18,29 @@ await ctx.kv.delete("config");
 const entries = await ctx.kv.list("user:");   // [{ key, value }], by key, 1000 at most
 ```
 
-Parameters are strings, numbers, bigints, `null` or bytes (`Uint8Array`); use `?` placeholders, never string concatenation.
-Await each call before the next one (or use `transaction`); calls run one at a time.
+Parameters: strings, numbers, bigints, `null` or bytes (`Uint8Array`), by `?` placeholders, never concatenated.
+Await each call before the next (or use `transaction`): calls run one at a time.
 
 ## How events and your writes fit together
 
-- Each handler run (a message, a command, a button, a schedule) is one **event**, and all its SQL is one unit: saved
+- Each handler run (a message, a command, a button, a schedule) is one **event**, and all its SQL one unit: saved
   together when the handler returns, none when it throws. `ctx.sql.transaction` is a smaller unit inside it (no
   nesting; one left open is rolled back).
-- Messages reach a bot only when its code has a `message` handler: a bot of slash commands alone gets no events, and
-  no Activity rows, for the chat in its channels, its DMs or replies to it.
+- Messages reach a bot only with a `message` handler: one of slash commands alone gets no events (nor Activity rows)
+  for its channels' chat, its DMs or replies to it.
 - **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and the like happen
   when called, and stay done if the handler then throws (or, rarely, its writes can't be saved). Write first, then
-  reply, when the reply announces a write ("Saved!"). An event whose save fails is not run again.
+  reply, when the reply announces a write ("Saved!"). An event whose save fails isn't run again.
 
 ## Schedules and alarms
 
 - A schedule (the manifest's, or `ctx.schedule.every`) and an alarm (`ctx.schedule.at`) each run the `schedule`
-  handler as an event. Their names are one namespace per bot (a manifest schedule changes only with a release).
+  handler as an event; their names are one namespace per bot (a manifest schedule changes only with a release).
 - A repeating schedule fires at most once per time; an alarm once, and not once cancelled or replaced.
-- A handler that fails is not run again, for either kind (write what it must not lose before it acts); neither runs
-  while the bot is paused.
-- One due while the service was down fires when it is back, late (`scheduledAt` when due, `firedAt` when run); a
-  repeating schedule fires once for all the times it missed.
+- A failed handler isn't run again, for either (write what it must not lose before it acts); neither runs while the
+  bot is paused.
+- One due while the service was down fires late, when it's back (`scheduledAt` when due, `firedAt` when run); a
+  repeating one fires once for all the times it missed.
 
 ## Rules for your SQL
 
@@ -57,10 +57,8 @@ Each call takes one statement. These are refused, with a message saying why:
 - `PRAGMA`s, except reading ones like `table_info`, `table_list`, `index_list`, `foreign_key_list` and
   `integrity_check`. (Setting `user_version` is refused: track schema versions in a table of your own.)
 
-Everything else in SQLite works: views, triggers, enforced foreign keys, `UPSERT`, `RETURNING`, JSON
-and window functions, CTEs.
-
-Create tables on first use: `create table if not exists ...`.
+Everything else in SQLite works: views, triggers, enforced foreign keys, `UPSERT`, `RETURNING`, JSON and window
+functions, CTEs. Create tables on first use: `create table if not exists ...`.
 
 ## Limits
 
@@ -72,8 +70,8 @@ arguments (a row, a kv value, a message) are 128 KB of JSON at most (a `RangeErr
 ## Errors
 
 Storage refuses a call for `quota` (a limit above), `timeout`, `refused` (SQL from the list above) or `lost_claim`
-(the bot moved while the event ran; its writes were not saved): the event's outcome says which. Any other error is SQLite's own (a typo, a constraint) and fails only that
-statement: catch it to carry on.
+(the bot moved while the event ran; its writes weren't saved): the event's outcome says which. Any other error is
+SQLite's own (a typo, a constraint) and fails only that statement: catch it to carry on.
 
 ## Threads, channels and history
 
@@ -92,8 +90,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 ```
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions(c.id, { user }, { deny: ["send"] })` change
-  a made channel's people later. Its app gives only permissions it has. There, only messages that address the bot
-  reach it (commands and buttons work anywhere).
+  a made channel's people later; its app gives only permissions it has. There, only messages addressing the bot reach
+  it (commands and buttons work anywhere).
 - 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
 - `manageChannels: true`: any channel in its servers. `getChannel`, `editChannel`, `lockChannel`, `hideChannel`,
   `cloneChannel`, `deleteChannel`, `setPermissions` (@everyone: `{ role: event.guild }`). /nuke: clone, then delete.
@@ -102,8 +100,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 ## Moderation, roles, reactions and members
 
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout;
-servers are asked for Kick Members, Ban Members, Timeout Members) and `roles: true` (Manage Roles). Tell the person to
-grant these and to put the bot's role above the roles and members it manages (Server Settings > Roles).
+servers are asked for Kick, Ban and Timeout Members) and `roles: true` (Manage Roles). Tell the person to grant these
+and put the bot's role above the roles and members it manages (Server Settings > Roles).
 
 ```ts
 await ctx.discord.ban(g, user, { reason: "spam", deleteMessageSeconds: 3600 }); // kick, unban alike; g = event.guild!
@@ -114,7 +112,7 @@ const roles = await ctx.discord.listRoles(g); const m = await ctx.discord.fetchM
 ```
 
 - 30 a minute; each in the audit log (with its reason) and the bot's logs, once per event. Discord's refusals (a
-  missing permission, with a link to grant it; a role above the bot's) throw: catch them and tell the user.
+  missing permission, with a link to grant it; a role above the bot's) throw: catch them, tell the user.
 - `reactions: true` and a `reaction` handler (both or neither): `event.action` "add" or "remove", `event.emoji` ("✅"
   or `<:name:id>`), `event.message.id`; in its channels and on its messages, never bots'. Reaction roles: keep
   message and emoji → role in `ctx.kv`.

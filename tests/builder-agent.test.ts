@@ -114,7 +114,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user"], delegate: { maxParallel: 3, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000 },
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always" } } }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }],
     applyOnUpdate: true,
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
@@ -450,7 +450,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   agent.spendLimit = { usd: 10, spent: 9.98 };
   const asked = camelRun.runs.length;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
-  assert.match(refused.outcome.error, /You've used today's camel-builder budget \(\$10\), which pays for AI in previews/);
+  assert.match(refused.outcome.error, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   assert.equal(camelRun.runs.length, asked);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);

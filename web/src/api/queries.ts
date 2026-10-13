@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { sendHelpRequest } from "@/lib/help";
 import { api } from "./index";
-import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild, type HelpRequest } from "./types";
+import { ApiError, CAMEL_BOT, type Bot, type BotPatch, type CamelBotProfile, type DiscordApp, type Guild, type HelpRequest } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -28,6 +28,14 @@ export const keys = {
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
+/**
+ * camelBot, Camel's app's own Discord user (`GET /api/camel-bot`): its stand-in (`CAMEL_BOT`: no pictures) until it's
+ * known, and when Discord can't say. `enabled` false: asked for only once something shows it.
+ */
+export function useCamelBot(enabled = true): CamelBotProfile {
+  const query = useQuery({ queryKey: ["camel-bot"], queryFn: () => api.camelBot(), staleTime: 60 * 60_000, retry: false, enabled });
+  return query.data ?? CAMEL_BOT;
+}
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
 const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
 /**
