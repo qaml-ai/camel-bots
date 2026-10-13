@@ -377,7 +377,7 @@ function Dms(props: SceneProps) {
             face={who.face}
             name={<Callout on={t >= reply + 500}>{who.name}</Callout>}
             app
-            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `${who.name} answers DMs for the Camel bot you used last`}</Tag>}
+            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `${who.name} answers each person's DMs for the Camel bot they used last`}</Tag>}
           >
             <Markdown text={kind.reply} />
           </SceneMessage>

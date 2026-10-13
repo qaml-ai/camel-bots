@@ -28,3 +28,8 @@ export function lookInstead(servers: readonly ServerIdentity[], botId: string): 
   const found = shownElsewhere(servers, botId);
   return found && `${found.names} ${found.many ? "show" : "shows"} ${found.one ? `${found.one}'s look` : "other bots' looks"} instead`;
 }
+
+/** Whether any of its servers has another Camel bot in it, whose look may show there once the bot's own is removed. */
+export function sharesAServer(servers: readonly ServerIdentity[]): boolean {
+  return servers.some((server) => server.others.length + (server.identity ? 1 : 0) > 1);
+}

@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, containsToken, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, containsToken, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
@@ -81,37 +81,50 @@ const clipText = (text: string, length: number) => text.length > length ? `${tex
 const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /**
- * Where another Camel bot's look shows instead of `bot`'s (each server shows the first bot added there with a look), as
- * set_bot_profile's card says it, only where it applies (as web/src/lib/look-shown.ts): for a bot with a look already,
- * the servers that keep showing the other one. For one without, nothing: it may have been added there first.
+ * What set_bot_profile's card needs to know about `bot`'s look, as the web card does (web/src/lib/approval.ts):
+ * - `elsewhere`: where another Camel bot's look shows instead (each server shows the first bot added there with a
+ *   look), said only where it applies (as web/src/lib/look-shown.ts): for a bot with a look already, the servers that
+ *   keep showing the other one. For one without, nothing: it may have been added there first.
+ * - `shared`: whether it's in a server with another Camel bot, whose look may show there once its own is removed.
+ * - `current`: its look now, so the card leaves out removing what it doesn't have (no banner, no "Banner: removed").
  */
-export function lookElsewhere(servers: Pick<ServerStatus, "guildName" | "identity">[], bot: string, hasLook: boolean): LookElsewhere {
+export function lookContext(servers: Pick<ServerStatus, "guildName" | "identity" | "others">[], bot: string, current: LookNow | null): LookContext {
+  const shared = servers.some(server => server.others.length + (server.identity ? 1 : 0) > 1);
   const elsewhere = servers.filter(server => server.identity && server.identity.id !== bot);
-  if (!elsewhere.length || !hasLook) return {};
+  if (!elsewhere.length || !current) return { shared, current };
   const names = listed([...new Set(elsewhere.map(server => server.guildName ?? "a server"))]);
   const shown = [...new Set(elsewhere.map(server => server.identity!.name))];
-  return { elsewhere: `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}` };
+  return { elsewhere: `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}`, shared, current };
 }
-type LookElsewhere = { elsewhere?: string };
+type LookNow = Pick<BotProfileView, "displayName" | "bio" | "avatarUrl" | "bannerUrl">;
+/** Unknown (left out, as when its servers couldn't be read): the card says everything, and the "unless" too. */
+type LookContext = { elsewhere?: string; shared?: boolean; current?: LookNow | null };
 
 /**
  * set_bot_profile's card: a camel-app bot's look in its servers, what changes (a name or bio of "" goes, an image of
- * "none" too; an image is otherwise a file's path) and where it shows. The person's own words shown as they are, on one
- * line, without Discord formatting them. Its buttons are the web card's (web/src/lib/approval.ts): Change it / Not now,
- * or Remove it / Keep it, as every change card of camel-builder's says them.
+ * "none" too; an image is otherwise a file's path) and where it shows. Removing what it doesn't have isn't a change,
+ * so it's left out. The person's own words shown as they are, on one line, without Discord formatting them. Its
+ * buttons are the web card's (web/src/lib/approval.ts): Change it / Not now, or Remove it / Keep it, as every change
+ * card of camel-builder's says them.
  */
-export function lookCard(args: Record<string, unknown>, name: string | undefined, where: LookElsewhere = {}): { title: string; lines: string[]; yes: string; no: string } {
+export function lookCard(args: Record<string, unknown>, name: string | undefined, where: LookContext = {}): { title: string; lines: string[]; yes: string; no: string } {
   const whose = name ? `@${name}'s` : "this bot's";
-  if (args.clear === true) return { title: `**Remove ${whose} look in Discord?**`, lines: ["-# Its servers go back to camelBot's look, unless another Camel bot there has one."], yes: "Remove it", no: "Keep it" };
+  if (args.clear === true) {
+    // One result: camelBot, unless a server has another Camel bot, whose look may show there instead.
+    const shows = where.shared === false ? "Its servers show camelBot again." : "Its servers show camelBot again, unless another Camel bot there has a look.";
+    return { title: `**Remove ${whose} look in Discord?**`, lines: [`-# ${shows}`], yes: "Remove it", no: "Keep it" };
+  }
   const text = (value: unknown) => typeof value === "string" ? clipText(value.replace(/\s+/g, " ").trim(), 200).replace(/[\\*_~`|<>[\]#]/g, "\\$&") : undefined;
+  // Something removed that it doesn't have: no line. Its look unknown: every line.
+  const had = (field: keyof LookNow) => where.current === undefined || !!where.current?.[field];
   const displayName = text(args.displayName);
   const bio = text(args.bio);
-  const image = (value: unknown, gone: string) => typeof value !== "string" ? null : value === "none" ? gone : "a new one";
-  const avatar = image(args.avatar, "removed, so camelBot's picture shows");
-  const banner = image(args.banner, "removed");
+  const image = (value: unknown, field: "avatarUrl" | "bannerUrl", gone: string) => typeof value !== "string" ? null : value === "none" ? (had(field) ? gone : null) : "a new one";
+  const avatar = image(args.avatar, "avatarUrl", "removed, so camelBot's picture shows");
+  const banner = image(args.banner, "bannerUrl", "removed");
   const changes = [
-    ...(displayName === undefined ? [] : [displayName ? `Name in Discord: “${displayName}”` : `Name in Discord: back to ${name ?? "its own"}`]),
-    ...(bio === undefined ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
+    ...(displayName === undefined || (!displayName && !had("displayName")) ? [] : [displayName ? `Name in Discord: “${displayName}”` : `Name in Discord: back to ${name ?? "its own"}`]),
+    ...(bio === undefined || (!bio && !had("bio")) ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
     ...(avatar ? [`Picture: ${avatar}`] : []),
     ...(banner ? [`Banner: ${banner}`] : []),
   ];
@@ -386,10 +399,10 @@ export class BuilderDm {
       const app = tool === "remove_app" && typeof args.app === "string"
         ? (await this.options.db.query("select a.name, d.name as bot from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [args.app, owner])).rows[0] as { name: string; bot: string | null } | undefined
         : undefined;
-      // set_bot_profile: what its look becomes, and the servers where another bot's look shows (only the owner's bot).
+      // set_bot_profile: what its look becomes, its look now, and where another bot's look shows (only the owner's bot).
       const profiles = tool === "set_bot_profile" && name && typeof args.bot === "string" ? this.options.bots?.profiles : undefined;
       const where = profiles && typeof args.bot === "string"
-        ? await Promise.all([profiles.get(args.bot), profiles.servers(args.bot, owner)]).then(([profile, servers]) => lookElsewhere(servers, args.bot as string, !!profile)).catch(() => ({}))
+        ? await Promise.all([profiles.get(args.bot), profiles.servers(args.bot, owner)]).then(([profile, servers]) => lookContext(servers, args.bot as string, profile)).catch(() => ({}))
         : {};
       const look = tool === "set_bot_profile" ? lookCard(args as Record<string, unknown>, name, where) : null;
       const lines = [

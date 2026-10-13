@@ -9,7 +9,7 @@ import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
-import { lookInstead } from "@/lib/look-shown";
+import { lookInstead, sharesAServer } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
@@ -92,6 +92,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const avatarFile = useRef<HTMLInputElement>(null);
   const bannerFile = useRef<HTMLInputElement>(null);
   const nameId = useId();
+  const nameHintId = useId();
   const bioId = useId();
   const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
   const send = (patch: ProfilePatch | null, done: string) => {
@@ -110,6 +111,12 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
     }
   };
   const shownName = name.trim() || bot.name;
+  // Removing it changes every server it's in: camelBot there, unless another Camel bot there has a look of its own.
+  const removed = !data.servers.length
+    ? `${bot.name}'s look is removed`
+    : sharesAServer(data.servers)
+      ? `${bot.name}'s look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look`
+      : `${bot.name}'s look is removed: it shows as camelBot in all its servers`;
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in. */}
@@ -165,10 +172,23 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           if (textChanged) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
         }}
       >
-        <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">
-          Name people see in its servers
-          <input id={nameId} value={name} maxLength={NAME_MAX} placeholder={bot.name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={cn(field, "h-8")} />
-        </label>
+        <div className="grid gap-1 text-[13px] text-muted-foreground">
+          <label htmlFor={nameId}>Name people see in its servers</label>
+          <input
+            id={nameId}
+            value={name}
+            maxLength={NAME_MAX}
+            placeholder={bot.name}
+            autoComplete="off"
+            aria-describedby={nameHintId}
+            onChange={(event) => setName(event.target.value)}
+            className={cn(field, "h-8")}
+          />
+          {/* What blank means: its own name (src/discord/server-profiles.ts, `nick: display_name ?? name`). */}
+          <span id={nameHintId} className="text-xs">
+            Leave blank to use {bot.name}.
+          </span>
+        </div>
         <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
           About me
           <textarea
@@ -193,8 +213,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             </Button>
           ) : null}
           {saved ? (
-            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name}'s look is removed`)}>
-              Remove this look
+            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, removed)}>
+              Remove {bot.name}'s look
             </Button>
           ) : null}
         </div>

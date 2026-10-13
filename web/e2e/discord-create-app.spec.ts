@@ -145,7 +145,7 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
   // DMs are with camelBot: a look is per server.
   await tab(page, "DMs").click();
-  await expect(stage(page)).toContainText(/camelBot\s*APP.*camelBot answers DMs for the Camel bot you used last/);
+  await expect(stage(page)).toContainText(/camelBot\s*APP.*camelBot answers each person's DMs for the Camel bot they used last/);
   await tab(page, "Profile").click();
 
   await pickCard(page, "Your own app");
@@ -170,7 +170,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(rows).toHaveText(["Who replies", "Its profile", "Letting others add it", "Setting it up"]);
   // On Camel's app, its look in its servers; camelBot in DMs.
   await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText(
-    "In its servers, replies show its own name and picture. If another Camel bot, even someone else's, joined a server first with a look, that look shows there. In DMs, it's camelBot.",
+    "In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's camelBot.",
   );
   const others = dialog.getByRole("region", { name: "Letting others add it" });
   await expect(others).toContainText("Only you can add it to servers.");
@@ -200,10 +200,10 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(commands).toContainText("/brainy trivia");
   await expect(commands).toContainText("/trivia");
   await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
-    "DMs show camelBot, not its look. camelBot answers DMs for the Camel bot the person used last.",
+    "DMs show camelBot, not its look. camelBot answers each person's DMs for the Camel bot they used last.",
   );
   await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
-    "In one server, all Camel bots show the same name and picture. If several have a look, the one that joined the server first wins. Their commands keep their own names, like /brainy and /mochi.",
+    "In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /brainy and /mochi.",
   );
   const head = dialog.locator("[data-slot=compare-head]");
   const before = (await head.boundingBox())!;

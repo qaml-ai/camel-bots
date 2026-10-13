@@ -105,11 +105,26 @@ it("words set_bot_profile as a change to its look in Discord, naming each change
   expect(approvalWords("bot__set_bot_profile", { bot: "b1", bio: "Rolls dice." }, mochi).detail).toBe("About me: “Rolls dice.” It shows in its servers. DMs still show camelBot.");
   expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi)).toMatchObject({
     title: "Remove mochi's look in Discord?",
-    detail: "Its servers go back to camelBot's look, unless another Camel bot there has one. You can give it a look again any time.",
+    detail: "Its servers show camelBot again, unless another Camel bot there has a look. You can give it a look again any time.",
     confirm: "Remove it",
     cancel: "Keep it",
     done: "You removed mochi's look",
   });
+  // No server with another Camel bot: one result, said plainly.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi, undefined, { shared: false }).detail).toBe("Its servers show camelBot again. You can give it a look again any time.");
+});
+
+it("leaves out removing what its look doesn't have", () => {
+  const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
+  const now = { displayName: "Mochi the Dice Goblin", bio: null, avatarUrl: "/api/bots/b1/profile/avatar/a1", bannerUrl: null };
+  // A name and a picture, no About me or banner.
+  expect(approvalWords("bot__set_bot_profile", removeAll, mochi, undefined, { current: now }).detail).toBe(
+    "Name in Discord: back to mochi · Picture: removed, so camelBot's picture shows. It shows in its servers. DMs still show camelBot.",
+  );
+  // No look at all: nothing to remove.
+  expect(approvalWords("bot__set_bot_profile", removeAll, mochi, undefined, { current: null }).detail).toBe("It shows in its servers. DMs still show camelBot.");
+  // A new banner is a change, whatever it had.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", banner: "/workspace/b.png" }, mochi, undefined, { current: null }).images).toEqual([{ label: "Banner", path: "/workspace/b.png" }]);
 });
 
 it("names the servers where another bot's look shows, only when there are some", () => {

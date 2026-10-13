@@ -331,6 +331,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
   await expect(page.getByText("mochi's picture is now 🎲")).toBeVisible();
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  // Blank: its own name.
+  await expect(look.getByLabel("Name people see in its servers")).toHaveAccessibleDescription("Leave blank to use mochi.");
   await look.getByLabel("Name people see in its servers").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
   await look.getByRole("button", { name: "Save" }).click();
@@ -350,8 +352,9 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
 
   // Back to camelBot's look.
-  await look.getByRole("button", { name: "Remove this look" }).click();
-  await expect(page.getByText("mochi's look is removed")).toBeVisible();
+  await look.getByRole("button", { name: "Remove mochi's look" }).click();
+  // Dice Goblins has goblin-gm too, with a look of its own: camelBot shows there only if goblin-gm's goes too.
+  await expect(page.getByText("mochi's look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
 
   // A server where no camel bot has a look: camel's own, and why.

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookElsewhere } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookContext } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -256,15 +256,25 @@ test("set_bot_profile's card says what its look becomes, the person's words on o
   assert.deepEqual(card.lines, ["-# Name in Discord: “Dice \\*Goblin\\*” · About me: “Rolls dice for \\<@1\\>.” · Picture: a new one · Banner: removed", "-# It shows in its servers. DMs still show camelBot."]);
   assert.deepEqual([card.yes, card.no], ["Change it", "Not now"]);
   assert.deepEqual(lookCard({ bot: "b1", displayName: "", avatar: "none" }, "dice").lines[0], "-# Name in Discord: back to dice · Picture: removed, so camelBot's picture shows");
+  // Removing it: one result, camelBot, with the "unless" only when a server has another Camel bot (or its servers are unknown).
   assert.deepEqual(lookCard({ bot: "b1", clear: true }, undefined), {
-    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers go back to camelBot's look, unless another Camel bot there has one."], yes: "Remove it", no: "Keep it",
+    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers show camelBot again, unless another Camel bot there has a look."], yes: "Remove it", no: "Keep it",
   });
+  const look = { displayName: "Dice Goblin", bio: null, avatarUrl: null, bannerUrl: null };
+  const goblin = { id: "b2", name: "goblin-gm", emoji: "🧌", mine: false };
+  const dice = { id: "b1", name: "dice", emoji: "🎲", mine: true };
+  const alone = [{ guildName: "Cozy Corner", identity: dice, others: [] }];
+  assert.deepEqual(lookCard({ bot: "b1", clear: true }, "dice", lookContext(alone, "b1", look)).lines, ["-# Its servers show camelBot again."]);
   // Another bot's look in one of its servers: said only then, and only for a bot with a look already (one without may
   // have been added there first: nothing is said).
-  const servers = [{ guildName: "Cozy Corner", identity: null }, { guildName: "Dice Goblins", identity: { id: "b2", name: "goblin-gm", emoji: "🧌", mine: false } }];
-  assert.deepEqual(lookElsewhere([servers[0]!], "b1", true), {});
-  assert.deepEqual(lookElsewhere(servers, "b1", false), {});
-  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookElsewhere(servers, "b1", true)).lines[1], "-# It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
+  const servers = [{ guildName: "Cozy Corner", identity: null, others: [dice] }, { guildName: "Dice Goblins", identity: goblin, others: [dice] }];
+  assert.deepEqual(lookContext([servers[0]!], "b1", look), { shared: false, current: look });
+  assert.deepEqual(lookContext(servers, "b1", null), { shared: true, current: null });
+  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookContext(servers, "b1", look)).lines[1], "-# It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
+  // Removing what its look doesn't have isn't a change: no line for it.
+  const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
+  assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", look)).lines, ["-# Name in Discord: back to dice", "-# It shows in its servers. DMs still show camelBot."]);
+  assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", null)).lines, ["-# It shows in its servers. DMs still show camelBot."]);
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {

@@ -1,14 +1,14 @@
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type Bot, type BuilderChat, type DiscordApp } from "@/api";
 import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
-import { otherLooks } from "@/lib/look-shown";
+import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
+import { otherLooks, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -246,10 +246,18 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   const tool = input?.detail.tool ?? part.name;
   const bot = botById(bots, args.bot) ?? appBot(bots, args.app) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
   // Its look (set_bot_profile): the servers where another bot's look shows, said only when there are some and only for
-  // a bot with a look already, which stays behind it there. One without may have been added there first: not said.
+  // a bot with a look already, which stays behind it there (one without may have been added there first: not said);
+  // whether a server has another Camel bot; and its look now, so removing what it doesn't have is left out.
   const looks = toolName(tool) === "set_bot_profile" && !!bot && !bot.app;
   const profile = useServerProfile(bot?.id ?? "", looks).data;
-  const context = looks && bot && profile?.profile ? { elsewhere: otherLooks(profile.servers, bot.id) } : {};
+  // Its look as it was when asked: once answered, the look is the new one, so the card keeps what it said. Answered
+  // before this page opened: unknown, so every change is said.
+  const asked = useRef<ApprovalContext["current"]>(undefined);
+  if (input && profile) asked.current = profile.profile;
+  const context: ApprovalContext =
+    looks && bot && profile
+      ? { elsewhere: profile.profile ? otherLooks(profile.servers, bot.id) : null, shared: sharesAServer(profile.servers), current: input ? profile.profile : asked.current }
+      : {};
   const words = approvalWords(tool, args, bot, data, context);
   const outcome = inputOutcome(part);
   const { problem, answer } = useAnswer(chat);

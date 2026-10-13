@@ -93,7 +93,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
   return [
     {
       label: "Who replies",
-      camel: [<MiniAuthor own={false} who={who} />, `In its servers, replies show its own name and picture. If another Camel bot, even someone else's, joined a server first with a look, that look shows there. In DMs, it's ${camelBot}.`],
+      camel: [<MiniAuthor own={false} who={who} />, `In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's ${camelBot}.`],
       own: [<MiniAuthor own who={who} />, `${appName} replies with its own name and picture everywhere, DMs too.`],
     },
     {
@@ -158,7 +158,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Direct messages",
       camel: [
         dms(false),
-        `DMs show ${camelBot}, not its look. ${camelBot} answers DMs for the Camel bot the person used last.`,
+        `DMs show ${camelBot}, not its look. ${camelBot} answers each person's DMs for the Camel bot they used last.`,
       ],
       own: [dms(true), `People message ${appName} directly, and only ${appName} answers.`],
     },
@@ -168,7 +168,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
         <Text>
           <MiniRow own={false} who={who} /> <Pill>#{kind.channel}</Pill>
         </Text>,
-        `Discord's add screen shows ${camelBot}. It joins each server once, for all your Camel bots there.`,
+        `Discord's add screen shows ${camelBot}. ${camelBot} joins each server once, for every Camel bot there, yours or not.`,
       ],
       own: [
         <Text>
@@ -185,7 +185,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
             <Pill key={other}>/{other}</Pill>
           ))}
         </Text>,
-        `In one server, all Camel bots show the same name and picture. If several have a look, the one that joined the server first wins. Their commands keep their own names, like /${sharing[0]} and /${sharing[1]}.`,
+        `In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /${sharing[0]} and /${sharing[1]}.`,
       ],
       own: [<MiniRow own who={who} />, `${appName} always shows its own name and picture, and its commands never clash with Camel bots.`],
     },
