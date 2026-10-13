@@ -80,9 +80,9 @@ const logged = async <T>(run: () => Promise<T>): Promise<{ result: T; lines: any
   }
 };
 
-test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend", async () => {
-  // What each person and bot cost is the team's alone: a read token is refused it, whatever it asks.
-  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend"]);
+test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend or blockers", async () => {
+  // What each person and bot cost, and who got stuck, are the team's alone: a read token is refused them, whatever it asks.
+  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend", "blockers"]);
   for (const name of READ_TOKEN_EXCLUDED) {
     for (const query of ["", "?days=7", "?team=true"]) {
       const refused = await get(`/api/ops/${name}${query}`, bearer(READ));
