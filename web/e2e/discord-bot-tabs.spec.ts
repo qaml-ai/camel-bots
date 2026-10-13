@@ -346,7 +346,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Settings");
-  await expect(panel).toContainText("Your app. Replies as Juniper, with /welcome.");
+  await expect(panel).toContainText("Your own app. Replies as Juniper, with /welcome.");
 
   // ⋯: Update from Discord, Paste a new token, Open Discord's developer site.
   await panel.getByRole("button", { name: "More for Juniper" }).click();
@@ -363,10 +363,12 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await expect(panel.getByRole("button", { name: "More for Juniper" })).toBeFocused();
 
   // A welcome bot reads ordinary messages: Message Content matters, and it's off.
-  await expect(panel).toContainText("Message Content is off, so Juniper only reads messages that mention it, reply to it, or are DMs.");
+  // It shows once: here, and not above the tabs as well.
+  await expect(panel).toContainText("Juniper can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.");
+  await expect(page.locator("main").getByText(/can only read messages that mention it/)).toHaveCount(1);
   await panel.getByRole("button", { name: "Turn it on" }).click();
   await expect(page.getByText("Message Content is on for Juniper")).toBeVisible();
-  await expect(panel.getByText(/Message Content is off/)).toHaveCount(0);
+  await expect(panel.getByText(/can only read messages that mention it/)).toHaveCount(0);
 
   // Its name is its app's, changed in Discord too; the bot's name follows. Discord allows about two an hour.
   const name = panel.getByLabel("Name");
@@ -420,7 +422,7 @@ test("Settings on a server without people's own apps: no Change, Camel's app is 
 test("Settings while its app needs a new token: its name and picture wait", async ({ page }) => {
   const panel = await open(page, "bot_pebble", "problems", "Settings");
   await expect(panel.getByLabel("Name")).toBeDisabled();
-  await expect(panel.getByText("You can change it once Discord accepts its token again.").first()).toBeVisible();
+  await expect(panel.getByText("You can change it after you paste a new token.").first()).toBeVisible();
   await expect(panel.getByRole("button", { name: "Upload a picture" })).toBeDisabled();
   await expect(panel).toContainText("Needs a new token");
 });
@@ -535,7 +537,7 @@ test("Switch app: a new token, or another app, right in its row", async ({ page 
   await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).click();
   await dialog.getByRole("radio", { name: /^Connect another app/ }).click();
   await expect(continueButton).toBeDisabled();
-  await expect(dialog.getByRole("link", { name: /Discord's Developer Portal/ })).toHaveAttribute("href", "https://discord.com/developers/applications");
+  await expect(dialog.getByRole("link", { name: /Discord's developer site/ })).toHaveAttribute("href", "https://discord.com/developers/applications");
   await expect(dialog.getByLabel("Bot token")).toBeFocused();
   await dialog.getByLabel("Bot token").fill(token("1300000000000000042"));
   await expect(page.getByText("Nimbus is connected")).toBeVisible();
@@ -659,7 +661,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   await authorize(await popup);
   await expect(dialog.getByText("Added")).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(panel).toContainText("Your app. Replies as Pebble, with /roll.");
+  await expect(panel).toContainText("Your own app. Replies as Pebble, with /roll.");
   await expect(page.getByRole("heading", { level: 2, name: "pebble" })).toBeVisible();
 });
 

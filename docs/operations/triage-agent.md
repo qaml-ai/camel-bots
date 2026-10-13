@@ -12,8 +12,9 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
+| AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. Off unless added. See [Reading the code](#reading-the-code). |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql, 070_triage_status.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql, 069_triage_alarms.sql, 070_triage_status.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -100,9 +101,10 @@ one alone (setting it again would start it from zero).
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
+| `TRIAGE_ALARM_PREFIXES` | unset | The name prefixes (comma separated) of the CloudWatch alarms read on each tick, in `AWS_REGION`. Unset, none is. |
 
 In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (only `dry-run` or
-`off` are accepted today) and `triage_digest`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
+`off` are accepted today) and `triage_digest`, `triage_alarms` and `triage_alarm_prefixes`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
 variable of their own: set them in `app_env` if the defaults need changing.
 
 ## Turning it on (dry-run)
@@ -149,6 +151,65 @@ Steps 2, 3 and 5 need credentials and are the operator's to run; nothing here wa
 each "would open" worth an issue, is anything missing, did a cap or a rule refuse something it should not have. The
 agent's own account of each run is in the camelRun console (the agent `camel-triage`, its history).
 
+## AWS alarms
+
+CloudWatch alarms reach the triage agent as occurrences, like the watcher's findings. Off until `triage_alarms` is
+set. The alarms' SNS topic and its email are untouched: **the email is immediate, triage hears within 15 minutes.**
+
+**How.** On each tick, with no model, the tool server reads CloudWatch (`DescribeAlarms`, with the task's own role)
+for the alarms whose names start with one of `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and `camelai-agent-runtime-`:
+both products' alarms are in the same account and region), and keeps them in `triage_occurrences` with
+`source = 'alarm'`:
+
+- Each alarm is its own problem, `alarm:<alarm name>`, a platform fault: an issue at once, one per alarm.
+- **ALARM** opens its occurrence, or opens it again; **OK** resolves it, as of the moment the alarm itself went back to
+  OK (its `StateUpdatedTimestamp`); **INSUFFICIENT_DATA** changes nothing. Its issue closes only after an hour of OK.
+- A flapping alarm is one occurrence whose "Times" goes up, edited in place; the agent runs once for the problem.
+- It reads the real state every time, so nothing can be left stuck by a lost message. An alarm deleted from
+  CloudWatch while open is resolved.
+- **AWS failing changes nothing**: a throttle, a timeout or a missing permission is logged
+  (`triage_alarm_poll_failed`) and every alarm stays as it was; the rest of the tick goes on.
+- At most 300 alarms are read a tick, 100 a page (`triage_alarm_poll_cut` past that, and nothing unseen is resolved).
+- An alarm's name, AWS's reason and our description are data like any other: cleaned, cut, never instructions.
+
+**What it misses.** An alarm that goes to ALARM and back to OK between two ticks is never seen (its email still
+went out). Our alarms evaluate every 1 to 5 minutes, so a blip shorter than 15 minutes can pass unrecorded. Reading
+the alarms' history (`DescribeAlarmHistory`) would close that; it is not built.
+
+**The permission.** `cloudwatch:DescribeAlarms` on the nodes' task role. AWS has no resource-level scoping for it
+(`Resource` must be `*`), so the nodes can read the state and configuration of every alarm in the account and
+region; they can change none. Which alarms are followed is the prefixes' to say.
+
+### Turning alarms on
+
+After the triage server is on. One guarded apply and a roll:
+
+```sh
+ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
+  infra/apply.sh triage_alarms=true
+```
+
+The plan must list exactly the two task definitions replaced (they gain `TRIAGE_ALARM_PREFIXES`) and
+`update aws_iam_role_policy.task` (the statement `TriageReadAlarms`). Then roll the services
+(docs/operations/manual-secrets.md, step 6). `infra/apply.sh` refuses `triage_alarms=true` without `triage=true`.
+
+**Check.** After the first tick the log has `{"type":"triage_alarm_poll","first":true,"prefixes":[…],"alarms":N}`
+with N the number of alarms both products have, and no `triage_alarm_poll_failed`.
+
+**Test end to end**, in dry-run. A hand-set state lasts only until the alarm's next evaluation (5 minutes for most of
+ours), so set it just before a tick: `scripts/ops.ts triage` shows the last tick, and the next is 15 minutes after.
+
+```sh
+aws cloudwatch set-alarm-state --region us-west-2 --alarm-name camel-bots-database-storage \
+  --state-value ALARM --state-reason "Set by hand to test triage's alarm polling"
+```
+
+Its email goes out as usual. After the tick, `scripts/ops.ts triage --since 1h` shows the problem
+`alarm:camel-bots-database-storage` with `next: upsert_issue`, a `prompt`, and then a `would open`. CloudWatch sets
+the alarm back to OK by itself; the tick after that resolves the occurrence.
+
+**Turn alarms off**: `infra/apply.sh triage_alarms=false` with the same `ALLOW_DESTROY`, and roll. Open alarm
+occurrences stay as they were; their issues are closed by hand.
 ## Reading the code
 
 Off by default. When added, the agent can read our code and pull requests, read-only, to answer one question about a
@@ -316,7 +377,8 @@ The same rows are in `triage_writes`, `triage_issues` and `triage_occurrences`; 
 text and labels as they were or would have been written.
 
 Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text),
-`triage_breaker`, `triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
+`triage_alarm_poll` (the first read, then each change), `triage_alarm_poll_failed`, `triage_breaker`,
+`triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
 
 ## Not built yet
 

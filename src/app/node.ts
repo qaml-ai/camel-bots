@@ -49,6 +49,8 @@ import { OwnerNotices } from "../ops/owner-notices.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_PATH } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
+import { cloudWatchAlarms } from "../ops/triage-alarms.ts";
+import type { AlarmLister } from "../ops/triage-alarms.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -155,6 +157,8 @@ export interface NodeConfig {
   triage?: {
     github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
     writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
+    /** AWS alarms as occurrences: the name prefixes of the CloudWatch alarms read on each tick, in `region` (tests give `list`; else DescribeAlarms with the task's role). */
+    alarms?: { prefixes: string[]; region: string; list?: AlarmLister };
   };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
@@ -450,9 +454,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
         ...(config.triage.writes ? { writes: config.triage.writes } : {}), ...(config.triage.limits ? { limits: config.triage.limits } : {}),
+        ...(config.triage.alarms ? { alarms: { ...config.triage.alarms, list: config.triage.alarms.list ?? cloudWatchAlarms() } } : {}),
         ...(config.triage.digest && mailer && from && alertTo.length ? { digest: { mailer, from, to: alertTo } } : {}),
       });
-      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from) }));
+      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from), alarms: config.triage.alarms?.prefixes ?? [] }));
     } catch (error) {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }

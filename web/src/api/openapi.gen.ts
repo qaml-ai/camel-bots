@@ -188,7 +188,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch the Message Content intent on (apps in fewer than 100 servers) */
+        /** Switch the Message Content intent on (until the app needs Discord's privileged-intent review) */
         post: operations["postApiAppsBy_appIdMessagecontent"];
         delete?: never;
         options?: never;

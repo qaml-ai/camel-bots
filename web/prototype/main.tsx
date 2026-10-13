@@ -3954,8 +3954,8 @@ function ProfileMore({ bot, own }: { bot: Bot; own: DiscordBot }) {
     </More>
   );
 }
-// Discord's Message Content setting, with Camel's one-click switch (apps in
-// fewer than 100 servers). Only for bots that read ordinary messages.
+// Discord's Message Content setting, with Camel's one-click switch (until the
+// app needs Discord's review). Only for bots that read ordinary messages.
 function MessageContentNote({ d }: { d: DiscordBot }) {
   const { set } = useApp();
   return (
