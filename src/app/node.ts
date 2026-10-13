@@ -47,7 +47,7 @@ import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
-import { TRIAGE_PATH } from "../ops/triage-agent.ts";
+import { GITHUB_TOKEN_PATH, TRIAGE_PATH } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
@@ -463,6 +463,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === GITHUB_TOKEN_PATH) return triage ? triage.exchange(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);

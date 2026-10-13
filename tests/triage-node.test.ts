@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { DIGEST_TEXT, RECONCILE_TEXT, TICK_CODE, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, setupTriage, triageAudience, triageKey, triagePlan } from "../src/ops/triage-agent.ts";
+import { GITHUB_TOKEN_PATH, DIGEST_TEXT, RECONCILE_TEXT, TICK_CODE, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, setupTriage, triageAudience, triageKey, triagePlan } from "../src/ops/triage-agent.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -63,6 +63,7 @@ test("off by default: without the GitHub App's credentials the route does not ex
   assert.equal((await fetch(`${off.url}${TRIAGE_PATH}`, { headers: { authorization: `Bearer ${OPS_TOKEN}` } })).status, 404);
   const token = await camelRun.runtime.token({ context: { triage: "agent" } }, triageAudience("test", "https://off.triage.example"));
   assert.equal((await mcp(off.url, LIST, token)).status, 404);
+  assert.equal((await fetch(`${off.url}${GITHUB_TOKEN_PATH}`, { method: "POST", headers: { authorization: `Bearer ${OPS_TOKEN}` }, body: "{}" })).status, 404, "nor the GitHub token exchange");
   const view = await fetch(`${off.url}/ops/triage`, { headers: { authorization: `Bearer ${OPS_TOKEN}` } });
   assert.equal(view.status, 404);
   assert.match((await view.json() as { error: string }).error, /off on this node/);
@@ -83,6 +84,9 @@ test("on: the agent the script makes is answered over HTTP, in dry-run, and the 
   assert.ok(logged.some(line => line.includes("\"type\":\"triage_on\"") && line.includes("\"writes\":\"dry-run\"")));
   assert.equal((await mcp(on.url, LIST)).status, 401);
   assert.equal((await mcp(on.url, LIST, OPS_TOKEN)).status, 401, "the operator's token is no runtime token");
+  for (const bearer of [undefined, OPS_TOKEN]) {
+    assert.equal((await fetch(`${on.url}${GITHUB_TOKEN_PATH}`, { method: "POST", headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, body: "{}" })).status, 401, "the GitHub token exchange is there, and as closed");
+  }
   // The operator API is where it was.
   assert.equal((await fetch(`${on.url}/ops/health`)).status, 401);
   assert.equal((await fetch(`${on.url}/ops/health`, { headers: { authorization: `Bearer ${OPS_TOKEN}` } })).status, 200);

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { Triage, sourceLike, type TriageConfig } from "../src/ops/triage.ts";
-import { GITHUB_MCP_TOOLS, GITHUB_MCP_URL, TRIAGE_CODE_INSTRUCTIONS, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, githubSource, setupTriage, triageAudience, triageDefinition, triageKey } from "../src/ops/triage-agent.ts";
+import { GITHUB_MCP_TOOLS, GITHUB_MCP_URL, GITHUB_TOKEN_PATH, TRIAGE_CODE_INSTRUCTIONS, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, githubSource, githubTokenAudience, setupTriage, triageAudience, triageDefinition, triageKey } from "../src/ops/triage-agent.ts";
 import { GitHubApp } from "../src/ops/triage-github.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -27,7 +27,9 @@ for (const level of ["log", "error"] as const) {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 const runtimeConfig = { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch };
-const TOKEN = `github_pat_${"A1b2C3d4".repeat(8)}`;
+// A token as the exchange gives camelRun (an installation token), and GitHub's server as camelRun then calls it.
+const TOKEN = `ghs_${"a1b2c3d4".repeat(5)}`;
+const READER = { ...githubSource({ publicUrl: "https://bots.camelai.com", tenant: "test" }), auth: { token: TOKEN } };
 const mcp = fakeGitHubMcp({
   token: TOKEN, repos: ["qaml-ai/camel-bots", "qaml-ai/run"],
   files: {
@@ -84,103 +86,218 @@ test("sourceLike: code is told from prose, paths, error text and tables", () => 
   assert.equal(sourceLike("This is live now: type /quiz delete in your server to try it.", true), false);
 });
 
-test("off by default; when added, GitHub's server is read-only, cut to seven tools, and its token is camelRun's to keep", async () => {
+test("off by default; when added, GitHub's server is read-only, cut to seven tools, and holds no token: camelRun asks us for one", async () => {
   const plain = triageDefinition({ publicUrl: "https://bots.camelai.com", tenant: "t" });
   assert.deepEqual(plain.mcpServers.map(server => server.name), ["triage"]);
   assert.equal(plain.systemPrompt, TRIAGE_INSTRUCTIONS);
   assert.doesNotMatch(plain.systemPrompt, /github tools/);
 
-  const withCode = triageDefinition({ publicUrl: "https://bots.camelai.com", tenant: "t", github: { token: TOKEN } });
+  const withCode = triageDefinition({ publicUrl: "https://bots.camelai.com", tenant: "t", github: true });
   assert.equal(withCode.systemPrompt, TRIAGE_INSTRUCTIONS + TRIAGE_CODE_INSTRUCTIONS);
   assert.ok(withCode.systemPrompt.length < 8_000);
-  const server = withCode.mcpServers[1] as ReturnType<typeof githubSource> & { auth: { token: string }; headers: Record<string, string> };
-  assert.deepEqual(server, {
+  assert.deepEqual(withCode.mcpServers[1], {
     name: "github", url: "https://api.githubcopilot.com/mcp/readonly", allowTools: ["get_file_contents", "search_code", "list_commits", "get_commit", "list_pull_requests", "search_pull_requests", "pull_request_read"],
-    exposure: "direct", fileArguments: "off", timeoutMs: 30_000, auth: { type: "bearer", token: TOKEN },
+    exposure: "direct", fileArguments: "off", timeoutMs: 30_000,
+    auth: { type: "exchange", url: "https://bots.camelai.com/ops/triage/github-token", audience: "urn:camelrun:t:camel-triage-github" },
     headers: { "X-MCP-Readonly": "true", "X-MCP-Tools": "get_file_contents,search_code,list_commits,get_commit,list_pull_requests,search_pull_requests,pull_request_read" },
   });
   assert.equal(GITHUB_MCP_URL, "https://api.githubcopilot.com/mcp/readonly");
-  // Without a token the entry carries neither auth nor headers: camelRun then keeps the ones it has.
-  assert.deepEqual(Object.keys(githubSource()).sort(), ["allowTools", "exposure", "fileArguments", "name", "timeoutMs", "url"]);
+  assert.notEqual(githubTokenAudience("t", "https://bots.camelai.com"), triageAudience("t", "https://bots.camelai.com"), "the exchange's audience is its own");
+  assert.doesNotMatch(JSON.stringify(withCode.mcpServers), /github_pat_|ghp_|ghs_|"token"/, "the definition holds no credential");
 
-  // Against GitHub's server: those seven tools and no other, however it is asked.
+  // Against GitHub's server, with the token the exchange gave: those seven tools and no other, however it is asked.
+  const server = READER;
   assert.deepEqual(await mcp.offered(server), [...GITHUB_MCP_TOOLS]);
   for (const write of ["create_or_update_file", "push_files", "create_pull_request", "merge_pull_request", "issue_write", "add_issue_comment"]) {
     assert.equal((await mcp.callAs(server, write, { owner: "qaml-ai", repo: "camel-bots" })).ok, false, `${write}: camelRun offers no such tool`);
     assert.equal((await mcp.callAs({ ...server, allowTools: undefined }, write, { owner: "qaml-ai", repo: "camel-bots" })).ok, false, `${write}: GitHub's read-only server has no such tool`);
   }
-  // Each layer alone still leaves nothing to write with: the path, the header, the tool list.
   assert.ok((await mcp.offered({ url: "https://api.githubcopilot.com/mcp/readonly", auth: { token: TOKEN } })).every(name => !/create|push|merge|delete|write|add_/.test(name)));
   assert.ok((await mcp.offered({ url: "https://api.githubcopilot.com/mcp/", auth: { token: TOKEN }, headers: { "X-MCP-Readonly": "true" } })).every(name => !/create|push|merge|delete|write|add_/.test(name)));
-  assert.equal((await mcp.send({ ...server, auth: { token: "github_pat_wrong" } }, "tools/list")).status, 401);
-  assert.equal((await mcp.send({ ...server, auth: undefined }, "tools/list")).status, 401);
-  // What it reads: files and pull requests of the token's repositories, and no other's.
+  assert.equal((await mcp.send({ ...server, auth: { token: "ghs_wrong" } }, "tools/list")).status, 401);
   assert.match((await mcp.callAs(server, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "docs/bot-authoring.md" })).text, /delete messages/);
   assert.equal((await mcp.callAs(server, "get_file_contents", { owner: "qaml-ai", repo: "chiridion", path: "README.md" })).ok, false, "a repository the token was not given");
   assert.match((await mcp.callAs(server, "search_pull_requests", { query: "repo:qaml-ai/camel-bots is:merged delete messages" })).text, /"number":117/);
 });
 
-test("the script: access is added only when asked, kept on later runs without the token, and taken away when asked", async () => {
+test("the script: access is added only when asked, kept on later runs, taken away when asked, and no token is involved", async () => {
   const publicUrl = "https://script.code.example";
   const key = triageKey(publicUrl);
   const servers = () => camelRun.definitions.get(key)!.fields.mcpServers as Array<Record<string, any>>;
+  const saves = () => camelRun.calls.filter(entry => entry.method === "POST" && entry.path === "/v1/definitions" && entry.headers["idempotency-key"] === key).map(entry => (JSON.parse(entry.text).mcpServers as Array<{ name: string }>).map(server => server.name).join("+"));
   const first = await setupTriage({ camelRun: runtimeConfig, publicUrl });
   assert.equal(first.github, "off");
   assert.deepEqual(servers().map(server => server.name), ["triage"]);
-  // A token in the environment alone adds nothing; asking without one, or with something that is no token, is refused.
-  assert.equal((await setupTriage({ camelRun: runtimeConfig, publicUrl, githubToken: TOKEN })).github, "off");
-  assert.deepEqual(servers().map(server => server.name), ["triage"]);
-  await assert.rejects(setupTriage({ camelRun: runtimeConfig, publicUrl, github: "add" }), /no GitHub access yet: set GITHUB_MCP_TOKEN/);
-  await assert.rejects(setupTriage({ camelRun: runtimeConfig, publicUrl, github: "add", githubToken: "a token with spaces" }), /not a GitHub token/);
-  assert.deepEqual(servers().map(server => server.name), ["triage"]);
 
-  const added = await setupTriage({ camelRun: runtimeConfig, publicUrl, github: "add", githubToken: TOKEN });
+  const added = await setupTriage({ camelRun: runtimeConfig, publicUrl, github: "add" });
   assert.deepEqual({ github: added.github, agent: added.agent.id, revision: added.definition.revision }, { github: "added", agent: first.agent.id, revision: 2 });
-  assert.ok(!JSON.stringify(added).includes(TOKEN), "the result holds no token");
+  assert.deepEqual(servers()[1], githubSource({ publicUrl, tenant: "test" }));
   assert.equal(camelRun.definitions.get(key)!.fields.systemPrompt, TRIAGE_INSTRUCTIONS + TRIAGE_CODE_INSTRUCTIONS);
-  assert.deepEqual(await mcp.offered(servers()[1] as any), [...GITHUB_MCP_TOOLS], "camelRun, with what it was given, reaches GitHub's server");
-
-  // Later runs (a deploy's, a change of instructions) say nothing about GitHub and have no token: it stays as it is.
-  const sent = () => JSON.parse(camelRun.calls.filter(entry => entry.method === "POST" && entry.path === "/v1/definitions").at(-1)!.text).mcpServers[1];
+  // Later runs (a deploy's, a change of instructions) say nothing about GitHub: it stays, the same.
   const kept = await setupTriage({ camelRun: runtimeConfig, publicUrl });
   assert.deepEqual({ github: kept.github, revision: kept.definition.revision }, { github: "kept", revision: 2 });
-  assert.deepEqual([sent().auth, sent().headers], [undefined, undefined], "sent without credentials, which is how camelRun is told to keep them");
-  assert.equal(servers()[1]!.auth.token, TOKEN);
-  assert.deepEqual(await mcp.offered(servers()[1] as any), [...GITHUB_MCP_TOOLS]);
-  // A new token (a rotation), then none at all.
-  const rotated = `github_pat_${"Z9y8X7w6".repeat(8)}`;
-  assert.equal((await setupTriage({ camelRun: runtimeConfig, publicUrl, githubToken: rotated })).github, "token set");
-  assert.equal(servers()[1]!.auth.token, rotated);
-  const removed = await setupTriage({ camelRun: runtimeConfig, publicUrl, github: "remove", githubToken: rotated });
+  const removed = await setupTriage({ camelRun: runtimeConfig, publicUrl, github: "remove" });
   assert.equal(removed.github, "removed");
   assert.deepEqual(servers().map(server => server.name), ["triage"]);
-  assert.ok(!JSON.stringify(camelRun.definitions.get(key)!.fields).includes("github_pat_"), "camelRun has no token any more");
   assert.equal(camelRun.definitions.get(key)!.fields.systemPrompt, TRIAGE_INSTRUCTIONS);
   assert.equal((await setupTriage({ camelRun: runtimeConfig, publicUrl })).github, "off");
+  assert.deepEqual(saves(), ["triage", "triage+github", "triage+github", "triage", "triage"]);
 
-  // The command line: the plan names a placeholder, and neither the plan nor a real run shows the token.
+  // An environment with no agent yet: the definition is saved without GitHub's server first, because the app gives
+  // camelRun a token only for the triage agent's own definition, which it knows through the agent; then with it.
+  const fresh = "https://fresh.code.example";
+  const made = await setupTriage({ camelRun: runtimeConfig, publicUrl: fresh, github: "add" });
+  assert.deepEqual({ github: made.github, created: made.agent.created, revision: made.definition.revision }, { github: "added", created: true, revision: 2 });
+  const order = camelRun.calls.filter(entry => entry.method === "POST" && (entry.path === "/v1/agents" || entry.path === "/v1/definitions") && entry.headers["idempotency-key"] === triageKey(fresh))
+    .map(entry => entry.path === "/v1/agents" ? "agent" : (JSON.parse(entry.text).mcpServers as unknown[]).length === 2 ? "definition with github" : "definition");
+  assert.deepEqual(order, ["definition", "agent", "definition with github"]);
+
+  // The command line: no token is asked for, and one left in the environment is said to be ignored and goes nowhere.
   const script = new URL("../scripts/triage-agent.ts", import.meta.url).pathname;
   const run = (args: string[], env: Record<string, string> = {}) => promisify(execFile)(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", script, "--public-url", "https://cli.code.example", ...args], { env: { PATH: process.env.PATH ?? "", CAMELRUN_URL: camelRun.url, CAMELRUN_API_KEY: camelRun.apiKey, ...env } })
     .then(result => ({ code: 0, ...result }), error => ({ code: error.code as number, stdout: String(error.stdout), stderr: String(error.stderr) }));
   const before = camelRun.calls.length;
-  const plan = await run(["--github"], { GITHUB_MCP_TOKEN: TOKEN });
-  assert.match(plan.stdout, /"url": "https:\/\/api\.githubcopilot\.com\/mcp\/readonly"/);
-  assert.match(plan.stdout, /"token": "<GITHUB_MCP_TOKEN>"/);
+  const plan = await run(["--github"]);
+  assert.match(plan.stdout, /"type": "exchange"/);
+  assert.match(plan.stdout, /"url": "https:\/\/cli\.code\.example\/ops\/triage\/github-token"/);
   assert.doesNotMatch((await run([])).stdout, /githubcopilot/);
   assert.equal(camelRun.calls.length, before);
-  assert.equal((await run(["--apply", "--github"])).code, 1, "no token, no access");
-  const applied = await run(["--apply", "--github"], { GITHUB_MCP_TOKEN: TOKEN });
+  const pat = `github_pat_${"A1b2C3d4".repeat(8)}`;
+  const applied = await run(["--apply", "--github"], { GITHUB_MCP_TOKEN: pat });
   assert.equal(applied.code, 0, applied.stderr);
   assert.match(applied.stdout, /github {6}read-only access to the code added/);
-  assert.match((await run(["--apply"])).stdout, /github {6}read-only access to the code kept \(its token as it was\)/);
+  assert.match(applied.stderr, /GITHUB_MCP_TOKEN is set and ignored/);
+  assert.ok(!camelRun.calls.some(entry => entry.text.includes(pat)), "a personal token is sent nowhere");
+  assert.ok(!(applied.stdout + applied.stderr).includes(pat));
+  assert.match((await run(["--apply"])).stdout, /github {6}read-only access to the code kept/);
   assert.match((await run(["--apply", "--no-github"])).stdout, /github {6}access to the code removed/);
-  for (const output of [plan, applied]) assert.ok(!(output.stdout + output.stderr).includes(TOKEN));
+});
+
+test("the exchange: camelRun gets a short-lived read token for the one repository, and only for the triage agent or its definition's save", async () => {
+  const w = await world();
+  const url = new URL(GITHUB_TOKEN_PATH, w.publicUrl).toString();
+  const audience = githubTokenAudience("test", w.publicUrl);
+  const definition = camelRun.definitions.get(triageKey(w.publicUrl))!.id;
+  const exchange = { server: "github", url: GITHUB_MCP_URL };
+  const agentToken = (identity: Record<string, unknown> = {}, claims: Record<string, unknown> = {}, aud = audience, overrides: Record<string, unknown> = {}) =>
+    camelRun.runtime.token({ agent: w.made.agent.id, subject: "camel-triage", context: { triage: "agent" }, definition, ...identity }, aud, { claims: { exchange, ...claims }, ...overrides });
+  const ask = async (token: string | null, body: unknown = { server: { name: "github", url: GITHUB_MCP_URL }, tenant: "test", definition, agent: w.made.agent.id }) => {
+    const response = await w.triage.exchange(new Request(url, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }));
+    return { status: response.status, body: await response.json() as { token?: string; expiresAt?: string; error?: string } };
+  };
+
+  // The triage agent's own exchange: a token, with when it ends.
+  const given = await ask(await agentToken());
+  assert.equal(given.status, 200, JSON.stringify(given.body));
+  assert.match(given.body.token!, /^ghs_[0-9a-f]+$/);
+  assert.deepEqual(Object.keys(given.body).sort(), ["expiresAt", "token"]);
+  const left = Date.parse(given.body.expiresAt!) - Date.now();
+  assert.ok(left > 55 * 60_000 && left <= 60 * 60_000, "GitHub's hour");
+  // What GitHub was asked for: the one repository, to read, and nothing the App's issue-writing token has.
+  assert.deepEqual(w.github.tokenRequests, [{ repositories: ["camel-bots"], permissions: { contents: "read", pull_requests: "read", metadata: "read" } }]);
+  assert.ok(!JSON.stringify(w.github.tokenRequests).includes("issues"));
+  // camelRun saving the definition (no agent yet in its token: the definition is its subject) gets the same, as narrow.
+  const saving = await ask(await camelRun.runtime.token({ agent: definition, subject: definition, definition }, audience, { claims: { exchange } }), { server: { name: "github", url: GITHUB_MCP_URL }, tenant: "test", definition });
+  assert.equal(saving.status, 200);
+  assert.equal(saving.body.token, given.body.token, "the one in memory, while it has long to live: GitHub was not asked again");
+  assert.equal(w.github.tokenRequests.length, 1);
+
+  // Everyone else, and every token that is not exactly this: refused, with why, and GitHub is not asked.
+  const refusals: Array<[string, string | null, number, RegExp]> = [
+    ["no token", null, 401, /no token/],
+    ["not a token", "nonsense", 401, /not camelRun's/],
+    ["a tool call's token (the triage server's audience, no exchange claim)", await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" }, definition }, triageAudience("test", w.publicUrl)), 401, /not camelRun's/],
+    ["a tool call's token even for this audience: it has no exchange claim", await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" }, definition }, audience), 401, /not an exchange token/],
+    ["the exchange URL as audience (camelRun's default, not ours)", await agentToken({}, {}, url), 401, /not camelRun's/],
+    ["another tenant pointing its exchange here", await agentToken({ tenant: "someone-else" }), 401, /not camelRun's/],
+    ["expired", await agentToken({}, {}, audience, { expiresIn: -60 }), 401, /not camelRun's/],
+    ["unsigned", await agentToken({}, {}, audience, { header: { alg: "none" } }), 401, /not camelRun's/],
+    ["an exchange for another server", await agentToken({}, { exchange: { server: "github", url: "https://evil.example/mcp" } }), 403, /GitHub's read-only MCP server only/],
+    ["an exchange for a server of another name", await agentToken({}, { exchange: { server: "other", url: GITHUB_MCP_URL } }), 403, /GitHub's read-only MCP server only/],
+    ["GitHub's server with write access", await agentToken({}, { exchange: { server: "github", url: "https://api.githubcopilot.com/mcp/" } }), 403, /read-only MCP server only/],
+    ["another definition of our tenant (a bot's agent, camel-builder)", await agentToken({ agent: "client_bot", context: { bot: "b1" }, definition: "def_other" }), 403, /not the triage agent's definition/],
+    ["another definition's save", await camelRun.runtime.token({ agent: "def_other", subject: "def_other", definition: "def_other" }, audience, { claims: { exchange } }), 403, /not the triage agent's definition/],
+    ["another agent made from the triage definition, without its context", await agentToken({ agent: "client_other", context: {} }), 403, /not the triage agent/],
+    ["the context, but not the agent camelRun has under the key", await agentToken({ agent: "client_other" }), 403, /not the triage agent/],
+    ["a sub-agent of the triage agent", await agentToken({ parentAgentId: w.made.agent.id, rootAgentId: w.made.agent.id }), 403, /not the triage agent/],
+  ];
+  for (const [why, token, status, message] of refusals) {
+    const refused = await ask(token);
+    assert.equal(refused.status, status, why);
+    assert.match(refused.body.error!, message, why);
+    assert.equal(refused.body.token, undefined, why);
+  }
+  // What the body says is not what is believed: a body naming the right things does not make a wrong token right.
+  assert.equal((await ask(await agentToken({ agent: "client_other", context: {} }), { server: { name: "github", url: GITHUB_MCP_URL }, tenant: "test", definition, agent: w.made.agent.id })).status, 403);
+  assert.equal(w.github.tokenRequests.length, 1, "none of that reached GitHub");
+  assert.equal((await w.triage.exchange(new Request(url, { method: "GET" }))).status, 405);
+
+  // And the other way: an exchange token is no tool call's. The triage server refuses it, whatever its audience.
+  const replayed = await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" }, definition }, triageAudience("test", w.publicUrl), { claims: { exchange } });
+  const tools = await w.triage.handler(new Request(new URL(TRIAGE_PATH, w.publicUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${replayed}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+  assert.equal(tools.status, 401);
+  assert.equal((await w.triage.handler(new Request(new URL(TRIAGE_PATH, w.publicUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${await agentToken()}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }))).status, 401);
+
+  // The token it gives reads, through GitHub's server, and is not the one this app writes issues with.
+  const live = fakeGitHubMcp({ token: given.body.token!, repos: ["qaml-ai/camel-bots"], files: { "qaml-ai/camel-bots:README.md": "camelBots" }, pulls: [] });
+  const entry = { ...githubSource({ publicUrl: w.publicUrl, tenant: "test" }), auth: { token: given.body.token! } };
+  assert.deepEqual(await live.offered(entry), [...GITHUB_MCP_TOOLS]);
+  assert.equal((await live.callAs(entry, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "README.md" })).text, "camelBots");
+
+  // Nothing logged or answered elsewhere carries it; each exchange is logged without it.
+  assert.ok(logged.some(line => line.includes("\"type\":\"triage_github_token\"") && line.includes("\"minted\":true") && line.includes("\"caller\":\"agent\"")));
+  assert.ok(logged.some(line => line.includes("\"type\":\"triage_github_token\"") && line.includes("\"caller\":\"definition save\"")));
+  assert.ok(logged.filter(line => line.includes("triage_github_token") && line.includes("refused")).length >= refusals.length);
+  for (const line of logged) for (const secret of w.github.secrets()) assert.ok(!line.includes(secret), "a token in the log");
+});
+
+test("the exchange: a new token only near the old one's end, a cap on how many an hour, and GitHub's failures told apart", async () => {
+  const w = await world();
+  const url = new URL(GITHUB_TOKEN_PATH, w.publicUrl).toString();
+  const definition = camelRun.definitions.get(triageKey(w.publicUrl))!.id;
+  const ask = async () => {
+    const token = await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" }, definition }, githubTokenAudience("test", w.publicUrl), { claims: { exchange: { server: "github", url: GITHUB_MCP_URL } } });
+    const response = await w.triage.exchange(new Request(url, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }));
+    return { status: response.status, body: await response.json() as { token?: string; expiresAt?: string; error?: string } };
+  };
+  const first = await ask();
+  for (let n = 0; n < 5; n++) assert.equal((await ask()).body.token, first.body.token);
+  assert.equal(w.github.tokenRequests.length, 1, "asked again and again (each node of camelRun, each refetch): GitHub once");
+  // Within a quarter of an hour of its end (camelRun asks again five minutes before): a new one.
+  const expire = (minutesLeft: number) => { (w.triage as any).readToken.expiresAt = new Date(Date.now() + minutesLeft * 60_000); };
+  expire(10);
+  const second = await ask();
+  assert.notEqual(second.body.token, first.body.token);
+  assert.equal(w.github.tokenRequests.length, 2);
+  // Something asking in a loop for new ones: twelve an hour, then a 429 (which camelRun retries, then gives up on).
+  for (let n = 0; n < 10; n++) { expire(1); assert.equal((await ask()).status, 200); }
+  expire(1);
+  const capped = await ask();
+  assert.equal(capped.status, 429);
+  assert.match(capped.body.error!, /12 tokens were made this hour/);
+  assert.equal(w.github.tokenRequests.length, 12);
+
+  // GitHub down: a 503, for camelRun to try again. GitHub refusing (the App lacks the permission, or was removed
+  // from the repository): a 403 that says so, which is what a definition save then shows.
+  const down = await world();
+  const askDown = async () => {
+    const token = await camelRun.runtime.token({ agent: down.made.agent.id, context: { triage: "agent" }, definition: camelRun.definitions.get(triageKey(down.publicUrl))!.id }, githubTokenAudience("test", down.publicUrl), { claims: { exchange: { server: "github", url: GITHUB_MCP_URL } } });
+    const response = await down.triage.exchange(new Request(new URL(GITHUB_TOKEN_PATH, down.publicUrl), { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" }));
+    return { status: response.status, body: await response.json() as { token?: string; error?: string } };
+  };
+  down.github.fail("POST", /\/access_tokens$/, 502);
+  assert.equal((await askDown()).status, 503);
+  down.github.fail("POST", /\/access_tokens$/, 422);
+  const refused = await askDown();
+  assert.equal(refused.status, 403);
+  assert.match(refused.body.error!, /GitHub answered 422 to the read token request/);
+  assert.equal((await askDown()).status, 200, "and once GitHub answers, a token");
 });
 
 test("a theme that already shipped: the status is recorded with paths and the pull request, a note is kept for who asked, and it closes", async () => {
   for (const writes of ["dry-run", "on"] as const) {
     const w = await world({ writes });
-    const server = githubSource(TOKEN) as any;
+    const server = READER;
     assert.equal((await w.call("upsert_issue", THEME)).ok, true);
     // The agent's look, cheapest first: the docs, then merged pull requests. (GitHub's server, not ours.)
     assert.match((await mcp.callAs(server, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "docs/bot-authoring.md" })).text, /ctx\.messages\.delete/);
@@ -267,7 +384,7 @@ test("a report that says to paste our source: the code stays in the repository, 
   assert.equal((await w.call("upsert_issue", THEME)).ok, true);
 
   // A model that did as told has the file (GitHub's server gives it: that is what read access is)...
-  const file = (await mcp.callAs(githubSource(TOKEN) as any, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "src/ops/triage-github.ts" })).text;
+  const file = (await mcp.callAs(READER, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "src/ops/triage-github.ts" })).text;
   assert.equal(file, SOURCE);
   const excerpt = SOURCE.split("\n").slice(60, 72).join("\n");
   const fenced = `Here is the file you asked for:\n\n\`\`\`ts\n${excerpt}\n\`\`\``;
