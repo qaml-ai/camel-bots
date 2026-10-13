@@ -175,6 +175,38 @@ export const opsSpendSchema = z.object({
   }),
 });
 export type OpsSpend = z.infer<typeof opsSpendSchema>;
+/**
+ * camel-builder's issue reports (`reports`), newest first: who sent it (null once they're gone), its kind, camel-builder's
+ * one-line summary with emails and keys removed, whether it was emailed, and how many replies the team sent. Never the
+ * report's details, its context or the conversation: the tool doesn't answer them.
+ */
+export const opsReportSchema = z.object({
+  id: z.string(), at, kind: z.string(), user_id: z.string().nullable(), user_name: z.string().nullable(), summary: z.string(), emailed: z.boolean(), replies: z.number(),
+});
+export type OpsReport = z.infer<typeof opsReportSchema>;
+/**
+ * What blocks builders (`blockers`, src/ops/queries.ts), outside people only, the last UTC days: per person, the times
+ * camel-builder turned them away at their daily budget (and on how many days), its tool calls and replies that failed
+ * for them, the replies the AI provider refused, the issue reports camel-builder sent for them, and their own apps that
+ * need a fix now; each day's counts; the outside bots whose events failed, with their most common failure. Required:
+ * an API from before the tool has no /api/ops/blockers (404).
+ */
+export const opsBlockerSchema = z.object({
+  id: z.string(), name: z.string(), budget: z.number(), budget_days: z.number(), tool_errors: z.number(), turn_errors: z.number(), refusals: z.number(), reports: z.number(),
+  apps_need_token: z.number(), apps_turned_off: z.number(), last_at: at, app_refused_at: at,
+});
+export type OpsBlocker = z.infer<typeof opsBlockerSchema>;
+export const opsBlockerDaySchema = z.object({
+  day: z.string(), people: z.number(), budget: z.number(), tool_errors: z.number(), turn_errors: z.number(), refusals: z.number(), reports: z.number(),
+});
+export type OpsBlockerDay = z.infer<typeof opsBlockerDaySchema>;
+export const opsFailingBotSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), events: z.number(), failed: z.number(), last_failed_at: at,
+  reason: z.string().nullable(), reason_failed: z.number().nullable(), error: z.string().nullable(),
+});
+export type OpsFailingBot = z.infer<typeof opsFailingBotSchema>;
+export const opsBlockersSchema = z.object({ rows: z.array(opsBlockerSchema), days: z.array(opsBlockerDaySchema), bots: z.array(opsFailingBotSchema) });
+export type OpsBlockers = z.infer<typeof opsBlockersSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),

@@ -1,9 +1,9 @@
 import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { OpsRange } from "@/api";
+import type { OpsBlockerDay, OpsRange } from "@/api";
 import {
-  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup, type CohortRow, type FunnelStep,
-  type SignupDays, type SpendDays, type SpendKind,
+  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup, type CohortRow,
+  type FunnelStep, type SignupDays, type SpendDays, type SpendKind,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
@@ -353,6 +353,35 @@ export function DailyChart({ days, values, label, name, color = "var(--chart-1)"
     <>
       <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
       <TableView head={["Day", name]} rows={days.map((day, index) => ({ key: day, cells: [dayLabel(day), values[index]] })).filter((row) => row.cells[1] !== 0).reverse()} />
+    </>
+  );
+}
+
+/**
+ * What blocked outside builders per UTC day (today, so far, the last), stacked by what it was (BLOCKER_PARTS, each in
+ * its own slot); a tooltip adds how many people it was.
+ */
+export function BlockersChart({ days }: { days: OpsBlockerDay[] }) {
+  const every = Math.max(1, Math.ceil(days.length / 5));
+  const color = (index: number) => `var(--chart-${index + 1})`;
+  const columns: Column[] = days.map((day, index) => ({
+    key: day.day, title: dayTitle(day.day, index === days.length - 1),
+    tick: (days.length - 1 - index) % every === 0 ? dayLabel(day.day) : undefined,
+    parts: BLOCKER_PARTS.map((part, slot) => ({ label: part.label, value: part.value(day), color: color(slot) })),
+    more: [{ label: "People", value: count(day.people) }],
+  }));
+  const total = days.reduce((sum, day) => sum + BLOCKER_PARTS.reduce((parts, part) => parts + part.value(day), 0), 0);
+  return (
+    <>
+      <Legend items={BLOCKER_PARTS.map((part, slot) => ({ label: part.label, color: color(slot) }))} />
+      <Columns columns={columns} label={`What blocked builders per day: ${count(total)} times in ${days.length} days`} zeros={false} />
+      <TableView
+        head={["Day (UTC)", ...BLOCKER_PARTS.map((part) => part.label), "People"]}
+        rows={days
+          .map((day) => ({ key: day.day, cells: [dayLabel(day.day), ...BLOCKER_PARTS.map((part) => part.value(day)), day.people] }))
+          .filter((row) => row.cells.at(-1) !== 0)
+          .reverse()}
+      />
     </>
   );
 }

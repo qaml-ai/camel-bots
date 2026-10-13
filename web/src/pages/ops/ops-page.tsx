@@ -2,7 +2,7 @@ import { useIsFetching, useQueries, useQueryClient, type UseQueryResult } from "
 import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
-import { api, ApiError, type OpsSpendBot } from "@/api";
+import { api, ApiError } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -14,19 +14,21 @@ import { HealthTab } from "./health-tab";
 import { NotAllowed } from "./not-allowed";
 import { FOCUS, OPS_OPTIONS, opsKey } from "./parts";
 import { SPEND_VIEW, type SpendView } from "./spend-section";
+import { SUPPORT_VIEW, SupportTab, type SupportView } from "./support-tab";
 import { USAGE_VIEW, UsageTab, type UsageView } from "./usage-tab";
 
 /**
  * The team's dashboard (`/ops`): how camelBots is used, and how it is doing, from the same rows as /ops/mcp's tools
  * (GET /api/ops/:tool), for the team only (OPS_MCP_USERS). Not in the app's navigation: its address, or the account
- * menu for the team. Outside users are everyone but the team's accounts. Three tabs, each in the address (`?tab=`) so
- * it can be linked: Growth (the default), Usage and Health. A tab reads its tools when it opens; the header's
+ * menu for the team. Outside users are everyone but the team's accounts. Four tabs, each in the address (`?tab=`) so
+ * it can be linked: Growth (the default), Usage, Support and Health. A tab reads its tools when it opens; the header's
  * accounts, bots and health are read for every tab.
  */
 
 export const OPS_TABS = [
   { value: "growth", label: "Growth" },
   { value: "usage", label: "Usage" },
+  { value: "support", label: "Support" },
   { value: "health", label: "Health" },
 ] as const;
 export type OpsTab = (typeof OPS_TABS)[number]["value"];
@@ -45,6 +47,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
   const [growthView, setGrowthView] = useState<GrowthView>(GROWTH_VIEW);
   const [usageView, setUsageView] = useState<UsageView>(USAGE_VIEW);
   const [spendView, setSpendView] = useState<SpendView>(SPEND_VIEW);
+  const [supportView, setSupportView] = useState<SupportView>(SUPPORT_VIEW);
   const [users, bots, health] = useQueries({
     queries: [
       { queryKey: opsKey("users"), queryFn: () => api.ops.users(), ...OPS_OPTIONS },
@@ -78,15 +81,15 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
     };
     requestAnimationFrame(find);
   };
-  /** A person in Health's spend: their row in Usage's Top builders, opened (the team's shown when they are). */
+  /** A person in Health's spend or Support: their row in Usage's Top builders, opened (the team's shown when they are). */
   const showPerson = (id: string, team: boolean) => {
     setUsageView((prev) => ({ ...prev, people: { query: "", team: prev.people.team || team }, open: new Set(prev.open).add(id) }));
     input.current = "pointer";
     pick("usage");
     reveal(`#top-builders [data-row="${CSS.escape(id)}"] button[aria-expanded]`);
   };
-  /** A bot in Health's spend: Usage's bots table, searched for it. */
-  const showBot = (bot: OpsSpendBot) => {
+  /** A bot in Health's spend or Support: Usage's bots table, searched for it. */
+  const showBot = (bot: { id: string; name: string | null; team: boolean }) => {
     setUsageView((prev) => ({ ...prev, bots: { query: bot.name ?? "", team: prev.bots.team || bot.team }, category: null }));
     input.current = "pointer";
     pick("usage");
@@ -154,6 +157,9 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
         </TabsContent>
         <TabsContent value="usage" className={cn("rounded-md", FOCUS)}>
           <UsageTab users={users} bots={bots} health={health} view={usageView} setView={setUsageView} />
+        </TabsContent>
+        <TabsContent value="support" className={cn("rounded-md", FOCUS)}>
+          <SupportTab users={users} bots={bots} view={supportView} setView={setSupportView} onPerson={showPerson} onBot={showBot} />
         </TabsContent>
         <TabsContent value="health" className={cn("rounded-md", FOCUS)}>
           <HealthTab health={health} spendView={spendView} setSpendView={setSpendView} onPerson={showPerson} onBot={showBot} />

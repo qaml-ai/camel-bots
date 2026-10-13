@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The team's dashboard (/ops): three tabs, each in the address. The team sees the figures; anyone else sees no data;
+ * The team's dashboard (/ops): four tabs, each in the address. The team sees the figures; anyone else sees no data;
  * signed out, a way to sign in.
  */
 
@@ -183,8 +183,10 @@ test("Usage: Top builders with search, the team switch, sorting and each person'
   await expect(kinds.getByText("Tickets and help desks")).toBeVisible();
   await expect(card(page, "Who it's for").getByText("Music")).toBeVisible();
   await expect(card(page, "Features bots use").getByText("Slash commands")).toBeVisible();
-  // Needs a look: the reason in plain words.
-  await expect(card(page, "Needs a look").getByText("Sends spam or mass messages")).toBeVisible();
+  // Needs a look is on Support now: All bots comes right after the bot charts.
+  await expect(card(page, "Needs a look")).toHaveCount(0);
+  const order = await page.getByRole("region").evaluateAll((regions) => regions.map((region) => region.getAttribute("aria-label")));
+  expect(order.indexOf("All bots")).toBe(order.indexOf("Runs on") + 1);
   // An owner in the bots table: their row in Top builders, opened.
   await bots.getByRole("button", { name: "juno" }).first().click();
   await expect(page.getByRole("table", { name: "juno's bots" })).toBeVisible();
@@ -206,7 +208,6 @@ test("before the profiler's first rounds and the servers' first count, each card
   await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
   await expect(card(page, "What bots do").getByText(/The profiler hasn't looked at any published bots yet\. It reads 20 every 15 minutes/)).toBeVisible();
   await expect(card(page, "Who it's for").getByText(/Shows once the profiler has looked at published bots/)).toBeVisible();
-  await expect(card(page, "Needs a look").getByText(/Nothing flagged yet/)).toBeVisible();
   await expect(card(page, "Server size").getByText(/^Sizes show after the next count/)).toBeVisible();
   await expect(card(page, "How chatty each server is").getByText(/Fills in as bots see messages/)).toBeVisible();
   await expect(card(page, "Largest servers").getByText(/^Shows after the next count/)).toBeVisible();
@@ -214,6 +215,164 @@ test("before the profiler's first rounds and the servers' first count, each card
   await expect(page.getByRole("table", { name: "Bots", exact: true }).getByText("not looked at yet").first()).toBeVisible();
   await page.getByRole("tab", { name: "Growth" }).click();
   await expect(card(page, "Do builders come back?").getByText(/No outside sign-ups in the last 12 weeks yet/)).toBeVisible();
+  await page.getByRole("tab", { name: "Support" }).click();
+  await expect(card(page, "Needs a look").getByText(/Nothing flagged yet/)).toBeVisible();
+  await expect(card(page, "Needs a look").getByText(/wouldn't read/)).toHaveCount(0);
+});
+
+test("Support: the week's blockers, who got stuck and how, each day, the bots failing a lot and the latest reports", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=support`);
+  await expect(page.getByRole("tab", { name: "Support" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { level: 2, name: "What blocks builders" })).toBeVisible();
+  await expect(page.getByText(/^Who's stuck, and which bots need a look\./)).toBeVisible();
+  const figures = page.getByRole("region", { name: "What blocked builders, last 7 days" });
+  for (const label of ["Hit their daily budget", "camel-builder errors", "Refused by the AI", "Issue reports", "Own apps to fix", "Bots failing a lot"]) {
+    await expect(figures.getByText(label, { exact: true })).toBeVisible();
+  }
+  // The mock's week: Juno and Nico at their budget, Tamsin's and Nico's apps needing a new token; the team's left out.
+  await expect(figures.getByText(/^turned away 17 times$/)).toBeVisible();
+  await expect(figures.getByText("right now · 2 need a new token, 0 turned off")).toBeVisible();
+  await page.getByText("What these figures mean").click();
+  await expect(page.getByRole("definition").filter({ hasText: /Each message it turned away is one time/ })).toBeVisible();
+
+  // Who got stuck, the latest first: what happened as chips, how many times, when; Rowan (the team) in none.
+  const people = page.getByRole("table", { name: "People who got stuck" });
+  await expect(people.getByRole("row")).toHaveCount(9);
+  await expect(people.getByRole("row").nth(1)).toContainText("juno");
+  await expect(people.getByRole("row", { name: /juno/ })).toContainText("hit their budget");
+  await expect(people.getByRole("row", { name: /tamsin/ }).getByText("their app needs a new token")).toHaveClass(/text-dc-red-text/);
+  await expect(people.getByRole("row", { name: /tamsin/ })).toContainText("reported a problem");
+  await expect(people).not.toContainText("Rowan");
+  // Sortable, and searched by what happened.
+  await people.getByRole("columnheader", { name: "Times" }).getByRole("button").click();
+  await expect(people.getByRole("columnheader", { name: "Times" })).toHaveAttribute("aria-sort", "descending");
+  await expect(people.getByRole("row").nth(1)).toContainText("juno");
+  await page.getByRole("searchbox", { name: "Search people or what happened" }).fill("new token");
+  await expect(people.getByRole("row")).toHaveCount(3);
+  await page.getByRole("searchbox", { name: "Search people or what happened" }).fill("nobody like this");
+  await expect(people.getByText("Nobody matches.")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search people or what happened" }).fill("");
+
+  // Each day of the last 14, stacked by what it was, with a table view.
+  const days = card(page, "Blockers per day");
+  await expect(days.getByRole("img", { name: /^What blocked builders per day: \d+ times in 14 days$/ })).toBeVisible();
+  for (const part of ["Hit their budget", "camel-builder errors", "Refused by the AI", "Issue reports"]) await expect(days.getByRole("list", { name: "Legend" })).toContainText(part);
+  await days.getByText("Table view").click();
+  await expect(days.getByRole("columnheader", { name: "People" })).toBeVisible();
+
+  // Bots failing a lot: Sable's, with its share and its most common problem in words; the rest below the line.
+  const failing = page.getByRole("table", { name: "Bots failing a lot" });
+  await expect(failing.getByRole("row")).toHaveCount(2);
+  await expect(failing.getByRole("row").nth(1)).toContainText("sable");
+  await expect(failing.getByRole("row").nth(1)).toContainText("Its code threw an error");
+  await expect(failing.getByRole("row").nth(1).getByRole("cell").nth(2)).toHaveText(/^\d+%$/);
+  await expect(card(page, "Bots failing a lot").getByText(/^\d+ more bots failed now and then, too little to count here\.$/)).toBeVisible();
+
+  // The latest reports, the tool's one line only; the team's own left out.
+  const reports = card(page, "Recent issue reports").getByRole("list", { name: "Issue reports" });
+  await expect(reports.getByRole("listitem")).toHaveCount(2);
+  await expect(reports.getByRole("listitem").first()).toContainText("kit");
+  await expect(reports).toContainText("Discord refuses the bot token");
+  await expect(reports).toContainText("1 reply from us");
+  await expect(reports).not.toContainText("Testing the report flow");
+
+  // A person opens their row in Usage's Top builders.
+  await people.getByRole("button", { name: "nico" }).click();
+  await expect(page).toHaveURL(/tab=usage/);
+  await expect(page.getByRole("table", { name: "Top builders" }).getByRole("button", { name: "nico", expanded: true })).toBeFocused();
+  // A failing bot opens Usage's bots table, searched for it.
+  await page.getByRole("tab", { name: "Support" }).click();
+  await page.getByRole("table", { name: "Bots failing a lot" }).getByRole("button", { name: "weather" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search bots, owners or what they do" })).toHaveValue("weather");
+});
+
+test("Support's Needs a look: compact, the reasons as words, what it does opens; refusals apart in one closed line", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=support`);
+  const look = card(page, "Needs a look");
+  const table = look.getByRole("table", { name: "Needs a look" });
+  // One flagged for spam; the bot the AI wouldn't read isn't in the list, nor in its count.
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await expect(table.getByRole("row").nth(1).getByText("Spam", { exact: true })).toHaveAttribute("title", "Sends spam or mass messages");
+  await expect(look.getByText(/^1\s?flagged · \d+ looked at$/)).toBeVisible();
+  await expect(table).not.toContainText("wouldn't read");
+  const summary = table.getByRole("button", { name: /Sends a quote to every member/ });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  const refused = look.getByText("1 bot the AI wouldn't read");
+  await expect(look.getByRole("list", { name: "Bots the AI wouldn't read" })).toBeHidden();
+  await refused.click();
+  await expect(look.getByRole("list", { name: "Bots the AI wouldn't read" }).getByRole("listitem")).toHaveCount(1);
+  await expect(look.getByText(/That alone isn't a sign of harm/)).toBeVisible();
+  // Its owner opens their row in Usage.
+  await table.getByRole("button", { name: "rook" }).click();
+  await expect(page.getByRole("table", { name: "Top builders" }).getByRole("button", { name: "rook", expanded: true })).toBeVisible();
+});
+
+test("Support in a busy week: the 10 most serious first, then Show all; what the AI wouldn't read kept apart", async ({ page }) => {
+  await page.goto("/ops?mock=seeded&fast&mockOps=busy&tab=support");
+  const look = card(page, "Needs a look");
+  const table = look.getByRole("table", { name: "Needs a look" });
+  await expect(table.getByRole("row")).toHaveCount(11);
+  // Logins and raid tools first, then scams, then the rest.
+  await expect(table.getByRole("row").nth(1)).toContainText("Steals logins");
+  const whys = await table.getByRole("row").evaluateAll((rows) => rows.slice(1).map((row) => row.querySelectorAll("td")[2].textContent));
+  expect(whys.findIndex((why) => why!.includes("Raid tool"))).toBeLessThan(whys.findIndex((why) => why!.includes("Spam")));
+  const all = look.getByRole("button", { name: /^Show all \d+$/ });
+  const total = Number((await all.textContent())!.replace(/\D/g, ""));
+  expect(total).toBeGreaterThan(10);
+  await expect(look.getByText(new RegExp(`^${total}\\s?flagged`))).toBeVisible();
+  await all.click();
+  await expect(table.getByRole("row")).toHaveCount(total + 1);
+  await look.getByRole("button", { name: "Show fewer" }).click();
+  await expect(table.getByRole("row")).toHaveCount(11);
+  // Refused ones: one closed line, out of the list and its count.
+  await expect(look.getByText(/^\d+ bots the AI wouldn't read$/)).toBeVisible();
+  await expect(table).not.toContainText("wouldn't read");
+  // Many people stuck: the first 10, then all of them.
+  const people = page.getByRole("table", { name: "People who got stuck" });
+  await expect(people.getByRole("row")).toHaveCount(11);
+  await card(page, "People who got stuck").getByRole("button", { name: /^Show all \d+$/ }).click();
+  await expect(people.getByRole("row")).not.toHaveCount(11);
+});
+
+test("Support's tab is in the address and the history, between Usage and Health", async ({ page }) => {
+  await page.goto(TEAM);
+  await expect(page.getByRole("tab")).toHaveText(["Growth", "Usage", "Support", "Health"]);
+  await page.getByRole("tab", { name: "Usage" }).click();
+  await page.getByRole("tab", { name: "Support" }).click();
+  await expect(page).toHaveURL(/tab=support/);
+  await page.getByRole("tab", { name: "Health" }).click();
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "Support" })).toHaveAttribute("aria-selected", "true");
+  await expect(card(page, "People who got stuck")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  await page.goForward();
+  await expect(page.getByRole("tab", { name: "Support" })).toHaveAttribute("aria-selected", "true");
+  // Its link opens it, and the arrow keys walk through it.
+  await page.reload();
+  await expect(card(page, "Needs a look")).toBeVisible();
+  await page.getByRole("tab", { name: "Support" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/tab=health/);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/tab=support/);
+  // A search is kept while another tab is open.
+  await page.getByRole("searchbox", { name: "Search people or what happened" }).fill("budget");
+  await page.getByRole("tab", { name: "Growth" }).click();
+  await page.getByRole("tab", { name: "Support" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search people or what happened" })).toHaveValue("budget");
+});
+
+test("Support on a server without its tools (404): each card says it shows once the server is updated; Needs a look still shows", async ({ page }) => {
+  await page.goto("/ops?mock=seeded&fast&mockOps=old&tab=support");
+  for (const name of ["People who got stuck", "Blockers per day", "Bots failing a lot", "Recent issue reports"]) {
+    await expect(card(page, name).getByText(/^Shows once the server is updated/)).toBeVisible();
+    await expect(card(page, name).getByRole("alert")).toHaveCount(0);
+  }
+  await expect(page.getByRole("region", { name: "What blocked builders, last 7 days" }).getByText("Shows once the server is updated")).toHaveCount(6);
+  await expect(card(page, "Needs a look").getByRole("table")).toBeVisible();
 });
 
 test("Health: the figures, findings and nodes, camelRun's spend and the profiler's against their caps", async ({ page }) => {
