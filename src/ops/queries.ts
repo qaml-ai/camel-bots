@@ -653,7 +653,7 @@ type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "repo
  * Per outside person and UTC day, the last `days` UTC days (today's so far the last), the team's accounts left out: how
  * often camel-builder turned them away at their daily budget (builder_budget), its tool calls and replies failed for
  * them (builder_tool_error, builder_turn_error; the provider's refusals told apart as the watcher tells them,
- * src/app/refusal.ts), and the issue reports camel-builder sent for them. A turn's error is read only to tell a refusal,
+ * src/app/refusal.ts), and the issue reports camel-builder sent for them or they sent themselves (Get help, kind help). A turn's error is read only to tell a refusal,
  * never answered. Events without a person (a tool error outside a chat), or whose person is gone, count nowhere.
  */
 async function blockerEvents(db: Db, team: string[], days: number) {

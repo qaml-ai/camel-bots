@@ -197,7 +197,7 @@ export type OpsReport = z.infer<typeof opsReportSchema>;
 /**
  * What blocks builders (`blockers`, src/ops/queries.ts), outside people only, the last UTC days: per person, the times
  * camel-builder turned them away at their daily budget (and on how many days), its tool calls and replies that failed
- * for them, the replies the AI provider refused, the issue reports camel-builder sent for them, and their own apps that
+ * for them, the replies the AI provider refused, the issue reports camel-builder sent for them (and their Get help requests), and their own apps that
  * need a fix now; each day's counts; the outside bots failing a lot, with their most common failure. Required:
  * an API from before the tool has no /api/ops/blockers (404).
  */
