@@ -6,7 +6,7 @@ import { AppTag, Tag } from "./discord-bits";
  * Its profile in "Name your bot"'s Discord preview, as it opens when someone clicks its name: under the reply, with a
  * label on its edge (`label`). What it shows is what Discord shows: a look's empty banner is its app's own (camelBot's
  * on Camel's app), so callers pass that in its place; its About me ends with the made-with line, the line alone when
- * it has none (AboutMeLines, @made-with). Discord's proportions: a banner is about 300 × 105.
+ * it has none (AboutMeLines, @shared/made-with). Discord's proportions: a banner is about 300 × 105.
  */
 export function PreviewProfile({ label, face, name, username, banner, bannerColor, about }: {
   label: string;

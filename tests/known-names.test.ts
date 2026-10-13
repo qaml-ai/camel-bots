@@ -1,10 +1,10 @@
-// The names a bot can't newly take (src/discord/known-names.ts): how names are compared, what matches and what
+// The names a bot can't newly take (src/shared/known-names.ts): how names are compared, what matches and what
 // doesn't, and the words. Where each is enforced: tests/api.test.ts, tests/server-profile-api.test.ts,
 // tests/builder-tools.test.ts, and the web app's own tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { KNOWN_NAMES, knownName, knownNameRefusal, nameKey, newNameRefusal, sameName } from "../src/discord/known-names.ts";
+import { KNOWN_NAMES, knownName, knownNameRefusal, nameKey, newNameRefusal, sameName } from "../src/shared/known-names.ts";
 import { nameFromWords } from "../src/api/names.ts";
 
 test("names are compared without case, accents, spaces or punctuation", () => {
@@ -77,8 +77,8 @@ test("a name we make up from what a bot does is never a known one: it takes the 
   }
 });
 
-test("the module has no imports: the web app's Docker stage copies only this file", () => {
-  const source = readFileSync(new URL("../src/discord/known-names.ts", import.meta.url), "utf8");
+test("the module has no imports: the web app's Docker stage copies only src/shared (tests/shared.test.ts)", () => {
+  const source = readFileSync(new URL("../src/shared/known-names.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /^\s*(import|export\s+[^;]*\sfrom)\s/m);
   assert.doesNotMatch(source, /\bimport\s*\(|\brequire\s*\(/);
 });

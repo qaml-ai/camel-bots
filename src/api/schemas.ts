@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../discord/made-with.ts";
+import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { HANDLERS } from "../types.ts";
 
 /**

@@ -16,7 +16,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { emojiPicture, imageDataUri } from "@/lib/image";
@@ -26,7 +26,7 @@ import { pictureColor, usedPictures, type EmojiPicture } from "@/lib/create-flow
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
-import { ABOUT_ME_MAX } from "@made-with";
+import { ABOUT_ME_MAX } from "@shared/made-with";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
 import { ServerProfileRow } from "./server-profile";

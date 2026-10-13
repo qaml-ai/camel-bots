@@ -12,7 +12,7 @@ const radio = (page: Page, label: RegExp) => page.getByRole("radio", { name: lab
 const footer = (page: Page) => page.locator("main footer");
 /** camelBot's own About me, as demo mode has it. */
 const CAMEL_BIO = "The easiest way to build a full scale Discord bot. Get started bots.camelai.com";
-/** The line Camel adds at the end of every bot's About me (src/discord/made-with.ts). */
+/** The line Camel adds at the end of every bot's About me (src/shared/made-with.ts). */
 const MADE_WITH = "Made with camelBots · bots.camelai.com";
 /** An emoji's choice in the picture picker, as drawn: on the colour picking it gives. */
 const chip = (page: Page, emoji: string) => page.getByRole("radio", { name: `Picture ${emoji}` }).locator("xpath=following-sibling::span");

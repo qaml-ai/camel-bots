@@ -3,7 +3,7 @@ import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router"
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";

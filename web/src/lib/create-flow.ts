@@ -1,4 +1,4 @@
-import { knownName, knownNameRefusal, newNameRefusal } from "@known-names";
+import { knownName, knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
 
@@ -167,7 +167,7 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
 /**
  * What's wrong with a name for a bot on Camel's app, in plain words, or null. It's also the bot's command (`/mochi
  * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, not
- * a known one (a popular bot's, or Discord's or camel's own: `@known-names`), and one name per bot among your bots.
+ * a known one (a popular bot's, or Discord's or camel's own: `@shared/known-names`), and one name per bot among your bots.
  * ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither gets here.)
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {

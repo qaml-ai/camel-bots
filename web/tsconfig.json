@@ -15,7 +15,7 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client"],
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"], "@api-impl": ["./src/api/impl.mock.ts"], "@known-names": ["../src/discord/known-names.ts"], "@made-with": ["../src/discord/made-with.ts"] }
+    "paths": { "@/*": ["./src/*"], "@api-impl": ["./src/api/impl.mock.ts"], "@shared/*": ["../src/shared/*"] }
   },
   "include": ["src", "e2e", "vite.config.ts", "playwright*.config.ts"]
 }

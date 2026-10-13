@@ -41,10 +41,9 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
-# The names a bot can't newly take: one file the server and the web app share (web/vite.config.ts, "@known-names").
-COPY src/discord/known-names.ts /app/src/discord/known-names.ts
-# The made-with line and the About me limits: one file the server and the web app share (web/vite.config.ts, "@made-with").
-COPY src/discord/made-with.ts /app/src/discord/made-with.ts
+# What the server and the web app share (web/vite.config.ts, "@shared/*"): the names a bot can't newly take, the
+# made-with line and the About me limits. Files without imports, so they build in either.
+COPY src/shared /app/src/shared
 RUN npm run build
 
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim

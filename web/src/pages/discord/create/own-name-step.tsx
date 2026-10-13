@@ -5,7 +5,7 @@ import { AboutMeLines } from "@/components/discord/made-with";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import { appNameProblem, pictureColor, type AppPicture, type KindInfo } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
 import { Callout, PeekMessage, SlashRow, Tag } from "./discord-bits";

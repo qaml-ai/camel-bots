@@ -1,4 +1,4 @@
-import { ABOUT_ME_MAX, type AboutMeApp } from "@made-with";
+import { ABOUT_ME_MAX, type AboutMeApp } from "@shared/made-with";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { errorText } from "@/api/queries";

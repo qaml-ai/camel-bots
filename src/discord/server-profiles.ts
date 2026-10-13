@@ -21,16 +21,16 @@
  * added to before those times were kept and recorded nowhere else (migrations/073): those sort first, and no date is
  * said. created_at itself is never null, so code from before that migration reads it as it did.
  *
- * The bio Discord gets ends with the made-with line (made-with.ts), added when it is sent: a profile keeps the bio as
+ * The bio Discord gets ends with the made-with line (src/shared/made-with.ts), added when it is sent: a profile keeps the bio as
  * its owner wrote it. A server whose look was set before the line is queued once when a node starts (`backfill`).
  */
 
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { newNameRefusal } from "./known-names.ts";
+import { newNameRefusal } from "../shared/known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
-import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, MADE_WITH_LINE, ownAboutMe } from "../shared/made-with.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -111,7 +111,7 @@ export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; 
 
 /**
  * A display name or bio, trimmed (empty: none), within its limit. A display name can't newly be a known one (a popular
- * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays however it's written. A
+ * bot's, Discord's or camel's own: src/shared/known-names.ts); `current`, the one the profile has, stays however it's written. A
  * bio is the person's own text, without the made-with line when they typed it (Camel adds it when it's sent). A picture
  * that copies camel's mark or another bot's isn't detected: profiles record who set them, for review.
  */

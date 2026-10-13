@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, ImagePlus, Loader2, Smile } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import { api, type Bot, type BotProfile, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
 import { errorText, keys, storeBot, useCamelBot, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
@@ -16,11 +16,11 @@ import { emojiPicture } from "@/lib/image";
 import { LOOK_LIMITS, profileImage } from "@/lib/look";
 import { lookInstead, sharesAServer } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
-import { ABOUT_ME_MAX } from "@made-with";
+import { ABOUT_ME_MAX } from "@shared/made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
-/** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@made-with). */
+/** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@shared/made-with). */
 const NAME_MAX = LOOK_LIMITS.name;
 const BIO_MAX = ABOUT_ME_MAX.camelApp;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";

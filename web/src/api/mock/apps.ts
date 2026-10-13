@@ -1,6 +1,6 @@
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
-import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@made-with";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
 import { appPicture, botView, countCall, fitsRequest, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";

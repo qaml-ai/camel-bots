@@ -12,8 +12,8 @@
  *
  * It can't be turned off for now. Each function takes `{ line }` (on by default), so that it can be later, per bot.
  *
- * No imports: the web app imports this file too, as `@made-with` (web/vite.config.ts; the Dockerfile copies it into
- * the web stage).
+ * No imports: the web app imports this file too, as `@shared/made-with` (web/vite.config.ts; the Dockerfile copies
+ * src/shared into the web stage).
  */
 
 export const MADE_WITH_LINE = "Made with camelBots · bots.camelai.com";

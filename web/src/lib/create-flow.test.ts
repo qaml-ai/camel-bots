@@ -1,4 +1,4 @@
-import { KNOWN_NAMES } from "@known-names";
+import { KNOWN_NAMES } from "@shared/known-names";
 import { describe, expect, it } from "vitest";
 import {
   appNameProblem, flowSteps, freeColor, freePictures, isKnownName, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURE_PALETTE, pictureColor, pictureKey, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture, usedPictures,

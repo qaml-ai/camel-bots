@@ -23,8 +23,8 @@ import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
-import { newNameRefusal } from "./known-names.ts";
-import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, ownAboutMe } from "./made-with.ts";
+import { newNameRefusal } from "../shared/known-names.ts";
+import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, ownAboutMe } from "../shared/made-with.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { knownNameRefusal } from "@known-names";
+import { knownNameRefusal } from "@shared/known-names";
 import { api, type Bot, type DiscordApp } from "@/api";
 import { errorText, keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";

@@ -1,4 +1,4 @@
-import { newNameRefusal } from "@known-names";
+import { newNameRefusal } from "@shared/known-names";
 import type { Bot, BotApp } from "@/api/types";
 import { commandText } from "./commands";
 import { nameFromApp, slugName, uniqueName } from "./naming";
@@ -47,7 +47,7 @@ const RESERVED = ["camel", "help", "settings"];
 /**
  * What's wrong with a new name on Camel's app, said only when something is: the name is also its command, so it's
  * made lowercase (`slugName`), and it can't be one of Camel's own words, a known one (a popular bot's, or Discord's or
- * camel's own: `@known-names`), or another of the person's bots. A clash with someone
+ * camel's own: `@shared/known-names`), or another of the person's bots. A clash with someone
  * else's bot in one of its servers only the server knows (409), and says. `current`, the name it has, stays even when
  * it's a known one, however it's written.
  */

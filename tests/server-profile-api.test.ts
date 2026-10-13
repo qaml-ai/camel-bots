@@ -105,7 +105,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(await refused({ avatar: png().replace("image/png", "image/gif") }), [400, "invalid_image"]);
   assert.deepEqual(await refused({ banner: png(Buffer.concat([PNG, Buffer.alloc(PROFILE_LIMITS.imageBytes)])) }), [413, "image_too_large"]);
   assert.deepEqual(await refused({ displayName: "Camel" }), [400, "known_name"]);
-  // A popular bot's name is refused, in plain words (src/discord/known-names.ts).
+  // A popular bot's name is refused, in plain words (src/shared/known-names.ts).
   const carl = await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Carl Bot" });
   assert.deepEqual([carl.status, carl.body.error.code, carl.body.error.message],
     [400, "known_name", "Carl Bot is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);

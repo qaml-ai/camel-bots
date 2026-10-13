@@ -650,7 +650,7 @@ export class Bots {
   }
 
   /**
-   * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/discord/made-with.ts). A
+   * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/shared/made-with.ts). A
    * failure doesn't undo anything: it's logged, and the next save of the app's profile adds the line.
    */
   private async madeWith(app: string): Promise<void> {

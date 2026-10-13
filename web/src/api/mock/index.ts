@@ -1,4 +1,4 @@
-import { knownNameRefusal, newNameRefusal } from "@known-names";
+import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
@@ -10,7 +10,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@made-with";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */

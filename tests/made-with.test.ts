@@ -1,4 +1,4 @@
-// The made-with line every camel bot's About me ends with in Discord (src/discord/made-with.ts): what Discord gets,
+// The made-with line every camel bot's About me ends with in Discord (src/shared/made-with.ts): what Discord gets,
 // what's left to type, and the person's own text read back without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import {
 } from "../src/discord/index.ts";
 
 test("the module has no imports: the web app builds it too (web/vite.config.ts, the Dockerfile's web stage)", () => {
-  const source = readFileSync(new URL("../src/discord/made-with.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/shared/made-with.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /^\s*(import|export\s+\*|export\s+\{[^}]*\}\s+from)\b/m);
   assert.doesNotMatch(source, /\brequire\(|\bimport\(/);
 });

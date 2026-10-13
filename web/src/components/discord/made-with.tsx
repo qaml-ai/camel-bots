@@ -1,4 +1,4 @@
-import { ABOUT_ME_MAX, aboutMeFits, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@made-with";
+import { ABOUT_ME_MAX, aboutMeFits, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@shared/made-with";
 import { cn } from "@/lib/utils";
 
 /** The line as a preview shows it: never broken at the "·" (non-breaking spaces around it). */
@@ -10,7 +10,7 @@ const NEAR = 20;
 export const aboutMeTooLongHere = (text: string, app: AboutMeApp) => text.length > ABOUT_ME_MAX[app];
 
 /**
- * An About me as a Discord profile card shows it (src/discord/made-with.ts): the person's text, a blank line, and the
+ * An About me as a Discord profile card shows it (src/shared/made-with.ts): the person's text, a blank line, and the
  * made-with line, greyed. Just the line when there's no text.
  */
 export function AboutMeText({ text, app, className }: { text: string | null | undefined; app: AboutMeApp; className?: string }) {

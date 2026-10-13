@@ -2,8 +2,8 @@
  * Names a bot can't newly take wherever Discord shows it: the most popular Discord bots', Discord's own names and
  * roles, and camel's own. Discord's Developer Policy forbids an app impersonating other apps, people, Discord or its
  * staff, and on Camel's app the app is ours. One list for the server (a bot's name on create and rename, a server
- * profile's display name, an own app's name) and the web app, which imports this file as `@known-names` (it has no
- * imports, so it builds in either; the Dockerfile copies it into the web stage).
+ * profile's display name, an own app's name) and the web app, which imports this file as `@shared/known-names` (it
+ * has no imports, so it builds in either; the Dockerfile copies src/shared into the web stage).
  *
  * Only new names are refused: a bot that has one already keeps it (src/discord/directory.ts doesn't check it, so it
  * still binds, releases and moves between servers), and so does a profile or an app saving the name it has.

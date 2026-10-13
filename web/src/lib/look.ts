@@ -1,4 +1,4 @@
-import { ABOUT_ME_MAX } from "@made-with";
+import { ABOUT_ME_MAX } from "@shared/made-with";
 import type { AppPatch, ProfilePatch } from "@/api";
 import { imageDataUri } from "./image";
 
@@ -9,7 +9,7 @@ import { imageDataUri } from "./image";
 
 /**
  * What can be typed: Discord's limit for a server profile's nick, and for an About me, what fits before the line
- * Camel adds at its end (@made-with's ABOUT_ME_MAX: 150 on Camel's app, 360 on an own app).
+ * Camel adds at its end (@shared/made-with's ABOUT_ME_MAX: 150 on Camel's app, 360 on an own app).
  */
 export const LOOK_LIMITS = Object.freeze({ name: 32, bio: ABOUT_ME_MAX.camelApp, appAbout: ABOUT_ME_MAX.ownApp });
 
