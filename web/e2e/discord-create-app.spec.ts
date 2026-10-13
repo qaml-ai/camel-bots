@@ -33,6 +33,9 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "tour");
   await expect(stage(page)).toHaveAccessibleName("Commands, with Camel's app");
+  // Four lines a card, who can add it last.
+  await expect(cards(page)).toContainText("Only you can add it to servers");
+  await expect(cards(page)).toContainText("Anyone with its link can add it");
 
   await page.clock.runFor(7000);
   await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
@@ -135,19 +138,20 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, "Profile")).toBeFocused();
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
-  // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print, camelBot's About me
-  // (it has none of its own yet), no status of its own, and the message box.
-  await expect(stage(page)).toContainText("its profile in this server");
-  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*The easiest way to build a full scale Discord bot\. Get started bots\.camelai\.com\s*Message @brainy/);
+  // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print (the label says
+  // why), its own About me with camelBots' line after it, no status of its own, and the message box.
+  await expect(stage(page)).toContainText("its profile in this server: camelBot in small print");
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelBots · bots\.camelai\.com\s*Message @brainy/);
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
   // DMs are with camelBot: a look is per server.
   await tab(page, "DMs").click();
-  await expect(stage(page)).toContainText(/camelBot\s*APP.*passed to brainy, whose command you used last/);
+  await expect(stage(page)).toContainText(/camelBot\s*APP.*camelBot answers DMs for the Camel bot you used last/);
   await tab(page, "Profile").click();
 
   await pickCard(page, "Your own app");
   await expect(stage(page)).toHaveAccessibleName("Profile, with your own app");
-  await expect(stage(page)).toContainText("its own profile");
+  await expect(stage(page)).toContainText("its profile everywhere");
+  await expect(stage(page)).toContainText("Made with camelBots · bots.camelai.com");
   await expect(stage(page)).toContainText("🎯 Playing trivia");
   await tab(page, "Profile").press("End");
   await expect(stage(page)).toContainText("straight to Brainy");
@@ -165,15 +169,18 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   const rows = dialog.getByRole("heading", { level: 3 });
   await expect(rows).toHaveText(["Who replies", "Its profile", "Letting others add it", "Setting it up"]);
   // On Camel's app, its look in its servers; camelBot in DMs.
-  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText("In its servers, replies show its own name and picture. In DMs, it's camelBot.");
+  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText(
+    "In its servers, replies show its own name and picture. If another Camel bot, even someone else's, joined a server first with a look, that look shows there. In DMs, it's camelBot.",
+  );
   const others = dialog.getByRole("region", { name: "Letting others add it" });
   await expect(others).toContainText("Only you can add it to servers.");
-  await expect(others).toContainText("Anyone with its invite link can add it to a server they manage");
+  await expect(others).toContainText("Anyone with its link can add it to a server they manage");
   // Each cell says which option it is, for screen readers too, under the column headers.
   await expect(others).toContainText("Camel's app");
   await expect(others).toContainText("Your own app");
   // The token, once, in plain words.
-  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("Discord gives you a key for it (a token): paste it here once.");
+  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once: a token is the key Discord gives you for your app.");
+  await expect(dialog.getByRole("region", { name: "Its profile" })).toContainText("Camel adds a short “Made with camelBots” line to its About me.");
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
   await dialog.getByRole("button", { name: "More differences (5)" }).click();
@@ -193,10 +200,10 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(commands).toContainText("/brainy trivia");
   await expect(commands).toContainText("/trivia");
   await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
-    "DMs show camelBot, not its look. A DM goes to the Camel bot whose message the person replies to, or whose command or button they used last.",
+    "DMs show camelBot, not its look. camelBot answers DMs for the Camel bot the person used last.",
   );
   await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
-    "In one server, all Camel bots show the same name and picture: the look of the first bot added there with a look of its own. Their commands keep their own names, like /brainy and /mochi.",
+    "In one server, all Camel bots show the same name and picture. If several have a look, the one that joined the server first wins. Their commands keep their own names, like /brainy and /mochi.",
   );
   const head = dialog.locator("[data-slot=compare-head]");
   const before = (await head.boundingBox())!;

@@ -310,12 +310,11 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
 test("Look in Discord on Camel's app: a name, picture and bio for its servers, and whose look a shared server shows and why", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "seeded", "Settings");
   const look = panel.getByRole("region", { name: "Look in Discord" });
-  // No look yet: it shows as camelBot, and the server that shows another bot's look is named.
+  // No look yet: it shows as camelBot, where camelBot always shows, and, only because Dice Goblins shows another
+  // person's bot's look, the way out.
   await expect(look).toContainText(
-    "In its servers, mochi shows as camelBot until you set a look here, except in Dice Goblins, where goblin-gm's look shows. Without a banner or About me of its own, it shows camelBot's.",
+    "Until you set a look, mochi shows as camelBot in its servers. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead: to always show mochi's own look, use your own app.",
   );
-  // Where camelBot still shows, and Discord's rule against copying.
-  await expect(look).toContainText("DMs and Discord's add screen always show camelBot.");
   await expect(look).not.toContainText("command list");
   await expect(look).toContainText("Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.");
   // No look yet: camel's own in the preview. Dice Goblins already has another person's camel bot with one, added first.
@@ -330,7 +329,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
   // Its emoji as its picture, then a name and an About me.
   await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
-  await expect(page.getByText("mochi's picture is its 🎲")).toBeVisible();
+  await expect(page.getByText("mochi's picture is now 🎲")).toBeVisible();
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await look.getByLabel("Name people see in its servers").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
@@ -343,14 +342,16 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
   // Saved: what people see, except where another bot's look shows.
-  await expect(look).toContainText("In its servers, camelBot takes on this look, so people see Mochi the Dice Goblin, not camelBot, except in Dice Goblins, where goblin-gm's look shows.");
+  await expect(look).toContainText(
+    "In its servers, people see Mochi the Dice Goblin instead of camelBot. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead: to always show mochi's own look, use your own app.",
+  );
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
   await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
 
-  // Back to camel's look.
-  await look.getByRole("button", { name: "Use camelBot's look" }).click();
-  await expect(page.getByText("mochi looks like camelBot again")).toBeVisible();
+  // Back to camelBot's look.
+  await look.getByRole("button", { name: "Remove this look" }).click();
+  await expect(page.getByText("mochi's look is removed")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
 
   // A server where no camel bot has a look: camel's own, and why.
@@ -569,7 +570,7 @@ test("Switch app: a new token, or another app, right in its row", async ({ page 
   await expect(dialog.getByRole("radio", { name: /^Nimbus/ })).toHaveAttribute("aria-checked", "true");
   await continueButton.click();
   await dialog.getByRole("button", { name: "Switch to Nimbus" }).click();
-  await expect(dialog.getByText("Done. It now uses your own app, Nimbus, so it's called nimbus. It keeps its channels.")).toBeVisible();
+  await expect(dialog.getByText("Done. It now uses your own app, Nimbus. The bot is called nimbus now. It keeps its channels.")).toBeVisible();
 });
 
 test("Switch app: connecting an app another bot uses shows it, with the focus on its row", async ({ page }) => {
@@ -604,7 +605,7 @@ test("Switch app: Enter twice on Continue stops at what changes, and on the swit
   await page.keyboard.press("Enter");
   await expect(dialog.getByText(/^Done\./)).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(focused(page)).toContainText("Done. It now uses your own app, Pebble, so it's called pebble.");
+  await expect(focused(page)).toContainText("Done. It now uses your own app, Pebble. The bot is called pebble now.");
   await expect(dialog).toBeVisible();
 });
 
@@ -626,7 +627,7 @@ test("Switch app: moved, but Discord didn't take its commands: it says so of the
   await expect(dialog.getByRole("button", { name: "Back" })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Not now" })).toBeVisible();
   await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(dialog.getByText("Done. It now uses your own app, Pebble, so it's called pebble. It keeps its channels.")).toBeVisible();
+  await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels.")).toBeVisible();
   await expect(dialog.getByText("Add Pebble to these servers so it can answer there:")).toBeVisible();
 });
 
@@ -638,7 +639,7 @@ test("Switch app: moved, but its commands are what its app can't take: what happ
   const said = focused(page);
   // The server's words, and the usual next step for its commands.
   await expect(said).toContainText("The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _. Ask camel-builder to fix its commands.");
-  await expect(said).toContainText("It now uses your own app, Pebble, so it's called pebble. It keeps its channels.");
+  await expect(said).toContainText("It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels.");
   await expect(said).not.toContainText("Done.");
   await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
   await expect(dialog.getByText("Add Pebble to these servers so it can answer there:")).toBeVisible();
@@ -677,7 +678,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   await expect(changes.nth(3)).toHaveText("It keeps its channels, but it won't answer in Dice Goblins until Pebble is added there. You'll add it next.");
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
 
-  await expect(dialog.getByText("Done. It now uses your own app, Pebble, so it's called pebble. It keeps its channels.")).toBeVisible();
+  await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels.")).toBeVisible();
   await expect(dialog.getByText("Add Pebble to these servers so it can answer there:")).toBeVisible();
   const popup = context.waitForEvent("page");
   await dialog.getByRole("link", { name: /^Add to server/ }).click();
@@ -691,7 +692,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
 test("Switch app with a look: it's kept on its own app, and used again back on Camel's app", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "apps", "Settings");
   await panel.getByRole("region", { name: "Look in Discord" }).getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
-  await expect(page.getByText("mochi's picture is its 🎲")).toBeVisible();
+  await expect(page.getByText("mochi's picture is now 🎲")).toBeVisible();
   await panel.getByRole("button", { name: "Change" }).click();
   let dialog = picker(page, "mochi");
   await dialog.getByRole("radio", { name: /^Pebble/ }).click();
@@ -700,7 +701,7 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
   await expect(changes.nth(1)).toHaveText("Replies come from Pebble, with its name and picture everywhere, DMs too.");
   await expect(changes.nth(2)).toHaveText("Its look in Discord stays saved: switch back to Camel's app and it's used again.");
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
-  await expect(dialog.getByText("Done. It now uses your own app, Pebble, so it's called pebble. It keeps its channels. Its look on Camel's app stays saved.")).toBeVisible();
+  await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels. Its look on Camel's app stays saved.")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   // On its own app there's no look to set.
   await expect(panel.getByRole("region", { name: "Look in Discord" })).toHaveCount(0);
@@ -712,7 +713,7 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
   changes = dialog.getByRole("listitem");
   await expect(changes.filter({ hasText: "Replies come from" })).toHaveText("Replies come from camelBot instead of Pebble, with its saved look in its servers. DMs show camelBot.");
   await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
-  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels. Its servers show its saved look again, except Dice Goblins, where goblin-gm's look shows.")).toBeVisible();
+  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels. Its servers show its saved look again, except in Dice Goblins, where goblin-gm's look shows.")).toBeVisible();
 });
 
 test("Switch app to Camel's app: a server camel is in but you don't manage asks for nothing; one it isn't in, you add it to", async ({ page, context }) => {

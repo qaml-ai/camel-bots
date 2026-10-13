@@ -532,7 +532,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           ? " Its look on Camel's app stays saved."
           : lookQuery.isFetching
             ? ""
-            : ` Its servers show its saved look again${elsewhere ? `, except ${elsewhere}` : ""}.`;
+            : ` Its servers show its saved look again${elsewhere ? `, except in ${elsewhere}` : ""}.`;
     body = (
       <>
         <div
@@ -542,8 +542,9 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         >
           {incomplete ? <p>{incomplete}</p> : null}
           <p>
-            {incomplete ? "" : "Done. "}It now uses {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}
-            {before && before.name !== bot.name ? `, so it's called ${bot.name}` : ""}. It keeps its channels.{lookAfter}
+            {/* The bot by its name, the app by its own, never both in one sentence ("pebble" beside "Pebble"). */}
+            {incomplete ? "" : "Done. "}It now uses {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}.
+            {before && before.name !== bot.name ? ` The bot is called ${bot.name} now.` : ""} It keeps its channels.{lookAfter}
           </p>
         </div>
         <ServersToAdd bot={bot} />

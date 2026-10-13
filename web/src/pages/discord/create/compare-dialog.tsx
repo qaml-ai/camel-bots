@@ -65,7 +65,7 @@ function MiniProfile({ own, who, kind }: { own: boolean; who: Who; kind: KindInf
   );
 }
 
-/** A small grey chip with an icon: "Discord key", "Only you". */
+/** A small grey chip with an icon: "Token", "Only you". */
 const Chip = ({ children }: { children: ReactNode }) => (
   <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[12.5px] text-foreground [&_svg]:size-3.5">{children}</span>
 );
@@ -93,16 +93,16 @@ function rows(who: Who, kind: KindInfo): Row[] {
   return [
     {
       label: "Who replies",
-      camel: [<MiniAuthor own={false} who={who} />, `In its servers, replies show its own name and picture. In DMs, it's ${camelBot}.`],
+      camel: [<MiniAuthor own={false} who={who} />, `In its servers, replies show its own name and picture. If another Camel bot, even someone else's, joined a server first with a look, that look shows there. In DMs, it's ${camelBot}.`],
       own: [<MiniAuthor own who={who} />, `${appName} replies with its own name and picture everywhere, DMs too.`],
     },
     {
       label: "Its profile",
       camel: [
         <MiniProfile own={false} who={who} kind={kind} />,
-        `In its servers, clicking it shows its own picture and name, with ${who.camel.tag} in small print. Its banner and About me are ${camelBot}'s unless you give it its own.`,
+        `In its servers, clicking it shows its own picture, name and About me, with ${who.camel.tag} in small print. Its banner is ${camelBot}'s unless you add one in Settings or ask camel-builder.`,
       ],
-      own: [<MiniProfile own who={who} kind={kind} />, "Its own profile everywhere: picture, About me and status."],
+      own: [<MiniProfile own who={who} kind={kind} />, "Its own profile everywhere: picture, About me and status. Camel adds a short “Made with camelBots” line to its About me."],
     },
     {
       label: "Letting others add it",
@@ -114,9 +114,9 @@ function rows(who: Who, kind: KindInfo): Row[] {
       ],
       own: [
         <Chip>
-          <LinkIcon /> Its invite link
+          <LinkIcon /> Its link
         </Chip>,
-        "Anyone with its invite link can add it to a server they manage (camel-builder can give you the link). You can also apply to list it in Discord's App Directory.",
+        "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.",
       ],
     },
     {
@@ -129,9 +129,9 @@ function rows(who: Who, kind: KindInfo): Row[] {
       ],
       own: [
         <Chip>
-          <KeyRound /> Discord key
+          <KeyRound /> Token
         </Chip>,
-        "Make it on Discord's developer site (about 5 minutes). Discord gives you a key for it (a token): paste it here once. If you ever make a new key there, paste that one here too.",
+        "Make it on Discord's developer site (about 5 minutes), then paste its token here once: a token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
     {
@@ -158,7 +158,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Direct messages",
       camel: [
         dms(false),
-        `DMs show ${camelBot}, not its look. A DM goes to the Camel bot whose message the person replies to, or whose command or button they used last.`,
+        `DMs show ${camelBot}, not its look. ${camelBot} answers DMs for the Camel bot the person used last.`,
       ],
       own: [dms(true), `People message ${appName} directly, and only ${appName} answers.`],
     },
@@ -168,7 +168,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
         <Text>
           <MiniRow own={false} who={who} /> <Pill>#{kind.channel}</Pill>
         </Text>,
-        `Discord's add screen shows ${camelBot}. ${camelBot} joins a server once, then you pick a channel for each bot.`,
+        `Discord's add screen shows ${camelBot}. It joins each server once, for all your Camel bots there.`,
       ],
       own: [
         <Text>
@@ -185,7 +185,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
             <Pill key={other}>/{other}</Pill>
           ))}
         </Text>,
-        `In one server, all Camel bots show the same name and picture: the look of the first bot added there with a look of its own. Their commands keep their own names, like /${sharing[0]} and /${sharing[1]}.`,
+        `In one server, all Camel bots show the same name and picture. If several have a look, the one that joined the server first wins. Their commands keep their own names, like /${sharing[0]} and /${sharing[1]}.`,
       ],
       own: [<MiniRow own who={who} />, `${appName} always shows its own name and picture, and its commands never clash with Camel bots.`],
     },

@@ -9,7 +9,7 @@ import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
-import { otherLooks } from "@/lib/look-shown";
+import { lookInstead } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
@@ -72,15 +72,13 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
  */
 function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined }) {
   const saved = data?.profile;
-  const elsewhere = data ? otherLooks(data.servers, bot.id) : null;
-  const shown = saved?.displayName || bot.name;
+  const instead = data ? lookInstead(data.servers, bot.id) : null;
   return (
     <span className="text-[13px] text-muted-foreground">
-      {saved
-        ? `In its servers, camelBot takes on this look, so people see ${shown}, not camelBot${elsewhere ? `, except in ${elsewhere}` : ""}.`
-        : `In its servers, ${bot.name} shows as camelBot until you set a look here${elsewhere ? `, except in ${elsewhere}` : ""}.`}{" "}
-      Without a banner or About me of its own, it shows camelBot's. The command stays <code className="font-mono text-foreground">/{bot.name}</code> and Discord
-      keeps the APP tag. DMs and Discord's add screen always show camelBot.
+      {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`} DMs and
+      Discord's add screen always show camelBot.
+      {/* Only where another person's (or bot's) look shows: and the way out. */}
+      {instead ? ` ${instead}: to always show ${bot.name}'s own look, use your own app.` : null}
     </span>
   );
 }
@@ -146,7 +144,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           variant="grey"
           className={small}
           disabled={save.isPending}
-          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is its ${bot.avatarEmoji}`)}
+          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is now ${bot.avatarEmoji}`)}
         >
           <Smile aria-hidden />
           Use {bot.name}'s {bot.avatarEmoji} picture
@@ -195,8 +193,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             </Button>
           ) : null}
           {saved ? (
-            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name} looks like camelBot again`)}>
-              Use camelBot's look
+            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name}'s look is removed`)}>
+              Remove this look
             </Button>
           ) : null}
         </div>

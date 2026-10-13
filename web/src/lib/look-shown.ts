@@ -13,7 +13,8 @@ function shownElsewhere(servers: readonly ServerIdentity[], botId: string) {
   const elsewhere = servers.filter((server) => server.identity && server.identity.id !== botId);
   if (!elsewhere.length) return null;
   const shown = [...new Set(elsewhere.map((server) => server.identity!.name))];
-  return { names: listed([...new Set(elsewhere.map((server) => server.guildName ?? "a server"))]), one: shown.length === 1 ? shown[0]! : null };
+  const names = [...new Set(elsewhere.map((server) => server.guildName ?? "a server"))];
+  return { names: listed(names), many: names.length > 1, one: shown.length === 1 ? shown[0]! : null };
 }
 
 /** The servers that show another bot's look now: "Dice Goblins, where goblin-gm's look shows". */
@@ -22,11 +23,8 @@ export function otherLooks(servers: readonly ServerIdentity[], botId: string): s
   return found && `${found.names}, where ${found.one ? `${found.one}'s look shows` : "other bots' looks show"}`;
 }
 
-/**
- * For a bot with no look yet, about to get one: where it will show only if it was added before the bot shown there
- * now (which then stays): "in Dice Goblins, only if it was added there before goblin-gm".
- */
-export function lookIfFirst(servers: readonly ServerIdentity[], botId: string): string | null {
+/** The same as a sentence of its own: "Dice Goblins shows goblin-gm's look instead". */
+export function lookInstead(servers: readonly ServerIdentity[], botId: string): string | null {
   const found = shownElsewhere(servers, botId);
-  return found && `in ${found.names}, only if it was added there before ${found.one ?? "the bot whose look shows there now"}`;
+  return found && `${found.names} ${found.many ? "show" : "shows"} ${found.one ? `${found.one}'s look` : "other bots' looks"} instead`;
 }

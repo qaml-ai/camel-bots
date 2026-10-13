@@ -16,6 +16,9 @@ import { AppTag, Callout, clock, Pill, Tag, UserFace } from "./discord-bits";
  * its own; and camelBot in DMs. As checked in Discord (desktop) in October 2026.
  */
 
+/** What camelBots adds after every bot's About me in Discord, on Camel's app and own apps (PR #173's line). */
+const MADE_WITH = "Made with camelBots · bots.camelai.com";
+
 /** How the bot looks: its picture, or its emoji until it has one (on a round tile of `color`, as it's drawn for Discord). */
 export interface Look {
   emoji: string;
@@ -212,6 +215,8 @@ function Commands(props: SceneProps) {
               <Callout on={t >= start + 500}>
                 <span>{appAuthor(props).name}</span>
               </Callout>
+              {/* Why its heading says camelBot (or its own app). */}
+              <Tag on={t >= start + 500}>listed under {appAuthor(props).name}</Tag>
             </div>
             <div className="flex items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1">
               {author(props, 22).face}
@@ -287,8 +292,9 @@ function Chatting(props: SceneProps) {
 
 /**
  * 3. Profile: clicking its name opens its profile in this server. On Camel's app: its picture and name, camelBot's tag
- * (camelBot#8972) with the commands badge in small print, and camelBot's own banner and About me, which a look without
- * its own shows; no status of its own. On its own app, its own profile. Mutual servers and roles are left out.
+ * (camelBot#8972) with the commands badge in small print, and camelBot's banner, which a look without one of its own
+ * shows; no status of its own. On its own app, its own profile everywhere. Either way its About me, then the greyed
+ * line camelBots adds after every bot's (MADE_WITH). Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
   const { own, kind, camel } = props;
@@ -308,7 +314,7 @@ function Profile(props: SceneProps) {
       {t >= open ? (
         <div className="absolute top-12 right-3.5 z-10 w-[min(250px,calc(100%-28px))] animate-in rounded-[10px] bg-[#111214] shadow-[0_10px_30px_rgb(0_0_0/0.6)] duration-300 fade-in slide-in-from-bottom-2">
           <Tag on={t >= open + 500} className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">
-            {own ? "its own profile" : "its profile in this server"}
+            {own ? "its profile everywhere" : `its profile in this server: ${camel.name} in small print`}
           </Tag>
           <div className={cn("relative h-10 rounded-t-[10px]", own ? "bg-[#4e5058]" : "bg-brand")} style={own ? undefined : camelBanner(camel)}>
             <span aria-hidden className="absolute top-3 right-2 grid size-5 place-items-center rounded-full bg-black/55 text-white">
@@ -333,7 +339,8 @@ function Profile(props: SceneProps) {
                 </span>
               </div>
             )}
-            <div className="line-clamp-3 text-[13px] text-foreground">{own ? kind.profile.about : (camel.bio ?? "")}</div>
+            <div className="line-clamp-2 text-[13px] text-foreground">{kind.profile.about}</div>
+            <div className="truncate text-[11px] text-foreground opacity-60">{MADE_WITH}</div>
             <div className="mt-1 truncate rounded-md bg-[#1e1f22] px-2 py-1 text-[12px] text-dc-faint">Message @{who.name}</div>
           </div>
         </div>
@@ -370,7 +377,7 @@ function Dms(props: SceneProps) {
             face={who.face}
             name={<Callout on={t >= reply + 500}>{who.name}</Callout>}
             app
-            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `passed to ${name}, whose command you used last`}</Tag>}
+            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `${who.name} answers DMs for the Camel bot you used last`}</Tag>}
           >
             <Markdown text={kind.reply} />
           </SceneMessage>

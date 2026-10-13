@@ -12,7 +12,7 @@ import type { Look } from "./scenes";
 import { StepHead } from "./step-head";
 
 /**
- * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, three short facts
+ * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, four short facts
  * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
  * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
  * On Camel's app the examples show the bot with its look (on by default): its name and its emoji as its picture.
@@ -77,6 +77,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
         Commands like <Pill>{`/${name} ${command}`}</Pill>
       </>,
       "Ready now, nothing to set up",
+      "Only you can add it to servers",
     ],
   },
   {
@@ -94,6 +95,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
       ) : (
         "About 5 minutes on Discord's developer site. We walk you through it."
       ),
+      "Anyone with its link can add it",
     ],
   },
 ];

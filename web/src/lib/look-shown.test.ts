@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ServerIdentity } from "@/api/types";
-import { lookIfFirst, otherLooks } from "./look-shown";
+import { lookInstead, otherLooks } from "./look-shown";
 
 const server = (guildName: string, identity: string | null): ServerIdentity => ({
   guildId: guildName, guildName, identity: identity ? { id: identity, name: identity, emoji: "🎲", mine: false } : null, others: [], reason: identity ? "first" : "none",
@@ -14,8 +14,8 @@ it("names only the servers where another bot's look shows", () => {
   expect(otherLooks([server("Dice Goblins", "goblin-gm"), server("Book Club", "penny"), server("Den", "penny")], "mochi")).toBe("Dice Goblins, Book Club and Den, where other bots' looks show");
 });
 
-it("for a bot with no look yet, says where it shows only if it was added first", () => {
-  expect(lookIfFirst([server("Book Club", null)], "mochi")).toBeNull();
-  expect(lookIfFirst([server("Dice Goblins", "goblin-gm")], "mochi")).toBe("in Dice Goblins, only if it was added there before goblin-gm");
-  expect(lookIfFirst([server("Dice Goblins", "goblin-gm"), server("Den", "penny")], "mochi")).toBe("in Dice Goblins and Den, only if it was added there before the bot whose look shows there now");
+it("says it as a sentence of its own", () => {
+  expect(lookInstead([server("Book Club", null)], "mochi")).toBeNull();
+  expect(lookInstead([server("Dice Goblins", "goblin-gm")], "mochi")).toBe("Dice Goblins shows goblin-gm's look instead");
+  expect(lookInstead([server("Dice Goblins", "goblin-gm"), server("Den", "penny")], "mochi")).toBe("Dice Goblins and Den show other bots' looks instead");
 });
