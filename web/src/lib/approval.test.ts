@@ -57,6 +57,7 @@ it("asks plainly for any other tool that waits for an approval", () => {
     title: "Allow “switch app”?",
     detail: "camel-builder wants to run this for mochi. It runs only if you allow it.",
     confirm: "Allow",
+    cancel: "Not now",
     tone: "blurple",
   });
   expect(approvalWords("web_search", { query: "dice" }, null).detail).toBe("camel-builder wants to run this. It runs only if you allow it.");

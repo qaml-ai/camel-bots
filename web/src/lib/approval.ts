@@ -181,7 +181,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
         confirm: "Allow",
         tone: "blurple",
-        cancel: "Cancel",
+        cancel: "Not now",
         busy: "Running…",
         done: "You allowed it",
         declined: "Not allowed",

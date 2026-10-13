@@ -358,7 +358,7 @@ export class BuilderDm {
         content: lines.join("\n"),
         components: [row([
           button(typeof known?.yes === "function" ? known.yes(name ?? "this bot") : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
-          button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
+          button(known?.no ?? "Not now", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };
     }
