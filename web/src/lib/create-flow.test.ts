@@ -1,6 +1,8 @@
 import { KNOWN_NAMES } from "@known-names";
 import { describe, expect, it } from "vitest";
-import { appNameProblem, flowSteps, freePictures, isKnownName, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture } from "./create-flow";
+import {
+  appNameProblem, flowSteps, freeColor, freePictures, isKnownName, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURE_PALETTE, pictureColor, pictureKey, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture, usedPictures,
+} from "./create-flow";
 
 describe("the steps", () => {
   it("are 3 on Camel's app and 4 on your own app", () => {
@@ -105,13 +107,44 @@ describe("names on Camel's app", () => {
 });
 
 describe("pictures", () => {
-  it("leave out the ones your bots use, and suggest the kind's own when it's free", () => {
-    expect(freePictures([])).toEqual(PICTURES);
-    expect(freePictures(["🎲", "🧠"])).toEqual(PICTURES.slice(2));
-    expect(suggestPicture("Roll dice", [])).toBe("🎲");
-    expect(suggestPicture("Roll dice", ["🎲", "🧠", "👋"])).toBe("💡");
-    expect(suggestPicture("Something else", [])).toBe("🤖");
-    expect(suggestPicture("Roll dice", PICTURES)).toBe("🎲");
+  const used = (...pictures: Array<[string, string?]>) => pictures.map(([emoji, color]) => pictureKey(emoji, color));
+
+  it("are an emoji on a colour: each emoji's own by default, and the same emoji on another colour is another picture", () => {
+    expect(PICTURES.length).toBeGreaterThanOrEqual(30);
+    expect(freePictures([])).toEqual(PICTURES.map((emoji) => ({ emoji, color: PICTURE_COLORS[emoji] })));
+    expect(pictureKey("🎲")).toBe(pictureKey("🎲", "#5865f2"));
+    expect(pictureKey("🎲", "#9b59b6")).not.toBe(pictureKey("🎲"));
+    // Not one of the emoji to pick (camel-builder can pick any): no colour of its own.
+    expect(pictureColor("🦖")).toBeNull();
+    expect(pictureColor("🦖", "#c0392b")).toBe("#c0392b");
+  });
+
+  it("taken by another of your bots, show on the next colour free with them; one on every colour is left out", () => {
+    const free = freePictures(used(["🎲"], ["🎲", "#9b59b6"], ["🧠", "#9b59b6"]));
+    // 🎲 on its own colour (indigo) and on the next (purple) are taken: pink. 🧠 on purple is taken, but on its own it's free.
+    expect(free.find((picture) => picture.emoji === "🎲")).toEqual({ emoji: "🎲", color: "#e0457b" });
+    expect(free.find((picture) => picture.emoji === "🧠")).toEqual({ emoji: "🧠", color: PICTURE_COLORS["🧠"] });
+    expect(freeColor("👋", used(...PICTURE_PALETTE.map(({ color }): [string, string] => ["👋", color])))).toBeNull();
+    expect(freePictures(used(...PICTURE_PALETTE.map(({ color }): [string, string] => ["👋", color]))).some((picture) => picture.emoji === "👋")).toBe(false);
+  });
+
+  it("suggest the kind's own when it's free, else the first emoji free on its own colour", () => {
+    expect(suggestPicture("Roll dice", [])).toEqual({ emoji: "🎲", color: "#5865f2" });
+    expect(suggestPicture("Roll dice", used(["🎲"], ["🧠"], ["👋"]))).toEqual({ emoji: "💡", color: PICTURE_COLORS["💡"] });
+    // The dice on another colour doesn't take the dice on its own.
+    expect(suggestPicture("Roll dice", used(["🎲", "#c0392b"])).emoji).toBe("🎲");
+    expect(suggestPicture("Something else", [])).toEqual({ emoji: "🤖", color: PICTURE_COLORS["🤖"] });
+  });
+
+  it("your bots show: their emoji on their colour, unless they show a picture of their own", () => {
+    const bot = (avatarEmoji: string, extra: { avatarColor?: string | null; picture?: string | null; app?: { avatarUrl: string | null } | null } = {}) => ({ avatarEmoji, ...extra });
+    expect(usedPictures([bot("🎲"), bot("🧠", { avatarColor: "#9b59b6" }), bot("👋", { picture: "/bot-pictures/b1/abc" }), bot("💡", { app: { avatarUrl: "https://cdn/x.png" } }), bot("🐙", { app: { avatarUrl: null } })]))
+      .toEqual([pictureKey("🎲"), pictureKey("🧠", "#9b59b6"), pictureKey("🐙")]);
+  });
+
+  it("are drawn on the colours to pick from: every emoji's own is one of them", () => {
+    const colors = PICTURE_PALETTE.map(({ color }) => color);
+    for (const emoji of PICTURES) expect(colors).toContain(PICTURE_COLORS[emoji]);
   });
 });
 

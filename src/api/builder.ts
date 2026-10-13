@@ -1557,9 +1557,20 @@ export class Builder {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
           const app = (await db.query("select app from discord_bots where bot = $1", [found.id])).rows[0]?.app as string | null;
-          const patch = parsed(S.UpdateBot, { ...(app ? {} : { name: args.name }), description: args.description, avatarEmoji: args.emoji, paused: args.paused });
+          // A new emoji is its picture (in place of an uploaded one) on its own colour: the colour picked for the old one
+          // could make it another of the person's bots' picture. Its emoji as it is changes nothing.
+          const emojiChanges = args.emoji !== undefined && args.emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
+          const patch = parsed(S.UpdateBot, {
+            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused,
+            ...(emojiChanges ? { avatarEmoji: args.emoji, avatarColor: null } : {}),
+          });
           const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : [])];
           if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description or paused");
+          // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
+          // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
+          if (!app && emojiChanges && await bots.profiles.get(found.id)) {
+            throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings, under Picture (that changes both), or to send a picture for set_bot_profile.`);
+          }
           if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
           if (Object.values(patch).some(value => value !== undefined)) {
             try { await bots.update(owner, found.id, patch); }
@@ -1592,6 +1603,10 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "set_bot_profile", async () => {
             if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
+            // No picture would leave camelBot's in Discord and its emoji in Camel: its emoji there is the web app's to draw.
+            if (args.avatar === "none") {
+              throw new Error(`Its picture is one, in Camel and in Discord, and camel-builder can't draw its emoji as its picture there. To go back to its emoji, the person uses "Use ${found.name}'s ${(await bots.get(caller.owner, found.id)).avatarEmoji} picture" under Look in Discord in its Settings; to change it, send a picture.`);
+            }
             const picture = async (path: string | undefined) => {
               if (path === undefined) return undefined;
               if (path === "none") return null;
@@ -1607,7 +1622,10 @@ export class Builder {
               ...(args.banner !== undefined ? { banner: await picture(args.banner) } : {}),
             };
             if (!Object.keys(input).length) throw new Error("Nothing to change: pass displayName, bio, avatar, banner or clear");
-            return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, input) };
+            const saved = await bots.saveServerProfile(caller.owner, found.id, input);
+            // Its picture is the bot's everywhere: Camel shows it too, in place of its emoji.
+            if (input.avatar) await bots.update(caller.owner, found.id, { picture: input.avatar });
+            return { bot: found, ...saved };
           }, async kept => kept);
         },
       }),

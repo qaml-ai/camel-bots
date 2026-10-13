@@ -13,7 +13,7 @@ function memory() {
 
 describe("ideaBot", () => {
   it("suggests what the create flow would, beside the person's bots", () => {
-    expect(ideaBot("A dice bot that rolls d20s for our game night", [])).toEqual({ name: "mochi", description: "A dice bot that rolls d20s for our game night", avatarEmoji: "🎲" });
+    expect(ideaBot("A dice bot that rolls d20s for our game night", [])).toEqual({ name: "mochi", description: "A dice bot that rolls d20s for our game night", avatarEmoji: "🎲", avatarColor: "#5865f2" });
     // Taken names and pictures are skipped.
     const taken = ideaBot("roll dice", [bot("b1", "mochi")]);
     expect(taken.name).toBe("clatter");
@@ -31,7 +31,7 @@ describe("startIdea", () => {
     const made: IdeaStarted = { bot: bot("b9", "quizzy"), created: true };
     const api = { idea: vi.fn(async () => ({ prompt, botId: null })), startIdea: vi.fn(async () => made) };
     expect(await startIdea(api, "i1", [], storage)).toBe(made);
-    expect(api.startIdea).toHaveBeenCalledWith("i1", { name: "quizzy", description: prompt, avatarEmoji: "🧠" });
+    expect(api.startIdea).toHaveBeenCalledWith("i1", { name: "quizzy", description: prompt, avatarEmoji: "🧠", avatarColor: "#e67e22" });
     expect(storage.items.get(KICKOFF_KEY("b9"))).toBe(prompt);
   });
 

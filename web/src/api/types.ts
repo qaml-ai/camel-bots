@@ -285,6 +285,10 @@ export const botSchema = z.object({
   name: z.string(),
   description: z.string(),
   avatarEmoji: z.string(),
+  /** The colour behind its emoji; null: its emoji's own (PICTURE_COLORS). Absent from older servers. */
+  avatarColor: z.string().nullable().optional().transform((color) => color ?? null),
+  /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
+  picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
@@ -803,11 +807,15 @@ export type Idea = z.output<typeof ideaSchema>;
 /** Its bot: made by this call (`created`), or by an earlier one. */
 export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
 export type IdeaStarted = z.output<typeof ideaStartedSchema>;
-export type StartIdea = { name: string; description: string; avatarEmoji?: string };
+export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
-export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
-/** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
-export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });
+/** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor">> & { paused?: boolean; picture?: string | null };
+/**
+ * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its
+ * picture: its emoji on `avatarColor`, or on Camel's app `picture` (a data: URI).
+ */
+export type NewBot = { description: string; avatarEmoji?: string; avatarColor?: string } & ({ name: string; appId?: never; picture?: string } | { appId: string; name?: never; picture?: never });
 
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {

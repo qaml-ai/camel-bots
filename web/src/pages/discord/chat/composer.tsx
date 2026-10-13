@@ -5,6 +5,7 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { completeMention, findMentions, typingMention } from "@/lib/mentions";
 import { statusLine } from "@/lib/status";
+import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import type { ChatUi } from "./chat-store";
 
@@ -112,7 +113,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
                 }}
                 className={cn("flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5", index === current && "bg-white/10")}
               >
-                <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
+                <BotPicture {...faceOf(bot)} className="size-6 text-[24px]" />
                 <span className="font-medium text-dc-strong">{bot.name}</span>
                 <span className="ml-auto text-xs text-muted-foreground">{statusLine(bot).text}</span>
               </div>

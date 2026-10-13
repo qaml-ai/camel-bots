@@ -4,7 +4,7 @@ import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Tr
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type DiscordApp, type PresenceStatus } from "@/api";
-import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useUpdateBot } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useServerProfile, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -18,8 +18,11 @@ import { Switch } from "@/components/ui/switch";
 import { newNameRefusal } from "@known-names";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
-import { imageDataUri } from "@/lib/image";
-import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { emojiPicture, imageDataUri } from "@/lib/image";
+import { LOOK_LIMITS, profileImage } from "@/lib/look";
+import { slugName } from "@/lib/naming";
+import { pictureColor, usedPictures, type EmojiPicture } from "@/lib/create-flow";
+import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
@@ -345,8 +348,8 @@ function NameRow({ bot }: { bot: Bot }) {
 const discordSays = (error: unknown) => errorText(error);
 
 /** Why its own app's name and picture can't change now (its app isn't ready). */
-const lockedHint = (status: DiscordApp["status"]) =>
-  status === "needs_token" ? "You can change it after you paste a new token." : status === "disabled" ? "You can't change it while its Discord app is turned off." : "You can't change it: its Discord app was deleted.";
+const lockedHint = (status: DiscordApp["status"], what: "it" | "them" = "it") =>
+  status === "needs_token" ? `You can change ${what} after you paste a new token.` : status === "disabled" ? `You can't change ${what} while its Discord app is turned off.` : `You can't change ${what}: its Discord app was deleted.`;
 
 /** On its own app the name is the app's, and changes it in Discord too; the bot's name in Camel follows. */
 function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
@@ -411,44 +414,56 @@ function useAppUpdate(appId: string, botId: string) {
   });
 }
 
-/** Its picture on Camel's app: an emoji, shown in Camel only (its picture in Discord is its look's). It saves on click. */
+/**
+ * Its picture on Camel's app: an emoji on a colour, or the picture uploaded for it (Look in Discord uploads one), which
+ * picking an emoji replaces. Your other bots' pictures can't be picked. It saves on click. One picture: with a look in
+ * Discord, the emoji goes there too (drawn on its colour), so Camel and Discord never show different ones.
+ */
 function PictureRow({ bot }: { bot: Bot }) {
+  const client = useQueryClient();
   const update = useUpdateBot(bot.id);
+  const bots = useBots();
+  const look = useServerProfile(bot.id).data?.profile ?? null;
+  const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
+  const pick = (chosen: EmojiPicture) =>
+    update.mutate(
+      { avatarEmoji: chosen.emoji, avatarColor: chosen.color, ...(bot.picture ? { picture: null } : {}) },
+      {
+        onSuccess: () => {
+          if (!look) return;
+          api.saveServerProfile(bot.id, { avatar: emojiPicture(chosen.emoji, chosen.color) }).then(
+            (fresh) => client.setQueryData(keys.serverProfile(bot.id), fresh),
+            (error) => toast.error(`${bot.name}'s picture is saved in Camel, but not in Discord: ${errorText(error)}`),
+          );
+        },
+      },
+    );
   return (
-    <Row title="Picture" hint="Its emoji here in Camel. Its picture in Discord is under Look in Discord, below." column>
-      <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
-        {EMOJI_CHOICES.map((emoji) => (
-          <button
-            key={emoji}
-            type="button"
-            role="radio"
-            aria-checked={emoji === bot.avatarEmoji}
-            aria-label={emoji}
-            onClick={() => emoji !== bot.avatarEmoji && update.mutate({ avatarEmoji: emoji })}
-            className={cn(
-              "grid size-10 place-items-center rounded-full bg-muted text-xl transition-colors outline-none hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring",
-              emoji === bot.avatarEmoji && "ring-2 ring-brand",
-            )}
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
+    <Row title="Picture" hint="Its picture here in Camel, and in its look in Discord when it has one. To use a picture of your own, upload it under Look in Discord, below." column>
+      <PicturePicker
+        label={`Picture for ${bot.name}`}
+        value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
+        upload={bot.picture}
+        used={used}
+        onEmoji={pick}
+      />
     </Row>
   );
 }
 
-/** Its own app's picture, in Discord too, and More profile options (About me, presence). */
+/** Its own app's picture and banner, in Discord too, and More profile options (About me, presence). */
 function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
   const own = bot.app!;
   const locked = own.status !== "ready";
   const update = useAppUpdate(own.id, bot.id);
   const file = useRef<HTMLInputElement>(null);
+  const bannerFile = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const banner = app?.bannerUrl ?? null;
   return (
     <Row
-      title="Picture"
-      hint={locked ? lockedHint(own.status) : "Changes it in Discord too."}
+      title="Picture and banner"
+      hint={locked ? lockedHint(own.status, "them") : "Changes them in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
       column
     >
@@ -457,6 +472,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
         <input
           ref={file}
           type="file"
+          name="picture"
           accept="image/png,image/jpeg,image/gif,image/webp"
           className="sr-only"
           tabIndex={-1}
@@ -479,6 +495,46 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
           Upload a picture
         </Button>
       </div>
+      {/* Its banner (PATCH /users/@me, as the picture): what its profile shows above its picture. */}
+      {app ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {banner ? <img src={banner} alt="" className="aspect-[5/2] h-16 rounded-md object-cover" /> : null}
+          <input
+            ref={bannerFile}
+            type="file"
+            name="banner"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden
+            onChange={async (event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = "";
+              if (!picked) return;
+              setProblem(null);
+              try {
+                const uri = await profileImage(picked, "banner");
+                update.mutate({ banner: uri }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is updated in Discord`) });
+              } catch (error) {
+                setProblem(errorText(error));
+              }
+            }}
+          />
+          <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => bannerFile.current?.click()}>
+            {banner ? "Change the banner" : "Add a banner"}
+          </Button>
+          {banner ? (
+            <Button
+              variant="text-link"
+              className={small}
+              disabled={locked || update.isPending}
+              onClick={() => update.mutate({ banner: null }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is removed in Discord`) })}
+            >
+              Remove the banner
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {!locked && app ? <ProfileMore key={app.id} bot={bot} app={app} /> : null}
     </Row>
   );
@@ -512,7 +568,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
           <textarea
             id={aboutId}
             rows={3}
-            maxLength={400}
+            maxLength={LOOK_LIMITS.appAbout}
             value={about}
             placeholder="What it does, in a line or two."
             onChange={(event) => setAbout(event.target.value)}

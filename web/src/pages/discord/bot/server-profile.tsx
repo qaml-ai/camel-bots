@@ -4,24 +4,24 @@ import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { newNameRefusal } from "@known-names";
 import { api, type Bot, type BotProfile, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
-import { errorText, keys, useServerProfile } from "@/api/queries";
+import { errorText, keys, storeBot, useCamelBot, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { ProfileCard } from "@/components/discord/profile-card";
 import { Button } from "@/components/ui/button";
-import { PICTURE_COLORS } from "@/lib/create-flow";
-import { emojiPicture, imageDataUri } from "@/lib/image";
+import { pictureColor } from "@/lib/create-flow";
+import { emojiPicture } from "@/lib/image";
+import { LOOK_LIMITS, profileImage } from "@/lib/look";
 import { lookInstead, sharesAServer } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
 /** Discord's limits for a member's nick and bio. */
-const NAME_MAX = 32;
-const BIO_MAX = 190;
+const NAME_MAX = LOOK_LIMITS.name;
+const BIO_MAX = LOOK_LIMITS.bio;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
-
-/** A picture file as Discord takes a member's: PNG when it fits, else JPEG (no WebP), 700 KB at most. */
-const pictureOf = (file: File, width: number, height: number) => imageDataUri(file, width, height, 700 * 1024, "image/jpeg");
 
 function useSaveProfile(botId: string) {
   const client = useQueryClient();
@@ -85,8 +85,11 @@ function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined })
 }
 
 function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
+  const client = useQueryClient();
   const save = useSaveProfile(bot.id);
   const saved = data.profile;
+  const camel = useCamelBot();
+  const color = pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#5865f2";
   const [name, setName] = useState(saved?.displayName ?? "");
   const [bio, setBio] = useState(saved?.bio ?? "");
   const [problem, setProblem] = useState<string | null>(null);
@@ -99,17 +102,32 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
   // A new display name that's a known one (a popular bot's, Discord's or camel's own): said under it, with Save off.
   const nameRefused = newNameRefusal(name.trim(), saved?.displayName)?.text ?? null;
-  const send = (patch: ProfilePatch | null, done: string) => {
+  const send = (patch: ProfilePatch | null, done: string, then?: () => void) => {
     setProblem(null);
-    save.mutate(patch, { onSuccess: () => toast.success(done), onError: (error) => setProblem(errorText(error)) });
+    save.mutate(patch, {
+      onSuccess: () => {
+        toast.success(done);
+        then?.();
+      },
+      onError: (error) => setProblem(errorText(error)),
+    });
+  };
+  // Its picture is the same in Camel: an upload shows there too; its emoji here makes Camel show its emoji again.
+  const pictureInCamel = (picture: string | null) => {
+    if (picture === null && !bot.picture) return;
+    api.updateBot(bot.id, { picture }).then(
+      (fresh) => storeBot(client, fresh),
+      (error) => setProblem(errorText(error)),
+    );
   };
   const picked = (kind: "avatar" | "banner") => async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     try {
-      const uri = kind === "avatar" ? await pictureOf(file, 512, 512) : await pictureOf(file, 960, 384);
-      send({ [kind]: uri }, kind === "avatar" ? `${bot.name}'s picture is saved` : `${bot.name}'s banner is saved`);
+      const uri = await profileImage(file, kind);
+      if (kind === "avatar") send({ avatar: uri }, `${bot.name}'s picture is saved, in Camel and Discord`, () => pictureInCamel(uri));
+      else send({ banner: uri }, `${bot.name}'s banner is saved`);
     } catch (error) {
       setProblem(errorText(error));
     }
@@ -124,27 +142,19 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
       : `${bot.name}'s look is removed: it shows as camelBot in all its servers`;
   return (
     <div className="grid gap-3">
-      {/* What people see on its profile card in a server it shows in. */}
-      <div role="group" aria-label="Preview" className="overflow-hidden rounded-lg border bg-dc-field sm:max-w-sm">
-        <div
-          className="h-16 bg-cover bg-center"
-          style={saved?.bannerUrl ? { backgroundImage: `url("${saved.bannerUrl}")` } : { background: PICTURE_COLORS[bot.avatarEmoji] ?? "var(--color-brand)" }}
-        />
-        <div className="-mt-7 flex items-end gap-2 px-3">
-          {saved?.avatarUrl ? (
-            <BotPicture picture={saved.avatarUrl} emoji={bot.avatarEmoji} className="size-14 border-4 border-dc-field text-[56px]" />
-          ) : (
-            <CamelAvatar className="size-14 border-4 border-dc-field" />
-          )}
-        </div>
-        <div className="grid gap-0.5 px-3 pt-1 pb-3">
-          <div className="flex items-center gap-1.5">
-            <strong className="truncate font-semibold text-dc-strong">{saved ? shownName : "camel"}</strong>
-            <AppTag />
-          </div>
-          {saved?.bio ? <p className="text-[13px] whitespace-pre-line text-muted-foreground">{saved.bio}</p> : null}
-        </div>
-      </div>
+      {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own. */}
+      <ProfileCard
+        role="group"
+        aria-label="Preview"
+        className="rounded-lg border sm:max-w-sm"
+        banner={saved?.bannerUrl ?? camel.bannerUrl}
+        bannerColor="var(--color-brand)"
+        face={saved?.avatarUrl ? <BotPicture picture={saved.avatarUrl} emoji={bot.avatarEmoji} className="size-14 text-[56px]" /> : <CamelBotFace camel={camel} size={56} />}
+        name={saved ? shownName : camel.name}
+        tag={<AppTag />}
+        username={camel.tag}
+        bio={saved?.bio ?? camel.bio}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <input ref={avatarFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={picked("avatar")} />
         <input ref={bannerFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={picked("banner")} />
@@ -156,10 +166,11 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           variant="grey"
           className={small}
           disabled={save.isPending}
-          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is now ${bot.avatarEmoji}`)}
+          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, color) }, `${bot.name}'s picture is its ${bot.avatarEmoji}, in Camel and Discord`, () => pictureInCamel(null))}
         >
           <Smile aria-hidden />
-          Use {bot.name}'s {bot.avatarEmoji} picture
+          {/* With an uploaded picture, it's going back to its emoji. */}
+          {bot.picture ? `Use the ${bot.avatarEmoji} emoji instead` : `Use ${bot.name}'s ${bot.avatarEmoji} picture`}
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}
@@ -225,7 +236,14 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             </Button>
           ) : null}
           {saved ? (
-            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, removed)}>
+            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() =>
+                // The server takes its uploaded picture with it: Camel shows its emoji again.
+                send(null, removed, () => {
+                  void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
+                  void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+                })
+              }
+            >
               Remove {bot.name}'s look
             </Button>
           ) : null}

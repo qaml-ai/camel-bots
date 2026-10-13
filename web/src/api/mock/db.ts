@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type Me, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 
@@ -7,7 +7,13 @@ import { usesInLastDay } from "@/lib/activity";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels"> & { bindings: Array<Omit<Binding, "camelInstalled">>; notAddedChannels?: Bot["notAddedChannels"] };
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture"> & {
+  bindings: Array<Omit<Binding, "camelInstalled">>;
+  notAddedChannels?: Bot["notAddedChannels"];
+  /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
+  avatarColor?: string | null;
+  picture?: string | null;
+};
 export interface MockBot {
   bot: StoredBot;
   kind: Kind;
@@ -108,10 +114,18 @@ export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji:
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
 /** A bot as the server sends it, with whether camel is in each of its channels' servers now, and its uses of the day. */
+/**
+ * A request body the server takes: 1 MiB at most (src/discord/http.ts), above which it answers 413 with no JSON, which
+ * the web shows as "Something went wrong. Try again." (web/src/api/real.ts), as a request the mock gets here would.
+ */
+export function fitsRequest(body: unknown): void {
+  if (new Blob([JSON.stringify(body)]).size > 1 << 20) throw new ApiError(413, "http_413", "Something went wrong. Try again.");
+}
+
 export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   return structuredClone({
-    ...bot, usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...bot, avatarColor: bot.avatarColor ?? null, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });
 }
