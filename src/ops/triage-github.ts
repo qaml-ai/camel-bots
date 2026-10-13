@@ -108,6 +108,26 @@ export class GitHubApp {
   }
 
   /**
+   * A token to read the repository with, for camelRun to give GitHub's MCP server (Triage.exchange): asked of GitHub
+   * for this one repository with Contents, Pull requests and Metadata read and nothing else, whatever the installation
+   * was granted. Not the token this app writes issues with, and never kept here. Good for an hour, as GitHub makes them.
+   */
+  async readToken(): Promise<{ token: string; expiresAt: Date }> {
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = `${b64(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64(JSON.stringify({ iat: now - 60, exp: now + 540, iss: this.config.appId }))}`;
+    const jwt = `${unsigned}.${b64(createSign("RSA-SHA256").update(unsigned).sign(this.key))}`;
+    const response = await this.send("POST", `/app/installations/${this.config.installationId}/access_tokens`, jwt, { repositories: [this.name], permissions: { contents: "read", pull_requests: "read", metadata: "read" } });
+    if (!response.ok) throw await GitHubApp.failed(response, "the read token request");
+    const answer = await response.json() as { token?: unknown; expires_at?: unknown; permissions?: Record<string, string> };
+    const expiresAt = new Date(String(answer.expires_at));
+    if (typeof answer.token !== "string" || !/^[\x21-\x7e]{1,8192}$/.test(answer.token) || Number.isNaN(expiresAt.getTime())) throw new GitHubError(502, "GitHub's read token answer had no token");
+    // GitHub answers what it granted: anything beyond reading, and the token is not handed on.
+    const granted = Object.entries(answer.permissions ?? {});
+    if (granted.some(([name, level]) => level !== "read" || !["contents", "pull_requests", "metadata"].includes(name))) throw new GitHubError(502, "GitHub granted the read token more than was asked");
+    return { token: answer.token, expiresAt };
+  }
+
+  /**
    * One call about the repository's issues (`path` after `/repos/<owner>/<repo>`: ISSUE_PATHS only), with an
    * installation token. A 401 drops the token and tries once more with a new one. `gone`: answer null for a 404 or 410.
    */
