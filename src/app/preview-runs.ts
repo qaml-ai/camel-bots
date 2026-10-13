@@ -109,6 +109,18 @@ export async function previewLayout(db: Db, bot: string, messageId: string): Pro
   return rows.length > 0;
 }
 
+/**
+ * Whether a bot's test channel runs posted a message (a reply or a send, its agent turns' too): the preview's ledger
+ * of its own messages, so a preview refuses an edit or delete of anyone else's as the live host does.
+ */
+export async function previewSent(db: Db, bot: string, messageId: string): Promise<boolean> {
+  const { rows } = await db.query(`
+    select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
+    limit 1`, [bot, messageId]);
+  return rows.length > 0;
+}
+
 export class PreviewRuns {
   private readonly db: Db;
   /** Who waits on each bot's runs in this process. */

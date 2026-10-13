@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PreviewRest, RecordingDiscordHost, previewMentionsBot, type PreviewAction } from "../src/app/preview.ts";
-import { PREVIEW_KEEP, PreviewRuns, previewLayout, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
+import { PREVIEW_KEEP, PreviewRuns, previewLayout, previewSent, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
 import type { MessageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -47,7 +47,7 @@ test("a preview records a layout as the bot wrote it, refuses what Discord refus
       { type: "row" as const, components: [{ type: "select" as const, customId: "role", options: [{ label: "Red", value: "red" }], placeholder: "Role" }] },
     ],
   }, { type: "separator" as const, divider: false }, { type: "text" as const, content: "-# updated daily" }];
-  const host = new RecordingDiscordHost(message("rules"), { sentLayout: async id => id === "500000000000000009" });
+  const host = new RecordingDiscordHost(message("rules"), { sentLayout: async id => id === "500000000000000009", sent: async id => id === "500000000000000009" || id === "500000000000000008" });
   const files = [{ name: "logo.png", data: new Uint8Array([1]) }, { name: "rules.pdf", data: new Uint8Array([1]) }];
   const { id } = await host.send("100000000000000001", { layout, files });
   const sent = host.actions[0];
@@ -120,6 +120,9 @@ test("a test channel's layout messages, sent as one or edited into one, stay lay
   assert.equal(await previewLayout(db, "quiz", "700000000000000001"), false);
   const unfinished = await runs.start({ bot: "dice", owner: "ana", actor: "person", code: "saved", request: { kind: "command", command: "panel", options: {} } });
   assert.equal(await previewLayout(db, "dice", "700000000000000009"), false, `run ${unfinished} has no actions yet`);
+  // The bot's own messages, for its edits and deletes: what it sent or replied, not what it only edited, nor another bot's.
+  assert.deepEqual(await Promise.all(["700000000000000001", "700000000000000002", "700000000000000003"].map(id => previewSent(db, "dice", id))), [true, true, false]);
+  assert.equal(await previewSent(db, "quiz", "700000000000000001"), false);
 });
 
 test("the transcript: runs as they start and end, news waited for, kept to the newest, and told to the builder once", async () => {

@@ -54,8 +54,8 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
 
 /**
  * The Discord part of a preview's BotHost: messages are checked as the real host checks them (sizes, embeds,
- * components, namespaced custom ids) and recorded, never sent. Any channel and message are accepted: the preview has
- * no guild, and the builder sees what the bot tried.
+ * components, namespaced custom ids) and recorded, never sent. Any channel is accepted (the preview has no guild, and
+ * the builder sees what the bot tried), but as live, only the bot's own messages may be edited or deleted.
  */
 type DiscordHost = BotHost["discord"];
 
@@ -73,17 +73,20 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly live: ((channel: Snowflake) => Promise<boolean>) | null;
   /** Whether an earlier run's message is a layout (sent as one, or edited into one): it can't be edited back. */
   private readonly sentLayout: ((messageId: Snowflake) => Promise<boolean>) | null;
+  /** Whether an earlier run posted a message (the preview's ledger): the bot may edit and delete only its own. */
+  private readonly sent: ((messageId: Snowflake) => Promise<boolean>) | null;
   /** The channels and roles made in this event. */
   private readonly made = new Set<Snowflake>();
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
     manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
-    live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>;
+    live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
+    this.sent = options.sent ?? null;
     this.manifest = options.manifest ?? {};
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
@@ -156,6 +159,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
+    if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
     const written = this.message(message, false);
     if (!written.layout && await this.isLayout(messageId)) {
       throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
@@ -169,9 +173,21 @@ export class RecordingDiscordHost implements DiscordHost {
     return here || (await this.sentLayout?.(messageId).catch(() => false) ?? false);
   }
 
+  /**
+   * Whether a message is the bot's own, as the live host decides (src/discord/host.ts): a component's message in its
+   * channel, or one it posted (this event's, or an earlier run's). A person's message, or one the preview never saw, isn't.
+   */
+  private async own(channel: Snowflake, messageId: Snowflake): Promise<boolean> {
+    const e = this.event;
+    if (e.kind === "interaction" && e.message?.id === messageId && channel === e.channel) return true;
+    if (this.actions.some(action => action.type === "reply" && action.id === messageId && channel === e.channel || action.type === "send" && action.id === messageId && action.channel === channel)) return true;
+    return await this.sent?.(messageId).catch(() => false) ?? false;
+  }
+
   async delete(channel: Snowflake, messageId: Snowflake) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
+    if (!await this.own(target, messageId)) throw new HostError("a bot can only delete its own messages");
     this.actions.push({ type: "delete", channel: target, messageId, ...await this.warning(target) });
   }
 
@@ -183,7 +199,7 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview
-  // has no server, so any channel is the bot's.
+  // has no server, so any channel is the bot's, but the test channels (testChannel).
 
   private note(note: string, fields: { id?: Snowflake; channel?: Snowflake } = {}) {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
@@ -244,16 +260,24 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Removed ${this.person(snowflake(user, "user"))} from ${this.place(snowflake(channel, "channel"))}`, { channel });
   }
 
+  /**
+   * The test channels (`#try`, `#general`): the live bot's own channels, which it didn't make, so the live host refuses
+   * them where it takes only what the bot made. An id the preview doesn't know may be one an earlier run made: allowed.
+   */
+  private testChannel(id: Snowflake) { return !!this.labels.get(id)?.startsWith("#") && !this.made.has(id); }
+
   async editThread(thread: Snowflake, edit: ThreadEdit) {
     requireCapability(this.manifest, "channels", "editThread");
     const where = snowflake(thread, "thread");
     const changes = checkThreadEdit(edit);
+    if (this.labels.get(where)?.startsWith("#")) throw new HostError("ctx.discord.editThread takes a thread in the bot's channels (or in one it made)");
     const said = [changes.name !== undefined ? `renamed it “${changes.name}”` : "", changes.archived !== undefined ? (changes.archived ? "archived it" : "reopened it") : "", changes.locked !== undefined ? (changes.locked ? "locked it" : "unlocked it") : ""].filter(Boolean);
     this.note(`${this.place(where)}: ${said.join(", ")}`, { channel: where });
   }
 
   async deleteChannel(channel: Snowflake) {
     requireCapability(this.manifest, "channels", "deleteChannel");
+    if (this.testChannel(snowflake(channel, "channel"))) throw new HostError("ctx.discord.deleteChannel takes a channel the bot made (createChannel)");
     this.note(`Deleted ${this.place(snowflake(channel, "channel"))}`, { channel });
   }
 
@@ -261,6 +285,7 @@ export class RecordingDiscordHost implements DiscordHost {
     requireCapability(this.manifest, "channels", "setPermissions");
     requireCapability(this.manifest, "roles", "setPermissions");
     const where = snowflake(channel, "channel");
+    if (this.testChannel(where)) throw new HostError("ctx.discord.setPermissions takes a channel the bot made (createChannel)");
     const who = checkTarget(target);
     const bits = checkPermissions(permissions);
     const name = "user" in who ? this.person(who.user) : this.role(who.role);
@@ -272,6 +297,12 @@ export class RecordingDiscordHost implements DiscordHost {
   private role(id: Snowflake) {
     const known = PREVIEW_ROLES.find(role => role.id === id);
     return this.labels.get(id) ?? (known ? `role ${known.name}` : `role ${id}`);
+  }
+  /** A test server role (PREVIEW_ROLES): not the bot's, so editRole and deleteRole refuse it as live. */
+  private ownRole(role: unknown, call: string) {
+    const id = snowflake(role, "role");
+    if (PREVIEW_ROLES.some(known => known.id === id)) throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); give and take others with addRole and removeRole`);
+    return id;
   }
   private why(options: ModerationOptions) { return options.reason ? ` (reason: ${options.reason})` : ""; }
 
@@ -334,14 +365,14 @@ export class RecordingDiscordHost implements DiscordHost {
 
   async editRole(role: Snowflake, edit: RoleEdit) {
     requireCapability(this.manifest, "roles", "editRole");
-    const id = snowflake(role, "role");
+    const id = this.ownRole(role, "editRole");
     const body = checkRoleEdit(edit);
     this.note(`Edited ${this.role(id)}: ${Object.keys(body).join(", ")}`, { id });
   }
 
   async deleteRole(role: Snowflake) {
     requireCapability(this.manifest, "roles", "deleteRole");
-    const id = snowflake(role, "role");
+    const id = this.ownRole(role, "deleteRole");
     this.note(`Deleted ${this.role(id)}`, { id });
   }
 

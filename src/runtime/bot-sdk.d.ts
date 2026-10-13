@@ -328,9 +328,12 @@ declare module "camel-bots" {
     discord: {
       /** Post in one of the bot's channels (or the event's). */
       send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-      /** Edit one of the bot's messages: on a component's event, `edit(event.message.id, …)` updates its message. */
+      /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
       edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
-      /** Delete one of the bot's own messages (never anyone else's): `delete(event.message.id)` removes a component's message. */
+      /**
+       * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,
+       * such as a message event's, throws "a bot can only delete its own messages", live and in previews alike.
+       */
       delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
       /** React to a message: the event's, by default. */
       react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;

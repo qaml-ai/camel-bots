@@ -7,7 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
-import type { BotEvent, BotHost, BotVersion, ScheduleEvent, SqlRow } from "../src/types.ts";
+import type { BotEvent, BotHost, BotVersion, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
@@ -256,6 +258,39 @@ test("threads, channels and history cross the bridge to the host; its refusals a
     ["reply", "message", "hi"],
   ]);
   assert.deepEqual(logs, ["info: caught a bot keeps at most 50 channels"]);
+});
+
+test("a delete of someone else's message fails the same in a preview as live: the bot's catch sees one error, and so does its outcome", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        try { await ctx.discord.delete(event.message.id); } catch (error) { ctx.log("caught", error.name, error.message); }
+        if (event.message.content === "uncaught") await ctx.discord.delete(event.message.id);
+      },
+    };
+  `);
+  const person = (content: string): MessageEvent => ({
+    kind: "message", bot: "b1", guild: "100000000000000001", channel: "200000000000000001", user: { id: "300000000000000001", name: "ada" }, at: 0,
+    message: { id: "900000000000000001", content, mentionsBot: true },
+  });
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "b1", name: "mochi" });
+  // Live refuses before it calls Discord (the ledger says the bot didn't send it), so its REST goes nowhere.
+  const rest = new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" });
+  const hosts = {
+    live: (event: MessageEvent) => new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter(), event }),
+    preview: (event: MessageEvent) => new RecordingDiscordHost(event),
+  };
+  const seen: Record<string, unknown> = {};
+  for (const [name, make] of Object.entries(hosts)) {
+    const deleting = (event: MessageEvent) => { const discord = make(event); return { delete: (channel: string, id: string) => discord.delete(channel, id) }; };
+    const caught = fakeHost({ discord: deleting(person("hi")) });
+    const ok = await run(bot, person("hi"), caught.host);
+    const thrown = await run(bot, person("uncaught"), fakeHost({ discord: deleting(person("uncaught")) }).host);
+    seen[name] = { ok: ok.ok, logs: caught.logs, uncaught: [thrown.ok, thrown.error] };
+  }
+  assert.deepEqual(seen.preview, seen.live);
+  assert.deepEqual((seen.live as { logs: string[] }).logs, ["info: caught Error a bot can only delete its own messages"]);
 });
 
 test("moderation and roles cross the bridge to the host (a Date timeout as an ISO time); its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
