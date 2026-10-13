@@ -648,10 +648,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query",
     query: {
-      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      days: "signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+      weeks: "cohorts: 1 to 12 sign-up weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
     },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },

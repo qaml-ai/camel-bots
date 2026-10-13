@@ -39,6 +39,10 @@ export const opsUserSchema = z.object({
   first_builder_message_day: z.string().nullable().optional(), last_builder_message_day: z.string().nullable().optional(),
   /** UTC days of the last 30 they signed in or messaged camel-builder. */
   active_days_30d: z.number().optional(),
+  /** When the first of their bots first went live (its first version); null: none ever did. */
+  first_live_at: at.optional(),
+  /** Every version of their bots (a deleted bot's go with it). */
+  versions_published: z.number().optional(),
 });
 export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
@@ -74,8 +78,17 @@ export const opsDaySchema = z.object({
    * only heard; and AI work. Optional: an older node's rows lack them.
    */
   quiet: z.number().optional(), heard: z.number().optional(), ai: z.number().optional(),
+  /** Events from before what bots did was recorded: in no other count. Optional: an API from before it doesn't say. */
+  untracked_events: z.number().optional(),
 });
 export type OpsDay = z.infer<typeof opsDaySchema>;
+/**
+ * Do people come back (`cohorts`): outside sign-ups by UTC week (`cohort`, its Monday), and per week since sign-up
+ * (`week` 0: their first 7 days): members whose week has begun (`reached`), of them active in it, and whether it is
+ * over for all of them. Required: an API from before the tool has no /api/ops/cohorts (404).
+ */
+export const opsCohortSchema = z.object({ cohort: z.string(), size: z.number(), week: z.number(), reached: z.number(), active: z.number(), complete: z.boolean() });
+export type OpsCohort = z.infer<typeof opsCohortSchema>;
 /** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
 export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({
@@ -97,6 +110,8 @@ export const opsServerSchema = z.object({
   guild: z.string(), name: z.string(), apps: z.array(z.string()), members: z.number().nullable(), online: z.number().nullable(), locale: z.string().nullable(),
   community: z.boolean().nullable(), verified_or_partnered: z.boolean().nullable(), boost_tier: z.number().nullable(), created: at, joined_at: at,
   counted_at: at, owner_is_builder: z.boolean().nullable(), bots: z.array(z.string()), events_7d: z.number(), people_reached_7d: z.number(), team: z.boolean(),
+  /** The server's own last 7 days, from the server each event came from: used, and heard (ran on, did nothing visible). Optional: an older API. */
+  used_7d: z.number().optional(), heard_7d: z.number().optional(),
 });
 export type OpsServer = z.infer<typeof opsServerSchema>;
 /**

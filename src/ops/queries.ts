@@ -397,8 +397,9 @@ const UTC_TODAY = "(now() at time zone 'utc')::date";
 /**
  * One row per account: when they joined and from where, their bots and those bots' last 7 days (USAGE_SQL: used events,
  * quiet ones included and counted apart too, failed, heard and untracked ones; people reached: by a visible one only),
- * their own apps, and their camel-builder messages (builder_daily, kept for good) and active days (user_days). "The last
- * N days" of builder_daily and user_days are N UTC days, today included.
+ * their versions (bot_versions: when the first of their bots first went live, and how many they published; a deleted
+ * bot's go with it), their own apps, and their camel-builder messages (builder_daily, kept for good) and active days
+ * (user_days). "The last N days" of builder_daily and user_days are N UTC days, today included.
  */
 export async function dashboardUsers(db: Db, team: string[]) {
   const { rows } = await db.query(`
@@ -422,7 +423,8 @@ export async function dashboardUsers(db: Db, team: string[]) {
       from builder_daily group by owner
     ),
     active as (select owner, count(*)::int as days from user_days where day > ${UTC_TODAY} - 30 group by owner),
-    dms as (select owner, count(*)::int as n from builder_dm_turns group by owner)
+    dms as (select owner, count(*)::int as n from builder_dm_turns group by owner),
+    versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
     select u.id, u.name, u.created_at, u.signup_ref, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
       (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
       (select count(*)::int from app_bots b where b.owner = u.id) as bots,
@@ -437,9 +439,10 @@ export async function dashboardUsers(db: Db, team: string[]) {
       (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
       coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
-      bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d
+      bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
+      ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published
     from users u left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
-      left join dms dm on dm.owner = u.id
+      left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
     order by u.created_at desc`, [team]);
   return rows.map(row => ({
     id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, team: row.team as boolean,
@@ -450,6 +453,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     builder_messages_total: row.builder_messages_total as number, builder_messages_7d: row.builder_messages_7d as number,
     builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
     last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
+    first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
   }));
 }
 
@@ -524,9 +528,11 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
  * first version, and versions_published, all of them: a deleted bot's versions go with it, so it no longer counts);
  * and that day's bot events, sorted as USAGE_SQL sorts them, so a day here is eventsHourly's by day: events (used and
  * quiet ones), bots_active (bots with one of those), people_reached (distinct Discord users with a visible one: quiet use
- * reaches nobody; a schedule's event has none), failed_events (every failed one), quiet (of events, the quiet ones), heard and ai. Events are read a day at
- * a time through bot_events_at, each day hashed by bot and by person: a year of them is 365 index ranges, never one sort
- * of the whole year (about 1.5 s for 4 million events). An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
+ * reaches nobody; a schedule's event has none), failed_events (every failed one), quiet (of events, the quiet ones), heard,
+ * ai, and untracked_events (ones recorded before what bots did was, migrations/063: in no other count, so a day before
+ * that release counts commands and buttons alone as used). Events are read a day at a time through bot_events_at, each
+ * day hashed by bot and by person: a year of them is 365 index ranges, never one sort of the whole year (about 1.5 s for
+ * 4 million events). An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
  */
 export async function daily(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
@@ -559,7 +565,7 @@ export async function daily(db: Db, team: string[], days: number) {
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
       coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events, ev.people_reached,
-      ev.quiet, ev.heard, ev.ai
+      ev.quiet, ev.heard, ev.ai, ev.untracked_events
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
       cross join lateral (
@@ -567,12 +573,12 @@ export async function daily(db: Db, team: string[], days: number) {
         -- and seen the visible ones alone (people reached).
         select coalesce(sum(g.n) filter (where g.by_person = 0), 0)::int as events, coalesce(sum(g.failed) filter (where g.by_person = 0), 0)::int as failed_events,
           coalesce(sum(g.quiet) filter (where g.by_person = 0), 0)::int as quiet, coalesce(sum(g.heard) filter (where g.by_person = 0), 0)::int as heard,
-          coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai,
+          coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai, coalesce(sum(g.untracked) filter (where g.by_person = 0), 0)::int as untracked_events,
           (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.seen > 0))::int as people_reached
         from (
           select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where u.usage in ('used', 'quiet')) as n,
             count(*) filter (where u.usage = 'used') as seen, count(*) filter (where u.usage = 'quiet') as quiet, count(*) filter (where u.usage = 'failed') as failed,
-            count(*) filter (where u.usage = 'heard') as heard, count(*) filter (where u.usage = 'ai') as ai
+            count(*) filter (where u.usage = 'heard') as heard, count(*) filter (where u.usage = 'ai') as ai, count(*) filter (where u.usage = 'untracked') as untracked
           from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
           where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc' and e.bot not in (select bot from team_bots)
           group by grouping sets ((e.bot), (e.user_id))
@@ -584,6 +590,41 @@ export async function daily(db: Db, team: string[], days: number) {
     active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
     versions_published: row.versions_published as number, bots_active: row.bots_active as number, events: row.events as number,
     failed_events: row.failed_events as number, people_reached: row.people_reached as number, quiet: row.quiet as number, heard: row.heard as number,
-    ai: row.ai as number,
+    ai: row.ai as number, untracked_events: row.untracked_events as number,
+  }));
+}
+
+/**
+ * Do people come back? Outside sign-ups grouped by their UTC week (Monday's date), the last `weeks` weeks (this one the
+ * last), and for each week since their sign-up (0: their first 7 days, sign-up day included, 1: the 7 after...) up to
+ * `weeks` - 1: `reached` (members whose week n has begun), `active` (of them, with a day in it: user_days, signed in or
+ * messaged camel-builder) and `complete` (week n is over for every member, today being unfinished). A cell no member
+ * has reached yet has no row. Reads user_days by its primary key (owner, day), from each member's sign-up day.
+ */
+export async function cohorts(db: Db, team: string[], weeks: number) {
+  const { rows } = await db.query(`
+    with members as (
+      select u.id, (u.created_at at time zone 'utc')::date as signup, date_trunc('week', u.created_at at time zone 'utc')::date as cohort
+      from users u
+      where u.created_at >= (date_trunc('week', ${UTC_TODAY}::timestamp)::date - 7 * ($2::int - 1))::timestamp at time zone 'utc' and not ${TEAM_SQL("u.id")}
+    ),
+    sizes as (select cohort, count(*)::int as size, max(signup) as last_signup from members group by cohort),
+    cells as (
+      select m.cohort, w.week, count(*) filter (where m.signup + 7 * w.week <= ${UTC_TODAY})::int as reached
+      from members m cross join generate_series(0, $2::int - 1) w (week) group by 1, 2
+    ),
+    active as (
+      select m.cohort, (d.day - m.signup) / 7 as week, count(distinct m.id)::int as n
+      from members m join user_days d on d.owner = m.id and d.day >= m.signup and d.day < m.signup + 7 * $2::int
+      group by 1, 2
+    )
+    select to_char(s.cohort, 'YYYY-MM-DD') as cohort, s.size, c.week, c.reached, coalesce(a.n, 0) as active,
+      s.last_signup + 7 * (c.week + 1) <= ${UTC_TODAY} as complete
+    from sizes s join cells c using (cohort) left join active a using (cohort, week)
+    where c.reached > 0
+    order by s.cohort, c.week`, [team, weeks]);
+  return rows.map(row => ({
+    cohort: row.cohort as string, size: row.size as number, week: row.week as number, reached: row.reached as number, active: row.active as number,
+    complete: row.complete as boolean,
   }));
 }

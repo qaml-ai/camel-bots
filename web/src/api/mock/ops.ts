@@ -1,15 +1,19 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
+import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
  * screenshots and tests see the same page). The mock's person is on the team only with `?mockOps=team` (this page
  * load); without, they aren't (403), as most people aren't. `fail`: on the team, but every tool fails; `slow`: they
- * take a few seconds.
+ * take a few seconds; `fresh`: just after a release, before the profiler's first rounds and the servers' first count
+ * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet).
  */
 export const opsMode = new URLSearchParams(window.location.search).get("mockOps");
 /** Whether the mock's person is on the team (OPS_MCP_USERS). */
-export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow";
+export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old";
+const fresh = opsMode === "fresh";
+/** `old`: a server from before the newest tools (cohorts): they answer 404, as a half-done deploy's would. */
+const old = opsMode === "old";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -110,6 +114,7 @@ interface OpsData {
   health: OpsHealth;
   servers: OpsServer[];
   insights: OpsBotInsights;
+  cohorts: OpsCohort[];
 }
 
 type BuilderActivity = "builder_messages_total" | "builder_messages_7d" | "builder_messages_30d" | "first_builder_message_day" | "last_builder_message_day" | "active_days_30d";
@@ -137,7 +142,7 @@ function build(now: number): OpsData {
     const joined = now - (index * 4.3 + random() * 2) * DAY;
     const made = index % 5 === 3 ? 0 : 1 + Math.floor(random() * 2.4);
     const own: OpsUser["own_apps"] = index === 1 ? [{ name: "Pixel Bot", status: "ready" }] : index === 6 ? [{ name: "Tamsin's Helper", status: "needs_token" }] : index === 9 ? [{ name: "NicoBot", status: "ready" }, { name: "Nico Mod", status: "needs_token" }] : [];
-    let events = 0, quiet = 0, failed = 0, untracked = 0, reached = 0, live = 0, last: number | null = null;
+    let events = 0, quiet = 0, failed = 0, untracked = 0, reached = 0, live = 0, versions = 0, last: number | null = null, firstLive: number | null = null;
     for (let b = 0; b < made; b++) {
       const published = index % 4 !== 2 || b > 0;
       const used = published && index % 3 !== 1;
@@ -150,9 +155,10 @@ function build(now: number): OpsData {
       // Of its uses, the ones it worked on without posting (an XP count, a log): every third bot is mostly that.
       const botQuiet = Math.floor(botEvents * ((index + b) % 3 === 0 ? 0.6 : 0.1));
       const created = joined + (0.1 + b) * HOUR;
+      const liveVersion = published ? 1 + Math.floor(random() * 6) : null;
       bots.push({
         id: `bot_${name}_${b}`, name: BOT_NAMES[(index + b * 5) % BOT_NAMES.length], owner: name, owner_id: `u_${name}`, team: false, created: iso(created),
-        live_version: published ? 1 + Math.floor(random() * 6) : null, published: published ? iso(created + 2 * HOUR) : null,
+        live_version: liveVersion, published: published ? iso(created + 2 * HOUR) : null,
         runs_on: own[b] ? `own app: ${own[b].name}` : "shared camel app", servers: published ? 1 + Math.floor(random() * 3) : 0,
         events_7d: botEvents, quiet_7d: botQuiet, failed_7d: botFailed, untracked_7d: botUntracked, people_reached_7d: people, last_event: iso(lastEvent), paused: index === 12 && b === 0,
       });
@@ -163,11 +169,14 @@ function build(now: number): OpsData {
       reached += people;
       if (published) live++;
       if (lastEvent !== null) last = Math.max(last ?? 0, lastEvent);
+      // Its versions are numbered from 1; the first went live minutes to hours after it was made (no draws: the rows stay).
+      versions += liveVersion ?? 0;
+      if (published) firstLive = Math.min(firstLive ?? Infinity, created + (12 + ((index * 53 + b * 31) % 300)) * 60_000);
     }
     users.push(withActivity({
       id: `u_${name}`, name, joined: iso(joined), ref: REFS[index], team: false, last_signin: iso(joined + DAY), last_seen: iso(now - random() * 5 * DAY),
       bots: made, live_bots: live, events_7d: events, quiet_7d: quiet, failed_7d: failed, untracked_7d: untracked, people_reached_7d: reached, last_bot_event: iso(last), own_apps: own,
-      dm_turns: Math.floor(random() * 4), builder_turns_14d: Math.floor(random() * 60),
+      dm_turns: Math.floor(random() * 4), builder_turns_14d: Math.floor(random() * 60), first_live_at: iso(firstLive), versions_published: versions,
     }, index, now));
   });
   // The team's own accounts and bots: off unless asked for.
@@ -177,7 +186,7 @@ function build(now: number): OpsData {
       id, name, joined: iso(now - (120 - index * 40) * DAY), ref: index ? "review" : null, team: true, last_signin: iso(now - HOUR), last_seen: iso(now - HOUR),
       bots: 1 - index, live_bots: 1 - index, events_7d: index ? 0 : 1_240, quiet_7d: 0, failed_7d: index ? 0 : 3, untracked_7d: 0, people_reached_7d: index ? 0 : 4,
       last_bot_event: index ? null : iso(now - 20 * 60_000),
-      own_apps: [], dm_turns: 0, builder_turns_14d: index ? 2 : 140,
+      own_apps: [], dm_turns: 0, builder_turns_14d: index ? 2 : 140, first_live_at: index ? null : iso(now - 100 * DAY), versions_published: index ? 0 : 12,
     }, index, now));
   }
   bots.push({
@@ -227,14 +236,15 @@ function build(now: number): OpsData {
   // Its own draws, so the rows above stay as they were. Its last 90 days' bot events are the hours' above, by UTC day,
   // as the tools' are.
   const growth = seeded(11);
-  const hourly = new Map<string, { events: number; quiet: number; failed: number; heard: number; ai: number }>();
+  const hourly = new Map<string, { events: number; quiet: number; failed: number; heard: number; ai: number; untracked: number }>();
   for (const row of hours) {
     if (row.team) continue;
     const day = row.hour.slice(0, 10);
-    const sum = hourly.get(day) ?? { events: 0, quiet: 0, failed: 0, heard: 0, ai: 0 };
+    const sum = hourly.get(day) ?? { events: 0, quiet: 0, failed: 0, heard: 0, ai: 0, untracked: 0 };
     // Used: quiet use too, as the tool counts it.
     sum.events += (row.used ?? 0) + (row.quiet ?? 0);
     sum.quiet += row.quiet ?? 0;
+    sum.untracked += row.untracked ?? 0;
     sum.failed += row.failed;
     sum.heard += row.heard ?? 0;
     sum.ai += row.ai ?? 0;
@@ -252,10 +262,11 @@ function build(now: number): OpsData {
       day: new Date(at).toISOString().slice(0, 10), signups: draw(2.5), builders_active: builders, builder_messages: builders * (3 + draw(6)),
       active_users: builders + draw(5), bots_created: draw(1.6), bots_first_live: draw(1.1), versions_published: draw(4), bots_active: draw(5),
       events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)), quiet: Math.floor(events / 8),
-      heard: events * 3, ai: Math.floor(events / 20),
+      heard: events * 3, ai: Math.floor(events / 20), untracked_events: 0,
     };
     const seen = hourly.get(row.day);
-    days.push(seen ? { ...row, events: seen.events, failed_events: seen.failed, people_reached: Math.floor(seen.events / 5), quiet: seen.quiet, heard: seen.heard, ai: seen.ai } : row);
+    days.push(seen ? { ...row, events: seen.events, failed_events: seen.failed, people_reached: Math.floor(seen.events / 5), quiet: seen.quiet, heard: seen.heard, ai: seen.ai,
+      untracked_events: seen.untracked } : row);
   }
 
   const findings: OpsFinding[] = [
@@ -295,9 +306,11 @@ function build(now: number): OpsData {
       community: features && features.includes("COMMUNITY"), verified_or_partnered: features && (features.includes("VERIFIED") || features.includes("PARTNERED")),
       boost_tier: boost, created: iso(created), joined_at: members === null ? null : iso(now - (index * 11 + 3) * DAY), counted_at: members === null ? null : iso(now - 2 * HOUR),
       owner_is_builder: ownerIsBuilder, bots: names, events_7d: events, people_reached_7d: Math.min(events, Math.floor(1 + random() * 40)), team: team ?? false,
+      // The server's own: chatty communities hear far more than they use; the last server none yet.
+      used_7d: index === 5 ? 0 : Math.floor(events * 0.3), heard_7d: index === 5 ? 0 : Math.floor(events * (members !== null && members > 500 ? 3.2 : 0.9)),
     };
   });
-  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now) };
+  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now), cohorts: cohortsOf(now) };
 }
 
 /** events_hourly's rows for `range`: the hours', or summed by UTC day (the last `days`, today's included). */
@@ -314,6 +327,39 @@ function eventsIn(hours: OpsHour[], range: OpsRange): OpsHour[] {
     days.set(key, sum);
   }
   return [...days.values()];
+}
+
+/** Monday (UTC) of the week `at` is in, ms. */
+const mondayOf = (at: number) => {
+  const day = Math.floor(at / DAY) * DAY;
+  return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY;
+};
+
+/**
+ * Twelve weeks of sign-up cohorts, growing, and fewer coming back each week since (about half the first week after).
+ * Worked out as the tool does: each member's weeks count from their own sign-up day, a week no member has reached has
+ * no row, and one not over for every member isn't complete. Its own draws, so the rows above stay as they were.
+ */
+function cohortsOf(now: number): OpsCohort[] {
+  const draw = seeded(23);
+  const today = Math.floor(now / DAY) * DAY;
+  const thisWeek = mondayOf(now);
+  const rows: OpsCohort[] = [];
+  for (let back = 11; back >= 0; back--) {
+    const monday = thisWeek - back * 7 * DAY;
+    // Members' sign-up days, Monday to Sunday, none after today.
+    const size = Math.floor(6 + (11 - back) * 2.2 + draw() * 6);
+    const signups = Array.from({ length: size }, (_, index) => monday + (index % 7) * DAY).filter((day) => day <= today);
+    if (!signups.length) continue;
+    const last = Math.max(...signups);
+    for (let week = 0; week <= 11; week++) {
+      const reached = signups.filter((day) => day + week * 7 * DAY <= today).length;
+      if (!reached) break;
+      const rate = week === 0 ? 0.97 : Math.max(0.08, 0.5 * 0.8 ** (week - 1) + (draw() - 0.5) * 0.08);
+      rows.push({ cohort: new Date(monday).toISOString().slice(0, 10), size: signups.length, week, reached, active: Math.round(reached * rate), complete: last + (week + 1) * 7 * DAY <= today });
+    }
+  }
+  return rows;
 }
 
 let data: OpsData | null = null;
@@ -336,10 +382,22 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     findings: () => answer((from) => from.findings),
     health: () => answer((from) => from.health),
     daily: (days) => answer((from) => from.days.slice(-days)),
-    servers: () => answer((from) => from.servers),
-    botInsights: (filter = {}) => answer((from) => ({
-      ...from.insights,
-      rows: from.insights.rows.filter((row) => (!filter.category || row.category === filter.category) && (!filter.risk || row.risk === filter.risk)),
-    })),
+    servers: () => answer((from) => (fresh
+      ? from.servers.map((server) => ({ ...server, members: null, online: null, locale: null, counted_at: null, owner_is_builder: null, community: null, used_7d: 0, heard_7d: 0 }))
+      : from.servers)),
+    cohorts: (weeks) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No cohorts");
+      const first = new Date(mondayOf(Date.now()) - (weeks - 1) * 7 * DAY).toISOString().slice(0, 10);
+      return fresh ? [] : from.cohorts.filter((row) => row.cohort >= first && row.week < weeks);
+    }),
+    botInsights: (filter = {}) => answer((from) => {
+      const rows = fresh
+        ? from.insights.rows.map((row): OpsBotInsight => ({ ...row, profiled_version: null, stale: true, category: null, tags: [], summary: null, features: [], risk: null, risk_reasons: [], status: null, profiled_at: null }))
+        : from.insights.rows;
+      return {
+        summary: { ...from.insights.summary, ...(fresh ? { spent_usd: 0 } : {}) },
+        rows: rows.filter((row) => (!filter.category || row.category === filter.category) && (!filter.risk || row.risk === filter.risk)),
+      };
+    }),
   };
 }

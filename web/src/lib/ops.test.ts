@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { opsBotSchema, opsHourSchema, opsUserSchema, type OpsBot, type OpsHour, type OpsUser } from "@/api/types";
-import { ACTIVITY_RANGES, activity, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, untracked7d, userRows } from "./ops";
+import { opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsHour, type OpsServer, type OpsUser } from "@/api/types";
+import {
+  ACTIVITY_RANGES, activity, appStatus, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, filterBotRows, filterBots, filterBuilders, filterUsers, firstLive, funnel,
+  growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets,
+  sortRows, spend, takeaway, tokensLine, uniqueServers, untracked7d, usedIn, userRows, weekChange,
+} from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
   id: "u", name: "u", joined: "2026-10-01T00:00:00.000Z", ref: null, team: false, last_signin: null, last_seen: null, bots: 0, live_bots: 0,
@@ -180,4 +184,259 @@ it("says how long ago, and what was spent of the cap", () => {
   expect([shortAgo(null, now), shortAgo("2026-10-11T11:55:00Z", now), shortAgo("2026-10-11T09:00:00Z", now), shortAgo("2026-10-08T12:00:00Z", now)]).toEqual(["", "5m ago", "3h ago", "3d ago"]);
   expect(spend(521.4, 1000)).toEqual({ spent: "$521", cap: "$1,000", share: 0.5214 });
   expect(spend(null, null)).toEqual({ spent: "—", cap: null, share: null });
+});
+
+/** `n` days of daily rows ending today, each made by `make(index)` (0: the oldest). */
+const dayRows = (n: number, make: (index: number) => Partial<OpsDay>): OpsDay[] =>
+  Array.from({ length: n }, (_, index) => ({
+    day: new Date(Date.UTC(2026, 9, 12) - (n - 1 - index) * 86_400_000).toISOString().slice(0, 10), signups: 0, builders_active: 0, builder_messages: 0, active_users: 0,
+    bots_created: 0, bots_first_live: 0, versions_published: 0, bots_active: 0, events: 0, failed_events: 0, people_reached: 0, ...make(index),
+  }));
+
+describe("week over week", () => {
+  it("adds up the last 7 full days against the 7 before, or takes a day's average for people and bots a day", () => {
+    // 15 days: 1 sign-up a day the first week, 2 the second, and today (still going, left out) 9; builders 3 a day, then 5.
+    const days = dayRows(15, (index) => ({ signups: index === 14 ? 9 : index < 7 ? 1 : 2, builders_active: index === 14 ? 0 : index < 7 ? 3 : 5 }));
+    expect(weekChange(days, (day) => day.signups)).toEqual({ now: 14, before: 7, comparable: true });
+    expect(weekChange(days, (day) => day.builders_active, "average")).toEqual({ now: 5, before: 3, comparable: true });
+    // Under 15 days, nothing to compare with.
+    expect(weekChange(days.slice(-10), (day) => day.signups).before).toBeNull();
+  });
+  it("won't compare usage across days from before what bots did was recorded", () => {
+    const days = dayRows(15, (index) => ({ bots_active: 4, untracked_events: index === 2 ? 30 : 0 }));
+    expect(weekChange(days, (day) => day.bots_active, "average", true).comparable).toBe(false);
+    expect(weekChange(days, (day) => day.bots_active, "average").comparable).toBe(true);
+    expect(lastUntrackedDay(days)).toBe(days[2].day);
+    // An older API's rows (no untracked_events) parse and compare.
+    const old = z.array(opsDaySchema).parse(days.map(({ untracked_events: _, ...day }) => day));
+    expect([weekChange(old, (day) => day.bots_active, "average", true).comparable, lastUntrackedDay(old)]).toEqual([true, null]);
+  });
+  it("puts each tile's figure beside its week: outside people only, and none without daily", () => {
+    const users = [
+      user({ id: "a", bots: 2, live_bots: 1, builder_messages_7d: 4, people_reached_7d: 10 }),
+      user({ id: "b", bots: 1, builder_messages_7d: 0, people_reached_7d: 5 }),
+      user({ id: "c" }),
+      user({ id: "t", team: true, bots: 5, live_bots: 5, builder_messages_7d: 90, people_reached_7d: 100 }),
+    ];
+    const bots = [bot({ id: "1", events_7d: 3 }), bot({ id: "2" }), bot({ id: "t", team: true, events_7d: 50 })];
+    const days = dayRows(15, (index) => ({ signups: index < 7 ? 0 : 1, bots_created: index === 13 ? 2 : 0, bots_active: index < 7 ? 1 : 2 }));
+    const tiles = growthTiles(users, bots, days);
+    expect(tiles.map((tile) => [tile.key, tile.value])).toEqual([["signups", 3], ["built", 2], ["published", 1], ["builders", 1], ["botsUsed", 1], ["reached", 15]]);
+    expect(tiles.map((tile) => tile.change && [tile.change.now, tile.change.before])).toEqual([[7, 0], [2, 0], [0, 0], [0, 0], [2, 1], [0, 0]]);
+    expect(growthTiles(users, bots, undefined).every((tile) => tile.change === null)).toBe(true);
+    // An API from before builder_messages_7d: the active builders aren't known (not 0).
+    expect(growthTiles([{ ...user({}), builder_messages_7d: undefined }], [], days)[3].value).toBeNull();
+  });
+  it("cuts a day's series to its range, today last", () => {
+    const days = dayRows(30, (index) => ({ versions_published: index }));
+    expect(dailySeries(days, 7, (day) => day.versions_published)).toEqual({ days: days.slice(-7).map((day) => day.day), values: [23, 24, 25, 26, 27, 28, 29], total: 182 });
+  });
+});
+
+describe("the first live bot", () => {
+  it("takes the median wait from sign-up to first live bot, outside people who published only", () => {
+    const at = (minutes: number) => new Date(Date.parse("2026-10-01T00:00:00Z") + minutes * 60_000).toISOString();
+    const users = [
+      user({ id: "a", first_live_at: at(10) }), user({ id: "b", first_live_at: at(30) }), user({ id: "c", first_live_at: at(90) }), user({ id: "d", first_live_at: at(600) }),
+      user({ id: "e", first_live_at: null }), user({ id: "t", team: true, first_live_at: at(1) }),
+    ];
+    expect(firstLive(users)).toEqual({ median: 60 * 60_000, people: 4, known: true });
+    expect(firstLive(users.slice(0, 3)).median).toBe(30 * 60_000);
+    expect(firstLive([user({ first_live_at: null })])).toEqual({ median: null, people: 0, known: true });
+    // An API from before first_live_at: not known, rather than "nobody published".
+    expect(firstLive([user({})]).known).toBe(false);
+    // Only the team's accounts: known, and nobody outside published.
+    expect(firstLive([user({ team: true, first_live_at: null })])).toEqual({ median: null, people: 0, known: true });
+  });
+  it("says a wait in plain units", () => {
+    expect([duration(34 * 60_000), duration(60 * 60_000), duration(150 * 60_000), duration(30 * 3_600_000), duration(80 * 3_600_000), duration(20 * 86_400_000)])
+      .toEqual([{ value: "34", unit: "min" }, { value: "1", unit: "hour" }, { value: "2.5", unit: "hours" }, { value: "30", unit: "hours" }, { value: "3.3", unit: "days" }, { value: "20", unit: "days" }]);
+  });
+});
+
+describe("cohorts", () => {
+  const cell = (cohort: string, size: number, week: number, reached: number, active: number, complete = true): OpsCohort => ({ cohort, size, week, reached, active, complete });
+  it("lays sign-up weeks out oldest first, by weeks since sign-up from the first week after, a share of who had reached each", () => {
+    const grid = cohortGrid([
+      cell("2026-09-28", 4, 0, 4, 4), cell("2026-09-28", 4, 1, 4, 2), cell("2026-09-28", 4, 2, 3, 1, false),
+      cell("2026-09-21", 10, 0, 10, 10), cell("2026-09-21", 10, 1, 10, 5), cell("2026-09-21", 10, 2, 10, 3), cell("2026-09-21", 10, 3, 10, 0, false),
+      cell("2026-10-05", 2, 0, 2, 2, false),
+    ]);
+    expect(grid.weeks).toEqual([1, 2, 3]);
+    expect(grid.cohorts.map((row) => [row.cohort, row.size, row.cells.map((entry) => entry && [entry.share, entry.complete])])).toEqual([
+      ["2026-09-21", 10, [[0.5, true], [0.3, true], [0, false]]],
+      ["2026-09-28", 4, [[0.5, true], [1 / 3, false], null]],
+      ["2026-10-05", 2, [null, null, null]],
+    ]);
+  });
+  it("marks a week that began before active days were recorded as a minimum", () => {
+    const grid = cohortGrid([cell("2026-09-28", 4, 1, 4, 2), cell("2026-09-28", 4, 2, 4, 1), cell("2026-10-05", 3, 1, 3, 1)], 1, "2026-10-12");
+    // Sep 28's week 1 began Oct 5 (before), its week 2 Oct 12 (tracked); Oct 5's week 1 began Oct 12.
+    expect(grid.cohorts.map((row) => row.cells.map((entry) => entry && entry.minimum))).toEqual([[true, false], [false, null]]);
+  });
+  it("has no columns before anyone reaches their second week", () => {
+    expect(cohortGrid([cell("2026-10-05", 2, 0, 2, 2, false)]).weeks).toEqual([]);
+    expect(cohortGrid([])).toEqual({ weeks: [], cohorts: [] });
+  });
+});
+
+const server = (patch: Partial<OpsServer>): OpsServer => ({
+  guild: "1", name: "s", apps: ["shared camel app"], members: null, online: null, locale: null, community: null, verified_or_partnered: null, boost_tier: null, created: null,
+  joined_at: null, counted_at: null, owner_is_builder: null, bots: ["dice"], events_7d: 0, people_reached_7d: 0, team: false, ...patch,
+});
+
+describe("servers", () => {
+  const rows = [
+    server({ guild: "1", name: "Big", members: 12_000, locale: "en-US", community: true, owner_is_builder: false, used_7d: 70, heard_7d: 630 }),
+    // The same server again (an older API's rows per app): counted once.
+    server({ guild: "1", name: "Big again", members: 12_000, locale: "en-US", community: true, used_7d: 70, heard_7d: 630 }),
+    server({ guild: "2", name: "Mid", members: 300, locale: "pt-BR", community: true, owner_is_builder: false, used_7d: 7 }),
+    server({ guild: "3", name: "Mine", members: 40, locale: "en-US", community: false, owner_is_builder: true }),
+    server({ guild: "4", name: "Tiny", members: 3, locale: "de", community: true }),
+    server({ guild: "5", name: "Fifty", members: 50, locale: "es-ES", community: true, owner_is_builder: false, heard_7d: 3 }),
+    server({ guild: "6", name: "New", members: null }),
+    server({ guild: "7", name: "Team's", members: 3, team: true }),
+    server({ guild: "8", name: "No bot of ours", members: 900, bots: [] }),
+  ];
+  const withBot = serversWithOutsideBot(rows);
+  it("counts each Discord server once, and only those with an outside bot", () => {
+    expect(uniqueServers(rows).map((row) => row.name)).toEqual(["Big", "Mid", "Mine", "Tiny", "Fifty", "New", "Team's", "No bot of ours"]);
+    expect(withBot.map((row) => row.guild)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  });
+  it("buckets them by size, the ones not counted yet apart", () => {
+    expect(sizeBuckets(withBot)).toEqual({
+      buckets: [{ label: "1–10 members", value: 1 }, { label: "11–50", value: 2 }, { label: "51–250", value: 0 }, { label: "251–1,000", value: 1 }, { label: "1,000+", value: 1 }],
+      unknown: 1,
+    });
+  });
+  it("calls a server personal when it is tiny, or small, not a Community server and its owner's own; community otherwise", () => {
+    expect(serverKinds(withBot)).toEqual({ personal: 2, community: 3, unknown: 1 });
+    // The partnered 11,990-member server whose owner built one of its bots is a community, not their own little server.
+    const partnered = server({ members: 11_990, community: true, verified_or_partnered: true, owner_is_builder: true });
+    expect([serverKind(partnered), serverKind({ ...partnered, community: false, members: 51 }), serverKind({ ...partnered, community: false, members: 50 })])
+      .toEqual(["Community", "Community", "Personal"]);
+    expect([serverKind(server({ members: 10, community: true })), serverKind(server({ members: null, owner_is_builder: true }))]).toEqual(["Personal", ""]);
+  });
+  it("names main languages of Community servers only (Discord sets every other server's to English), regions together", () => {
+    const spoken = languages(withBot);
+    expect(spoken.items.map((item) => [item.label, item.servers, Math.round(item.value)])).toEqual([["English", 1, 25], ["German", 1, 25], ["Portuguese", 1, 25], ["Spanish", 1, 25]]);
+    expect([spoken.unknown, spoken.communities]).toEqual([0, 4]);
+    expect(languages(withBot, 3).items.map((item) => [item.label, item.servers])).toEqual([["English", 1], ["German", 1], ["Other", 2]]);
+  });
+  it("says what bots saw a day in each server, busiest first, from the server's own events", () => {
+    expect(chatty(withBot).map((row) => [row.name, row.perDay, row.usedPerDay])).toEqual([["Big", 100, 10], ["Mid", 1, 1], ["Fifty", 3 / 7, 0]]);
+    // An older API without them: nothing to show.
+    expect(chatty(z.array(opsServerSchema).parse([{ ...server({}), used_7d: undefined }]))).toEqual([]);
+  });
+  it("counts live outside bots by servers, and where they run", () => {
+    const bots = [
+      bot({ id: "1", live_version: 2, servers: 0 }), bot({ id: "2", live_version: 1, servers: 1, runs_on: "own app: Kit" }), bot({ id: "3", live_version: 1, servers: 5 }),
+      bot({ id: "4", live_version: null, servers: 0 }), bot({ id: "t", team: true, live_version: 1, servers: 2 }),
+    ];
+    expect(serversPerBot(bots)).toEqual([1, 1, 0, 1]);
+    expect(runsOn(bots)).toEqual({ own: 1, shared: 2 });
+  });
+});
+
+const insight = (patch: Partial<OpsBotInsight>): OpsBotInsight => ({
+  id: "b", name: "b", owner: "u", team: false, live_version: 1, profiled_version: 1, stale: false, category: "games", tags: [], summary: "Rolls dice", features: [],
+  risk: "none", risk_reasons: [], status: "done", profiled_at: "2026-10-12T00:00:00.000Z", ...patch,
+});
+
+describe("what bots do", () => {
+  const rows = [
+    insight({ id: "1", category: "games", tags: ["minecraft"], features: ["slash_commands", "database"] }),
+    insight({ id: "2", category: "games", tags: ["minecraft", "anime"], features: ["slash_commands"] }),
+    insight({ id: "3", category: "moderation", features: ["moderation", "slash_commands"] }),
+    insight({ id: "4", category: "other", features: [] }),
+    insight({ id: "5", category: "community", risk: "review", risk_reasons: ["spam"], features: ["schedules"] }),
+    // Refused by the provider: no category, needs a look.
+    insight({ id: "6", category: null, summary: null, risk: "review", risk_reasons: ["model_refused"], status: "refused" }),
+    // Not looked at yet.
+    insight({ id: "7", category: null, summary: null, risk: null, status: null, profiled_version: null, stale: true }),
+    insight({ id: "t", team: true, category: "starter" }),
+  ];
+  const rollup = insightRollup(rows);
+  it("counts outside published bots by category, most first, Starter and Other last", () => {
+    expect([rollup.profiled, rollup.waiting]).toEqual([5, 1]);
+    expect(rollup.categories.filter((entry) => entry.value).map((entry) => [entry.key, entry.value])).toEqual([["games", 2], ["moderation", 1], ["community", 1], ["other", 1]]);
+    expect(rollup.categories.slice(-2).map((entry) => entry.key)).toEqual(["starter", "other"]);
+    expect(rollup.categories).toHaveLength(11);
+  });
+  it("counts tags and features as shares of the profiled bots, and lists what needs a look", () => {
+    expect(rollup.tags).toEqual([{ key: "minecraft", label: "Minecraft", value: 2 }, { key: "anime", label: "Anime", value: 1 }]);
+    expect(rollup.untagged).toBe(3);
+    expect(rollup.features.map((entry) => [entry.label, entry.value])).toEqual([["Slash commands", 60], ["Saves data", 20], ["Moderation", 20], ["Schedules", 20]]);
+    expect(rollup.review.map((row) => row.id)).toEqual(["5", "6"]);
+  });
+  it("gives each bot in the table its kind and line, and filters by kind", () => {
+    const table = botRows([bot({ id: "1", name: "dice" }), bot({ id: "7", name: "new" }), bot({ id: "x", name: "draft" })], rows);
+    expect(table.map((row) => [row.id, row.kind, row.tags, row.summary])).toEqual([["1", "Games", "Minecraft", "Rolls dice"], ["7", "", "", null], ["x", "", "", null]]);
+    expect(filterBotRows(table, "", false, "games").map((row) => row.id)).toEqual(["1"]);
+    expect(filterBotRows(table, "minecraft", false).map((row) => row.id)).toEqual(["1"]);
+  });
+});
+
+describe("Top builders", () => {
+  it("says where people came from in words, and finds them by their bots' names", () => {
+    expect([cameFrom("discord-page"), cameFrom(null), cameFrom("direct"), cameFrom("reddit")]).toEqual(["Discord page", "Direct", "Direct", "reddit"]);
+    const rows = builderRows([user({ id: "a", name: "ana", ref: "discord-page" }), user({ id: "t", name: "Rowan", team: true })], [bot({ id: "1", name: "trivia", owner_id: "a" })]);
+    expect(rows[0]).toMatchObject({ came_from: "Discord page", bot_names: "trivia" });
+    expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);
+    expect(filterBuilders(rows, "", true)).toHaveLength(2);
+    // Words sort A to Z on the first click, as names do.
+    expect(["came_from", "kind", "tags", "language", "apps"].map((key) => nextSort({ key: "bots", dir: -1 }, key).dir)).toEqual([1, 1, 1, 1, 1]);
+  });
+  it("shows each person's own apps with their status in words, and finds whose app needs a new token", () => {
+    expect(["ready", "needs_token", "disabled", "deleted"].map((status) => [appStatus(status).label, appStatus(status).tone])).toEqual([
+      ["Working", "ok"], ["Needs a new token", "bad"], ["Turned off", "bad"], ["Deleted in Discord", undefined],
+    ]);
+    const rows = builderRows(USERS, []);
+    const ana = rows.find((row) => row.id === "a")!;
+    expect([ana.apps, ana.needs_token]).toEqual(["Ana App (Needs a new token), Ana Two (Working)", true]);
+    // Any order of the words: "needs token" finds "Needs a new token"; the team's only when asked.
+    expect(filterBuilders(rows, "needs token", false).map((row) => row.id)).toEqual(["a"]);
+    expect(filterBuilders(rows, "needs token", true).map((row) => row.id)).toEqual(["a", "t"]);
+    expect(filterBuilders(rows, "turned off", false)).toEqual([]);
+    // The header's line, apart from the rest, to link to whose.
+    expect([takeaway(kpis(USERS, BOTS), false).endsWith("this week."), tokensLine(kpis(USERS, BOTS)), tokensLine(kpis([user({})], []))])
+      .toEqual([true, "1 of 2 own Discord apps need a new token.", null]);
+  });
+});
+
+it("counts quiet work once: in its own group, and in the bar's used total", () => {
+  const { bars } = activity([{ hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 9, failed: 0, used: 2, quiet: 3, ai: 0, heard: 4, untracked: 0, team: false }], { by: "hour", hours: 1 }, Date.parse("2026-10-11T12:10:00Z"));
+  expect([bars[0].used.quiet, bars[0].used.messages, usedIn(bars[0])]).toEqual([3, 2, 5]);
+  // Rows from before quiet: none.
+  const old = z.array(opsHourSchema).parse([{ hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 9, failed: 0, used: 2, ai: 0, heard: 7, untracked: 0, team: false }]);
+  expect(usedIn(activity(old, { by: "hour", hours: 1 }, Date.parse("2026-10-11T12:10:00Z")).bars[0])).toBe(2);
+});
+
+describe("hour labels", () => {
+  it("say the half hour where hours start on it, in the viewer's zone", () => {
+    const at = Date.parse("2026-10-11T01:00:00Z");
+    expect([hourLabel(at, "UTC"), hourLabel(at, "Asia/Kolkata"), hourLabel(at, "Asia/Kathmandu")]).toEqual(["Oct 11, 1 AM", "Oct 11, 6:30 AM", "Oct 11, 6:45 AM"]);
+    expect([hourTick(at, "UTC"), hourTick(at, "Asia/Kolkata")]).toEqual(["1 AM", "6:30 AM"]);
+  });
+  it("can read the same twice where clocks go back, so a bar is known by its time, not its label", () => {
+    const now = Date.parse("2026-11-01T07:30:00Z");
+    const rows = ["2026-11-01T05:00:00.000Z", "2026-11-01T06:00:00.000Z"].map((hour) => ({ hour, kind: "command", ok: 1, failed: 0, used: 1, quiet: 0, ai: 0, heard: 0, untracked: 0, team: false }));
+    const { bars } = activity(rows, { by: "hour", hours: 3 }, now);
+    const labels = bars.slice(0, 2).map((bar) => hourLabel(bar.at, "America/New_York"));
+    expect(labels).toEqual(["Nov 1, 1 AM", "Nov 1, 1 AM"]);
+    expect(new Set(bars.map((bar) => bar.at)).size).toBe(bars.length);
+  });
+});
+
+describe("quiet use, once", () => {
+  it("is one layer and counted once in a bar's total, and in the figures that read events_7d", () => {
+    const { bars, groups } = activity([{ hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 1, failed: 0, used: 0, quiet: 1, ai: 0, heard: 0, untracked: 0, team: false }], { by: "hour", hours: 1 }, Date.parse("2026-10-11T12:10:00Z"));
+    expect(groups).toEqual(["quiet"]);
+    expect([usedIn(bars[0]), bars[0].used.quiet]).toEqual([1, 1]);
+    // A person whose bot only worked quietly: their bot is in use, used once, and reached nobody.
+    const quietly = user({ id: "q", bots: 1, live_bots: 1, events_7d: 1, quiet_7d: 1, people_reached_7d: 0 });
+    expect(kpis([quietly], [bot({ id: "b", events_7d: 1, quiet_7d: 1 })])).toMatchObject({ activeBots: 1, events: 1 });
+    expect(funnel([quietly]).at(-1)!.users).toBe(1);
+    expect(growthTiles([quietly], [bot({ id: "b", events_7d: 1, quiet_7d: 1 })], undefined).find((tile) => tile.key === "reached")!.value).toBe(0);
+  });
 });
