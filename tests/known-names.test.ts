@@ -98,12 +98,13 @@ test("the refusal, in plain, neutral words, quoting the name as typed; it sugges
   assert.deepEqual(knownNameRefusal("mee6"), {
     known: { name: "MEE6", kind: "bot" },
     text: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.",
-    why: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name.",
+    is: "a well-known bot's name",
   });
   assert.equal(knownNameRefusal("  Dank   Memer ")?.text, "Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
   assert.equal(knownNameRefusal("Clyde")?.text, "Clyde is a name Discord uses for itself. Pick another.");
   assert.equal(knownNameRefusal(" Discord  Staff ")?.text, "Discord Staff is a name Discord uses for itself. Pick another.");
-  assert.equal(knownNameRefusal("camel-builder")?.text, "camel-builder is a name camel uses for itself. Pick another.");
+  assert.equal(knownNameRefusal("camel-builder")?.text, "camel-builder is a name Camel uses for itself. Pick another.");
+  assert.equal(knownNameRefusal("clyde")?.is, "a name Discord uses for itself");
   assert.equal(knownNameRefusal("mochi"), null);
   // Nothing in it reads as an accusation, nor offers a numbered copy.
   for (const name of ["mee6", "clyde", "camel"]) assert.doesNotMatch(knownNameRefusal(name)!.text, /pretend|imperson|-1\b| 1\b|like /i, name);

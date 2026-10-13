@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownName, knownNameRefusal, newNameRefusal, parseEmoji,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -523,9 +523,10 @@ export class Bots {
       const known = current?.app ? knownNameRefusal(current.name) : null;
       if (known) {
         const gone = (await this.apps().get(user, current!.app!))?.status === "deleted";
-        throw new ApiError(409, "known_name", `${known.why} ${gone
-          ? "Its Discord app was deleted, so remove the app instead: the bot goes back to the camel app with a name made from what it does, which you can change."
-          : "To move it back to the camel app, first give it another name in Settings (that renames its Discord app too)."}`);
+        // "Remove app…" is the button on the bot's page while its app is deleted on Discord (web: problems.tsx).
+        throw new ApiError(409, "known_name", gone
+          ? `Your Discord app was deleted. Click Remove app on your bot's page to move it back to Camel's app. ${current!.name} is ${known.is}, so your bot gets a new one, which you can change in Settings.`
+          : `${current!.name} is ${known.is}, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.`);
       }
     }
     try { await moveBot(this.deps.admin, bot, app); }
@@ -644,10 +645,10 @@ export class Bots {
    * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
-  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string } | null }> {
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null }> {
     const apps = this.apps();
     const record = await apps.owned(user, app);
-    let bot: { id: string; name: string; renamedFrom?: string } | null = null;
+    let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
       await this.deps.admin.directory.leaveApp(record.bot);
@@ -655,12 +656,14 @@ export class Bots {
       bot = { id: record.bot, name: profile?.name ?? record.bot };
       // Its name came from its app's. On the camel app it's its command, so a known one (a popular bot's: an app
       // called MEE6) gives way to one made from what it does. It's in no server now, so nothing else changes.
-      const left = profile && knownName(profile.name) ? await this.deps.admin.directory.bot(record.bot) : null;
-      if (left) {
+      const known = profile ? knownNameRefusal(profile.name) : null;
+      const left = known ? await this.deps.admin.directory.bot(record.bot) : null;
+      if (known && left) {
         const name = uniqueName(nameFromWords(left.description ?? ""), await this.otherNames(user, record.bot));
         try {
           await saveBotProfile(this.deps.admin, { ...left, name });
-          bot = { id: record.bot, name, renamedFrom: left.name };
+          // In the same words as the web app's notice (problems.tsx), for camel-builder to pass on.
+          bot = { id: record.bot, name, renamedFrom: left.name, renamed: `${left.name} is ${known.is}, so on Camel's app your bot is now ${name}, and its command is /${name}. You can change it in Settings.` };
         } catch (error) {
           console.error(JSON.stringify({ type: "bot_rename_failed", bot: record.bot, error: (error as Error).message }));
         }

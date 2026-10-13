@@ -42,7 +42,7 @@ describe("names on Camel's app", () => {
     expect(nameProblem("mee6", mine)).toBe("mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
     for (const name of ["carl-bot", "carlbot", "dyno-bot", "poketwo", "dank-memer", "ticket_tool"]) expect(nameProblem(name, mine), name).toMatch(/is already a well-known Discord bot/);
     expect(nameProblem("clyde", mine)).toBe("clyde is a name Discord uses for itself. Pick another.");
-    expect(nameProblem("camel-bot", mine)).toBe("camel-bot is a name camel uses for itself. Pick another.");
+    expect(nameProblem("camel-bot", mine)).toBe("camel-bot is a name Camel uses for itself. Pick another.");
     for (const name of ["dynamo", "mudae-fan", "craigslist-helper", "carl"]) expect(nameProblem(name, mine), name).toBeNull();
   });
 

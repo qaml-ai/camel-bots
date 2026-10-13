@@ -328,7 +328,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A known name is said right under the field, with Save off, and the preview never shows it.
   await look.getByLabel("Display name").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
-  await expect(look.getByRole("alert")).toHaveText("Camel is a name camel uses for itself. Pick another.");
+  await expect(look.getByRole("alert")).toHaveText("Camel is a name Camel uses for itself. Pick another.");
   await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
   await look.getByLabel("Display name").fill("Dank Memer");
   await expect(look.getByRole("alert")).toHaveText("Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");

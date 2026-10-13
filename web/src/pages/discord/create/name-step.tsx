@@ -34,8 +34,8 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, usedP
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   useEffect(() => field.current?.focus(), [refused?.count]);
-  // In the previews, a broken name shows as its fix would be; a known one (a popular bot's) never shows.
-  const shown = problem ? fix || (isKnownName(name) ? "" : slugName(name) || name) : name;
+  // In the previews, a broken name shows as its fix would be; a known one (a popular bot's) as "your bot", not even its fix.
+  const shown = problem ? (isKnownName(name) ? "" : fix || slugName(name) || name) : name;
   return (
     <>
       <StepHead title="Name your bot">We suggested one. Change it if you like.</StepHead>
@@ -173,7 +173,7 @@ function NamePreviews({ me, name, emoji, kind, look }: { me: Me; name: string; e
             }
             name={
               <Callout on>
-                <span>{look ? slug : "camel"}</span>
+                <span>{look ? slugName(name) || "your bot" : "camel"}</span>
               </Callout>
             }
             app
@@ -190,7 +190,7 @@ function NamePreviews({ me, name, emoji, kind, look }: { me: Me; name: string; e
             {emoji}
           </span>
           <span className="grid min-w-0 gap-0.5">
-            <strong className="truncate font-semibold text-dc-strong">{name || "…"}</strong>
+            <strong className="truncate font-semibold text-dc-strong">{name || "your bot"}</strong>
             <span className="text-[13px] text-muted-foreground">Your picture</span>
           </span>
         </div>

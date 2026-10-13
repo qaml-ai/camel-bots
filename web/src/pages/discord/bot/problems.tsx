@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { knownNameRefusal } from "@known-names";
 import { api, type Bot, type DiscordApp } from "@/api";
 import { errorText, keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
@@ -193,10 +194,11 @@ function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: s
       await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true })]);
       // A name from its app that's a well-known bot's gives way to another on Camel's app, where it's the command: say so.
       const now = client.getQueryData<Bot>(keys.bot(bot.id))?.name ?? bot.name;
+      const known = now === bot.name ? null : knownNameRefusal(bot.name);
       toast.success(
-        now === bot.name
-          ? `${app} is removed. ${bot.name} is on Camel's app now, in no server yet: add it to Discord to use it again.`
-          : `${app} is removed. ${bot.name} is already a well-known Discord bot, so on Camel's app it's called ${now} now (you can change that in Settings). Add it to Discord to use it again.`,
+        known
+          ? `${app} is removed. ${bot.name} is ${known.is}, so on Camel's app your bot is now ${now}, and its command is /${now}. You can change it in Settings, and add it to Discord to use it again.`
+          : `${app} is removed. ${now} is on Camel's app now, in no server yet: add it to Discord to use it again.`,
       );
     },
   });

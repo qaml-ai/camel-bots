@@ -93,9 +93,12 @@ export interface KnownNameRefusal {
   known: KnownName;
   /** What to say: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one." */
   text: string;
-  /** Only why, without asking for another: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name." */
-  why: string;
+  /** What the name is, for a sentence of its own ("dyno is a well-known bot's name, so …"). */
+  is: string;
 }
+
+/** What a known name is, after "dyno is …". */
+const IS: Record<KnownKind, string> = { bot: "a well-known bot's name", discord: "a name Discord uses for itself", camel: "a name Camel uses for itself" };
 
 /**
  * Why `name` (as the person typed it) can't be taken, in plain words, or null when it can. It asks for a different
@@ -105,12 +108,10 @@ export function knownNameRefusal(name: string): KnownNameRefusal | null {
   const known = knownName(name);
   if (!known) return null;
   const shown = name.trim().replace(/\s+/g, " ");
-  if (known.kind === "bot") {
-    const why = `${shown} is already a well-known Discord bot. Discord's rules don't allow using another bot's name.`;
-    return { known, text: `${why} Pick a different one.`, why };
-  }
-  const why = `${shown} is a name ${known.kind === "discord" ? "Discord" : "camel"} uses for itself.`;
-  return { known, text: `${why} Pick another.`, why };
+  const text = known.kind === "bot"
+    ? `${shown} is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.`
+    : `${shown} is ${IS[known.kind]}. Pick another.`;
+  return { known, text, is: IS[known.kind] };
 }
 
 /**

@@ -215,11 +215,13 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
     await expect(page.getByText(problem)).toBeVisible();
     await expect(name(page)).toHaveAttribute("aria-invalid", "true");
     await expect(button(page, /^Create/)).toBeDisabled();
-    // A refused name never shows as the bot's: not in the previews, nor on Create.
-    // (camel shows there anyway, as the app that replies.)
-    if (fix === "clatter") await expect(button(page, "Create your bot")).toBeDisabled();
-    if (fix === "clatter" && typed !== "camel") {
-      for (const where of ["In Discord", "In Camel"]) await expect(page.getByRole("region", { name: where })).not.toContainText(typed);
+    // A refused name never shows as the bot's, nor does the fix before it's picked: the previews and Create say "your
+    // bot". (camel shows there anyway, as the app that replies.)
+    if (fix === "clatter") {
+      await expect(button(page, "Create your bot")).toBeDisabled();
+      await expect(page.getByRole("region", { name: "In Camel" })).toContainText("your bot");
+      for (const where of ["In Discord", "In Camel"]) await expect(page.getByRole("region", { name: where })).not.toContainText("clatter");
+      if (typed !== "camel") for (const where of ["In Discord", "In Camel"]) await expect(page.getByRole("region", { name: where })).not.toContainText(typed);
     }
     await page.getByRole("button", { name: `Use “${fix}”` }).click();
     await expect(name(page)).toHaveValue(fix);

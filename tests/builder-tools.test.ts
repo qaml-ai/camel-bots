@@ -449,5 +449,6 @@ test("a known name a bot has already (its app's, Automod): update_bot keeps it w
   const removed = await tool("remove_app", { app: automod.id }, { key: "rm-automod", approvedBy: byAna });
   assert.equal(removed.error, false, removed.value);
   assert.deepEqual([removed.value.bot.id, removed.value.bot.name, removed.value.bot.renamedFrom, removed.value.bot.app], [bot, "keeps-peace", "automod", null]);
+  assert.equal(removed.value.bot.renamed, "automod is a name Discord uses for itself, so on Camel's app your bot is now keeps-peace, and its command is /keeps-peace. You can change it in Settings.");
   assert.equal((await named(bot)).name, "keeps-peace");
 });

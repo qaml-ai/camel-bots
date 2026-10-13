@@ -39,8 +39,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   const problemId = useId();
   useEffect(() => field.current?.focus(), []);
   const problem = appNameProblem(name, app.name);
-  // A new name that's a known one never shows as the bot's: the previews keep the name it has.
-  const shown = (newNameRefusal(name, app.name) ? "" : name.trim()) || app.name;
+  // A new name that's a known one never shows as the bot's: the previews say "your bot" instead.
+  const shown = newNameRefusal(name, app.name) ? "your bot" : name.trim() || app.name;
   const look = { emoji: kind.emoji, avatarUrl: picture?.uri ?? app.avatarUrl };
   return (
     <>

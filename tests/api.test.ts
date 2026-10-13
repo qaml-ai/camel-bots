@@ -1150,7 +1150,7 @@ test("known names (a popular bot's, Discord's, camel's own): refused when new; a
   }
   assert.deepEqual(await refusal(call(ana, "PATCH", `/api/bots/${dice}`, { name: "clyde" })),
     [409, "known_name", "clyde is a name Discord uses for itself. Pick another."]);
-  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "camel-builder", description: "x" })), [409, "known_name", "camel-builder is a name camel uses for itself. Pick another."]);
+  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "camel-builder", description: "x" })), [409, "known_name", "camel-builder is a name Camel uses for itself. Pick another."]);
   assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "camel", description: "x" })), [409, "known_name"]);
   // Only the whole name: a name with one in it is fine.
   for (const name of ["dynamo", "mudae-fan", "craigslist-helper", "carl"]) assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name })).status, 200, name);
@@ -1180,10 +1180,11 @@ test("known names (a popular bot's, Discord's, camel's own): refused when new; a
   assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: arcane.id })).body.name, "arcane");
   const back = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
   assert.deepEqual(code(back), [409, "known_name"]);
-  assert.equal(back.body.error.message, "arcane is already a well-known Discord bot. Discord's rules don't allow using another bot's name. To move it back to the camel app, first give it another name in Settings (that renames its Discord app too).");
-  // Its app deleted on Discord, it can't be renamed: removing the app is the way.
+  assert.equal(back.body.error.message, "arcane is a well-known bot's name, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.");
+  // Its app deleted on Discord, it can't be renamed: removing the app is the way, with the button's name.
   await db.query("update discord_apps set status = 'deleted' where application_id = $1", [arcane.id]);
-  assert.match((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null })).body.error.message, /Its Discord app was deleted, so remove the app instead: the bot goes back to the camel app with a name made from what it does/);
+  assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null })).body.error.message,
+    "Your Discord app was deleted. Click Remove app on your bot's page to move it back to Camel's app. arcane is a well-known bot's name, so your bot gets a new one, which you can change in Settings.");
   await db.query("update discord_apps set status = 'ready' where application_id = $1", [arcane.id]);
   assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Arcana" })).status, 200);
   const moved = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
