@@ -66,6 +66,12 @@ const triageLimits = {
   ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
   ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
 };
+// TRIAGE_ALARM_CHANNEL: the id of the camelRun webhook channel AWS's alarm changes are delivered to (ingest_alarm at
+// /ops/triage/alarms/mcp answers its agents only); off without it. TRIAGE_ALARM_ACCOUNTS: the AWS accounts (comma
+// separated, 12 digits each) whose alarms are kept; none, and no alarm is.
+const alarmChannel = env.TRIAGE_ALARM_CHANNEL?.trim();
+const alarmAccounts = (env.TRIAGE_ALARM_ACCOUNTS ?? "").split(",").map(id => id.trim()).filter(id => /^\d{12}$/.test(id));
+const triageAlarms = alarmChannel && /^[A-Za-z0-9_-]{4,80}$/.test(alarmChannel) && alarmAccounts.length ? { channel: alarmChannel, accounts: alarmAccounts } : undefined;
 if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
@@ -106,7 +112,7 @@ const node = await createNode({
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
-  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits } } : {}),
+  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
   // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),

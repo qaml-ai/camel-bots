@@ -12,7 +12,8 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| The alarm relay | `/ops/triage/alarms/mcp`; camelRun definition `camel-alarms` and one webhook channel | AWS alarm state changes, delivered by EventBridge, recorded as occurrences (`ingest_alarm`). See [AWS alarms](#aws-alarms). |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql, 069_triage_alarms.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -99,9 +100,12 @@ one alone (setting it again would start it from zero).
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
+| `TRIAGE_ALARM_CHANNEL` | unset | The camelRun webhook channel AWS alarms are delivered to: only its agents may call `ingest_alarm`. Unset, no alarm is recorded. |
+| `TRIAGE_ALARM_ACCOUNTS` | unset | The AWS accounts (comma separated) whose alarms are kept. |
 
 In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (only `dry-run` or
-`off` are accepted today) and `triage_digest`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
+`off` are accepted today) and `triage_digest`, `triage_alarm_channel` and `triage_alarm_extra_accounts`, and `inject_github_app` (secrets.tf) for
+the credentials. The two lines for a user's fault have no
 variable of their own: set them in `app_env` if the defaults need changing.
 
 ## Turning it on (dry-run)
@@ -147,6 +151,88 @@ Steps 2, 3 and 5 need credentials and are the operator's to run; nothing here wa
 **The soak.** Leave it two or three days and read `scripts/ops.ts triage --since 3d` beside the watcher's emails: is
 each "would open" worth an issue, is anything missing, did a cap or a rule refuse something it should not have. The
 agent's own account of each run is in the camelRun console (the agent `camel-triage`, its history).
+
+## AWS alarms
+
+CloudWatch alarms reach the triage agent as occurrences, like the watcher's findings: each alarm is its own problem
+(`alarm:<alarm name>`, a platform fault, so an issue at once), opened when the alarm goes to ALARM and resolved when it
+returns to OK. The SNS topic and its email are untouched. Off until `triage_alarm_channel` is set.
+
+```text
+CloudWatch alarm changes state
+  -> EventBridge rule (this service's alarms, ALARM and OK only)          infra/terraform/triage.tf
+  -> API destination, whose connection adds the x-alarm-token header      infra/alarm-connection.sh connect
+  -> camelRun webhook channel (checks the token, drops repeats by event id, ALARM/OK only)
+  -> the relay: an agent of the definition camel-alarms (Claude Haiku 5.5), one per alarm
+  -> ingest_alarm at /ops/triage/alarms/mcp, with the delivery's payload.json as a file
+  -> triage_occurrences; the 15-minute tick decides whether the triage agent runs
+```
+
+**Why this shape.** SNS can't post to a webhook channel (it signs with certificates and wants its subscription
+confirmed); EventBridge gets every alarm state change anyway and can send a header. A webhook channel always starts a
+model turn, so the relay is the cheapest model with one tool and nothing else, and it decides nothing:
+
+- **The relay's words are not believed.** `ingest_alarm` takes one argument, the delivery's own `payload.json`, as
+  camelRun's file argument: a URL camelRun signs for that agent and that call. The server checks the signature, that
+  the file is `uploads/<request>/payload.json`, and reads the event from camelRun. Text typed by the model, a `data:`
+  URI, another file or another agent's file is refused. So an alarm whose name or reason reads like instructions can
+  make the relay do nothing worse than not call the tool.
+- **Who is answered**: a token for the relay server's own audience (`urn:camelrun:<tenant>:camel-alarms`), in a turn
+  that came from the configured channel (`TRIAGE_ALARM_CHANNEL`, the runtime-set origin). The triage agent's token is
+  refused here, and the relay's at `/ops/triage/mcp`: the relay can't file, close or draft anything.
+- **Which events**: `CloudWatch Alarm State Change` from `TRIAGE_ALARM_ACCOUNTS`, state ALARM or OK. Anything else is
+  acknowledged and ignored, as is a change older than the last one kept for that alarm.
+- **Flapping costs one cheap turn per change and nothing more**: the changes are one occurrence (its "Times" goes up,
+  edited in place), the triage agent runs once for the problem, and an issue closes only after an hour of OK.
+  Bounds: EventBridge sends at most 1 a second; the channel takes 300 turns a day and 30 a minute; `ingest_alarm`
+  records 300 changes a day.
+- **A lost OK** leaves an occurrence open (EventBridge retries for an hour): `infra/alarm-connection.sh test <alarm>`
+  makes CloudWatch send the alarm's real state again at its next evaluation.
+
+### Turning alarms on
+
+After the triage server is on (above). Steps 1 to 6 are the operator's; none prints a secret.
+
+1. **Deploy** the release with this change, then `infra/apply.sh`: the plan must list exactly
+   `create aws_secretsmanager_secret.optional["ALARM_WEBHOOK_TOKEN"]` (an empty secret no task gets).
+2. **Make the token**: `infra/alarm-connection.sh token` (64 random hex characters, straight into Secrets Manager).
+3. **Make the relay and its channel in camelRun**: `infra/alarm-connection.sh channel`. It runs
+   `scripts/triage-agent.ts --alarms --apply` with the nodes' `CAMELRUN_API_KEY` and the token in that process's
+   environment only, and prints the channel's id and URL (neither is a secret):
+   `Next: infra/apply.sh triage_alarm_channel=ch_…`. `scripts/triage-agent.ts --alarms` alone prints what it would send.
+4. **Make EventBridge's connection**: `infra/alarm-connection.sh connect` (`camel-bots-alarm-webhook`, which holds the
+   token; Terraform only looks it up, so the token is in neither state nor plan).
+5. **Wire it**:
+
+   ```sh
+   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
+     infra/apply.sh triage_alarm_channel=<the id from step 3>
+   ```
+
+   The plan: the two task definitions replaced (they gain `TRIAGE_ALARM_CHANNEL` and `TRIAGE_ALARM_ACCOUNTS`), and
+   five created: `aws_cloudwatch_event_api_destination`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_event_target`,
+   `aws_iam_role` and `aws_iam_role_policy`, each `.alarm_webhook[0]`. Then roll the services
+   (docs/operations/manual-secrets.md, step 6).
+6. **Test it end to end**, in dry-run, on an alarm that is quiet: `infra/alarm-connection.sh test camel-bots-database-storage`.
+   It sets the alarm to ALARM by hand; its email goes out as usual, and CloudWatch puts it back to OK at its next
+   evaluation. Within a minute `scripts/ops.ts triage --since 1h` shows an `alarm` write (`ALARM`, `opened`) and the
+   problem `alarm:camel-bots-database-storage`; within 15 minutes a `prompt` and a `would open`; then an `alarm` write
+   (`OK`, `resolved`). Nothing reaches GitHub. In the camelRun console the channel shows the two deliveries and the
+   relay's two turns.
+
+**camelRun's own alarms** (qaml-ai/run, infra/terraform/alarms.tf) go to the same channel with the same four
+resources in that repository, in its own region and account: a rule on `alarmName` prefix `"${var.name}-"`, an API
+destination to the same channel URL with a connection made there the same way (`aws events create-connection` with the
+same token and header), the role and the target. Then here: `infra/apply.sh triage_alarm_extra_accounts=<its account id>`
+if it is another account, and roll. Not done in this change.
+
+**Rotate the token**: `infra/alarm-connection.sh rotate` (a new one, set on the channel and the connection; deliveries
+in the seconds between the two are refused and retried by EventBridge).
+
+**Turn alarms off**: `infra/apply.sh triage_alarm_channel=""` with the same `ALLOW_DESTROY` (the rule, target,
+destination and role are deleted: name them in `ALLOW_DESTROY` too, as the plan lists them), roll, then
+`infra/alarm-connection.sh remove`. Delete the channel in the camelRun console (Channels) to stop it answering at all.
+Open alarm occurrences stay as they were; their issues are closed by hand.
 
 ## After a change to the agent (its instructions, its tools)
 
@@ -210,7 +296,8 @@ The same rows are in `triage_writes`, `triage_issues` and `triage_occurrences`; 
 text and labels as they were or would have been written.
 
 Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text),
-`triage_breaker`, `triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
+`triage_alarm` (the alarm's key and what was done with the change), `triage_breaker`, `triage_spend_reset`,
+`triage_read_failed`, `triage_unavailable`.
 
 ## Not built yet
 

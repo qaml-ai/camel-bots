@@ -43,6 +43,7 @@ set)
   if [[ $name == OPS_READ_TOKEN && ! $value =~ ^[0-9A-Za-z_-]{32,}(,[0-9A-Za-z_-]{32,})*$ ]]; then
     echo "OPS_READ_TOKEN must be comma-separated tokens of at least 32 characters each (openssl rand -hex 32)." >&2; exit 1
   fi
+  if [[ $name == ALARM_WEBHOOK_TOKEN && ! $value =~ ^[0-9A-Za-z_-]{32,512}$ ]]; then echo "ALARM_WEBHOOK_TOKEN must be 32 or more letters, digits, _ or - (openssl rand -hex 32)." >&2; exit 1; fi
   if [[ $name =~ ^GITHUB_APP_(INSTALLATION_)?ID$ && ! $value =~ ^[0-9]+$ ]]; then echo "$name must be digits." >&2; exit 1; fi
   # A PEM, newlines kept: a BEGIN line, base64 lines, the matching END line.
   pem=$'^-----BEGIN ([A-Z ]*)PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END ([A-Z ]*)PRIVATE KEY-----$'

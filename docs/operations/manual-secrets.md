@@ -14,7 +14,9 @@ optional secret goes in three separate steps, each safe on its own:
    tasks onto them. `infra/apply.sh` refuses the flag while the value is missing.
 
 The three `GITHUB_APP_*` have one flag of their own, `inject_github_app`, which wires the three together for the
-triage tool server: its step 3 is in [triage-agent.md](triage-agent.md), "Turning it on".
+triage tool server: its step 3 is in [triage-agent.md](triage-agent.md), "Turning it on". `ALARM_WEBHOOK_TOKEN` (the
+alarm channel's token) is never wired into a task: `infra/alarm-connection.sh` makes it and hands it to camelRun's
+channel and EventBridge's connection ([triage-agent.md](triage-agent.md), "AWS alarms").
 
 ## Runbook
 

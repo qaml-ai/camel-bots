@@ -47,7 +47,7 @@ import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
-import { TRIAGE_PATH } from "../ops/triage-agent.ts";
+import { ALARMS_PATH, TRIAGE_PATH } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
@@ -155,6 +155,8 @@ export interface NodeConfig {
   triage?: {
     github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
     writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
+    /** AWS alarms through a camelRun webhook channel (/ops/triage/alarms/mcp): the channel's id, and the AWS accounts whose alarms are kept. Without it the tool is listed and every call refused. */
+    alarms?: { channel: string; accounts: string[] };
   };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
@@ -450,9 +452,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
         ...(config.triage.writes ? { writes: config.triage.writes } : {}), ...(config.triage.limits ? { limits: config.triage.limits } : {}),
+        ...(config.triage.alarms ? { alarms: config.triage.alarms } : {}),
         ...(config.triage.digest && mailer && from && alertTo.length ? { digest: { mailer, from, to: alertTo } } : {}),
       });
-      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from) }));
+      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from), alarms: Boolean(config.triage.alarms) }));
     } catch (error) {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
@@ -463,6 +466,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === ALARMS_PATH) return triage ? triage.alarmHandler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);

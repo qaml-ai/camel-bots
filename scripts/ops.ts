@@ -272,7 +272,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     }
     table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
       at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",
-      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
+      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? (write.detail?.state ? `${write.detail.state}: ${write.detail.did}` : undefined) ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
     })), 90);
   },
   async reports() {

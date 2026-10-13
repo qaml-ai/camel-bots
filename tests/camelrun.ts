@@ -155,6 +155,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
+  /** Channels as they were asked for (POST and PATCH /v1/channels), their secrets included: tests read them, the API never answers them. */
+  const channels: Array<Record<string, any> & { id: string }> = [];
+  const channelView = ({ credentials, ...channel }: Record<string, any>) => ({
+    ...channel, tenant: TENANT, webhookUrl: `https://run.camelai.test/channels/${channel.type}/${channel.id}`, access: { public: true, allow: [] },
+    credentials: Object.fromEntries(Object.keys(credentials ?? {}).map(name => [name, "…"])),
+  });
   /** By key (the upsert's Idempotency-Key). */
   const agents = new Map<string, FakeAgent>();
   /** How many agents each key has had deleted: the next is a new one, with a new id. */
@@ -334,6 +340,25 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}) };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
+    }
+    // Channels, as far as camel-bots makes them: webhook channels (camelai-run src/channels-api.ts, channels-webhook.ts).
+    // The secret goes in and never comes out; a webhook channel needs one of at least 16 characters.
+    if (path === "/v1/channels" && method === "GET") return [200, channels.map(channelView)];
+    if (path === "/v1/channels" && method === "POST") {
+      if (body?.type !== "webhook") refuse(400, "invalid_request", "the fake makes webhook channels only");
+      if (typeof body.credentials?.secret !== "string" || body.credentials.secret.length < 16) refuse(400, "invalid_request", "Send credentials.secret: the sender's signing secret or token (at least 16 characters)");
+      if (!["standard", "hmac-sha256", "token"].includes(body.settings?.signature?.type ?? "standard")) refuse(400, "invalid_request", "settings.signature.type is standard, hmac-sha256 or token");
+      if (body.definition && ![...definitions.values()].some(entry => entry.id === body.definition)) refuse(404, "not_found", "Unknown definition");
+      const channel = { id: `ch_${randomBytes(6).toString("hex")}`, ...body };
+      channels.push(channel);
+      return [201, channelView(channel)];
+    }
+    const channelPath = /^\/v1\/channels\/([^/]+)$/.exec(path);
+    if (channelPath && method === "PATCH") {
+      const channel = channels.find(entry => entry.id === decodeURIComponent(channelPath[1]!));
+      if (!channel) return refuse(404, "not_found", "Unknown channel");
+      Object.assign(channel, { ...body, credentials: { ...channel.credentials, ...body.credentials } });
+      return [200, channelView(channel)];
     }
     const agentPath = /^\/v1\/agents\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (agentPath) {
@@ -579,7 +604,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings, model,
+    url, apiKey, calls, toolCalls, definitions, agents, channels, volumes, runtime, runs, settings, model,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

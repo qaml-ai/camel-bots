@@ -27,6 +27,7 @@ locals {
     GITHUB_APP_ID              = "App id of the triage GitHub App (installed on qaml-ai/camel-bots, Issues read/write)."
     GITHUB_APP_INSTALLATION_ID = "Installation id of the triage GitHub App on qaml-ai/camel-bots."
     GITHUB_APP_PRIVATE_KEY     = "Private key (PEM) of the triage GitHub App."
+    ALARM_WEBHOOK_TOKEN        = "The token of the triage agent's alarm channel on camelRun, which EventBridge's connection sends (infra/alarm-connection.sh). No task gets it."
   }
   github_app_secrets = ["GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY"]
   generated_secrets = {
