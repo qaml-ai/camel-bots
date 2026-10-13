@@ -274,7 +274,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own) */
         get: operations["getApiBotsBy_idProfile"];
         /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
@@ -841,7 +841,7 @@ export interface components {
             avatarUrl: string | null;
             /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
             email: string | null;
-            /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
+            /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
@@ -1534,7 +1534,7 @@ export interface components {
             displayName?: string | null;
             /** @description Its About me in its servers: it fits 150 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end */
             bio?: string | null;
-            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's */
             avatar?: string | null;
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
             banner?: string | null;
@@ -1550,7 +1550,7 @@ export interface components {
         ServerIdentity: {
             guildId: string;
             guildName: string | null;
-            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look */
             identity: {
                 id: string;
                 name: string;
@@ -1571,7 +1571,7 @@ export interface components {
                 picture?: string | null;
             }[];
             /**
-             * @description Why: the first bot added there with a look, or none there has one (camel's own)
+             * @description Why: the first bot added there with a look, or none there has one (camelBot's own look)
              * @enum {string}
              */
             reason: "first" | "none";
@@ -1587,7 +1587,7 @@ export interface components {
                 name: string;
             } | null;
             /**
-             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
              * @enum {string}
              */
             state: "applied" | "pending" | "failed" | "partial";
@@ -1595,11 +1595,11 @@ export interface components {
             appliedAt: string | null;
             /** @description When Discord asked to wait: when it's tried again */
             retryAt: string | null;
-            /** @description partial: Discord's screen that grants camel the bot's permissions there, Change Nickname with them, for someone who manages the server */
+            /** @description partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server */
             grantUrl: string | null;
         };
         ServerProfile: {
-            /** @description null: none, so its servers show camel's name and picture */
+            /** @description null: none, so its servers show camelBot's name and picture */
             profile: components["schemas"]["BotProfile"] | null;
             /** @description Each server it's in on the camel app */
             servers: components["schemas"]["ServerIdentity"][];

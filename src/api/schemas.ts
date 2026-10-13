@@ -16,7 +16,7 @@ export const ApiErrorBody = z.object({
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
   email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline"),
-  notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
+  notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
@@ -349,7 +349,7 @@ export const UpdateBotProfile = z.object({
   displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
   bio: z.string().max(400).nullable().optional()
     .describe(`Its About me in its servers: it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
-  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
+  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
 export const BotProfile = z.object({
@@ -359,19 +359,19 @@ export const BotProfile = z.object({
 const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it"), picture: z.string().nullable().optional().describe("Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji") });
 export const ServerIdentity = z.object({
   guildId: snowflake, guildName: z.string().nullable(),
-  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
+  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look"),
   others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
-  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
+  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camelBot's own look)"),
   identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept)"),
   why: z.string().describe("The reason in words"),
   notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
   withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional().describe("Once this bot has a look of its own, the other bot whose look still shows here (it was surely added first); null: its own would show, or which was added first isn't known"),
-  state: z.enum(["applied", "pending", "failed", "partial"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"),
+  state: z.enum(["applied", "pending", "failed", "partial"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
-  grantUrl: z.string().nullable().describe("partial: Discord's screen that grants camel the bot's permissions there, Change Nickname with them, for someone who manages the server"),
+  grantUrl: z.string().nullable().describe("partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server"),
 }).meta({ id: "ServerIdentity" });
 export const ServerProfile = z.object({
-  profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
+  profile: BotProfile.nullable().describe("null: none, so its servers show camelBot's name and picture"),
   servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
 }).meta({ id: "ServerProfile" });
 

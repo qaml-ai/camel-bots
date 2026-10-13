@@ -929,7 +929,7 @@
     },
     "/api/bots/{id}/profile": {
       "get": {
-        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)",
+        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)",
         "operationId": "getApiBotsBy_idProfile",
         "parameters": [
           {
@@ -2638,7 +2638,7 @@
           },
           "notifyOffline": {
             "type": "boolean",
-            "description": "Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"
+            "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline"
           },
           "ops": {
             "type": "boolean",
@@ -4896,7 +4896,7 @@
             "maxLength": 400
           },
           "avatar": {
-            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's",
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's",
             "nullable": true,
             "type": "string",
             "maxLength": 1000000
@@ -4955,7 +4955,7 @@
           },
           "identity": {
             "nullable": true,
-            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camel's own",
+            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look",
             "type": "object",
             "properties": {
               "id": {
@@ -5023,7 +5023,7 @@
               "first",
               "none"
             ],
-            "description": "Why: the first bot added there with a look, or none there has one (camel's own)"
+            "description": "Why: the first bot added there with a look, or none there has one (camelBot's own look)"
           },
           "identityAddedAt": {
             "nullable": true,
@@ -5064,7 +5064,7 @@
               "failed",
               "partial"
             ],
-            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"
+            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"
           },
           "error": {
             "nullable": true,
@@ -5081,7 +5081,7 @@
           },
           "grantUrl": {
             "nullable": true,
-            "description": "partial: Discord's screen that grants camel the bot's permissions there, Change Nickname with them, for someone who manages the server",
+            "description": "partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server",
             "type": "string"
           }
         },
@@ -5106,7 +5106,7 @@
         "properties": {
           "profile": {
             "nullable": true,
-            "description": "null: none, so its servers show camel's name and picture",
+            "description": "null: none, so its servers show camelBot's name and picture",
             "allOf": [
               {
                 "$ref": "#/components/schemas/BotProfile"
