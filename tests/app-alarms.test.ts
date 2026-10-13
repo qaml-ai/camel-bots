@@ -106,6 +106,7 @@ test("alarms fire once, by every form of when, with their data, exactly once acr
   // cancelled one and one whose handler fails.
   const setAt = Date.now();
   await set(b, "forms");
+  const setBy = Date.now();
   const forms = await waitFor(5);
   await new Promise(resolve => setTimeout(resolve, 1_000));
   const all = await fired();
@@ -122,7 +123,8 @@ test("alarms fire once, by every form of when, with their data, exactly once acr
     assert.equal(event.once, true);
     assert.equal(event.kind, "schedule");
     assert.equal(event.claim, undefined, "the claim is the host's");
-    assert.ok(event.scheduledAt >= setAt + 1_400 && event.scheduledAt <= setAt + 3_000, `${event.name} was set for ${event.scheduledAt - setAt} ms`);
+    // 1.5 s from when the bot set it, which is while its command ran, however long that took.
+    assert.ok(event.scheduledAt >= setAt + 1_400 && event.scheduledAt <= setBy + 1_500, `${event.name} was set for ${event.scheduledAt - setAt} ms, ${setBy - setAt} ms after the command started`);
     assert.ok(event.firedAt >= event.scheduledAt && event.firedAt - event.scheduledAt < 1_000, `${event.name} fired ${event.firedAt - event.scheduledAt} ms late`);
   }
   // On the owner (node B, which took the bot with the first event), whichever node claimed it.
