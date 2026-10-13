@@ -127,12 +127,15 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
                       disabled={taken}
                       onChange={() => onEmoji({ emoji: value.emoji, color })}
                     />
-                    {/* A faint ring, so the darker ones (Grey) don't sink into the page. */}
+                    {/* A light ring, so every dot shows on the dark page (Grey too); one another bot has is struck
+                        through, not faded to near black, so it never reads as an empty slot. */}
                     <span
                       aria-hidden
-                      className="block size-6 cursor-pointer rounded-full shadow-[inset_0_0_0_1px_rgb(255_255_255/0.28)] outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-25 hover:-translate-y-px peer-disabled:hover:translate-y-0"
+                      className="relative block size-6 cursor-pointer overflow-hidden rounded-full shadow-[inset_0_0_0_1.5px_rgb(255_255_255/0.45)] outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed hover:-translate-y-px peer-disabled:hover:translate-y-0"
                       style={{ background: color }}
-                    />
+                    >
+                      {taken ? <span className="absolute top-1/2 left-1/2 h-[2px] w-8 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-white/85" /> : null}
+                    </span>
                   </label>
                 );
               })}

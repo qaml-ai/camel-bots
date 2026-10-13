@@ -142,7 +142,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         >
           <Smile aria-hidden />
           {/* With an uploaded picture, it's going back to its emoji. */}
-          {bot.picture ? `Use ${bot.name}'s ${bot.avatarEmoji} instead` : `Use ${bot.name}'s ${bot.avatarEmoji} picture`}
+          {bot.picture ? `Use the ${bot.avatarEmoji} emoji instead` : `Use ${bot.name}'s ${bot.avatarEmoji} picture`}
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}

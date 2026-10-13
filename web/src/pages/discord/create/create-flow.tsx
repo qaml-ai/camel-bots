@@ -466,17 +466,17 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       if (bot.app) void client.invalidateQueries({ queryKey: keys.apps });
       // Made, but without all of its look in Discord: say what didn't save, plainly, and where to set it, until it's
-      // dismissed or a while.
+      // dismissed or a while. At the top, clear of the message boxes at the bottom of the chat and the test channel.
       if (lookFailed) {
-        const settings = { label: "Open Settings", onClick: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings" } }) };
+        const notice = {
+          action: { label: "Open Settings", onClick: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings" } }) },
+          duration: 20_000,
+          position: "top-right" as const,
+        };
         if (lookFailed === "look") {
-          toast.error(`${bot.name}'s look didn't save`, {
-            description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, under Look in Discord.`,
-            action: settings,
-            duration: 20_000,
-          });
+          toast.error(`${bot.name}'s look didn't save`, { description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.`, ...notice });
         } else {
-          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, under Look in Discord.", action: settings, duration: 20_000 });
+          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
         }
       }
     },

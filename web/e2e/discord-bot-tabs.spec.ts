@@ -349,7 +349,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
   // Its 🎲 again, which reads as going back: in Camel too.
-  await look.getByRole("button", { name: "Use mochi's 🎲 instead" }).click();
+  await look.getByRole("button", { name: "Use the 🎲 emoji instead" }).click();
   await expect(page.getByText("mochi's picture is its 🎲, in Camel and Discord").first()).toBeVisible();
   await expect(rail.locator("img")).toHaveCount(0);
   await expect(rail).toHaveText("🎲");

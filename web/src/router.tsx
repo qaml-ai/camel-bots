@@ -29,7 +29,8 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
       <DiscordLayout>
         <Outlet />
       </DiscordLayout>
-      <Toaster position="bottom-right" />
+      {/* A notice at the top (the create flow's "didn't save") sits under the headers, clear of their buttons. */}
+      <Toaster position="bottom-right" offset={{ top: 100 }} />
     </TooltipProvider>
   ),
   notFoundComponent: () => (

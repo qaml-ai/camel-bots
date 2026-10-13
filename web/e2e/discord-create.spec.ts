@@ -477,7 +477,7 @@ test("when its look in Discord doesn't save, the bot is still made, and a notice
   expect(await savedLook(page, "clatter")).toBeNull();
   const notice = page.getByRole("listitem").filter({ hasText: "clatter's look didn't save" });
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText("clatter is made, but replies as camelBot for now. Try again in Settings, under Look in Discord.");
+  await expect(notice).toContainText("clatter is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.");
   await notice.getByRole("button", { name: "Open Settings" }).click();
   await expect(page).toHaveURL(/\/bots\/[^/?]+\?tab=settings$/);
   await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
@@ -499,7 +499,7 @@ test("when only its banner doesn't save, the notice says just that: the rest of 
   await button(page, "Create clatter").click();
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const notice = page.getByRole("listitem").filter({ hasText: "clatter's banner didn't save" });
-  await expect(notice).toContainText("The rest of its look did. Try again in Settings, under Look in Discord.");
+  await expect(notice).toContainText("The rest of its look did. Try again in Settings, in the Look in Discord section.");
   await expect(page.getByText(/replies as camelBot for now/)).toHaveCount(0);
   const saved = await savedLook(page, "clatter");
   expect([saved?.avatarUrl?.slice(0, 15), saved?.bio, saved?.bannerUrl]).toEqual(["data:image/png;", "Rolls dice for the table.", null]);
