@@ -99,16 +99,21 @@ const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names
  * What set_bot_profile's card needs to know about `bot`'s look, as the web card does (web/src/lib/approval.ts):
  * - `elsewhere`: where another Camel bot's look shows instead (each server shows the first bot added there with a
  *   look), said only where it applies (as web/src/lib/look-shown.ts): for a bot with a look already, the servers that
- *   keep showing the other one. For one without, nothing: it may have been added there first.
+ *   keep showing the other one; for one without, those where another bot with a look was surely added first
+ *   (`withLook`, server-profiles.ts's lookAhead). When which was added first isn't known, nothing.
  * - `shared`: whether it's in a server with another Camel bot, whose look may show there once its own is removed.
  * - `current`: its look now, so the card leaves out removing what it doesn't have (no banner, no "Banner: removed").
  */
-export function lookContext(servers: Pick<ServerStatus, "guildName" | "identity" | "others">[], bot: string, current: LookNow | null): LookContext {
+export function lookContext(servers: Array<Pick<ServerStatus, "guildName" | "identity" | "others"> & { withLook?: ServerStatus["withLook"] }>, bot: string, current: LookNow | null): LookContext {
   const shared = servers.some(server => server.others.length + (server.identity ? 1 : 0) > 1);
-  const elsewhere = servers.filter(server => server.identity && server.identity.id !== bot);
-  if (!elsewhere.length || !current) return { shared, current };
+  // With a look, the servers that show another one now; without, those that surely will once it has one (withLook).
+  const elsewhere = servers.flatMap(server => {
+    const other = current ? (server.identity && server.identity.id !== bot ? server.identity : null) : server.withLook ?? null;
+    return other ? [{ guildName: server.guildName, name: other.name }] : [];
+  });
+  if (!elsewhere.length) return { shared, current };
   const names = listed([...new Set(elsewhere.map(server => server.guildName ?? "a server"))]);
-  const shown = [...new Set(elsewhere.map(server => server.identity!.name))];
+  const shown = [...new Set(elsewhere.map(server => server.name))];
   return { elsewhere: `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}`, shared, current };
 }
 type LookNow = Pick<BotProfileView, "displayName" | "bio" | "avatarUrl" | "bannerUrl">;

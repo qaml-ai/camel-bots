@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ServerIdentity } from "@/api/types";
-import { lookInstead, otherLooks, sharesAServer } from "./look-shown";
+import { lookInstead, otherLooks, otherLooksOnceSet, sharesAServer } from "./look-shown";
 
 const server = (guildName: string, identity: string | null): ServerIdentity => ({
   guildId: guildName, guildName, identity: identity ? { id: identity, name: identity, emoji: "🎲", mine: false } : null, others: [], reason: identity ? "first" : "none",
@@ -12,6 +12,14 @@ it("names only the servers where another bot's look shows", () => {
   expect(otherLooks([server("Cozy Corner", "mochi"), server("Dice Goblins", "goblin-gm")], "mochi")).toBe("Dice Goblins, where goblin-gm's look shows");
   expect(otherLooks([server("Dice Goblins", "goblin-gm"), server("Book Club", "goblin-gm")], "mochi")).toBe("Dice Goblins and Book Club, where goblin-gm's look shows");
   expect(otherLooks([server("Dice Goblins", "goblin-gm"), server("Book Club", "penny"), server("Den", "penny")], "mochi")).toBe("Dice Goblins, Book Club and Den, where other bots' looks show");
+});
+
+it("for a first look, names the servers where another bot with a look was surely added first, and only those", () => {
+  const ahead = (guildName: string, name: string | null) => ({ ...server(guildName, "goblin-gm"), withLook: name ? { id: name, name } : null });
+  expect(otherLooksOnceSet([ahead("Cozy Corner", null)])).toBeNull();
+  // From an API before withLook: nothing.
+  expect(otherLooksOnceSet([server("Dice Goblins", "goblin-gm")])).toBeNull();
+  expect(otherLooksOnceSet([ahead("Dice Goblins", "goblin-gm"), ahead("Cozy Corner", null)])).toBe("Dice Goblins, where goblin-gm's look shows");
 });
 
 it("says it as a sentence of its own", () => {

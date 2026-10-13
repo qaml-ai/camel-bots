@@ -23,6 +23,18 @@ export function otherLooks(servers: readonly ServerIdentity[], botId: string): s
   return found && `${found.names}, where ${found.one ? `${found.one}'s look shows` : "other bots' looks show"}`;
 }
 
+/**
+ * The same, for a bot getting its first look: the servers where another bot's look will still show, because it was
+ * surely added there first (the server's `withLook`). Where that isn't known, nothing is said.
+ */
+export function otherLooksOnceSet(servers: readonly ServerIdentity[]): string | null {
+  const ahead = servers.filter((server) => server.withLook);
+  if (!ahead.length) return null;
+  const shown = [...new Set(ahead.map((server) => server.withLook!.name))];
+  const names = listed([...new Set(ahead.map((server) => server.guildName ?? "a server"))]);
+  return `${names}, where ${shown.length === 1 ? `${shown[0]}'s look shows` : "other bots' looks show"}`;
+}
+
 /** The same as a sentence of its own: "Dice Goblins shows goblin-gm's look instead". */
 export function lookInstead(servers: readonly ServerIdentity[], botId: string): string | null {
   const found = shownElsewhere(servers, botId);

@@ -395,6 +395,11 @@ export const serverIdentitySchema = z.object({
   /** When this bot isn't the one shown: why, and what would change it. */
   notShown: z.string().nullable(),
   /**
+   * Once this bot has a look of its own, the other bot whose look still shows here (surely added first); null: its own
+   * would show, or which was added first isn't known. Optional: an API from before it doesn't send it.
+   */
+  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  /**
    * partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). A state this page
    * doesn't know (from a newer API) reads as pending, whose line shows the API's own words (`error`).
    */

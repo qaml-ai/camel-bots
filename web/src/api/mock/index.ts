@@ -104,6 +104,20 @@ function updatedHere(botId: string): string {
   const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   return list ? `${list.charAt(0).toUpperCase()}${list.slice(1)} updated here, name not yet.` : "Name not updated here yet.";
 }
+/**
+ * The other bot whose look a server shows once `botId` has a look of its own, as the server works it out (lookAhead in
+ * src/discord/server-profiles.ts): what shows now when it has one; without, another bot with a look added there before
+ * it, at known times (other people's on Oct 1, Rowan's a week later; two of Rowan's on one day: not known).
+ */
+function lookAhead(guildId: string, botId: string): { id: string; name: string } | null {
+  const bots = serverBots(guildId);
+  const self = bots.find((bot) => bot.id === botId);
+  if (!self) return null;
+  const first = bots.find((bot) => bot.hasProfile || bot.id === botId)!;
+  if (first.id === botId) return null;
+  if (self.hasProfile) return { id: first.id, name: first.name };
+  return !state.looks?.[guildId]?.addedUnknown && addedAt(first) < addedAt(self) ? { id: first.id, name: first.name } : null;
+}
 function serverIdentity(guildId: string, botId: string): ServerIdentity {
   const { bots, shown } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
@@ -121,6 +135,7 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
         : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
       : null,
     identity: shown ? strip(shown) : null,
+    withLook: lookAhead(guildId, botId),
     others: bots.filter((bot) => bot !== shown).map(strip),
     state: partial ? "partial" : "applied",
     error: partial ? `${updatedHere(shown!.id)} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.` : null,

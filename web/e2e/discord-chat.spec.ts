@@ -169,11 +169,11 @@ test("its look in Discord waits for the person's click on a card that says what 
   await ask(page, "@mochi give it a look in Discord");
   await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking:" })).toHaveText("camel-builder is asking: Change mochi's look in Discord?");
   const card = page.getByRole("article", { name: "camel-builder" }).filter({ hasText: "Change mochi's look in Discord?" });
-  // mochi has no look yet: whether it was added to Dice Goblins before goblin-gm can't be known, so the card says nothing.
+  // mochi's first look: goblin-gm, with a look, was added to Dice Goblins before it (Oct 1, mochi Oct 8), so its look
+  // still shows there, and the card says so.
   await expect(card).toContainText(
-    "Name in Discord: “Mochi” · About me: “Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.” It shows in its servers. DMs still show camelBot.",
+    "Name in Discord: “Mochi” · About me: “Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.” It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.",
   );
-  await expect(card).not.toContainText("goblin-gm");
   // The new picture itself, from camel-builder's file.
   await expect(card.getByRole("img", { name: "Its new picture" })).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(card).toContainText("New picture");

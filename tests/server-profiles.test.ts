@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { migrate } from "../src/db.ts";
-import { DiscordRest, MADE_WITH_LINE, PgBotDirectory, ProfileError, ServerProfiles, aboutMeForDiscord, botPermissions, cleanText, identityOf, parseImage, PROFILE_LIMITS, sharedAppPermissions } from "../src/discord/index.ts";
+import { DiscordRest, MADE_WITH_LINE, PgBotDirectory, ProfileError, ServerProfiles, aboutMeForDiscord, botPermissions, cleanText, identityOf, lookAhead, parseImage, PROFILE_LIMITS, sharedAppPermissions } from "../src/discord/index.ts";
 import { FakeRest, type FakeResponse } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -65,6 +65,16 @@ test("a server's identity: the first bot added there with a profile, else none",
   const older = { bot: "b000000000000000e", name: "older", boundAt: null, madeAt: at(-90), hasProfile: true };
   assert.equal(identityOf([mochi, old])?.bot, old.bot);
   assert.equal(identityOf([old, mochi, older])?.bot, older.bot);
+  // Whose look shows once a bot has its own (lookAhead): with one already, the identity; without, another bot with a
+  // look only when both add times are known and it was added first; else nothing is said.
+  assert.equal(lookAhead([pebble, mochi], pebble.bot), null);
+  assert.equal(lookAhead([mochi, kit], kit.bot)?.bot, mochi.bot);
+  assert.equal(lookAhead([mochi, kit], mochi.bot), null);
+  const later = { bot: "b0000000000000004", name: "later", boundAt: at(20), hasProfile: false };
+  assert.equal(lookAhead([mochi, later], later.bot)?.bot, mochi.bot);
+  assert.equal(lookAhead([old, later], later.bot), null);
+  assert.equal(lookAhead([mochi, { ...later, boundAt: null }], later.bot), null);
+  assert.equal(lookAhead([mochi], later.bot), null);
   assert.equal(identityOf([{ ...old, madeAt: undefined }, { ...older, madeAt: undefined }])?.bot, older.bot);
 });
 

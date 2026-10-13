@@ -5029,6 +5029,23 @@
             "description": "When this bot isn't the one shown: why, and what would change it, in words",
             "type": "string"
           },
+          "withLook": {
+            "description": "Once this bot has a look of its own, the other bot whose look still shows here (it was surely added first); null: its own would show, or which was added first isn't known",
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
           "state": {
             "type": "string",
             "enum": [

@@ -154,6 +154,20 @@ export function identityOf(bots: ServerBot[]): ServerBot | null {
 }
 
 /**
+ * The other bot whose look a server shows once `bot` has a look of its own, or null: its own look would show, or
+ * which was added first isn't known (say nothing). With a look already, it's what shows now. Without one, only another
+ * bot with a look that was added there, at a known time, before this bot's known time (migrations/073's add order).
+ */
+export function lookAhead(bots: ServerBot[], bot: string): ServerBot | null {
+  const self = bots.find(entry => entry.bot === bot);
+  if (!self) return null;
+  const first = identityOf(bots.map(entry => entry.bot === bot ? { ...entry, hasProfile: true } : entry));
+  if (!first || first.bot === bot) return null;
+  if (self.hasProfile) return first;
+  return first.boundAt && self.boundAt && first.boundAt.getTime() < self.boundAt.getTime() ? first : null;
+}
+
+/**
  * Mark servers due: what they show is worked out again shortly. A server already due keeps its time when it waits for
  * Discord (a backoff, a rate limit: it has an error) or a worker holds it (attempts); one only waiting (the backfill's
  * later time) is due now as any change is.
@@ -226,6 +240,11 @@ export interface ServerStatus {
   why: string;
   /** When the bot asked about isn't the one shown: why, and what would change it. */
   notShown: string | null;
+  /**
+   * Once this bot has a look of its own, the other bot whose look still shows here (lookAhead): it surely was added
+   * first. Null: this bot's own would show, or which was added first isn't known.
+   */
+  withLook: { id: string; name: string } | null;
   /**
    * applied: Discord shows it; pending: on its way; failed: Discord refused (`error`); partial: Discord shows all of it
    * but the name, since camel lacks Change Nickname there (`error` says so, `grantUrl` grants it; then it's tried again).
@@ -409,6 +428,7 @@ export class ServerProfiles {
       const partial = !done && row.nick_refused && !row.due_at && !row.error && FIELDS.every(field => field === "nick" || same(field));
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
       const addedAt = shown?.boundAt ? new Date(shown.boundAt).toISOString() : null;
+      const ahead = lookAhead(bots, bot);
       // Every camel bot's permissions there, this one's with them: granting one bot's alone would take the others' away.
       const grant = partial && this.#appId ? grantUrl(this.#appId, row.guild, await sharedAppPermissions(this.#db, row.guild, [bot])) : null;
       out.push({
@@ -421,6 +441,7 @@ export class ServerProfiles {
             : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
           : null,
         identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
+        withLook: ahead ? { id: ahead.bot, name: ahead.name } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
         state: done && !row.error ? "applied" : partial ? "partial" : row.error && !row.due_at ? "failed" : "pending",
         error: partial ? nameRefused(member) : row.error ?? null,

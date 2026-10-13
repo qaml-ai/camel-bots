@@ -8,7 +8,7 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
-import { otherLooks, sharesAServer } from "@/lib/look-shown";
+import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -257,7 +257,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   if (input && profile) asked.current = profile.profile;
   const context: ApprovalContext =
     looks && bot && profile
-      ? { elsewhere: profile.profile ? otherLooks(profile.servers, bot.id) : null, shared: sharesAServer(profile.servers), current: input ? profile.profile : asked.current }
+      ? { elsewhere: profile.profile ? otherLooks(profile.servers, bot.id) : otherLooksOnceSet(profile.servers), shared: sharesAServer(profile.servers), current: input ? profile.profile : asked.current }
       : {};
   const words = approvalWords(tool, args, bot, data, context);
   const outcome = inputOutcome(part);

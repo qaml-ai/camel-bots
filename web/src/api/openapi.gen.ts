@@ -1577,6 +1577,11 @@ export interface components {
             why: string;
             /** @description When this bot isn't the one shown: why, and what would change it, in words */
             notShown: string | null;
+            /** @description Once this bot has a look of its own, the other bot whose look still shows here (it was surely added first); null: its own would show, or which was added first isn't known */
+            withLook?: {
+                id: string;
+                name: string;
+            } | null;
             /**
              * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camel lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
              * @enum {string}
