@@ -91,10 +91,11 @@ Each bot has one SQLite file, written by one node at a time:
   `InteractionEvent` (`customId` = the command, `fields` by id).
 - **Intents:** GUILDS (install tracking), GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT. Message content is
   privileged: it must be switched on in the developer portal (identifying without it closes the gateway with 4014), and
-  past 100 servers the app must be verified and approved for it, with a use case Discord accepts ("bots users add to
-  their own channels to chat with"). Without it, guild message content is empty except in messages that @mention the
-  app, so bound channels and name/prefix addressing stop working, and bots fall back to commands, @mentions, replies to
-  their messages and DMs. Apply for it before ~75 servers.
+  once Discord's privileged-intent review applies (by the users the app reaches, not its servers, since June 2026) the
+  app must be approved for it, with a use case Discord accepts ("bots users add to their own channels to chat with"),
+  and reapply every year. Without it, guild message content is empty except in messages that @mention the app, so
+  bound channels and name/prefix addressing stop working, and bots fall back to commands, @mentions, replies to their
+  messages and DMs. Apply before the review is due (the `privileged_intents` check, docs/operations/observability.md).
 - **Binding and routing:** a bot is bound to guild(s) and channel(s). All bots share one Discord user, so a guild message
   goes to every bot bound to its channel (a thread counts as its parent channel: a thread-to-parent map from the
   gateway's channel and thread events, with a REST lookup for unknown channels), and to a bot it addresses: its prefix

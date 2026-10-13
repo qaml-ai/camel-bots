@@ -619,7 +619,8 @@ export interface BotManifest {
   reactions?: boolean;
   /**
    * It hears members join and leave its servers (the `member` handler): Discord's Server Members intent, which the
-   * shared app has only while Discord allows it (approval past 100 servers); an own app switches it on in its portal.
+   * shared app has only while Discord allows it (Discord reviews apps by the users they reach); an own app switches it
+   * on in its portal.
    */
   members?: boolean;
 }

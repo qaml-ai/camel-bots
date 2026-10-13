@@ -642,7 +642,7 @@
     },
     "/api/apps/{appId}/message-content": {
       "post": {
-        "summary": "Switch the Message Content intent on (apps in fewer than 100 servers)",
+        "summary": "Switch the Message Content intent on (until the app needs Discord's privileged-intent review)",
         "operationId": "postApiAppsBy_appIdMessagecontent",
         "parameters": [
           {
