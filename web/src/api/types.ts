@@ -185,6 +185,21 @@ export const guildSchema = z.object({
 });
 export type Guild = z.infer<typeof guildSchema>;
 
+/**
+ * camelBot, Camel's app's own Discord user as Discord shows it: in DMs, other servers and Discord's add screen, and in
+ * a look's place for a banner or About me it doesn't have (`GET /api/camel-bot`).
+ */
+export const camelBotSchema = z.object({ name: z.string(), tag: z.string(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(), bio: z.string().nullable() });
+export type CamelBotProfile = z.infer<typeof camelBotSchema>;
+/** What stands in for camelBot when Discord can't say (and in mock mode): its name, tag and About me as they are. */
+export const CAMEL_BOT: CamelBotProfile = {
+  name: "camelBot",
+  tag: "camelBot#8972",
+  avatarUrl: null,
+  bannerUrl: null,
+  bio: "The easiest way to build a full scale Discord bot. Get started bots.camelai.com",
+};
+
 /** In Discord's order: uncategorized first, then by category. */
 export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable() });
 export type Channel = z.infer<typeof channelSchema>;

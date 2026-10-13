@@ -2,7 +2,7 @@ import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
@@ -259,6 +259,11 @@ export const mockApi: Api = {
   async guilds() {
     await latency();
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
+  },
+  // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.
+  async camelBot() {
+    await latency();
+    return { ...CAMEL_BOT };
   },
   async channels(guildId, botId) {
     const app = botId ? find(botId).bot.app : null;

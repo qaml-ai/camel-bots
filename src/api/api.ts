@@ -346,6 +346,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
+  // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).
+  route("GET", "/api/camel-bot", async (_request, _params, context) => {
+    signedIn(context);
+    try {
+      return ok(S.CamelBot, await bots.camelBot.view());
+    } catch (error) {
+      console.error(JSON.stringify({ type: "camel_bot_failed", error: (error as Error).message }));
+      throw new ApiError(502, "discord", "Discord didn't say who camelBot is right now");
+    }
+  });
 
   // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is. For a
   // signed-in member of the team, or a request bearing an OPS_READ_TOKEN (checked here only: no other route reads it).
@@ -650,6 +660,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
     summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend), with its arguments from the query",

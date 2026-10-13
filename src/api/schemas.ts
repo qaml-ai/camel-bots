@@ -26,6 +26,13 @@ export const OpsRows = z.object({
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 
+export const CamelBot = z.object({
+  name: z.string().describe("Its name as Discord shows it: camelBot"),
+  tag: z.string().describe("Its username as profiles show it in small print: camelBot#8972"),
+  avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  bio: z.string().nullable().describe("Its About me"),
+}).meta({ id: "CamelBot" });
+
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),
   canManage: z.boolean(), botInstalled: z.boolean().describe("Whether the camel app is in this server"),
