@@ -9,7 +9,8 @@ import { toolName } from "./steps";
  * (src/api/builder.ts): `publish_bot {bot, version?, summary?}`, `rollback_bot {bot, version}`, `delete_bot {bot}`
  * (which answers `{deleted: {id, name}}`), `remove_app {app}` (its bot, when it runs one, is the card's bot; it answers
  * `{removed: {id, name}, bot?}`), `set_bot_profile {bot, displayName?, bio?, avatar?, banner?, clear?}` (its look in
- * Discord: "" or "none" removes a field); any other tool that asks gets a plain "Allow …?".
+ * Discord: "" or "none" removes a field; the pictures it sets are shown, and `context.elsewhere` names the servers where
+ * another bot's look shows); any other tool that asks gets a plain "Allow …?".
  */
 export interface ApprovalWords {
   title: string;
@@ -27,6 +28,20 @@ export interface ApprovalWords {
   failed: string;
   /** Once it ran, anything else worth knowing ("Changes since the last save aren't in it."). */
   note?: string;
+  /** The button that says no, when not the usual ("Not now" on a green card, else "Cancel"). */
+  cancel?: string;
+  /** Pictures it would set, by the agent's path (set_bot_profile's picture and banner): the card shows them. */
+  images?: Array<{ label: "Picture" | "Banner"; path: string }>;
+}
+
+/**
+ * What the card knows besides the call (set_bot_profile; lib/look-shown.ts): the servers that will still show another
+ * Camel bot's look (`otherLooks`, for a bot with a look already), or, for one with none yet, where it shows only if it
+ * was added first (`lookIfFirst`).
+ */
+export interface ApprovalContext {
+  elsewhere?: string | null;
+  ifFirst?: string | null;
 }
 
 type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion"> & Partial<Pick<Bot, "app">>;
@@ -41,22 +56,27 @@ function resultName(result: Record<string, unknown> | undefined): string | null 
 }
 
 /**
- * What set_bot_profile changes, in words: `Name: “Mochi the Dice Goblin” · About me: removed · Picture: a new one`. A
- * picture or banner is a file's path, or "none"; a name or About me of "" goes back to none.
+ * What set_bot_profile changes, in words: `Name in Discord: “Mochi the Dice Goblin” · About me: removed`, and the
+ * pictures it sets, which the card shows. A picture or banner is a file's path, or "none"; a name or About me of ""
+ * goes back to none.
  */
-function lookChanges(args: Record<string, unknown>, name: string): string[] {
+function lookChanges(args: Record<string, unknown>, name: string): { words: string[]; images: NonNullable<ApprovalWords["images"]> } {
   const text = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : undefined);
   const displayName = text(args.displayName);
   const bio = text(args.bio);
-  const image = (value: unknown, gone: string) => (typeof value !== "string" ? null : value === "none" ? gone : "a new one");
-  const avatar = image(args.avatar, "removed, so camel's shows");
-  const banner = image(args.banner, "removed");
-  return [
-    ...(displayName === undefined ? [] : [displayName ? `Name: “${displayName}”` : `Name: back to ${name}`]),
+  const images: NonNullable<ApprovalWords["images"]> = [];
+  const words = [
+    ...(displayName === undefined ? [] : [displayName ? `Name in Discord: “${displayName}”` : `Name in Discord: back to ${name}`]),
     ...(bio === undefined ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
-    ...(avatar ? [`Picture: ${avatar}`] : []),
-    ...(banner ? [`Banner: ${banner}`] : []),
   ];
+  for (const [label, value, gone] of [
+    ["Picture", args.avatar, "Picture: removed, so camelBot's picture shows"],
+    ["Banner", args.banner, "Banner: removed"],
+  ] as const) {
+    if (value === "none") words.push(gone);
+    else if (typeof value === "string") images.push({ label, path: value });
+  }
+  return { words, images };
 }
 
 /** Where a live bot answers: "mochi in #dice-tower", "and 2 more channels". */
@@ -66,7 +86,7 @@ function where(bot: CardBot, name: string): string | null {
   return `${name} in #${first.channelName}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? "channel" : "channels"}` : ""}`;
 }
 
-export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>): ApprovalWords {
+export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>, context: ApprovalContext = {}): ApprovalWords {
   const name = bot?.name ?? resultName(result) ?? "this bot";
   const asked = typeof args.version === "number" ? args.version : null;
   // The version it made: the tools answer with the version itself ({version, …}); a number, as some did.
@@ -175,27 +195,38 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
     }
     case "set_bot_profile": {
       // Its look in its servers on Camel's app: what changes, and where it shows.
+      // The same buttons as the Discord DM card's (src/app/builder-dm.ts, lookCard).
       if (args.clear === true)
         return {
           title: `Remove ${name}'s look in Discord?`,
-          detail: "Its servers go back to camel's look, unless another camel bot there has one. You can give it a look again any time.",
+          detail: "Its servers go back to camelBot's look, unless another Camel bot there has one. You can give it a look again any time.",
           confirm: "Remove look",
+          cancel: "Keep it",
           tone: "blurple",
           busy: "Removing…",
           done: `You removed ${name}'s look`,
           declined: `Kept ${name}'s look`,
           failed: "Didn't remove its look",
         };
-      const list = lookChanges(args, name).join(" · ");
+      const { words, images } = lookChanges(args, name);
+      const list = words.join(" · ");
+      // Where it shows: only a server that shows another bot's look is named, and only when there is one.
+      const shows = context.elsewhere
+        ? `It shows in its servers, except ${context.elsewhere}.`
+        : context.ifFirst
+          ? `It shows in its servers (${context.ifFirst}).`
+          : "It shows in its servers.";
       return {
         title: `Change ${name}'s look in Discord?`,
-        detail: `${list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : ""}It shows in its servers, not in DMs.`,
+        detail: `${list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : ""}${shows} DMs still show camelBot.`,
         confirm: "Change look",
+        cancel: "Not now",
         tone: "blurple",
         busy: "Changing…",
         done: `You changed ${name}'s look`,
         declined: "Look not changed",
         failed: "Didn't change its look",
+        ...(images.length ? { images } : {}),
       };
     }
     case "delete_bot":

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, lookCard } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, lookCard, lookElsewhere } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -235,15 +235,20 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }), "🎨 changing its look in Discord");
 });
 
-test("set_bot_profile's card says what its look becomes, the person's words on one line and unformatted", () => {
+test("set_bot_profile's card says what its look becomes, the person's words on one line and unformatted, with the web card's buttons", () => {
   const card = lookCard({ bot: "b1", displayName: "Dice *Goblin*", bio: "Rolls dice\nfor <@1>.", avatar: "/workspace/dice.png", banner: "none" }, "dice");
   assert.equal(card.title, "**Change @dice's look in Discord?**");
-  assert.deepEqual(card.lines, ["-# Name: “Dice \\*Goblin\\*” · About me: “Rolls dice for \\<@1\\>.” · Picture: a new one · Banner: removed", "-# It shows in its servers, not in DMs."]);
-  assert.deepEqual([card.yes, card.no], ["Change it", "Not now"]);
-  assert.deepEqual(lookCard({ bot: "b1", displayName: "", avatar: "none" }, "dice").lines[0], "-# Name: back to dice · Picture: removed, so camel's shows");
+  assert.deepEqual(card.lines, ["-# Name in Discord: “Dice \\*Goblin\\*” · About me: “Rolls dice for \\<@1\\>.” · Picture: a new one · Banner: removed", "-# It shows in its servers. DMs still show camelBot."]);
+  assert.deepEqual([card.yes, card.no], ["Change look", "Not now"]);
+  assert.deepEqual(lookCard({ bot: "b1", displayName: "", avatar: "none" }, "dice").lines[0], "-# Name in Discord: back to dice · Picture: removed, so camelBot's picture shows");
   assert.deepEqual(lookCard({ bot: "b1", clear: true }, undefined), {
-    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers go back to camel's look, unless another camel bot there has one."], yes: "Remove it", no: "Keep it",
+    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers go back to camelBot's look, unless another Camel bot there has one."], yes: "Remove look", no: "Keep it",
   });
+  // Another bot's look in one of its servers: said only then, and for a bot with no look yet only as a maybe.
+  const servers = [{ guildName: "Cozy Corner", identity: null }, { guildName: "Dice Goblins", identity: { id: "b2", name: "goblin-gm", emoji: "🧌", mine: false } }];
+  assert.deepEqual(lookElsewhere([servers[0]!], "b1", true), {});
+  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookElsewhere(servers, "b1", true)).lines[1], "-# It shows in its servers, except Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
+  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookElsewhere(servers, "b1", false)).lines[1], "-# It shows in its servers (in Dice Goblins, only if it was added there before goblin-gm). DMs still show camelBot.");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {
@@ -390,8 +395,8 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   assert.deepEqual(uninstallCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Remove it", 4], ["Keep it", 2]]);
   // The bot isn't ed's, so the card can't name it.
   const lookCardPost = posts("ed").find(request => request.body.content?.startsWith("**Change this bot's look in Discord?**"))!;
-  assert.equal(lookCardPost.body.content, "**Change this bot's look in Discord?**\n-# Name: “Dice Goblin” · Banner: removed\n-# It shows in its servers, not in DMs.");
-  assert.deepEqual(lookCardPost.body.components[0].components.map((button: any) => [button.label, button.style]), [["Change it", 3], ["Not now", 2]]);
+  assert.equal(lookCardPost.body.content, "**Change this bot's look in Discord?**\n-# Name in Discord: “Dice Goblin” · Banner: removed\n-# It shows in its servers. DMs still show camelBot.");
+  assert.deepEqual(lookCardPost.body.components[0].components.map((button: any) => [button.label, button.style]), [["Change look", 3], ["Not now", 2]]);
   dm("ed", "never mind");
   const next = await prompted("ed", "never mind");
   camelRun.end(agent.id, next.requestId, { reply: "OK." });

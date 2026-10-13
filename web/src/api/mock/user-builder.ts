@@ -1,10 +1,11 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
 import { emojiPicture } from "@/lib/image";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
+import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
-import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch } from "../types";
+import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
 
@@ -32,7 +33,7 @@ export interface MockActions {
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
   /** Its look in Discord on Camel's app (set_bot_profile). */
-  look: (id: string, patch: ProfilePatch) => Promise<unknown>;
+  look: (id: string, patch: ProfilePatch) => Promise<Record<string, unknown>>;
   /** A preview of the builder's, in the bot's test channel: its draft's `commands`. */
   preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
   /** What the person tried in test channels since the builder was last told: the block that leads their message. */
@@ -149,6 +150,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   const listeners = new Set<() => void>();
   let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
+  // Its workspace's files, by path (a picture the person "sent"), for chat.fileUrl.
+  const files = new Map<string, string>();
   // Messages wait for the turn before them, as camelRun queues them; they show at once, as "sending".
   let queue: Promise<void> = Promise.resolve();
   // The input the running turn waits on, its tool part, and how the turn goes on once it's settled.
@@ -357,11 +360,22 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       const { id: bot, name } = target.bot;
       const displayName = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
       const bio = target.bot.description || `${displayName}, at your service.`;
+      const path = "/workspace/picture.png";
+      const picture = emojiPicture(target.bot.avatarEmoji, "#5865f2");
+      files.set(path, picture);
       return approved(
         "bot__set_bot_profile",
-        { bot, displayName, bio, avatar: "/workspace/picture.png" },
-        async () => ({ bot: { id: bot, name }, ...((await actions.look(bot, { displayName, bio, avatar: emojiPicture(target.bot.avatarEmoji, "#5865f2") })) as Record<string, unknown>) }),
-        { done: () => `@${name} looks like ${displayName} in its servers now.`, declined: `OK, @${name}'s look stays as it is.`, failed: `I couldn't change @${name}'s look` },
+        { bot, displayName, bio, avatar: path },
+        async () => ({ bot: { id: bot, name }, ...(await actions.look(bot, { displayName, bio, avatar: picture })) }),
+        {
+          // As docs/builder.md asks: where it shows, naming the servers that show another bot's look (its result's).
+          done: (result) => {
+            const elsewhere = otherLooks((result as { servers?: ServerIdentity[] }).servers ?? [], bot);
+            return `@${name} shows as ${displayName} in its servers now${elsewhere ? `, except ${elsewhere}` : ""}. DMs still show camelBot.`;
+          },
+          declined: `OK, @${name}'s look stays as it is.`,
+          failed: `I couldn't change @${name}'s look`,
+        },
       );
     }
     // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.
@@ -490,6 +504,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
+    async fileUrl(path) {
+      const file = files.get(path);
+      if (!file) throw new Error(`${path}: no such file`);
+      return file;
+    },
     async stop() {
       stopped = true;
       if (waiting) settle({ closed: ABORTED });

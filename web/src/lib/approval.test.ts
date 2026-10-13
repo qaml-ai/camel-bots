@@ -93,17 +93,34 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
 
 it("words set_bot_profile as a change to its look in Discord, naming each change, and clearing it as removing it", () => {
   const words = approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "Mochi the Dice Goblin", bio: "Rolls dice\nfor the table.", avatar: "/workspace/dice.png", banner: "none" }, mochi);
-  expect(words).toMatchObject({ title: "Change mochi's look in Discord?", confirm: "Change look", tone: "blurple", done: "You changed mochi's look", declined: "Look not changed" });
-  expect(words.detail).toBe("Name: “Mochi the Dice Goblin” · About me: “Rolls dice for the table.” · Picture: a new one · Banner: removed. It shows in its servers, not in DMs.");
-  // "" goes back: its own name, no About me. "none" removes a picture, so camel's shows.
-  expect(approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "", bio: "" }, mochi).detail).toBe("Name: back to mochi · About me: removed. It shows in its servers, not in DMs.");
-  expect(approvalWords("bot__set_bot_profile", { bot: "b1", avatar: "none" }, mochi).detail).toBe("Picture: removed, so camel's shows. It shows in its servers, not in DMs.");
+  // The same buttons as the Discord DM card's.
+  expect(words).toMatchObject({ title: "Change mochi's look in Discord?", confirm: "Change look", cancel: "Not now", tone: "blurple", done: "You changed mochi's look", declined: "Look not changed" });
+  // A new picture is shown on the card, from its file; the rest in words.
+  expect(words.images).toEqual([{ label: "Picture", path: "/workspace/dice.png" }]);
+  expect(words.detail).toBe("Name in Discord: “Mochi the Dice Goblin” · About me: “Rolls dice for the table.” · Banner: removed. It shows in its servers. DMs still show camelBot.");
+  // "" goes back: its own name, no About me. "none" removes a picture, so camelBot's shows.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "", bio: "" }, mochi).detail).toBe("Name in Discord: back to mochi · About me: removed. It shows in its servers. DMs still show camelBot.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", avatar: "none" }, mochi).detail).toBe("Picture: removed, so camelBot's picture shows. It shows in its servers. DMs still show camelBot.");
   // An About me last ends the list itself.
-  expect(approvalWords("bot__set_bot_profile", { bot: "b1", bio: "Rolls dice." }, mochi).detail).toBe("About me: “Rolls dice.” It shows in its servers, not in DMs.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", bio: "Rolls dice." }, mochi).detail).toBe("About me: “Rolls dice.” It shows in its servers. DMs still show camelBot.");
   expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi)).toMatchObject({
     title: "Remove mochi's look in Discord?",
-    detail: "Its servers go back to camel's look, unless another camel bot there has one. You can give it a look again any time.",
+    detail: "Its servers go back to camelBot's look, unless another Camel bot there has one. You can give it a look again any time.",
     confirm: "Remove look",
+    cancel: "Keep it",
     done: "You removed mochi's look",
   });
+});
+
+it("names the servers where another bot's look shows, only when there are some", () => {
+  const call = { bot: "b1", displayName: "Mochi" };
+  expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { elsewhere: null }).detail).toBe("Name in Discord: “Mochi”. It shows in its servers. DMs still show camelBot.");
+  // A bot with a look already: that one was added there first, and stays.
+  expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { elsewhere: "Dice Goblins, where goblin-gm's look shows" }).detail).toBe(
+    "Name in Discord: “Mochi”. It shows in its servers, except Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.",
+  );
+  // One without: it shows there only if it was added first.
+  expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { ifFirst: "in Dice Goblins, only if it was added there before goblin-gm" }).detail).toBe(
+    "Name in Discord: “Mochi”. It shows in its servers (in Dice Goblins, only if it was added there before goblin-gm). DMs still show camelBot.",
+  );
 });
