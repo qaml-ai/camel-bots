@@ -255,7 +255,7 @@ export class Help {
         mail = "confirmation";
         if (!await hold()) return;
         const copied = this.to.some(address => address.toLowerCase() === row.reply_email!.toLowerCase());
-        await mailer.send({ to: this.to, ...(copied ? {} : { cc: [row.reply_email] }), replyTo: this.to, from: sender, tags, ...helpConfirmationEmail(row) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
+        await mailer.send({ to: this.to, ...(copied ? {} : { cc: [row.reply_email] }), replyTo: this.to, from: sender, tags, ...helpConfirmationEmail(row, this.config.publicUrl) }, AbortSignal.timeout(EMAIL_TIMEOUT_MS));
         if (!await ours("confirm_emailed_at = now()")) return;
       }
       await ours("email_claimed_until = null, email_claim = null, email_error = null");

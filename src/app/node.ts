@@ -448,7 +448,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
-    const emails = new ContactEmails({ db, secret: config.web.sessionSecret, ...mail });
+    const emails = new ContactEmails({ db, secret: config.web.sessionSecret, publicUrl, ...mail });
     help = new Help({
       db, bots, builder, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),

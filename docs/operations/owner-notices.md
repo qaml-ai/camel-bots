@@ -17,8 +17,10 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
 2. Once an incident has lasted **10 minutes**, its owner is told, once per channel:
    - **A DM from the shared camel app.** Discord allows it only when they share a server with camel, or added camel to
      their apps. A 50007 ("Cannot send messages to this user") is recorded as `unreachable` and not tried again.
-   - **An email** (SES, from camel-bots@mail.camelai.com), when Discord gave us a verified address at sign-in. Sign-in asks
-     for the `email` scope from 2026-10-10; people who signed in before have none until they sign in again.
+   - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), when Discord gave us a verified address at
+     sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
+     in again. It has the DM's text, and HTML in the users' email look (src/api/user-email.ts; `scripts/email-preview.ts`
+     renders each one).
 3. When the app is ready and connected again with the same bot, each channel that was told hears it's back, once. An
    incident closed another way (the app removed, its bot moved) closes quietly.
 

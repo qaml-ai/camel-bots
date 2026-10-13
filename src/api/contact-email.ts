@@ -61,6 +61,8 @@ export interface ContactEmailsConfig {
   mailer?: Mailer;
   /** The sender's address (ISSUE_REPORT_FROM). */
   from?: string;
+  /** The app's URL: the email's logo comes from it. */
+  publicUrl?: string;
 }
 
 /** A wait as people read it: minutes, or hours past an hour and a half. */
@@ -131,7 +133,7 @@ export class ContactEmails {
       return row.id as string;
     });
     try {
-      await mailer.send({ to: [address], from: camelBotsFrom(from), ...emailCodeEmail(code), tags: { product: "camel-bots-email-code" } }, AbortSignal.timeout(SEND_TIMEOUT_MS));
+      await mailer.send({ to: [address], from: camelBotsFrom(from), ...emailCodeEmail(code, this.config.publicUrl), tags: { product: "camel-bots-email-code" } }, AbortSignal.timeout(SEND_TIMEOUT_MS));
     } catch (error) {
       // Not sent: as if never asked for, so it counts toward no limit, and their older code still works. No address in the log.
       await db.query("delete from email_codes where id = $1", [id]).catch(() => {});

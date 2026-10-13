@@ -138,6 +138,11 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].to, ["ana@example.com"]);
   assert.match(sent[0].subject, new RegExp(`@${app.name} is offline: Discord reset ${app.appName}'s token`));
+  // From camel bots, as the other user emails are; the DM's text, and HTML beside it.
+  assert.equal(sent[0].from, "camel bots <camel-bots@mail.example.com>");
+  assert.equal(sent[0].text, `${text}\n`);
+  assert.equal(sent[0].html, offlineNotice({ app: app.app, appName: app.appName, bot: app.bot, botName: app.name, reason: "needs_token", detail: null }, publicUrl).html);
+  assert.ok(sent[0].html!.includes(`>@${app.name} is&nbsp;offline</h1>`) && sent[0].html!.includes(`<a href="${tokenPageUrl(publicUrl, app.bot)}"`));
   assert.deepEqual(await ledger(app.app), [{ kind: "offline", channel: "dm", result: "sent" }, { kind: "offline", channel: "email", result: "sent" }]);
 
   // Still down: nothing more.
@@ -153,6 +158,9 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   assert.match(dmsTo(USERS.ana.id)[1].body.content, /is back online/);
   assert.equal(sent.length, 2);
   assert.match(sent[1].subject, /is back online/);
+  assert.equal(sent[1].from, "camel bots <camel-bots@mail.example.com>");
+  assert.equal(sent[1].text, `${dmsTo(USERS.ana.id)[1].body.content}\n`);
+  assert.ok(sent[1].html?.includes("&nbsp;Back online</td>") && sent[1].html.includes(`<a href="${publicUrl}/bots/${app.bot}" target="_blank"`), "its button opens the bot");
   assert.deepEqual((await ledger(app.app)).slice(2), [{ kind: "recovered", channel: "dm", result: "sent" }, { kind: "recovered", channel: "email", result: "sent" }]);
 
   // Down again within 6 hours: a new incident, but they were just told: skipped.
@@ -233,6 +241,7 @@ test("the dry run lists who would be told and how, and sends and writes nothing"
   assert.deepEqual(first.dm, { state: "would_send", reach: { likely: true, why: "shares a server with camel (Camel HQ)" } });
   assert.deepEqual(first.email, { state: "would_send", address: "a**@example.com" });
   assert.equal(first.message.text, offlineNotice({ ...ana, botName: ana.name, reason: "needs_token", detail: null }, publicUrl).text);
+  assert.deepEqual(Object.keys(first.message), ["subject", "text"], "the dry run shows the text, not the HTML");
   const second = byApp.get(bo.app) as any;
   assert.equal(second.due, false);
   assert.equal(second.dm.reach.likely, false);
@@ -278,6 +287,9 @@ test("a bot's moderation breaker tripping: its owner gets one DM and one email p
   assert.ok(dm.body.content.includes(`${publicUrl}/bots/${anas}`));
   assert.deepEqual(dm.body.allowed_mentions, { parse: [] });
   assert.deepEqual(sent.map(mail => [mail.to, mail.subject.replace(/its .* are stopped/, "its … are stopped")]), [[["ana@example.com"], "@mod1: its … are stopped until 2030-01-02 03:04 UTC"]]);
+  assert.equal(sent[0].from, "camel bots <camel-bots@mail.example.com>");
+  assert.equal(sent[0].text, `${dm.body.content}\n`);
+  assert.equal(sent[0].html, breakerNotice({ id: anas, name: "mod1" }, { kind: "members", max: 20, until: new Date("2030-01-02T03:04:00Z") }, publicUrl).html);
   assert.deepEqual(await state(anas), { notified: true, notice: "dm: sent; email: sent" });
   // Opted out: marked, not told.
   assert.equal(dmsTo(USERS.bo.id).length, 0);

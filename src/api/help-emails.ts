@@ -1,9 +1,11 @@
 import { escapeHtml } from "./http.ts";
 import type { HELP_BLOCKING, HELP_TOPICS } from "./schemas.ts";
+import { COLORS, button, codeBlock, embed, heading, note, paragraph, strong, subheading, userEmail } from "./user-email.ts";
 
 /**
  * The email of Get help (src/api/help.ts) and of adding an email (src/api/contact-email.ts), each as a subject, plain
- * text and HTML (inline CSS, no images, so it reads the same in any mail app):
+ * text and HTML (inline CSS; the internal one has no images, so it reads the same in any mail app; the user's two are
+ * in the users' look, src/api/user-email.ts):
  *  - the internal one, to the team only, with everything the app knows that helps (helpInternalEmail);
  *  - the confirmation, to the team with the user CC'd, with only what the user wrote (helpConfirmationEmail): replies
  *    on it reach both, so the whole conversation stays on one thread;
@@ -219,16 +221,20 @@ ${section("HOW TO REPLY", stepsHtml(steps), true)}
   return { subject, text: `${text}\n`, html };
 }
 
-/** ② To the team with the user CC'd (only when they have an email): what they sent, and what happens next. */
-export function helpConfirmationEmail(row: HelpRow): Email {
+/**
+ * ② To the team with the user CC'd (only when they have an email): what they sent, and what happens next. In the
+ * users' look (src/api/user-email.ts), with the logo from `publicUrl` when it is given.
+ */
+export function helpConfirmationEmail(row: HelpRow, publicUrl?: string): Email {
   const context = row.context;
   const subject = oneLine(`We got your request: ${clipSubject(row.summary)}`);
   const hello = `Hey ${context.who.name ?? "there"}, we've got your request and the team is on it.`;
+  const bot = context.bot ? botName(context.bot) : NOT_ABOUT_A_BOT;
   const rows: Rows = [
     ["Topic", TOPIC_LABELS[context.topic]],
-    ["Bot", context.bot ? botName(context.bot) : NOT_ABOUT_A_BOT],
+    ["Bot", bot],
     ["How blocked", BLOCKING_LABELS[context.blocking]],
-    ["Request ID", { html: `<b>${escapeHtml(row.id)}</b>`, text: row.id }],
+    ["Request ID", row.id],
   ];
   const quote = quoteOf(row.details ?? row.summary);
   const next = "Reply to this email to add details, or join the camelAI Discord.";
@@ -241,32 +247,41 @@ export function helpConfirmationEmail(row: HelpRow): Email {
     `Join the camelAI Discord: ${CAMELAI_INVITE}`, "",
     "camel bots",
   ].join("\n");
-  const html = page(subject, hello, "#f4f5f9", `
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;background-color:#ffffff;border-top:4px solid #5865f2;border-radius:10px;font-family:${FONT};font-size:14px;line-height:21px;color:#1f2328;text-align:left">
-<tr><td style="padding:22px 24px 26px">
-<p style="margin:0 0 18px;font-size:15px;font-weight:700;color:#5865f2">camel bots</p>
-<p style="margin:0 0 16px">${escapeHtml(hello)}</p>
-<div style="margin:0 0 16px;padding:12px 14px;border:1px solid #e1e4fd;border-radius:8px;background-color:#f5f6fe">${htmlRows(rows, 104, "#5b5f7a")}</div>
-<div style="margin:0 0 20px;padding:8px 12px;border-left:3px solid #5865f2;background-color:#fafaff;color:#4b5260;white-space:pre-wrap;word-break:break-word">${escapeHtml(quote)}</div>
-<p style="margin:0 0 6px;font-size:15px;font-weight:700">What happens next</p>
-<p style="margin:0 0 16px">${escapeHtml(next)}</p>
-<a href="${CAMELAI_INVITE}" style="display:inline-block;padding:10px 18px;border-radius:8px;background-color:#5865f2;color:#ffffff;font-weight:600;text-decoration:none">Join the camelAI Discord</a>
-</td></tr></table>`);
+  const html = userEmail({
+    title: subject, preheader: hello, publicUrl,
+    body: [
+      heading("We got your request"),
+      paragraph(hello),
+      embed({
+        color: COLORS.blurple,
+        fields: [
+          [{ name: "Request ID", value: strong(row.id) }, { name: "Topic", value: TOPIC_LABELS[context.topic] }],
+          [{ name: "Bot", value: bot }, { name: "How blocked", value: BLOCKING_LABELS[context.blocking] }],
+          [{ name: "What you wrote", value: quote, quote: true }],
+        ],
+      }, 32),
+      subheading("What happens next"),
+      paragraph(next),
+      button(CAMELAI_INVITE, "Join the camelAI Discord"),
+    ],
+    footer: [`You got this because you asked the camel bots team for help (request ${row.id}).`],
+  });
   return { subject, text: `${text}\n`, html };
 }
 
-/** ③ The code that confirms an email the user is adding. */
-export function emailCodeEmail(code: string): Email {
+/** ③ The code that confirms an email the user is adding, with the logo from `publicUrl` when it is given. */
+export function emailCodeEmail(code: string, publicUrl?: string): Email {
   const subject = `Your camel bots code: ${code}`;
   const lines = [`Your camel bots code is ${code}.`, "Enter it in camel bots to confirm this email. It expires in 15 minutes.", "If you didn't ask for it, you can ignore this email."];
-  const html = page(subject, lines[0], "#f4f5f9", `
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;background-color:#ffffff;border-top:4px solid #5865f2;border-radius:10px;font-family:${FONT};font-size:14px;line-height:21px;color:#1f2328;text-align:left">
-<tr><td style="padding:22px 24px 26px">
-<p style="margin:0 0 18px;font-size:15px;font-weight:700;color:#5865f2">camel bots</p>
-<p style="margin:0 0 8px">Your camel bots code is</p>
-<p style="margin:0 0 16px;font-family:${MONO};font-size:30px;line-height:38px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p>
-<p style="margin:0 0 8px">${escapeHtml(lines[1])}</p>
-<p style="margin:0;color:#5f6672">${escapeHtml(lines[2])}</p>
-</td></tr></table>`);
+  const html = userEmail({
+    title: subject, preheader: lines[0], publicUrl,
+    body: [
+      heading("Your camel bots code"),
+      paragraph(lines[1]),
+      codeBlock(code, 28),
+      note(lines[2]),
+    ],
+    footer: ["You got this because someone asked to add this address to their camel bots account."],
+  });
   return { subject, text: `${lines.join(" ")}\n`, html };
 }
