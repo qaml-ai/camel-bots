@@ -854,7 +854,9 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     ].join("\n"));
   }
 
-  const reports = reportRows.rows;
+  // Help requests (Get help, src/api/help.ts) on a line of their own: they aren't camel-builder's feedback.
+  const helps = reportRows.rows.filter(row => row.kind === "help");
+  const reports = reportRows.rows.filter(row => row.kind !== "help");
   const bugs = reports.filter(row => row.kind === "bug");
   const groups = new Map<string, { summary: string; n: number; people: Set<string> }>();
   for (const row of reports.filter(row => row.kind !== "bug")) {
@@ -870,6 +872,9 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     ...[...groups.values()].sort((a, b) => b.people.size - a.people.size || b.n - a.n).slice(0, 10)
       .map(group => `  feedback ${group.n > 1 ? `${group.n}x from ${group.people.size} ${group.people.size === 1 ? "person" : "people"}: ` : ""}${group.summary}`),
     ...(bugs.length > 10 || groups.size > 10 ? ["  more: scripts/ops.ts reports --since 2d"] : []),
+    `Help requests since the last digest: ${helps.length || "none"}`,
+    ...helps.slice(0, 10).map(row => `  help     ${row.name ?? "(gone)"}: ${row.summary} [${row.id}]`),
+    ...(helps.length > 10 ? ["  more: scripts/ops.ts reports --since 2d"] : []),
   ];
 
   const pct = (part: number, whole: number) => whole ? ` (${Math.round((100 * part) / whole)}%)` : "";
@@ -887,7 +892,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     "",
     `More: scripts/ops.ts findings | errors --since 24h | signups | reports${options.publicUrl ? ` · ${options.publicUrl}/ops` : ""}. Each check's first step: docs/operations/observability.md (camel-bots).`,
   ].join("\n");
-  const subject = `[camel-bots ops] daily: ${counts.platform_fault} platform, ${counts.user_fault} user, ${counts.product_signal} product, ${counts.quiet} quiet; ${funnel.signups} signups, ${t.used} used events, ${reports.length} reports`;
+  const subject = `[camel-bots ops] daily: ${counts.platform_fault} platform, ${counts.user_fault} user, ${counts.product_signal} product, ${counts.quiet} quiet; ${funnel.signups} signups, ${t.used} used events, ${reports.length} reports${helps.length ? `, ${helps.length} help` : ""}`;
   return { subject, text: `${text}\n` };
 }
 

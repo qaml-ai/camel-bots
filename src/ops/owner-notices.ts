@@ -1,4 +1,5 @@
 import type { Db } from "../db.ts";
+import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
@@ -11,7 +12,7 @@ import { clip } from "./events.ts";
  * off: disabled; its gateway offline or reconnecting) is an incident (app_incidents) until it is ready and connected
  * again. One deleted on Discord isn't: its owner deleted it, and the bot's page says to remove it (its incident, if
  * one was open, closes quietly). Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
- * have their verified address. When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
+ * have a verified address (their effective email: one they added and confirmed, else Discord's). When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
  *
  * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
  * told now, by which channel (the operator API's /ops/notices; scripts/ops.ts notices).
@@ -243,7 +244,7 @@ export class OwnerNotices {
     const { db, publicUrl } = this.options;
     let sent = 0;
     const { rows: due } = await db.query(`
-      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, u.email, u.notify_offline
+      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.resolved_at is null and i.since < now() - make_interval(mins => $1)`, [NOTICE_LIMITS.downMin]);
     for (const row of due) {
@@ -258,7 +259,7 @@ export class OwnerNotices {
     }
     // Back online: each channel that was told it went offline, once.
     const { rows: back } = await db.query(`
-      select i.id, i.app, i.owner, a.name as app_name, d.name as bot_name, u.email, u.notify_offline
+      select i.id, i.app, i.owner, a.name as app_name, d.name as bot_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.recovered and i.resolved_at > now() - interval '1 day'
         and exists (select 1 from owner_notices n where n.incident = i.id and n.kind = 'offline' and n.result = 'sent')`);
@@ -283,7 +284,7 @@ export class OwnerNotices {
       update moderation_breakers m set notified_at = now()
       from discord_bots d, app_bots b, users u
       where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
-      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, u.email, u.notify_offline`);
+      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
     let sent = 0;
     for (const row of rows) {
       const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
@@ -381,7 +382,7 @@ export class OwnerNotices {
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
     for (const app of down) {
-      const { rows: [user] } = await db.query("select name, email, notify_offline from users where id = $1", [app.owner]);
+      const { rows: [user] } = await db.query(`select u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline from users u where u.id = $1`, [app.owner]);
       const { rows: [incident] } = await db.query("select id, since from app_incidents where app = $1 and resolved_at is null", [app.app]);
       const since: Date = incident?.since ?? app.since;
       const tried = incident ? await this.tries(incident.id, "offline") : { dm: [], email: [] };

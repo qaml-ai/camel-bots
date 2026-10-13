@@ -7,6 +7,7 @@ import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type Ser
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
+import { mockHelp, mockMe } from "./help";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
@@ -267,18 +268,21 @@ const apps = mockApps(state, latency, find);
 const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLogs")) || 100;
 let userChat: BuilderChat | null = null;
 
+const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
+
 export const mockApi: Api = {
   ...apps,
+  ...help,
   mode: "mock",
   ops: mockOps(latency),
   async me() {
     await latency();
-    return state.signedIn ? { ...clone(ME), ops: onTeam } : null;
+    return state.signedIn ? mockMe(state, { ops: onTeam }) : null;
   },
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
-    return { ...clone(ME), ops: onTeam };
+    return mockMe(state, { ops: onTeam });
   },
   signIn() {
     state.signedIn = true;

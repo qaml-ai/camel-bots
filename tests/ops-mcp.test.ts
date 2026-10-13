@@ -724,6 +724,8 @@ test("blockers: who got stuck and how, by person and UTC day, outside the team o
     JSON.stringify({ ts: "4", error: "This request triggered restrictions on violative cyber content and was blocked" }),
     MIGUEL.id, JSON.stringify({ owner: MIGUEL.id, error: "team" }),
   ]);
+  // Sam asked for help himself (Get help): a report too.
+  await db.query(`insert into issue_reports (id, owner, kind, summary, details, context, created_at) values ('HR-S4MX', $1, 'help', 'Stuck at my budget', 'Stuck at my budget', '{}', ${todayAt(7)})`, [SAM]);
   // Eve's own apps: one needs a new token since two days ago, one is turned off. Kim has only an app to fix.
   await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, token_refused_at) values
     ('600000000000000011', $1, '600000000000000012', 'Eve Two', 'ab', $3, 'needs_token', now() - interval '2 days'),
@@ -761,7 +763,7 @@ test("blockers: who got stuck and how, by person and UTC day, outside the team o
   const person = (id: string) => answer.rows.find((row: any) => row.id === id);
   const sam = person(SAM);
   assert.deepEqual({ ...sam, last_at: !!sam.last_at }, {
-    id: SAM, name: "Sam", budget: 3, budget_days: 2, tool_errors: 1, turn_errors: 1, refusals: 2, reports: 0, apps_need_token: 0, apps_turned_off: 0, last_at: true, app_refused_at: null,
+    id: SAM, name: "Sam", budget: 3, budget_days: 2, tool_errors: 1, turn_errors: 1, refusals: 2, reports: 1, apps_need_token: 0, apps_turned_off: 0, last_at: true, app_refused_at: null,
   });
   // Eve's from the start: a tool error, a failed reply (its words are no refusal) and her report; her apps to fix now.
   const eveRow = person(EVE.id);

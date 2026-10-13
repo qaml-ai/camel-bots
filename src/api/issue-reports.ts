@@ -1,14 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
-import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { transaction, type Db } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
+import { EFFECTIVE_EMAIL_SQL } from "./contact-email.ts";
+import type { Mailer } from "./mail.ts";
+
+// The mailer moved to mail.ts; these stay importable from here.
+export { sesMailer, type Mailer, type OutgoingMail } from "./mail.ts";
 
 /**
  * Bug reports and feedback about camel-bots itself, which camel-builder sends for its person (report_issue,
  * src/api/builder.ts). Each is stored first (issue_reports), and the watcher's daily digest lists it (src/ops/watcher.ts).
  * With `to` set (production leaves it unset), each is also emailed through a Mailer: the email never holds up or fails
  * the call. One that fails is logged (`issue_report_email_failed`) and tried again once a while later, and with the next
- * report (EMAIL_ATTEMPTS in all).
+ * report (EMAIL_ATTEMPTS in all). Help requests (kind 'help', src/api/help.ts) share the table but not its rate limit
+ * or its emails.
  *
  * What a report carries beyond what the agent wrote is attached here, never taken from the call's arguments: the user,
  * the bot (when the agent named one of theirs), the agent, the release and node, and the turn's recent tool calls.
@@ -27,22 +32,6 @@ const EMAIL_TIMEOUT_MS = 15_000;
 /** The turn's tool calls a report keeps, the latest, and the characters of each one's error. */
 const RECENT_TOOLS = 10;
 const ERROR_LENGTH = 300;
-
-export interface OutgoingMail { to: string[]; from: string; subject: string; text: string }
-export interface Mailer { send(mail: OutgoingMail, signal: AbortSignal): Promise<void> }
-
-/** Amazon SES (v2), with the task's AWS credentials and AWS_REGION: `from` must be an address its identity verifies. */
-export function sesMailer(client = new SESv2Client({})): Mailer {
-  return {
-    async send(mail, signal) {
-      await client.send(new SendEmailCommand({
-        FromEmailAddress: mail.from,
-        Destination: { ToAddresses: mail.to },
-        Content: { Simple: { Subject: { Data: mail.subject, Charset: "UTF-8" }, Body: { Text: { Data: mail.text, Charset: "UTF-8" } } } },
-      }), { abortSignal: signal });
-    },
-  };
-}
 
 export interface IssueReportsConfig {
   db: Db;
@@ -113,13 +102,13 @@ export class IssueReports {
         return;
       }
       const { rows: [{ count }] } = await sql.query<{ count: number }>(
-        `select count(*)::int as count from issue_reports where owner = $1 and created_at > now() - interval '${RATE_WINDOW}'`, [input.owner]);
+        `select count(*)::int as count from issue_reports where owner = $1 and kind <> 'help' and created_at > now() - interval '${RATE_WINDOW}'`, [input.owner]);
       if (count >= REPORTS_PER_HOUR) {
         throw new Error(`Not sent: this person has sent ${REPORTS_PER_HOUR} reports in the last hour, the most there can be. Tell them it can be sent again in a while, or they can write to the camel-bots team directly.`);
       }
-      const { rows: [user] } = await sql.query("select id, name from users where id = $1", [input.owner]);
+      const { rows: [user] } = await sql.query(`select u.id, u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email from users u where u.id = $1`, [input.owner]);
       const context = {
-        user: { id: input.owner, name: user?.name ?? null, email: null },
+        user: { id: input.owner, name: user?.name ?? null, email: user?.email ?? null },
         bot: input.bot ?? null,
         agent: input.agent,
         release: release ?? null,
@@ -156,7 +145,7 @@ export class IssueReports {
       update issue_reports set email_attempts = email_attempts + 1, email_claimed_until = now() + interval '${EMAIL_CLAIM}'
       where id in (
         select id from issue_reports
-        where emailed_at is null and email_attempts < ${EMAIL_ATTEMPTS} and (email_claimed_until is null or email_claimed_until < now())
+        where emailed_at is null and kind <> 'help' and email_attempts < ${EMAIL_ATTEMPTS} and (email_claimed_until is null or email_claimed_until < now())
         order by created_at limit 10 for update skip locked)
       returning id, kind, summary, details, context, created_at, email_attempts`);
     let retry = false;
@@ -188,7 +177,7 @@ export function reportEmail(row: { id: string; kind: string; summary: string; de
     "",
     `Summary: ${oneLine}`,
     `User: ${user.name ?? "(unknown name)"} (Discord id ${user.id})`,
-    `Email: ${user.email ?? "not known (Discord sign-in asks only for identify and guilds)"}`,
+    `Email: ${user.email ?? "none on file"}`,
     `Bot: ${bot ? `${bot.name} (${bot.id})` : "none named"}`,
     `Agent: ${agent}`,
     `camel-bots: ${release ? `${release.version}, ${release.sha ?? "sha unknown"}` : "unknown"}${node ? ` on ${node}` : ""}`,

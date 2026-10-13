@@ -1,6 +1,7 @@
 // A local node for the web app (web/README.md, "Against a local node"): the real node (Postgres, v8-exec, SQLite, the
 // web API) with Discord and camelRun faked at their HTTP edges, as tests/api.test.ts does. Sign-in works against the
-// fake Discord (you are "rowan", who manages two servers); nothing reaches the real Discord or camelRun.
+// fake Discord (you are "rowan", who manages two servers); nothing reaches the real Discord or camelRun, and email is
+// only logged.
 //
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run dev:web-api
 //   cd web && VITE_API=real npm run dev            # then http://localhost:5178
@@ -13,6 +14,7 @@ import { mkdtempSync } from "node:fs";
 import { testRuntime } from "@camelai/run/testing";
 import pg from "pg";
 import { createNode } from "../src/app/index.ts";
+import { logMailer } from "../src/api/mail.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519 } from "../tests/discord/fakes.ts";
 
@@ -78,6 +80,8 @@ const node = await createNode({
     fetch: (input, init) => new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input, init) : fetch(input, init),
   },
   web: { publicUrl: PUBLIC_URL, clientSecret: "dev-client-secret", sessionSecret: "a-dev-session-secret-of-at-least-32-characters", oauthBase: discord.url.replace(/\/api\/v10$/, "") },
+  // Email is logged, never sent (mail_logged: an email code is in its subject).
+  issueReports: { from: "camel-bots@mail.camelai.com", mailer: logMailer() },
 });
 // The app is in the servers marked installed.
 const admin = new pg.Pool({ connectionString: database, max: 1 });

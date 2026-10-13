@@ -1,13 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { Loader2, X } from "lucide-react";
+import { CircleHelp, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { newNameRefusal } from "@shared/known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
+import { keyboardOnly } from "@/components/discord/rail";
+import { useGetHelp } from "@/components/discord/use-get-help";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   appName,
   appNameProblem,
@@ -213,6 +216,8 @@ export function CreateFlow({ me }: { me: Me }) {
         </div>
         <Dots steps={steps} at={at} onPick={(to) => go(to)} />
         <div className="flex min-w-0 items-center justify-end gap-2">
+          {/* Where the rail isn't beside the flow: before the first bot, and on phones (it steps aside there). */}
+          <GetHelp className={brandNew ? undefined : "md:hidden"} />
           {brandNew ? null : (
             <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
               <Link to="/" aria-label="Close" title="Close">
@@ -317,6 +322,24 @@ export function CreateFlow({ me }: { me: Me }) {
         </footer>
       </div>
     </main>
+  );
+}
+
+/** Get help, as quiet as Close beside it: a ? with its tooltip (on hover and keyboard focus, never after a tap). */
+function GetHelp({ className }: { className?: string }) {
+  const help = useGetHelp(null);
+  return (
+    <>
+      <Tooltip disableHoverableContent>
+        <TooltipTrigger asChild onFocus={keyboardOnly}>
+          <Button {...help.trigger} variant="ghost" size="icon-sm" aria-label="Get help" className={cn("text-muted-foreground hover:text-foreground", className)}>
+            <CircleHelp aria-hidden className="size-5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Get help</TooltipContent>
+      </Tooltip>
+      {help.dialog}
+    </>
   );
 }
 

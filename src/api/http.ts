@@ -6,22 +6,33 @@ export class ApiError extends Error {
   readonly code: string;
   /** What is wrong with a draft, for draft_invalid. */
   readonly problems?: Array<{ file?: string; line?: number; message: string }>;
-  constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>) {
+  /** A 429's whole seconds until asking again works: the Retry-After header and `error.retryAfter`. */
+  readonly retryAfter?: number;
+  constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     if (problems) this.problems = problems;
+    if (retryAfter !== undefined) this.retryAfter = retryAfter;
   }
 }
 
+/** Text made safe inside HTML (its pages and emails). */
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
+
 export const notFound = (what = "Not found") => new ApiError(404, "not_found", what);
 export const badRequest = (message: string, code = "invalid_request") => new ApiError(400, code, message);
+/** A 429 that says when to ask again: `seconds`, rounded up, at least 1. */
+export const tooMany = (code: string, message: string, seconds: number) => new ApiError(429, code, message, undefined, Math.max(1, Math.ceil(seconds)));
 
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
-export const errorResponse = (error: ApiError) => json({ error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}) } }, error.status);
+export const errorResponse = (error: ApiError) => json(
+  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}) } },
+  error.status, error.retryAfter !== undefined ? { "retry-after": String(error.retryAfter) } : {},
+);
 
 /** A request's JSON body, checked against `schema`; a bad one is a 400 naming the first problem. */
 export async function body<S extends z.ZodType>(request: Request, schema: S): Promise<z.infer<S>> {

@@ -848,7 +848,7 @@ export const STUCK_KINDS = [
   { key: "budget", label: "hit their budget", definition: "camel-builder turned them away: they had used up the day's AI budget" },
   { key: "errors", label: "camel-builder hit an error", definition: "One of camel-builder's tools, or a whole reply, failed for them (a tool it called wrongly and tried again counts too)" },
   { key: "refusals", label: "the AI refused", definition: "The AI provider's safety filter refused a reply to them" },
-  { key: "reports", label: "reported a problem", definition: "camel-builder sent us an issue report for them" },
+  { key: "reports", label: "reported a problem", definition: "camel-builder sent us an issue report for them, or they asked for help (Get help)" },
   { key: "token", label: "their app needs a new token", definition: "One of their own Discord apps stopped working: Discord refused its token" },
   { key: "off", label: "their app is turned off", definition: "One of their own Discord apps is turned off" },
 ] as const;
@@ -916,7 +916,7 @@ export function outsideReports(reports: OpsReport[], users: OpsUser[], since: st
     .filter((report) => report.user_id && !team.has(report.user_id) && report.at !== null && report.at >= since)
     .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
 }
-export const reportKind = (kind: string) => (kind === "bug" ? "Bug" : kind === "feedback" ? "Feedback" : kind);
+export const reportKind = (kind: string) => (kind === "bug" ? "Bug" : kind === "feedback" ? "Feedback" : kind === "help" ? "Help request" : kind);
 
 export interface BlockerTile {
   key: "budget" | "errors" | "refusals" | "reports" | "apps" | "failing";
@@ -949,7 +949,7 @@ export function blockerTiles(blockers: OpsBlockers): BlockerTile[] {
     },
     {
       key: "reports", label: "Issue reports", value: sum((row) => row.reports), sub: `from ${people(who((row) => row.reports))}`,
-      definition: "Bug reports and feedback camel-builder sent us for people.",
+      definition: "Bug reports and feedback camel-builder sent us for people, and help requests people sent us from Get help.",
     },
     {
       key: "apps", label: "Own apps to fix", value: sum(apps), sub: `right now · ${count(sum((row) => row.apps_need_token))} need a new token, ${count(sum((row) => row.apps_turned_off))} turned off`,

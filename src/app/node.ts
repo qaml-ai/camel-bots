@@ -37,6 +37,8 @@ import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
+import { ContactEmails } from "../api/contact-email.ts";
+import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
@@ -121,6 +123,13 @@ export interface NodeConfig {
    */
   issueReports?: { to?: string; from?: string; mailer?: Mailer; release?: { version: string; sha: string | null }; retryMs?: number };
   /**
+   * Get help (src/api/help.ts), with the web API: requests are stored, and emailed `to` the team (HELP_TO;
+   * support@camelai.com by default) through issueReports' mailer and sender, as are the codes that confirm an email a
+   * person adds (src/api/contact-email.ts). `retryMs`: the wait after each failed email, the last repeating; `intervalMs`:
+   * how often the node looks for unsent ones (and as it starts), whichever node stored them.
+   */
+  help?: { to?: string; retryMs?: number[]; intervalMs?: number };
+  /**
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
@@ -194,6 +203,8 @@ export interface BotsNode {
   readonly ownerNotices?: OwnerNotices;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
+  /** Get help's requests, with the web API. */
+  readonly help?: Help;
   /** camel-builder in Discord DMs, with the web API. */
   readonly builderDm?: BuilderDm;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
@@ -354,6 +365,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
   let reports: IssueReports | undefined;
+  let help: Help | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
@@ -435,7 +447,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
     opsMcp = createOpsMcp({ db, oauth, team });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
+    const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
+    const emails = new ContactEmails({ db, secret: config.web.sessionSecret, ...mail });
+    help = new Help({
+      db, bots, builder, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
+      ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
+      ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
+    });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -597,6 +617,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
+  // a timer; each email is claimed, so one node sends it.
+  help?.start();
   if (config.triage?.spend !== false) triage?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
@@ -634,7 +657,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       const started = Date.now();
       stopTaking();
@@ -659,7 +682,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await store.close();
       await ownership.close();
       reports?.close();
+      help?.close();
       await reports?.settled();
+      await help?.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();
       if (ownsPool) await db.end();
@@ -672,6 +697,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       appGateways?.stop();
       ownership.stop();
       reports?.close();
+      help?.close();
       await closeServer();
       if (!config.pool) (pool as V8Exec).close();
     },
