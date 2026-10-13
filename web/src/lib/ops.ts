@@ -1,4 +1,4 @@
-import type { OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsHour, OpsRange, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsUser } from "@/api";
+import type { OpsBlocker, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsFailingBot, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
@@ -228,7 +228,7 @@ export interface Sort<K extends string> {
   dir: SortDir;
 }
 /** Text columns sort A to Z first; numbers and times, highest and newest first. */
-const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list"];
+const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list", "happened", "problem"];
 export function nextSort<K extends string>(sort: Sort<K>, key: K): Sort<K> {
   return { key, dir: sort.key === key ? (-sort.dir as SortDir) : TEXT_KEYS.includes(key) ? 1 : -1 };
 }
@@ -603,8 +603,6 @@ export interface Insights {
   untagged: number;
   /** Each feature's share of profiled bots, in percent, most used first. */
   features: Array<{ key: string; label: string; value: number }>;
-  /** Outside bots that need a look. */
-  review: OpsBotInsight[];
 }
 
 /** What outside published bots do, from bot_insights' rows. */
@@ -628,7 +626,6 @@ export function insightRollup(rows: OpsBotInsight[]): Insights {
     tags: [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, value]) => ({ key, label: tagLabel(key), value })),
     untagged: profiled.filter((row) => !row.tags.length).length,
     features: [...features].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, value]) => ({ key, label: featureLabel(key), value: (value / profiled.length) * 100 })),
-    review: theirs.filter((row) => row.risk === "review"),
   };
 }
 
@@ -794,3 +791,181 @@ export function spendTiles(spend: OpsSpend): SpendTile[] {
     },
   ];
 }
+
+// --- Support: who's stuck (blockers, reports) and which bots need a look (bot_insights) ---
+
+/**
+ * Why the profiler flags a bot, in a few plain words, most serious first: the order the list is sorted in. Taking
+ * people's accounts, wrecking servers and scams first; the AI reviewer declining to read a bot last (no sign of harm by
+ * itself). A reason not named here goes just before that.
+ */
+export const RISK_REASONS = [
+  { key: "steals_logins", label: "Steals logins" },
+  { key: "mass_damage", label: "Raid tool" },
+  { key: "scam", label: "Scam" },
+  { key: "fake_accounts", label: "Fake accounts" },
+  { key: "spam", label: "Spam" },
+  { key: "harassment", label: "Harassment" },
+  { key: "adult", label: "Sexual content" },
+  { key: "hidden_instructions", label: "Tries to steer the AI reviewer" },
+  { key: "model_refused", label: "AI wouldn't read it" },
+] as const;
+const REFUSED = "model_refused";
+export const riskShort = (reason: string) => RISK_REASONS.find((entry) => entry.key === reason)?.label ?? reason.replaceAll("_", " ");
+/** A reason's rank: 0 the most serious; one not on the list (or none given) just before the refusal. */
+const UNKNOWN_RANK = RISK_REASONS.length - 1.5;
+const riskRank = (reason: string) => {
+  const index = RISK_REASONS.findIndex((entry) => entry.key === reason);
+  return index < 0 ? UNKNOWN_RANK : index;
+};
+
+/** A flagged bot in the Needs a look table: its owner's id (from the bots tool), how serious its worst reason is (higher, worse), and its reasons as words. */
+export type FlaggedRow = OpsBotInsight & { owner_id: string | null; serious: number; why: string };
+export interface Flagged {
+  /** Outside bots flagged for a reason of their own, the most serious first, then the latest looked at. */
+  flagged: FlaggedRow[];
+  /** Outside bots flagged only because the AI reviewer wouldn't read them: no sign of harm by itself. The latest first. */
+  refused: FlaggedRow[];
+}
+export function flaggedBots(insights: OpsBotInsight[], bots: OpsBot[]): Flagged {
+  const owners = new Map(bots.map((bot) => [bot.id, bot.owner_id]));
+  const rows = outside(insights)
+    .filter((row) => row.risk === "review")
+    .map((row): FlaggedRow => {
+      const worst = row.risk_reasons.length ? Math.min(...row.risk_reasons.map(riskRank)) : UNKNOWN_RANK;
+      return { ...row, owner_id: owners.get(row.id) ?? null, serious: RISK_REASONS.length - worst, why: row.risk_reasons.map(riskShort).join(", ") };
+    })
+    .sort((a, b) => b.serious - a.serious || (b.profiled_at ?? "").localeCompare(a.profiled_at ?? "") || (a.name ?? "").localeCompare(b.name ?? ""));
+  const onlyRefused = (row: FlaggedRow) => row.risk_reasons.length > 0 && row.risk_reasons.every((reason) => reason === REFUSED);
+  return { flagged: rows.filter((row) => !onlyRefused(row)), refused: rows.filter(onlyRefused) };
+}
+/** By bot, owner, why or what it does. */
+export const filterFlagged = (rows: FlaggedRow[], query: string) =>
+  rows.filter((row) => !query.trim() || hasWords(`${row.name ?? ""} ${row.owner ?? ""} ${row.why} ${row.summary ?? ""}`, query));
+
+/** What got a person stuck, in plain words, in this order: the table's chips. */
+export const STUCK_KINDS = [
+  { key: "budget", label: "hit their budget", definition: "camel-builder turned them away: they had used up the day's AI budget" },
+  { key: "errors", label: "camel-builder hit an error", definition: "One of camel-builder's tools, or a whole reply, failed for them (a tool it called wrongly and tried again counts too)" },
+  { key: "refusals", label: "the AI refused", definition: "The AI provider's safety filter refused a reply to them" },
+  { key: "reports", label: "reported a problem", definition: "camel-builder sent us an issue report for them" },
+  { key: "token", label: "their app needs a new token", definition: "One of their own Discord apps stopped working: Discord refused its token" },
+  { key: "off", label: "their app is turned off", definition: "One of their own Discord apps is turned off" },
+] as const;
+export type StuckKind = (typeof STUCK_KINDS)[number]["key"];
+
+/** A person in the People who got stuck table: what happened, each with how many times, the times added up, and the latest. */
+export type StuckRow = OpsBlocker & {
+  what: Array<{ key: StuckKind; times: number }>;
+  /** Budget hits, errors, refusals and reports added up; an app to fix is a state, not counted. */
+  times: number;
+  /** The latest of them, or (for an app alone) when Discord last refused its token. */
+  last: string | null;
+  happened: string;
+};
+export function stuckPeople(rows: OpsBlocker[]): StuckRow[] {
+  return rows
+    .map((row): StuckRow => {
+      const times: Record<StuckKind, number> = {
+        budget: row.budget, errors: row.tool_errors + row.turn_errors, refusals: row.refusals, reports: row.reports, token: row.apps_need_token, off: row.apps_turned_off,
+      };
+      const what = STUCK_KINDS.filter((kind) => times[kind.key] > 0).map((kind) => ({ key: kind.key, times: times[kind.key] }));
+      return {
+        ...row, what, times: times.budget + times.errors + times.refusals + times.reports, last: row.last_at ?? row.app_refused_at,
+        happened: what.map((entry) => STUCK_KINDS.find((kind) => kind.key === entry.key)!.label).join(", "),
+      };
+    })
+    .filter((row) => row.what.length > 0);
+}
+/** By name or what happened ("budget", "token"). */
+export const filterStuck = (rows: StuckRow[], query: string) => rows.filter((row) => !query.trim() || hasWords(`${row.name} ${row.happened}`, query));
+
+/**
+ * A bot failing a lot, as `blockers` picks them (src/ops/queries.ts FAILING_BOTS, before its cap): at least `failed`
+ * failures in the window, on at least `share` of all its events (used, quiet, heard and AI work alike: every time its
+ * code ran), so a few of a builder's own tries, or one bad message in thousands, don't count. Here for the words only.
+ */
+export const FAILING = { failed: 5, share: 0.1 } as const;
+/** A failing bot as its table shows it: the share of its events that failed, of its failures its most common reason's, and that in words. */
+export type FailingRow = OpsFailingBot & { share: number; reason_share: number | null; problem: string };
+const FAILURE_REASONS: Record<string, string> = {
+  code: "Its code threw an error", cpu: "Used too much CPU", memory: "Used too much memory", wall: "Took too long", host: "Our runtime failed", agent: "Its AI agent failed",
+};
+export const failureReason = (reason: string | null) => (reason ? FAILURE_REASONS[reason] ?? "Failed" : "Failed");
+/** The bots `blockers` says fail a lot, the most failures first, as the table shows them. */
+export function failingBots(bots: OpsFailingBot[]): FailingRow[] {
+  return bots
+    .map((bot): FailingRow => ({
+      ...bot, share: bot.failed / Math.max(bot.events, bot.failed, 1), reason_share: bot.reason_failed !== null && bot.failed ? bot.reason_failed / bot.failed : null,
+      problem: `${failureReason(bot.reason)}${bot.error ? `: ${bot.error}` : ""}`,
+    }))
+    .sort((a, b) => b.failed - a.failed || b.share - a.share || a.id.localeCompare(b.id));
+}
+/** A share as a whole percent ("12%"); a little over nothing, "under 1%". */
+export const percent = (share: number) => (share > 0 && share < 0.005 ? "under 1%" : `${Math.round(share * 100)}%`);
+
+/** The first UTC day of the last `days`, today's included, as `blockers` counts them: its midnight, ISO. */
+export const windowStart = (days: number, now = Date.now()) => new Date((Math.floor(now / DAY) - (days - 1)) * DAY).toISOString();
+/**
+ * The issue reports `blockers` counts, newest first: from `since` (its window's first UTC midnight), of outside people
+ * who are still here (the team's left out, and one whose sender is gone too, as the figures leave them out).
+ */
+export function outsideReports(reports: OpsReport[], users: OpsUser[], since: string): OpsReport[] {
+  const team = new Set(users.filter((user) => user.team).map((user) => user.id));
+  return reports
+    .filter((report) => report.user_id && !team.has(report.user_id) && report.at !== null && report.at >= since)
+    .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+}
+export const reportKind = (kind: string) => (kind === "bug" ? "Bug" : kind === "feedback" ? "Feedback" : kind);
+
+export interface BlockerTile {
+  key: "budget" | "errors" | "refusals" | "reports" | "apps" | "failing";
+  label: string;
+  value: number;
+  sub: string;
+  definition: string;
+}
+const people = (n: number) => `${count(n)} ${n === 1 ? "person" : "people"}`;
+const times = (n: number) => `${count(n)} ${n === 1 ? "time" : "times"}`;
+/** The Support tab's six figures, outside people only: blockers' window (apps: right now) and the failing bots. */
+export function blockerTiles(blockers: OpsBlockers): BlockerTile[] {
+  const { rows } = blockers;
+  const sum = (value: (row: OpsBlocker) => number) => total(rows, value);
+  const who = (value: (row: OpsBlocker) => number) => rows.filter((row) => value(row) > 0).length;
+  const errors = (row: OpsBlocker) => row.tool_errors + row.turn_errors;
+  const apps = (row: OpsBlocker) => row.apps_need_token + row.apps_turned_off;
+  return [
+    {
+      key: "budget", label: "Hit their daily budget", value: who((row) => row.budget), sub: `turned away ${times(sum((row) => row.budget))}`,
+      definition: "People camel-builder turned away because they had used up the day's AI budget. Each message it turned away is one time.",
+    },
+    {
+      key: "errors", label: "camel-builder errors", value: sum(errors), sub: `for ${people(who(errors))} · ${count(sum((row) => row.tool_errors))} in tools, ${count(sum((row) => row.turn_errors))} failed replies`,
+      definition: "Times one of camel-builder's tools failed for someone, or a whole reply failed. Refusals are counted apart. A tool camel-builder called with wrong details and then called again counts too: those can't be told apart yet, so this reads a little high.",
+    },
+    {
+      key: "refusals", label: "Refused by the AI", value: sum((row) => row.refusals), sub: `for ${people(who((row) => row.refusals))}`,
+      definition: "Replies the AI provider's safety filter refused, so camel-builder couldn't help with that request.",
+    },
+    {
+      key: "reports", label: "Issue reports", value: sum((row) => row.reports), sub: `from ${people(who((row) => row.reports))}`,
+      definition: "Bug reports and feedback camel-builder sent us for people.",
+    },
+    {
+      key: "apps", label: "Own apps to fix", value: sum(apps), sub: `right now · ${count(sum((row) => row.apps_need_token))} need a new token, ${count(sum((row) => row.apps_turned_off))} turned off`,
+      definition: "People's own Discord apps that don't work right now: Discord refused the token, or the app is turned off. However long ago it started.",
+    },
+    {
+      key: "failing", label: "Bots failing a lot", value: blockers.bots.length, sub: `at least ${FAILING.failed} failures, ${percent(FAILING.share)} of their events`,
+      definition: `Outside bots whose code failed at least ${FAILING.failed} times and on at least ${percent(FAILING.share)} of everything they ran on.`,
+    },
+  ];
+}
+
+/** What the blockers chart stacks per UTC day, bottom first, each in its own slot. */
+export const BLOCKER_PARTS = [
+  { key: "budget", label: "Hit their budget", value: (day: OpsBlockerDay) => day.budget },
+  { key: "errors", label: "camel-builder errors", value: (day: OpsBlockerDay) => day.tool_errors + day.turn_errors },
+  { key: "refusals", label: "Refused by the AI", value: (day: OpsBlockerDay) => day.refusals },
+  { key: "reports", label: "Issue reports", value: (day: OpsBlockerDay) => day.reports },
+] as const;
