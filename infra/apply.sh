@@ -5,7 +5,8 @@
 #   2. plans against them and lists every resource change;
 #   3. refuses a plan that deletes or replaces anything, unless ALLOW_DESTROY names every such address (space
 #      separated), refuses to start tasks (node_count or gateway_count above 0) while a secret has no value, and
-#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app) before it has one;
+#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app) before it has one,
+#      and refuses mail_feedback_enabled before mail_feedback_email has confirmed its SNS subscription;
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
 #      uploads the changed prod.tfvars.
 # Usage: infra/apply.sh                                 plan and apply main's configuration as it is
@@ -74,6 +75,22 @@ if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.va
 fi
 if [[ "$(jq -r '.variables.triage_alarms.value' "$plan.json")" == true && "$(jq -r '.variables.triage.value' "$plan.json")" != true ]]; then
   echo "!! triage_alarms=true without triage=true: no alarm would be read. Not applying." >&2; exit 1
+fi
+# The nodes start sending in the feedback configuration set only once its bounces and complaints reach someone: the
+# address's subscription to the topic confirmed (terraform/mail.tf; terraform/README.md, "Bounces and complaints").
+# Once it is on, an unconfirmed subscription only warns, so that an apply can subscribe the address again.
+if [[ "$(jq -r '.variables.mail_feedback_enabled.value' "$plan.json")" == true ]]; then
+  feedback_email=$(jq -r '.variables.mail_feedback_email.value' "$plan.json")
+  feedback_topic="arn:aws:sns:$REGION:$ACCOUNT_ID:$(jq -r '.variables.name.value' "$plan.json")-mail-feedback"
+  subscription=$(aws sns list-subscriptions-by-topic --topic-arn "$feedback_topic" --output json 2>/dev/null | jq -r --arg email "$feedback_email" \
+    '[.Subscriptions[] | select(.Protocol == "email" and (.Endpoint | ascii_downcase) == ($email | ascii_downcase)) | .SubscriptionArn | select(startswith("arn:"))][0] // empty' || true)
+  pending=$([[ -n "$subscription" ]] && aws sns get-subscription-attributes --subscription-arn "$subscription" --query Attributes.PendingConfirmation --output text 2>/dev/null || echo true)
+  if [[ "$pending" != false ]]; then
+    unconfirmed="$feedback_email has not confirmed its subscription to $feedback_topic (Confirm subscription, in its first email)"
+    grep -Eq '^[[:space:]]*mail_feedback_enabled[[:space:]]*=[[:space:]]*true' "$tfvars.orig" \
+      || { echo "!! mail_feedback_enabled=true while $unconfirmed. Not applying." >&2; exit 1; }
+    echo "!! Warning: $unconfirmed: bounces and complaints reach no one until it does." >&2
+  fi
 fi
 
 if [[ ! -s "$plan.changes" ]] && diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "Nothing to do."; exit 0; fi

@@ -20,12 +20,18 @@ export interface OutgoingMail {
 }
 export interface Mailer { send(mail: OutgoingMail, signal: AbortSignal): Promise<void> }
 
-/** Amazon SES (v2), with the task's AWS credentials and AWS_REGION: `from` must be an address its identity verifies. */
-export function sesMailer(client = new SESv2Client({})): Mailer {
+/**
+ * Amazon SES (v2), with the task's AWS credentials and AWS_REGION: `from` must be an address its identity verifies.
+ * `configurationSet` (SES_CONFIGURATION_SET): every message is sent in it, so its event destinations get the bounces
+ * and complaints (camel-bots-mail sends them to support: infra/terraform/mail.tf); without it SES forwards them to the
+ * sender only. The task's role must allow sending in it, and it must exist, or every send fails.
+ */
+export function sesMailer(client = new SESv2Client({}), { configurationSet }: { configurationSet?: string } = {}): Mailer {
   return {
     async send(mail, signal) {
       await client.send(new SendEmailCommand({
         FromEmailAddress: mail.from,
+        ...(configurationSet ? { ConfigurationSetName: configurationSet } : {}),
         Destination: { ToAddresses: mail.to, ...(mail.cc?.length ? { CcAddresses: mail.cc } : {}) },
         ...(mail.replyTo?.length ? { ReplyToAddresses: mail.replyTo } : {}),
         ...(mail.tags ? { EmailTags: Object.entries(mail.tags).map(([Name, Value]) => ({ Name, Value })) } : {}),
@@ -47,6 +53,18 @@ export function logMailer(): Mailer {
       console.log(JSON.stringify({ type: "mail_logged", to: mail.to, cc: mail.cc ?? [], replyTo: mail.replyTo ?? [], subject: mail.subject }));
     },
   };
+}
+
+/**
+ * The node's mailer and sender from its environment (src/app/main.ts; README, "Run locally"). MAIL=log: logged, from
+ * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise SES from ISSUE_REPORT_FROM, in SES_CONFIGURATION_SET when
+ * that is set. Neither: no email (what would be sent is stored only).
+ */
+export function mailFromEnv(env: Record<string, string | undefined>, client?: SESv2Client): { from: string; mailer: Mailer } | undefined {
+  if (env.MAIL === "log") return { from: env.ISSUE_REPORT_FROM || "camel-bots@mail.camelai.com", mailer: logMailer() };
+  if (!env.ISSUE_REPORT_FROM) return undefined;
+  const configurationSet = env.SES_CONFIGURATION_SET?.trim();
+  return { from: env.ISSUE_REPORT_FROM, mailer: sesMailer(client, configurationSet ? { configurationSet } : {}) };
 }
 
 /** The sender as people see it: `camel bots <address>` (an address that has a name already keeps it). */

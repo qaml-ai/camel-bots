@@ -17,7 +17,7 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `secrets.tf` | Secrets Manager entries the tasks get as environment variables |
 | `kms.tf` | the key that seals bring-your-own Discord apps' bot tokens, and the task's statement for it |
 | `alarms.tf` | alarms and their SNS topic |
-| `mail.tf` | issue reports' email: the task's SES send permission and its settings |
+| `mail.tf` | the nodes' email: the task's SES send permission and its settings, and the route of its bounces and complaints to support |
 | `github-deploy.tf` | the role GitHub Actions deploys with |
 
 ## Prerequisites
@@ -90,7 +90,8 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   starts as root, runs the node as uid 1000 and each v8-exec as a uid of its own under its seccomp filter, and those
   default capabilities are what it needs. `stopTimeout` is 120 s, for the node's drain. Bots' SQLite files are under
   `/data`, on the task's 50 GiB of ephemeral storage. The environment is `PUBLIC_URL`, `S3_BUCKET`, `S3_PREFIX`,
-  `AWS_REGION`, `TOKEN_KMS_KEY_ID`, `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM`, `DISCORD_SHARDS` and `var.app_env`. Secrets are injected from Secrets Manager.
+  `AWS_REGION`, `TOKEN_KMS_KEY_ID`, `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM`, `DISCORD_SHARDS` and `var.app_env`, and
+  `SES_CONFIGURATION_SET` with `mail_feedback_enabled` ("Bounces and complaints"). Secrets are injected from Secrets Manager.
 - **INTERNAL_URL** is not set: each node reads its task's private IPv4 from the ECS metadata endpoint at startup
   (`src/app/main.ts`), and peers forward to it on 8080. Only the task security group (itself) and the ALB may reach
   8080, and the ALB answers `/internal/*` itself with a 404.
@@ -307,6 +308,89 @@ logged (`issue_report_email_failed`), kept, and tried again (3 tries in all); th
 aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots --filter-pattern issue_report_email_failed \
   --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
 ```
+
+### Bounces and complaints
+
+The same sender also sends Get help's email, the codes that confirm an address a person typed, the watcher's alerts
+and owner notices. SES forwards their bounces and complaints to the sender, `camel-bots@mail.camelai.com`, which nobody
+reads. `mail.tf` routes them to `mail_feedback_email` (support@camelai.com) instead:
+
+```text
+node ── SendEmail, ConfigurationSetName=camel-bots-mail ──▶ SES ── BOUNCE, COMPLAINT ──▶ SNS camel-bots-mail-feedback ──▶ email: support@camelai.com
+```
+
+- The configuration set `camel-bots-mail`, whose one event destination (`bounces-and-complaints`) sends only BOUNCE
+  and COMPLAINT events. Unset options are SES's defaults, the account's suppression list included.
+- The Standard SNS topic `camel-bots-mail-feedback`. Its policy lets only `ses.amazonaws.com` publish, and only when
+  `AWS:SourceAccount` is this account and `AWS:SourceArn` is the configuration set.
+- An email subscription for `mail_feedback_email`. SNS emails it a confirmation; nothing reaches it until someone
+  clicks "Confirm subscription" there. Terraform cannot confirm it.
+- The task role's `ses:SendEmail` also covers the configuration set's ARN, still only from `camel-bots@mail.camelai.com`.
+
+The route is always created. The nodes use it only once `mail_feedback_enabled` is true. That puts
+`SES_CONFIGURATION_SET=camel-bots-mail` in the task definitions' environment, and the node sends every message in that
+set (`src/api/mail.ts`). The identity, `mail.camelai.com`, is camelRun's and is not touched, so camelRun's email is
+unaffected. Feedback forwarding to the sender goes on too.
+
+Turning it on, in this order:
+
+1. Merge the app change. Its deploy changes nothing yet: without `SES_CONFIGURATION_SET` the node sends as before.
+2. `infra/apply.sh`. The plan creates five resources (the configuration set, its event destination, the topic, its
+   policy, the subscription) and updates `aws_iam_role_policy.task` in place. No task definition or service changes.
+   SNS emails support@camelai.com ("AWS Notification - Subscription Confirmation").
+3. Someone at support clicks "Confirm subscription" within 48 hours. If nobody does, SNS deletes the pending
+   subscription, and running `infra/apply.sh` again sends a new confirmation.
+4. Check it is confirmed. The subscription has a real ARN, not `PendingConfirmation`, and `PendingConfirmation` is
+   `false`:
+
+   ```sh
+   aws sns list-subscriptions-by-topic --region us-west-2 \
+     --topic-arn arn:aws:sns:us-west-2:904534089871:camel-bots-mail-feedback --query 'Subscriptions[].[Endpoint,SubscriptionArn]'
+   aws sns get-subscription-attributes --region us-west-2 --subscription-arn <that ARN> --query Attributes.PendingConfirmation
+   ```
+
+5. Turn it on. This replaces both task definitions: Terraform registers a new revision of each with `image_tag` and the
+   new environment. The services keep running their own revisions, because they ignore `task_definition`. `apply.sh`
+   refuses to switch it on while the subscription is unconfirmed:
+
+   ```sh
+   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh mail_feedback_enabled=true
+   ```
+
+6. Deploy the running tag (`infra/ecs-deploy.sh <tag>`, as in "The credential"), or let the next deploy from main do
+   it. Each new revision copies the family's latest revision, which is now Terraform's, and swaps in the image. Before
+   rolling, compare that revision's container definition with the running one. Only the image and
+   `SES_CONFIGURATION_SET` should differ.
+7. Then check that `help_email_failed`, `email_code_failed`, `issue_report_email_failed` and `ops_alert_email_failed`
+   stay absent from the logs. A send naming a configuration set the role may not use, or one that does not exist,
+   fails. Optionally, and only with the rollout's approval, because it emails support: send one message in the set to
+   SES's mailbox simulator to see a notification arrive.
+
+   ```sh
+   aws sesv2 send-email --region us-west-2 --configuration-set-name camel-bots-mail \
+     --from-email-address camel-bots@mail.camelai.com --destination ToAddresses=bounce@simulator.amazonses.com \
+     --content 'Simple={Subject={Data=camel-bots feedback route test},Body={Text={Data=test}}}'
+   ```
+
+Every notification has an unsubscribe link. If someone uses it, feedback reaches no one until an apply subscribes the
+address again and the new subscription is confirmed. `apply.sh` warns about this but does not refuse.
+
+**Rollback.**
+
+- To stop sending in the set: run `ALLOW_DESTROY='…both task definitions…' infra/apply.sh mail_feedback_enabled=false`,
+  then deploy the running tag. Email goes back to SES's default, with feedback forwarded to the sender.
+- If email is failing and cannot wait, first point both services back at the revisions they ran before step 6 (same
+  image, no `SES_CONFIGURATION_SET`):
+
+  ```sh
+  aws ecs update-service --cluster camel-bots --service <service> --task-definition <family>:<revision>
+  ```
+
+  Then run the apply above, so that the next deploy does not bring the variable back.
+- An image from before this change ignores `SES_CONFIGURATION_SET`, so rolling the app back is safe either way.
+- To remove the route itself, wait until no running task has the variable. A send naming a deleted configuration set
+  fails. Then remove the resources from `mail.tf` and apply with `ALLOW_DESTROY` naming each one. The extra resource in
+  the IAM statement is harmless and can stay.
 
 ## Logs
 

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
-import { logMailer, sesMailer } from "../api/mail.ts";
+import { mailFromEnv } from "../api/mail.ts";
 import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
@@ -92,13 +92,11 @@ const node = await createNode({
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
   // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
-  // ISSUE_REPORT_FROM and SES send the watcher's, the owner notices', Get help's and email codes' email. MAIL=log sends
-  // none and logs each one's addresses and subject instead (mail_logged), from camel-bots@mail.camelai.com by default.
-  issueReports: {
-    release,
-    ...(env.MAIL === "log" ? { from: env.ISSUE_REPORT_FROM || "camel-bots@mail.camelai.com", mailer: logMailer() }
-      : env.ISSUE_REPORT_FROM ? { from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
-  },
+  // ISSUE_REPORT_FROM and SES send the watcher's, the owner notices', Get help's and email codes' email, each in the SES
+  // configuration set SES_CONFIGURATION_SET when that is set (its bounces and complaints reach support:
+  // infra/terraform/mail.tf). MAIL=log sends none and logs each one's addresses and subject instead (mail_logged), from
+  // camel-bots@mail.camelai.com by default (src/api/mail.ts, mailFromEnv).
+  issueReports: { release, ...mailFromEnv(env) },
   // Get help's requests go to HELP_TO (comma separated; support@camelai.com by default).
   help: { ...(env.HELP_TO ? { to: env.HELP_TO } : {}) },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
