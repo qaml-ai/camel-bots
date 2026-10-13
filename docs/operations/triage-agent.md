@@ -237,14 +237,32 @@ and camelRun's own `allowTools` offers the model those seven and no other:
 `get_file_contents`, `search_code`, `list_commits`, `get_commit`, `list_pull_requests`, `search_pull_requests`,
 `pull_request_read`. Three layers, each of which alone leaves nothing to write with.
 
-**The token** is a fine-grained personal access token, because camelRun's tool-source credentials are static (a
-bearer token and headers, sealed when the definition is saved, never returned) and an App installation token expires
-in an hour. It is given to camelRun once, in the definition; a later save that sends the server without credentials
-keeps them. This app's nodes never have it, and it is not in Secrets Manager's task secrets.
+**The token is nobody's.** camelRun's definition holds no credential for GitHub's server: its entry says
+`auth: {type: "exchange", url: "https://bots.camelai.com/ops/triage/github-token", audience}`. When camelRun needs a
+token (as it saves the definition, and before a call when the one it has is within five minutes of its end), it
+POSTs to that URL with an identity token it signs, and this app answers a **GitHub App installation token of
+`camel-triage`**, asked of GitHub for the repository `camel-bots` alone with `contents: read`, `pull_requests: read`
+and `metadata: read`, good for an hour. camelRun keeps it in memory. Nothing long-lived exists, and no person's
+access is lent.
 
-**What the agent can read**: files, commits and pull requests (titles, text, diffs, review comments) of the
-repositories the token is scoped to, and code search over their default branches. **What it cannot**: anything the
-token was not given (other repositories, issues unless Issues is granted, Actions, secrets, settings), and it can
+The exchange endpoint (`Triage.exchange`) answers only:
+
+- a token camelRun signed, unexpired, from our tenant, for the endpoint's own audience
+  (`urn:camelrun:<tenant>:camel-triage-github`: not the tool server's, so neither takes the other's tokens);
+- that is an exchange token (its `exchange` claim, which no tool call's token has) for the server named `github` at
+  `https://api.githubcopilot.com/mcp/readonly`, as camelRun signed it, whatever the request's body says;
+- from the triage agent itself, or from camelRun saving the triage agent's own definition.
+
+Anything else is a 401 or 403 saying why, and `/ops/triage/mcp` refuses a token that carries the `exchange` claim.
+The app keeps the read token in memory while it has over 15 minutes left, shares one request to GitHub among asks
+that arrive together, and makes at most 12 new ones an hour: past that it refuses for good (a 403, which camelRun does
+not retry), counting only tokens GitHub gave. It answers within 4 seconds or says 503 (camelRun gives an attempt 5
+and asks again). It logs each answer as `triage_github_token` (who asked, whether a new one was made, when it ends; never
+the token). It is not the token the app writes issues with: that one is asked for Issues only.
+
+**What the agent can read**: files, commits and pull requests (titles, text, diffs, review comments) of
+qaml-ai/camel-bots, and code search over its default branch. **What it cannot**: anything else
+(other repositories, issues, Actions, secrets, settings: the token is asked for none of them), and it can
 write nothing through GitHub's server. What it reads goes to the model, as the ops rows do.
 
 **What it does with it** (our server, as before the only way to write):
@@ -264,34 +282,40 @@ write nothing through GitHub's server. What it reads goes to the model, as the o
 
 ### Turning it on
 
-1. **Make the token.** github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens →
-   Generate new token. Resource owner `qaml-ai`; Only select repositories: `camel-bots` (and `run` if wanted: it is
-   public, so this only raises its rate limit); Repository permissions: Contents: Read-only, Pull requests: Read-only,
-   Metadata: Read-only (set by itself); nothing else; an expiry you will keep (90 days). If the organization requires
-   approval for fine-grained tokens, approve it under the organization's Personal access tokens settings.
-2. **Give it to camelRun without showing it.** Copy the token, then, in a terminal (macOS):
+**The hosted runtime must have qaml-ai/run#147 deployed first** (the `exchange` auth type for tool servers). On an
+older runtime the script's save is refused with a 400, `mcpServers.0.auth: Invalid input`, and nothing changes.
+
+1. **Let the App read.** github.com → the `qaml-ai` organization's Settings → Developer settings → GitHub Apps →
+   `camel-triage` → Permissions & events → Repository permissions: **Contents: Read-only** and **Pull requests:
+   Read-only** (Issues: Read and write and Metadata stay). Save, then accept the new permissions on the installation
+   (the organization's Settings → GitHub Apps → `camel-triage` → Review request). Until they are accepted GitHub
+   refuses the read token, and the app says so (a 403 with GitHub's words).
+2. **Add GitHub's server to the agent.** No token is typed, pasted or stored:
 
    ```sh
-   GITHUB_MCP_TOKEN=$(pbpaste) CAMELRUN_API_KEY=$(aws secretsmanager get-secret-value --region us-west-2 \
+   CAMELRUN_API_KEY=$(aws secretsmanager get-secret-value --region us-west-2 \
      --secret-id camel-bots/CAMELRUN_API_KEY --query SecretString --output text) \
-     node --experimental-strip-types scripts/triage-agent.ts --apply --github; pbcopy </dev/null
+     node --experimental-strip-types scripts/triage-agent.ts --apply --github
    ```
 
-   Neither value is on a command line or printed; `pbcopy </dev/null` empties the clipboard. The output ends with
-   `github      read-only access to the code added`, and the definition has a new revision, applied to the agent.
-   camelRun lists GitHub's server as it saves: a token GitHub refuses is an error there, and nothing changes.
-3. **Check.** In the camelRun console, the agent `camel-triage` → Configuration lists the source `github` with seven
-   tools and `triage` with its own. Later runs of the script without `--github` or the token say
-   `read-only access to the code kept`. In `scripts/ops.ts triage`, a theme the agent looked into shows
-   `status of feature:…: shipped in #117 (docs/…)`.
+   The output ends with `github      read-only access to the code added`, and the definition has a new revision,
+   applied to the agent. As camelRun saves it, it asks the app for a token and lists GitHub's tools: if the app refuses
+   (step 1 not done) or GitHub does, the save fails saying why and nothing changes.
+3. **Check.** The app's log has `{"type":"triage_github_token","outcome":"given","caller":"definition save","minted":true,…}`.
+   In the camelRun console, the agent `camel-triage` → Configuration lists the source `github` with seven tools. Later
+   runs of the script without `--github` say `read-only access to the code kept`. In `scripts/ops.ts triage`, a theme
+   the agent looked into shows `status of feature:…: shipped in #117 (docs/…)`.
 
-**Rotate**: make a new token, run step 2 again without `--github` (the output says `its token set again`), delete
-the old token on GitHub. **Revoke**: delete the token on GitHub (it stops working at once), and
-`scripts/triage-agent.ts --apply --no-github` so the agent is no longer told to use tools it has not got.
+**Take it away**: `scripts/triage-agent.ts --apply --no-github` (the agent is no longer told of the tools, and
+camelRun stops asking). To cut it off from GitHub's side instead, remove the two read permissions from the App: a
+token already given lasts at most the rest of its hour. There is nothing to rotate.
 
-Not seen on the real services yet: that GitHub's server lists exactly the seven with `X-MCP-Tools` alone (if it adds
-its default toolsets too, `allowTools` still offers only the seven), and that camelRun's keyed upsert keeps a server's
-credentials when it is sent without them (its source says so: `mcpServersInput`).
+A personal access token is not used. `GITHUB_MCP_TOKEN`, if still set in a shell, is ignored and said to be.
+
+Not seen on the real services yet: the exchange itself against the camelRun release that ships it (built from its
+contract; the tests play camelRun's part), that GitHub's hosted server takes an installation token (its documentation
+lists them), and that it lists exactly the seven tools with `X-MCP-Tools` alone (if it adds its default toolsets too,
+`allowTools` still offers only the seven).
 
 ## After a change to the agent (its instructions, its tools)
 
