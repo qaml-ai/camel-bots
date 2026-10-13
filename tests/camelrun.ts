@@ -274,6 +274,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const key = String(req.headers["idempotency-key"] ?? randomBytes(8).toString("hex"));
       const now = Date.now();
       const known = definitions.get(key);
+      // A server sent without headers and auth keeps the credentials of the one of the same name and origin
+      // (camelai-run src/tool-sources.ts mcpServersInput); with none to keep and no auth, it has none.
+      for (const server of Array.isArray(body.mcpServers) ? body.mcpServers : []) {
+        const before = (known?.fields.mcpServers ?? []).find((entry: any) => entry.name === server.name && new URL(entry.url).origin === new URL(server.url).origin);
+        if (server.headers === undefined && server.auth === undefined && before?.auth) Object.assign(server, { auth: before.auth, ...(before.headers ? { headers: before.headers } : {}) });
+      }
       // Its id from the tenant and the key, as camelRun makes it (camelai-run src/definitions.ts).
       if (!known) definitions.set(key, { id: `def_${createHash("sha256").update(`${TENANT}:${key}`).digest("hex").slice(0, 20)}`, key, revision: 1, createdAt: now, updatedAt: now, fields: body });
       else if (canonical(known.fields) !== canonical(body)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: body });
@@ -354,7 +360,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       // No /files: as on camelRun, an agent's files by path are its own token's route, never an operator's.
       if (rest?.startsWith("files")) return refuse(404, "NOT_FOUND", "Unknown agent route");
       if (rest === undefined && method === "GET") {
-        return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
+        const from = [...definitions.values()].find(entry => entry.id === agent.body?.definition);
+        return [200, { id: agent.id, key: agent.key, ...(from ? { definition: { id: from.id, revision: from.revision } } : {}), spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
       }
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {
