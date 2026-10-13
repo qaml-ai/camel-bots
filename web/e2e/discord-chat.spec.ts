@@ -164,6 +164,23 @@ test("publishing waits for the person's click on a card, in plain words", async 
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 });
 
+test("its look in Discord waits for the person's click on a card that says what changes", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi give it a look in Discord");
+  await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking:" })).toHaveText("camel-builder is asking: Change mochi's look in Discord?");
+  const card = page.getByRole("article", { name: "camel-builder" }).filter({ hasText: "Change mochi's look in Discord?" });
+  await expect(card).toContainText(
+    "Name: “Mochi” · About me: “Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.” · Picture: a new one. It shows in its servers, not in DMs.",
+  );
+  // Its words say it all: not the generic "Allow …?", and no arguments box.
+  await expect(card).not.toContainText("Allow");
+  await expect(card).not.toContainText("/workspace/picture.png");
+  await card.getByRole("button", { name: "Change look" }).click();
+  // Done, it folds into the turn's work line.
+  await expect(page.getByRole("button", { name: "Changed its look in Discord" })).toBeVisible();
+  await expect(page.getByText("looks like Mochi in its servers now.")).toBeVisible();
+});
+
 test("asks for a bot token on a card with the private token field, never in the chat", async ({ page }) => {
   await open(page);
   await ask(page, "@penny use my own app");

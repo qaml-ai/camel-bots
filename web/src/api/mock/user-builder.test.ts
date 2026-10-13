@@ -30,7 +30,7 @@ function setup() {
     outcome: { ok: true, wallMs: 1, logs: [] }, actions: [], costUsd: 0,
   }));
   const news = vi.fn((): string | null => null);
-  const chat = mockUserBuilder(state, { release, rollback, remove, preview, news, team: () => null });
+  const chat = mockUserBuilder(state, { release, rollback, remove, look: vi.fn(async () => ({})), preview, news, team: () => null });
   const refs = state.bots.map((entry) => ({ id: entry.bot.id, name: entry.bot.name }));
   const last = () => chat.getSnapshot().messages.at(-1) as AssistantChatMessage;
   const tools = () => last().parts.filter((part): part is ToolPart => part.type === "tool");
@@ -61,7 +61,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
   it("says its agent and open bot as GET /api/builder does", () => {
     const state = seedState("seeded");
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null, teamMessages: [] });
-    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), preview: vi.fn(), news: vi.fn(() => null), team: () => null });
+    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), look: vi.fn(), preview: vi.fn(), news: vi.fn(() => null), team: () => null });
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot, teamMessages: [] });
     // A bot that's gone isn't open.
     state.openBot = "bot_gone";

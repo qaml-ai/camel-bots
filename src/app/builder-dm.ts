@@ -75,6 +75,29 @@ const toolName = (name: string) => name.replace(/^bot__/, "");
 const shortPath = (path: unknown) => typeof path === "string" ? path.replace(/^\/bot\//, "").replace(/^\/workspace\//, "") : "";
 const clipText = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
+/**
+ * set_bot_profile's card: a camel-app bot's look in its servers, what changes (a name or bio of "" goes, an image of
+ * "none" too; an image is otherwise a file's path) and where it shows. The person's own words shown as they are, on one
+ * line, without Discord formatting them.
+ */
+export function lookCard(args: Record<string, unknown>, name: string | undefined): { title: string; lines: string[]; yes: string; no: string } {
+  const whose = name ? `@${name}'s` : "this bot's";
+  if (args.clear === true) return { title: `**Remove ${whose} look in Discord?**`, lines: ["-# Its servers go back to camel's look, unless another camel bot there has one."], yes: "Remove it", no: "Keep it" };
+  const text = (value: unknown) => typeof value === "string" ? clipText(value.replace(/\s+/g, " ").trim(), 200).replace(/[\\*_~`|<>[\]#]/g, "\\$&") : undefined;
+  const displayName = text(args.displayName);
+  const bio = text(args.bio);
+  const image = (value: unknown, gone: string) => typeof value !== "string" ? null : value === "none" ? gone : "a new one";
+  const avatar = image(args.avatar, "removed, so camel's shows");
+  const banner = image(args.banner, "removed");
+  const changes = [
+    ...(displayName === undefined ? [] : [displayName ? `Name: “${displayName}”` : `Name: back to ${name ?? "its own"}`]),
+    ...(bio === undefined ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
+    ...(avatar ? [`Picture: ${avatar}`] : []),
+    ...(banner ? [`Banner: ${banner}`] : []),
+  ];
+  return { title: `**Change ${whose} look in Discord?**`, lines: [...(changes.length ? [`-# ${changes.join(" · ")}`] : []), "-# It shows in its servers, not in DMs."], yes: "Change it", no: "Not now" };
+}
+
 /** A builder tool call as the stream's status line. */
 export function builderToolStatus(name: string, args: unknown): string {
   const given = (args ?? {}) as Record<string, unknown>;
@@ -94,6 +117,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
+    case "set_bot_profile": return `🎨 changing${bot ? `${bot}'s` : " its"} look in Discord`;
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -320,8 +344,13 @@ export class BuilderDm {
       const app = tool === "remove_app" && typeof args.app === "string"
         ? (await this.options.db.query("select a.name, d.name as bot from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [args.app, owner])).rows[0] as { name: string; bot: string | null } | undefined
         : undefined;
+      // set_bot_profile: what its look becomes.
+      const look = tool === "set_bot_profile" ? lookCard(args as Record<string, unknown>, name) : null;
       const lines = [
-        tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**` : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        look ? look.title
+          : tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**`
+          : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        ...(look?.lines ?? []),
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
@@ -331,8 +360,8 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
-          button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
+          button(look?.yes ?? known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(look?.no ?? known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };
     }

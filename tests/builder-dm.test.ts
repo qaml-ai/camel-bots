@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, lookCard } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -232,6 +232,18 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");
   assert.equal(builderToolStatus("bot__preview_transcript", { bot: "dice" }), "📋 reading the test channel");
   assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
+  assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }), "🎨 changing its look in Discord");
+});
+
+test("set_bot_profile's card says what its look becomes, the person's words on one line and unformatted", () => {
+  const card = lookCard({ bot: "b1", displayName: "Dice *Goblin*", bio: "Rolls dice\nfor <@1>.", avatar: "/workspace/dice.png", banner: "none" }, "dice");
+  assert.equal(card.title, "**Change @dice's look in Discord?**");
+  assert.deepEqual(card.lines, ["-# Name: “Dice \\*Goblin\\*” · About me: “Rolls dice for \\<@1\\>.” · Picture: a new one · Banner: removed", "-# It shows in its servers, not in DMs."]);
+  assert.deepEqual([card.yes, card.no], ["Change it", "Not now"]);
+  assert.deepEqual(lookCard({ bot: "b1", displayName: "", avatar: "none" }, "dice").lines[0], "-# Name: back to dice · Picture: removed, so camel's shows");
+  assert.deepEqual(lookCard({ bot: "b1", clear: true }, undefined), {
+    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers go back to camel's look, unless another camel bot there has one."], yes: "Remove it", no: "Keep it",
+  });
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {
@@ -357,15 +369,18 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, uninstall] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, uninstall, look] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
     // A client secret: its page, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__uninstall", arguments: { bot: "b0000000000000001", guild: "100000000000000002", channel: "200000000000000002" } } },
+    // Its look: its own card, not "Allow set_bot_profile to run?".
+    { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
   await carded(prompt.requestId, uninstall.id);
+  await carded(prompt.requestId, look.id);
   const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   const secretCard = posts("ed").find(request => request.body.content?.startsWith("**Add Tally's client secret**"))!;
@@ -373,6 +388,10 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   const uninstallCard = posts("ed").find(request => request.body.content?.startsWith("**Remove this bot?**"))!;
   assert.match(uninstallCard.body.content, /From <#200000000000000002>: it stops reading and answering there\./);
   assert.deepEqual(uninstallCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Remove it", 4], ["Keep it", 2]]);
+  // The bot isn't ed's, so the card can't name it.
+  const lookCardPost = posts("ed").find(request => request.body.content?.startsWith("**Change this bot's look in Discord?**"))!;
+  assert.equal(lookCardPost.body.content, "**Change this bot's look in Discord?**\n-# Name: “Dice Goblin” · Banner: removed\n-# It shows in its servers, not in DMs.");
+  assert.deepEqual(lookCardPost.body.components[0].components.map((button: any) => [button.label, button.style]), [["Change it", 3], ["Not now", 2]]);
   dm("ed", "never mind");
   const next = await prompted("ed", "never mind");
   camelRun.end(agent.id, next.requestId, { reply: "OK." });

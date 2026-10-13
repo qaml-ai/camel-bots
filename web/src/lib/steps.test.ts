@@ -56,6 +56,9 @@ it("reads camel-builder's own tools, which reach the chat as bot__<tool> with th
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }, "input_required"))).toBe("Waiting for you to publish");
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }))).toBe("Published");
   expect(stepLabel(tool("bot__request_bot_token", { bot: "mochi" }, "input_required"))).toBe("Asking for a bot token");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", displayName: "Mochi" }, "input_required"))).toBe("Waiting for you to change its look");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", displayName: "Mochi" }))).toBe("Changed its look in Discord");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }, "error"))).toBe("Didn't remove its look");
   expect(stepLabel(tool("ask_user", { questions: [] }, "input_required"))).toBe("Asking you");
   const turn = [tool("bot__open_bot", { bot: "mochi" }), tool("bot__read_sdk_reference", {}), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
   expect(stepsSummary(turn)).toBe("Edited bot.ts · Ran 3 checks · Saved");

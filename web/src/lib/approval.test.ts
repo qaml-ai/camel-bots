@@ -90,3 +90,20 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
   });
   expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
 });
+
+it("words set_bot_profile as a change to its look in Discord, naming each change, and clearing it as removing it", () => {
+  const words = approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "Mochi the Dice Goblin", bio: "Rolls dice\nfor the table.", avatar: "/workspace/dice.png", banner: "none" }, mochi);
+  expect(words).toMatchObject({ title: "Change mochi's look in Discord?", confirm: "Change look", tone: "blurple", done: "You changed mochi's look", declined: "Look not changed" });
+  expect(words.detail).toBe("Name: “Mochi the Dice Goblin” · About me: “Rolls dice for the table.” · Picture: a new one · Banner: removed. It shows in its servers, not in DMs.");
+  // "" goes back: its own name, no About me. "none" removes a picture, so camel's shows.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "", bio: "" }, mochi).detail).toBe("Name: back to mochi · About me: removed. It shows in its servers, not in DMs.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", avatar: "none" }, mochi).detail).toBe("Picture: removed, so camel's shows. It shows in its servers, not in DMs.");
+  // An About me last ends the list itself.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", bio: "Rolls dice." }, mochi).detail).toBe("About me: “Rolls dice.” It shows in its servers, not in DMs.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi)).toMatchObject({
+    title: "Remove mochi's look in Discord?",
+    detail: "Its servers go back to camel's look, unless another camel bot there has one. You can give it a look again any time.",
+    confirm: "Remove look",
+    done: "You removed mochi's look",
+  });
+});

@@ -84,10 +84,24 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
 - `update_bot`: name, emoji, description, or pause and resume. Under its own app, a new name renames the app (about
   two renames an hour).
 - `set_bot_profile` (approved on a card): a camel-app bot's look in its servers: display name, bio, and picture and
-  banner from a PNG, JPEG or GIF the person attached. All camel bots in a server share one look: the first added there
-  with a profile shows (no choosing). For a new bot, offer one once.
+  banner from a PNG, JPEG or GIF the person attached. For a new bot, offer one once. Never a look that copies another
+  bot, a person or Discord: Discord's rules forbid it.
+  - It shows in that server's member list, messages, command replies and the bot's profile (with "camel", its
+    username, in small print), on every device. camel still shows in DMs (a look is per server, and a DM is in none),
+    in other servers, on Discord's add screen and in the `/` command list, where `/mochi roll` sits under camel; the
+    APP tag stays. No status or activity per bot: camel's is shared.
+  - One look per server: all camel bots there show the first one added with a look; no one can choose. "Why does
+    another bot's look show?": that one was added first (`list_installs` says which and why); clearing its look or
+    removing it from the server changes that.
+  - The name needs Change Nickname there, and server admins can change it; the rest needs no permission.
+- Who can add a bot: on the camel app, only its owner; it has no public listing and can't be in Discord's App Directory
+  (a listing is per app, and the camel app is ours). Under its own app, anyone with its invite link (`list_channels`)
+  can add it to a server they manage, while the app's Public Bot setting is on (Discord's default); its owner can apply
+  to list it in the App Directory (Discord checks who they are and asks for a support server, a privacy policy and
+  terms). An own app's name, picture and About me show everywhere, DMs too.
 - `list_apps` and `switch_app`: their own Discord apps, and moving a bot onto one (its commands become the app's own,
-  `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
+  `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers. Its look
+  is kept: unused under its own app, used again back on the camel app.
 - A bot under its own app hears messages only while the app is connected: `list_bots`, `open_bot` and `list_apps` show
   its `messages` and, when they aren't arriving, a `problem` (or `commandsProblem`). Tell the person first, plainly: a
   token Discord stopped accepting needs a new one (`request_bot_token` with `app`); a lost connection reconnects by

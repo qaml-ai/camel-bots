@@ -8,7 +8,8 @@ import { toolName } from "./steps";
  * model's: "Publish mochi's changes?", with what it does in plain words and the button that does it. The tools
  * (src/api/builder.ts): `publish_bot {bot, version?, summary?}`, `rollback_bot {bot, version}`, `delete_bot {bot}`
  * (which answers `{deleted: {id, name}}`), `remove_app {app}` (its bot, when it runs one, is the card's bot; it answers
- * `{removed: {id, name}, bot?}`); any other tool that asks gets a plain "Allow …?".
+ * `{removed: {id, name}, bot?}`), `set_bot_profile {bot, displayName?, bio?, avatar?, banner?, clear?}` (its look in
+ * Discord: "" or "none" removes a field); any other tool that asks gets a plain "Allow …?".
  */
 export interface ApprovalWords {
   title: string;
@@ -37,6 +38,25 @@ function resultName(result: Record<string, unknown> | undefined): string | null 
     if (typeof name === "string") return name;
   }
   return null;
+}
+
+/**
+ * What set_bot_profile changes, in words: `Name: “Mochi the Dice Goblin” · About me: removed · Picture: a new one`. A
+ * picture or banner is a file's path, or "none"; a name or About me of "" goes back to none.
+ */
+function lookChanges(args: Record<string, unknown>, name: string): string[] {
+  const text = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : undefined);
+  const displayName = text(args.displayName);
+  const bio = text(args.bio);
+  const image = (value: unknown, gone: string) => (typeof value !== "string" ? null : value === "none" ? gone : "a new one");
+  const avatar = image(args.avatar, "removed, so camel's shows");
+  const banner = image(args.banner, "removed");
+  return [
+    ...(displayName === undefined ? [] : [displayName ? `Name: “${displayName}”` : `Name: back to ${name}`]),
+    ...(bio === undefined ? [] : [bio ? `About me: “${bio}”` : "About me: removed"]),
+    ...(avatar ? [`Picture: ${avatar}`] : []),
+    ...(banner ? [`Banner: ${banner}`] : []),
+  ];
 }
 
 /** Where a live bot answers: "mochi in #dice-tower", "and 2 more channels". */
@@ -151,6 +171,31 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         done: `You removed ${app}`,
         declined: `Kept ${app}`,
         failed: "Didn't remove it",
+      };
+    }
+    case "set_bot_profile": {
+      // Its look in its servers on Camel's app: what changes, and where it shows.
+      if (args.clear === true)
+        return {
+          title: `Remove ${name}'s look in Discord?`,
+          detail: "Its servers go back to camel's look, unless another camel bot there has one. You can give it a look again any time.",
+          confirm: "Remove look",
+          tone: "blurple",
+          busy: "Removing…",
+          done: `You removed ${name}'s look`,
+          declined: `Kept ${name}'s look`,
+          failed: "Didn't remove its look",
+        };
+      const list = lookChanges(args, name).join(" · ");
+      return {
+        title: `Change ${name}'s look in Discord?`,
+        detail: `${list ? `${list}${/[.!?]”?$/.test(list) ? "" : "."} ` : ""}It shows in its servers, not in DMs.`,
+        confirm: "Change look",
+        tone: "blurple",
+        busy: "Changing…",
+        done: `You changed ${name}'s look`,
+        declined: "Look not changed",
+        failed: "Didn't change its look",
       };
     }
     case "delete_bot":

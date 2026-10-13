@@ -627,6 +627,7 @@ export const mockApi: Api = {
     // real one lives on the server, with what it's waiting on.
     const chat = (userChat ??= mockUserBuilder(state, {
       release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
+      look: (bot, patch) => mockApi.saveServerProfile(bot, patch),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
       news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
       team: () => {

@@ -33,6 +33,11 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
   if (name === "enable_server_members") return part.state === "input_required" ? "Waiting for you to turn on Server Members" : failed ? "Didn't turn on Server Members" : done ? "Turned on Server Members" : "Turning on Server Members";
   if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
+  if (name === "set_bot_profile") {
+    // Its look in Discord (Camel's app), changed or removed (`clear`), once the person approves it.
+    const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
+    return part.state === "input_required" ? `Waiting for you to ${verb} its look` : failed ? `Didn't ${verb} its look` : done ? `${did} its look in Discord` : `${doing} its look in Discord`;
+  }
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
   if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
   if (name === "preview_data") return done ? "Looked at its test data" : "Looking at its test data";
