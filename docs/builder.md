@@ -216,8 +216,9 @@ Every call's options and limits are in `read_sdk_reference`.
   the person's camel-builder budget).
 - `ctx.transcribe(attachment)`: what audio says (same budget). `ctx.ai` and `agent.send` take `audio: [attachment]`
   and transcribe it first: `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
-- `ctx.ai({ prompt, images })` shows the model pictures: attachments, or images made or bytes (PNG, JPEG, GIF or
-  WebP), with a prompt (or messages or audio) saying what to do with them:
+- `ctx.ai({ prompt, images })` and `agent.send(text, { images })` show the model pictures: attachments, or images made
+  or bytes (PNG, JPEG, GIF or WebP). ctx.ai needs a prompt (or messages or audio) saying what to do with them; send's
+  `text` may be "":
   `ctx.ai({ prompt: "Describe this picture", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
 - `ctx.images.generate({ prompt, images? })`: an image (AI budget; about $0.01, $0.05 at `quality: "high"`), to attach
   (or edit again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.

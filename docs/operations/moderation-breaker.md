@@ -1,0 +1,61 @@
+# The moderation breaker: a hard stop on a bot's destructive actions
+
+For operators. Code: src/discord/breaker.ts and `#guard` in src/discord/host.ts. Tables:
+migrations/066_moderation_breaker.sql.
+
+A bot with `moderation` can ban and kick. The `mass_moderation` finding only tells us afterwards. The breaker stops a
+bot while it is still going: the host counts each bot's destructive actions when they are called, and past a limit it
+refuses them for a cool-off.
+
+## What happens
+
+- **Counted** (in a rolling 10 minutes, per bot, across all its servers): members banned or kicked, channels deleted
+  that the bot didn't make (`deleteChannel` with `manageChannels`), and other people's messages deleted
+  (`deleteMessage` one, `deleteMessages` each of its messages). Timeouts, roles, unbans, nicknames, DMs (their own 10
+  a minute), locking, hiding, copying and editing channels, sends, replies and deletes of the bot's own messages and
+  channels are never counted and never stopped.
+- **The limits**: 20 members, 5 channels, 500 messages. The call that would pass one trips the breaker (a bulk delete is refused
+  whole).
+- **Tripped**, for 30 minutes:
+  - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
+    kicks for 30 more min (until …): more than 20 members banned or kicked in 10 minutes, its limit against runaway
+    bots. Everything else still works (messages, timeouts, roles)";
+  - the bot can catch it and tell its users; uncaught, it is the event's error in the owner's logs. The trip is in the
+    logs either way;
+  - the owner is told once per trip, by DM and by email when we have one (src/ops/owner-notices.ts; off with
+    `OWNER_NOTICES=off`, and for owners who turned notices off);
+  - the watcher opens `moderation_breaker:<bot>` until the stop ends: `user_fault` for a bot on its own app,
+    `platform_fault` (emailed at once) for a bot on the shared camel app, whose actions Discord holds camel to.
+- **After the cool-off** the bot starts from zero: actions from before the stop don't count again.
+
+The count is the ledger's (`discord_actions`, summing its `n`), read just after the action's row goes in and before
+Discord is asked. Calls made at once can't all slip under the limit: each sees the others' rows. A refused action's row
+is taken back.
+
+## Why these numbers
+
+| kind | limit in 10 min | a nuke without the breaker | why a moderation bot stays under it |
+|---|---|---|---|
+| members banned or kicked | 20 | 300 (moderation's 30 a minute) | Outside a raid, a server bans a handful of people a day. In a raid, timeouts stop the raiders and aren't counted; the bans can follow at 20 per 10 minutes. Most servers here have under a few hundred members, so a higher limit would let a nuke empty one. |
+| channels deleted (not the bot's own) | 5 | 300 | Nobody deletes six of a server's channels in ten minutes on purpose; a /nuke of one channel is one delete. Deleted channels can't be restored. |
+| other people's messages deleted | 500 | 60,000 (60 bulk deletes a minute) | Five full purges of 100, or an automod deleting 50 messages a minute for ten minutes. |
+
+A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
+
+Environment overrides (whole numbers above 0; set in `app_env`): `MODERATION_BREAKER_MEMBERS`,
+`MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_MESSAGES` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to
+every bot.
+
+## Looking at one, and lifting it early
+
+```sql
+-- Tripped now, or lately: what tripped it, how many against which limit, until when, and how the owner was told.
+select * from moderation_breakers order by tripped_at desc;
+-- What it did (the ledger keeps 30 days).
+select action, n, guild, target, reason, done, at from discord_actions where bot = '<bot>' order by at desc limit 100;
+-- Lift the stop now. Its earlier actions don't count again.
+update moderation_breakers set until = now() where bot = '<bot>';
+```
+
+Lift one only when the owner's use is real (a big cleanup they asked for). For a bot built to wreck servers, leave it
+stopped and pause the bot.

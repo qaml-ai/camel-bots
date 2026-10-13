@@ -253,6 +253,81 @@ test("a voice message: camelRun transcribes it, its transcript leads the turn's 
   assert.equal((await env.turnRows()).length, 1);
 });
 
+test("pictures for an agent: a message's by link and bytes inline, as the turn's files; alone, with a few words for camelRun; ctx.ai's limits, else refused before a turn", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  // The support example, sending a message's pictures along (and a dot of bytes when asked about one, or two halves of 4 MiB).
+  const example = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8");
+  const source = example.replace("await ctx.agent(event.channel).send(event.message.content, { stream: true, audio });", `
+    const half = (name: string) => ({ name, data: new Uint8Array(2 * 1024 * 1024) });
+    const images = [...(event.message.attachments ?? []).filter(file => file.contentType?.startsWith("image/")), ...(event.message.content.includes("dot") ? [{ name: "dot.gif", data: new Uint8Array([71, 73, 70]) }] : []),
+      ...(event.message.content.includes("halves") ? [half("a.png"), half("b.png")] : [])];
+    await ctx.agent(event.channel).send(event.message.content, { stream: true, audio, images });`);
+  assert.notEqual(source, example);
+  const next = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: env.v8 });
+  await a.release(BOT, (await a.versions.create(BOT, next.script, next.manifest)).version);
+  const photo = { id: "2", name: "image.png", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/2/image.png?ex=1`, contentType: "image/png", size: 2_000 };
+  const pictured = (content: string, attachments: NonNullable<MessageEvent["message"]["attachments"]> = [photo]) => { const event = env.message(content); event.message.attachments = attachments; return event; };
+  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/prompt"));
+  const linked = { url: photo.url, name: "image.png", contentType: "image/png" };
+
+  // A picture by its link, for camelRun to fetch, and bytes inline: the turn's message's files.
+  const dispatched = await a.dispatcher.dispatch(pictured("What is in this picture, and the dot?"));
+  assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  assert.equal(prompts()[0]!.body.text, "What is in this picture, and the dot?");
+  assert.deepEqual(prompts()[0]!.body.files, [linked, { name: "dot.gif", data: "R0lG", contentType: "image/gif" }]);
+  await env.delivered(1);
+  // The conversation goes on with words alone, on the same agent and its history.
+  const later = await a.dispatcher.dispatch(env.message("And what colour is it?"));
+  assert.ok(later.ran && later.outcome.ok, JSON.stringify(later));
+  await env.delivered(2);
+  assert.deepEqual([prompts()[1]!.path, prompts()[1]!.body.files], [prompts()[0]!.path, undefined]);
+
+  // Pictures alone: camelRun takes files without words only for audio it transcribes, so a few neutral ones go along.
+  const alone = await a.dispatcher.dispatch(pictured(""));
+  assert.ok(alone.ran && alone.outcome.ok, JSON.stringify(alone));
+  assert.deepEqual([prompts()[2]!.body.text, prompts()[2]!.body.files], ["(sent a picture)", [linked]]);
+  await env.delivered(3);
+  const other = { ...photo, id: "3", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/3/image.png?ex=1` };
+  const two = await a.dispatcher.dispatch(pictured(" ", [photo, other]));
+  assert.ok(two.ran && two.outcome.ok, JSON.stringify(two));
+  assert.deepEqual([prompts()[3]!.body.text, prompts()[3]!.body.files.map((file: { name: string }) => file.name)], ["(sent 2 pictures)", ["image.png", "image-2.png"]]);
+  await env.delivered(4);
+  // With a voice message, its transcript is the text.
+  const voice = { id: "4", name: "voice-message.ogg", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/4/voice-message.ogg?ex=1`, contentType: "audio/ogg", size: 12_538, voice: { seconds: 8 } };
+  const heard = await a.dispatcher.dispatch(pictured("", [voice, photo]));
+  assert.ok(heard.ran && heard.outcome.ok, JSON.stringify(heard));
+  assert.deepEqual([prompts()[4]!.body.text, prompts()[4]!.body.files], ["[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]", [linked]]);
+  await env.delivered(5);
+
+  // Refused before a turn: one the model can't see, too many, bytes of 4 MiB in all (over it, as camelRun counts their
+  // base64); and camelRun's own refusal, in its words with pictures, and its usual one without.
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const refused = async (event: MessageEvent) => {
+      const result = await a.dispatcher.dispatch(event);
+      assert.ok(result.ran && !result.outcome.ok, JSON.stringify(result));
+      return result.outcome.error!;
+    };
+    assert.match(await refused(pictured("this?", [{ ...photo, name: "scan.bmp", contentType: "image/bmp" }])), /images\[0\] is image\/bmp; the model sees PNG, JPEG, GIF or WebP images/);
+    assert.match(await refused(pictured("these?", [photo, photo, photo, photo, photo])), /send takes 4 images at most/);
+    assert.match(await refused(pictured("these halves?", [])), /send's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments/);
+    camelRun.state.refusePrompt = 415;
+    assert.match(await refused(pictured("this?")), /The agent could not start: refused/);
+    // Its words never name the model (BOT_MODEL is ours to know).
+    camelRun.state.refusePrompt = 400;
+    camelRun.state.refuseError = "bots/model-x does not accept images";
+    assert.equal(await refused(pictured("this?")), "Error: The agent could not start: the model does not accept images");
+    camelRun.state.refuseError = "refused";
+    camelRun.state.refusePrompt = 400;
+    assert.match(await refused(env.message("And now?")), /The agent could not start; try again/);
+    camelRun.state.refusePrompt = 0;
+  } finally { console.error = errors; }
+  assert.equal((await env.turnRows()).length, 5);
+});
+
 test("an agent with images: generate_image in its definition, presented images attached to its streamed answer, their cost on the day", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);

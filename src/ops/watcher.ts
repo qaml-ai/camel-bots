@@ -47,6 +47,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   app_gateway: "user_fault",
   app_loop: "user_fault",
   mass_moderation: "user_fault",
+  /** On the shared camel app, a platform_fault: what it did was done as camel, which Discord holds the app to. */
+  moderation_breaker: "user_fault",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
   funnel_drop: "product_signal",
@@ -95,8 +97,8 @@ export const THRESHOLDS = Object.freeze({
   signinFailures: { windowMin: 15, failures: 3, rate: 0.5 },
   /** No sign-up in `quietHours`, while those hours of the last `days` days (after the first sign-up; at least `minDays` of them) averaged `expected`. */
   signupsQuiet: { quietHours: 4, expected: 4, days: 7, minDays: 3 },
-  /** A bot's mass moderation: `actions` bans, kicks, timeouts and channel deletes in `windowMin` (told, never stopped). */
-  massModeration: { windowMin: 10, actions: 50 },
+  /** A bot's mass moderation: `actions` bans, kicks, timeouts and renames, or `dms` DMs, in `windowMin` (told; the moderation breaker is what stops one). */
+  massModeration: { windowMin: 10, actions: 50, dms: 50 },
   /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
   missingPermissions: { windowMin: 60, failures: 3 },
   /** A drain that took longer than this. */
@@ -207,7 +209,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -231,18 +233,41 @@ async function botFailures(db: Db): Promise<Finding[]> {
   });
 }
 
-/** A bot banning, kicking or timing out many members, or deleting many channels, at once (discord_actions): a runaway or a raid, for us to look at. */
+/**
+ * A bot banning, kicking, timing out or renaming many members at once, or DMing many (counted on their own: spam under
+ * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages and channels aren't
+ * counted: below the moderation breaker's limits they are ordinary work, and past them the breaker stops the bot and has
+ * its own finding (moderation_breaker).
+ */
+const MASS_ACTIONS = ["ban", "kick", "timeout", "setNickname"] as const;
+
 async function massModeration(db: Db): Promise<Finding[]> {
-  const { windowMin, actions } = THRESHOLDS.massModeration;
+  const { windowMin, actions, dms } = THRESHOLDS.massModeration;
   const { rows } = await db.query(`
-    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout', 'deleteChannel') and at > now() - make_interval(mins => $1))
-    select r.bot, d.name, count(*)::int as n, count(distinct r.guild)::int as guilds,
+    with recent as (select bot, guild, action from discord_actions where done and action in (${[...MASS_ACTIONS, "dm"].map(action => `'${action}'`).join(", ")}) and at > now() - make_interval(mins => $1))
+    select r.bot, d.name, count(*) filter (where r.action <> 'dm')::int as n, count(*) filter (where r.action = 'dm')::int as dms, count(distinct r.guild)::int as guilds,
       (select jsonb_object_agg(action, k) from (select action, count(*)::int as k from recent x where x.bot = r.bot group by action) t) as actions
-    from recent r left join discord_bots d using (bot) group by 1, 2 having count(*) >= $2`, [windowMin, actions]);
+    from recent r left join discord_bots d using (bot) group by 1, 2
+    having count(*) filter (where r.action <> 'dm') >= $2 or count(*) filter (where r.action = 'dm') >= $3`, [windowMin, actions, dms]);
   return rows.map(row => ({
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
-    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks, timeouts and channel deletes in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
+    summary: `@${row.name ?? row.bot}: ${[row.n ? `${row.n} moderation actions` : "", row.dms ? `${row.dms} DMs` : ""].filter(Boolean).join(" and ")} in ${windowMin} min (${Object.entries(row.actions ?? {}).map(([action, k]) => `${k} ${action}`).join(", ")}; ${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
+  }));
+}
+
+/**
+ * Bots whose moderation breaker is tripped (src/discord/breaker.ts; moderation_breakers): the host is refusing their
+ * destructive actions until it lifts. A runaway, or someone using the bot to wreck a server (a nuke).
+ */
+async function moderationBreakers(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips
+    from moderation_breakers m left join discord_bots d using (bot) where m.until > now()`);
+  return rows.map(row => ({
+    key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips },
   }));
 }
 
@@ -705,7 +730,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_failures": case "silent_bot": case "mass_moderation": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;

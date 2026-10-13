@@ -121,4 +121,6 @@ const roles = await ctx.discord.listRoles(g); const m = await ctx.discord.fetchM
 - `members: true` and a `member` handler: `event.action` "join" or "leave"; no channel. Discord's Server Members
   intent: for an own app, `enable_server_members` (the person approves it; under 100 servers) or its portal (Bot);
   the camel app has it while Discord allows (approval past 100 servers).
+- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm`. `moderation` has `setNickname`.
+  `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews do nothing (the test channel says what they would do); `listRoles` gives sample roles.

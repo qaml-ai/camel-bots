@@ -5,6 +5,7 @@ import { clip, opsEvent } from "./events.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
+import type { Triage } from "./triage.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -24,6 +25,8 @@ export interface OpsApiConfig {
   node?: string;
   /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
   ownerNotices?: OwnerNotices;
+  /** For `triage`: what the alert-triage agent wrote, or would have (src/ops/triage.ts). */
+  triage?: Triage;
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -71,8 +74,9 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "builder": return await builder(arg, query);
         case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
+        case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "reports", "POST reply", "POST budget"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "reports", "triage", "POST reply", "POST budget"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

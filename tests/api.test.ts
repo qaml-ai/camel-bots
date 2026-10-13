@@ -494,6 +494,30 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(nuked.actions.map((action: { note: string }) => action.note.replace(" (a preview changes nothing in Discord)", "")), [
     "Copied #try as #try, with its settings and permissions (not its messages) (reason: nuke)", "Deleted #try (reason: nuke)", "Locked #try for @everyone",
   ]);
+  // A mod log on edits and deletes, which deletes, DMs and renames: publishing shows what it asks; previews run it.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { edits: true, messages: true, moderation: true } satisfies Manifest;
+    export default {
+      async messageEdited(event, ctx) {
+        await ctx.discord.deleteMessage(event.message.id, event.channel, { reason: "edited" });
+        await ctx.discord.dm(event.user.id, "edited: " + event.message.content);
+        await ctx.discord.setNickname(event.guild!, event.user.id, "editor");
+      },
+      async messageDeleted(event, ctx) { await ctx.discord.send(event.channel, "gone: " + event.messages.join(",")); },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["moderation", "messages", "edits"]);
+  const changed = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "messageEdited", content: "now spam", messageId: "900000000000000124", as: "alex" })).body;
+  assert.equal(changed.outcome.ok, true, changed.outcome.error);
+  assert.deepEqual([changed.request.kind, changed.request.content, changed.request.messageId], ["messageEdited", "now spam", "900000000000000124"]);
+  assert.deepEqual(changed.actions.map((action: { type: string; messageId?: string; note?: string }) => action.note ?? `${action.type} ${action.messageId}`), [
+    "delete 900000000000000124",
+    "Sent Alex a DM: “edited: now spam” (a preview changes nothing in Discord)",
+    "Renamed Alex “editor” (a preview changes nothing in Discord)",
+  ]);
+  const deleted = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "messageDeleted", messageId: "900000000000000125" })).body;
+  assert.equal(deleted.outcome.ok, true, deleted.outcome.error);
+  assert.equal(deleted.actions[0].message.content, "gone: 900000000000000125");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "messageEdited", messageId: "900000000000000124" })).status, 400);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

@@ -277,6 +277,7 @@ export class FakeApps {
   readonly deleted = new Set<string>();
   pingEndpoint = false;
   #next = 0;
+  #resets = 0;
 
   add(partial: Partial<FakeApp> = {}): FakeApp {
     const n = ++this.#next;
@@ -297,10 +298,13 @@ export class FakeApps {
     this.deleted.add(app.id);
   }
 
-  /** Reset Token in the developer portal: the old token is refused, the app stays. Returns the new token. */
+  /**
+   * Reset Token in the developer portal: the old token is refused, the app stays. Returns the new token, never one any
+   * app had before (its middle part isn't add's, and each reset counts up): a random suffix sometimes rolled the old one.
+   */
   resetToken(app: FakeApp): string {
     this.apps.delete(app.token);
-    app.token = `${app.token.slice(0, -2)}${String(Math.floor(Math.random() * 90) + 10)}`;
+    app.token = `${Buffer.from(app.id).toString("base64url")}.Reset.${"y".repeat(30)}${++this.#resets}`;
     this.apps.set(app.token, app);
     return app.token;
   }

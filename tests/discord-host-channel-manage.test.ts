@@ -5,6 +5,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
+import { DESTRUCTIVE } from "../src/discord/breaker.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, createLimiter } from "../src/discord/host.ts";
 import { BOT_PERMISSIONS, MANAGE_CHANNEL_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
@@ -224,6 +225,39 @@ test("deleteChannel with manageChannels: any channel in its servers, a bound one
   await host().deleteChannel(BOUND);
   assert.deepEqual(await directory.channels("nuke1", GUILD), [BOUND]);
   await directory.bind("nuke1", GUILD, [BOUND, GENERAL]);
+});
+
+test("the moderation breaker: more than 5 channels the bot didn't make, deleted in 10 minutes, stops its destructive actions; its own channels and the rest go on", async () => {
+  await directory.upsertBot({ id: "wipe1", name: "wipe" });
+  await directory.bind("wipe1", GUILD, [BOUND]);
+  const h = (capabilities: Record<string, boolean> = { manageChannels: true, channels: true, roles: true }) => host(messageEvent({ bot: "wipe1" }), { capabilities });
+  const server = Array.from({ length: 7 }, (_, n) => {
+    const id = snowflake();
+    channels.set(id, { id, guild_id: GUILD, type: 0, name: `room-${n}`, permission_overwrites: [] });
+    return id;
+  });
+  // Channels it made are its own to delete, however many (a ticket bot's): not counted.
+  for (let n = 0; n < 8; n++) await h().deleteChannel((await h().createChannel({ name: `ticket-${n}` })).id);
+  assert.equal(await directory.destroyed("wipe1", ["deleteChannel"], 600_000), 0);
+  // Five of the server's: the limit. One already gone isn't counted.
+  for (const id of server.slice(0, 5)) await h().deleteChannel(id, { reason: "cleanup" });
+  await assert.rejects(h().deleteChannel(server[0]!), refused(/doesn't exist any more/));
+  assert.equal(await directory.destroyed("wipe1", ["deleteChannel"], 600_000), 5);
+  assert.equal(await directory.breaker("wipe1"), null);
+  // The sixth trips it, and stays.
+  const stopped = refused(/^camel bots stopped this bot's bans and kicks, deletes of channels and deletes of other people's messages for 30 more min .*: more than 5 channels deleted in 10 minutes/);
+  await assert.rejects(h().deleteChannel(server[5]!), stopped);
+  await assert.rejects(h().deleteChannel(server[6]!), stopped);
+  assert.ok(channels.has(server[5]!) && channels.has(server[6]!));
+  assert.deepEqual([(await directory.breaker("wipe1"))?.kind, (await directory.breaker("wipe1"))?.count], ["channels", 6]);
+  // Locking, hiding, copying and editing aren't destructive; nor is deleting its own.
+  await h().lockChannel(server[5]!);
+  await h().hideChannel(server[6]!);
+  await h().editChannel(server[5]!, { slowmode: 30 });
+  const copy = await h().cloneChannel(server[5]!);
+  await h().deleteChannel(copy.id);
+  assert.equal(channels.has(copy.id), false);
+  assert.deepEqual(["deleteChannel", "cloneChannel", "lockChannel", "hideChannel", "editChannel", "setPermissions"].map((action) => DESTRUCTIVE[action]), ["channels", undefined, undefined, undefined, undefined, undefined]);
 });
 
 test("rates: channel changes count with moderation's 30 a minute", async () => {

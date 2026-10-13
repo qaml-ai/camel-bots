@@ -112,16 +112,16 @@ export const CheckResult = z.object({
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member"]),
+  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted"]),
   emoji: z.string().max(100).optional().describe("reaction: the emoji (\"✅\", or <:name:id>)"),
   action: z.enum(["add", "remove", "join", "leave"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
-  content: z.string().max(4000).optional().describe("message: the message's text"),
+  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text"),
   command: z.string().max(32).optional().describe("command: the subcommand's name"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
   values: z.array(z.string()).optional().describe("interaction: a select's values"),
-  messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on; reaction: the message reacted to"),
+  messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
   attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order"),
   replyTo: z.string().max(20).optional().describe("message: the id of the message it replies to (a reply to the bot addresses it)"),
@@ -152,7 +152,7 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     emoji: z.string().optional().describe("reaction: its emoji"),
     action: z.enum(["add", "remove", "join", "leave"]).optional().describe("reaction: add or remove; member: join or leave"),
     content: z.string().optional(), command: z.string().optional(),
@@ -298,8 +298,8 @@ export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
-  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "manageChannels", "reactions", "members"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent)"),
+  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"]), added: z.boolean().describe("Not in the live version") }))
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels)"),
 }).meta({ id: "BotChanges" });
 export const BotReach = z.object({
   blocked: z.array(z.object({

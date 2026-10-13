@@ -156,6 +156,34 @@ test("a preview reads, edits, locks, hides, copies and deletes any channel with 
   await assert.rejects(host.editChannel(TRY, { slowmode: -1 }), refused(/slowmode must be/));
 });
 
+test("a preview deletes anyone's messages in the test channel, describes DMs and nicknames, as the live host checks them", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { messages: true, moderation: true }, labels });
+  await host.deleteMessage(TRY, "900000000000000001", { reason: "spam" });
+  const fresh = [1n, 2n].map(n => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + n));
+  await host.deleteMessages(GENERAL, fresh, {});
+  const dm = await host.dm("200000000000000101", { content: "You were warned." });
+  await host.setNickname("100000000000000000", "200000000000000101", "calm", { reason: "rude" });
+  await host.setNickname("100000000000000000", "200000000000000101", null, {});
+  assert.deepEqual(host.actions.map(action => action.type === "discord" ? action.note.replace(" (a preview changes nothing in Discord)", "") : [action.type, "channel" in action ? action.channel : null, "messageId" in action ? action.messageId : null]), [
+    ["delete", TRY, "900000000000000001"],
+    ["delete", GENERAL, fresh[0]],
+    ["delete", GENERAL, fresh[1]],
+    "Sent Alex a DM: “You were warned.”",
+    "Renamed Alex “calm” (reason: rude)",
+    "Reset Alex's nickname",
+  ]);
+  assert.match(dm.id, /^\d{17,20}$/);
+  await assert.rejects(new RecordingDiscordHost(event).deleteMessage(TRY, "900000000000000001", {}), refused(/deleteMessage needs `messages: true`/));
+  await assert.rejects(new RecordingDiscordHost(event).dm("200000000000000101", "hi"), refused(/dm needs `messages: true`/));
+  await assert.rejects(new RecordingDiscordHost(event, { manifest: { messages: true } }).setNickname("100000000000000000", "200000000000000101", "x", {}), refused(/setNickname needs `moderation: true`/));
+  await assert.rejects(host.deleteMessages(TRY, [], {}), refused(/non-empty array/));
+  await assert.rejects(host.setNickname("100000000000000000", "200000000000000101", "x".repeat(40), {}), refused(/32 characters/));
+  // `messages` changes nothing for ctx.discord.delete: still the bot's own only, while deleteMessage takes the person's.
+  await assert.rejects(host.delete(TRY, event.message.id), refused(/^a bot can only delete its own messages$/));
+  await host.deleteMessage(TRY, event.message.id, {});
+  assert.deepEqual(host.actions.at(-1), { type: "delete", channel: TRY, messageId: event.message.id });
+});
+
 test("a preview edits and deletes only the bot's own messages, refusing anyone else's with the live host's error", async () => {
   const earlier = "900000000000000050";
   const host = new RecordingDiscordHost(event, { labels, sent: async id => id === earlier });

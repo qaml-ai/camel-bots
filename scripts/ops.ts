@@ -17,6 +17,7 @@
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
+//   scripts/ops.ts triage [--since 24h]        the alert-triage agent: its mode, breaker and what it wrote or would have (dry-run)
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
 //                                              there as the camel team's, and given to camel-builder with their next message
@@ -248,6 +249,18 @@ const commands: Record<string, () => Promise<void> | void> = {
       shown.add(notice.reason);
       console.log(`\n--- message (${notice.reason}, for @${notice.bot.name}) ---\nSubject (email): ${notice.message.subject}\n\n${notice.message.text}`);
     }
+  },
+  async triage() {
+    const body = await get(`triage?since=${encodeURIComponent(since || "24h")}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({
+      mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": ago(body.state.tickedAt), "spend day": body.state.spendDay?.slice(0, 10),
+      breaker: body.state.breakerUntil ? `OPEN until ${body.state.breakerUntil} (${body.state.githubFailures} GitHub failures)` : "closed", issues: `${body.state.openIssues} open of ${body.state.issues}`,
+    });
+    table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
+      at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",
+      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
+    })), 90);
   },
   async reports() {
     const { reports } = await get(`reports?since=${encodeURIComponent(since || "7d")}`);

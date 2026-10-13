@@ -376,24 +376,59 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 
-test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is found, to tell us, not to stop it", async () => {
+test("a bot's mass moderation (50 bans, kicks, timeouts and renames in 10 minutes, or 50 DMs) is found, to tell us; message deletes are the breaker's", async () => {
   const insert = (n: number, action: string, minutesAgo = 1, done = true) => db.query(`
     insert into discord_actions (bot, key, guild, action, target, done, at)
     select 'b0123456789abcdef', $1 || g, $2, $3, '300000000000000050', $4, now() - make_interval(mins => $5) from generate_series(1, $6) g`,
     [`${action}-${minutesAgo}-${done}-`, GUILD, action, done, minutesAgo, n]);
-  await insert(30, "ban");
-  await insert(5, "kick");
-  await insert(5, "deleteChannel");
-  // Neither old ones, nor ones not done, nor role changes count.
+  await insert(20, "ban");
+  await insert(10, "kick");
+  await insert(10, "setNickname");
+  // Neither old ones, nor ones not done, nor role changes count; nor deletes of messages, nor DMs toward the 50.
   await insert(20, "ban", 30);
   await insert(20, "ban", 1, false);
   await insert(20, "addRole");
+  await insert(200, "deleteMessage");
+  await insert(60, "deleteMessages");
+  await insert(49, "dm");
   const key = "mass_moderation:b0123456789abcdef";
-  assert.ok(!(await detect(db)).some(finding => finding.key === key));
+  const found = async () => (await detect(db)).find(finding => finding.key === key);
+  assert.equal(await found(), undefined);
   await insert(10, "timeout");
-  const found = (await detect(db)).find(finding => finding.key === key);
-  assert.deepEqual([found?.severity, found?.summary, found?.detail], ["warn", "@mochi: 50 bans, kicks, timeouts and channel deletes in 10 min (1 server)", { bot: "b0123456789abcdef", actions: { ban: 30, kick: 5, timeout: 10, deleteChannel: 5 }, guilds: 1 }]);
+  assert.deepEqual([(await found())?.severity, (await found())?.summary, (await found())?.detail], [
+    "warn", "@mochi: 50 moderation actions and 49 DMs in 10 min (49 dm, 20 ban, 10 kick, 10 timeout, 10 setNickname; 1 server)",
+    { bot: "b0123456789abcdef", actions: { dm: 49, ban: 20, kick: 10, timeout: 10, setNickname: 10 }, guilds: 1 },
+  ]);
+  // DMs alone, at their own 50.
+  await db.query("delete from discord_actions where action <> 'dm'");
+  assert.equal(await found(), undefined);
+  await insert(1, "dm", 2);
+  assert.equal((await found())?.summary, "@mochi: 50 DMs in 10 min (50 dm; 1 server)");
   await db.query("delete from discord_actions");
+});
+
+test("a bot whose moderation breaker is tripped is a finding while it is stopped: ours to look at when it acted as camel", async () => {
+  const BOT = "b0123456789abcdef";
+  const found = async () => (await detect(db)).find(finding => finding.key === `moderation_breaker:${BOT}`);
+  assert.equal(await found(), undefined);
+  await db.query("insert into moderation_breakers (bot, kind, count, max, guild, until) values ($1, 'members', 21, 20, $2, now() + interval '30 minutes')", [BOT, GUILD]);
+  // On its own app: its owner's.
+  const own = await found();
+  assert.equal(own?.severity, "warn");
+  assert.equal(classOf(own!), "user_fault");
+  assert.match(own!.summary, /^@mochi: stopped from destructive actions until \d\d:\d\d UTC \(21 members against a limit of 20\)$/);
+  assert.deepEqual({ ...own!.detail, until: null }, { bot: BOT, kind: "members", count: 21, max: 20, guild: GUILD, until: null, trips: 1 });
+  assert.equal(fixFor("moderation_breaker", own!.detail!), `scripts/ops.ts bot ${BOT}`);
+  // On the shared camel app: emailed as it opens.
+  const { rows: [{ app }] } = await db.query("update discord_bots d set app = null from discord_bots old where d.bot = $1 and old.bot = d.bot returning old.app", [BOT]);
+  const shared = await found();
+  assert.equal(classOf(shared!), "platform_fault");
+  assert.match(shared!.summary, /against a limit of 20; on the camel app\)$/);
+  await db.query("update discord_bots set app = $2 where bot = $1", [BOT, app]);
+  // Lifted, or over: no longer found.
+  await db.query("update moderation_breakers set until = now() where bot = $1", [BOT]);
+  assert.equal(await found(), undefined);
+  await db.query("delete from moderation_breakers");
 });
 
 test("a bot's sends refused for Missing Permissions are found: its role can't post, or see, a channel", async () => {

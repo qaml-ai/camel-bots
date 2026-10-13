@@ -9,7 +9,7 @@ import type {
   BanOptions, ChannelInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
-import { Permissions, displayName, isSnowflake, type RawMessage } from "./api.ts";
+import { Permissions, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
 import { attachmentsOf } from "./messages.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
@@ -61,6 +61,17 @@ export const MANAGE_LIMITS = Object.freeze({
   timeoutSeconds: 2_419_200,
   /** A channel's slowmode: Discord's 6 hours. */
   slowmodeSeconds: 21_600,
+  /** Messages one deleteMessages takes, and how old they may be: Discord's bulk delete. */
+  bulkDelete: 100,
+  bulkDeleteMaxAgeMs: 14 * 86_400_000,
+  /** Deletes (one message, or a bulk delete) a bot makes per minute, on top of its Discord actions' rate. */
+  deletesPerMinute: 60,
+  /** DMs a bot sends per minute: Discord flags apps that DM many people fast, and the shared app is every bot's. */
+  dmsPerMinute: 10,
+  /** The servers a DM's recipient is looked for in (the event's first). */
+  dmGuilds: 25,
+  /** A nickname: Discord's. */
+  nick: 32,
 });
 
 const ARCHIVE_MINUTES = [60, 1440, 4320, 10080] as const;
@@ -75,11 +86,11 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 /** What hideChannel denies @everyone (and unhideChannel lifts). */
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
-export type Capability = "channels" | "history" | "moderation" | "roles" | "manageChannels";
+export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels";
 
 /**
- * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles` and
- * `manageChannels` when publishing. With several, any one of them will do.
+ * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,
+ * `messages` and `manageChannels` when publishing. With several, any one of them will do.
  */
 export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
   const any = Array.isArray(capability) ? capability : [capability];
@@ -294,6 +305,27 @@ export function checkBan(value: unknown): BanOptions & { deleteMessageSeconds: n
     throw new HostError(`deleteMessageSeconds must be 0-${MANAGE_LIMITS.banDeleteSeconds} (7 days)`);
   }
   return { ...options, deleteMessageSeconds: seconds };
+}
+
+/** deleteMessages' ids: 1-100 distinct messages, each under 14 days old (Discord's bulk delete; older ones one by one). */
+export function checkMessageIds(value: unknown, now = Date.now()): Snowflake[] {
+  if (!Array.isArray(value) || !value.length) throw new HostError("messageIds must be a non-empty array of Discord message ids");
+  const unique = ids(value, "messageIds", MANAGE_LIMITS.bulkDelete);
+  const old = unique.filter(id => snowflakeTime(id) < now - MANAGE_LIMITS.bulkDeleteMaxAgeMs);
+  if (old.length) {
+    throw new HostError(`Discord bulk-deletes only messages under 14 days old, and ${old.length} of these are older: delete those one at a time with ctx.discord.deleteMessage`);
+  }
+  return unique;
+}
+
+/** A nickname to set (32 characters at most), or null to reset it: from a string, "" or null. */
+export function checkNickname(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") throw new HostError("nick must be a string, or null to reset it");
+  const nick = value.trim();
+  if (!nick) return null;
+  if (nick.length > MANAGE_LIMITS.nick) throw new HostError(`a nickname is ${MANAGE_LIMITS.nick} characters at most`);
+  return nick;
 }
 
 /** When a timeout ends, as Discord takes it (an ISO time), or null to lift it: from seconds, an ISO time, or null. */

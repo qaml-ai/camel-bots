@@ -48,6 +48,20 @@ it("a delete removes the message it names, and says so", () => {
   expect(entries.at(-1)).toMatchObject({ author: "system", message: { content: "The bot deleted its message." } });
 });
 
+it("someone's edit or delete changes the message it names; the bot deleting someone's message says so", () => {
+  const said = run({ request: { kind: "message", content: "hello", messageId: "61", mentionsBot: false } });
+  const other = run({ request: { kind: "message", content: "spam", messageId: "62", mentionsBot: false } });
+  const edited = run({ request: { kind: "messageEdited", content: "hello!", messageId: "61" }, actions: [{ type: "send", id: "63", channel: "1", message: { content: "logged" } }] });
+  const purged = run({ request: { kind: "message", content: "!purge", messageId: "64", mentionsBot: true }, actions: [{ type: "delete", channel: "1", messageId: "62" }] });
+  const deleted = run({ request: { kind: "messageDeleted", messageId: "61" }, actions: [] });
+  const entries = previewEntries([said, other, edited, purged, deleted], [], words);
+  expect(entries.find((entry) => entry.messageId === "61")).toBeUndefined();
+  expect(entries.find((entry) => entry.messageId === "62")).toBeUndefined();
+  expect(entries.find((entry) => entry.messageId === "63")).toMatchObject({ trigger: "edited a message" });
+  expect(entries.some((entry) => entry.message.content === "The bot deleted a message.")).toBe(true);
+  expect(previewEntries([said, edited], [], words).find((entry) => entry.messageId === "61")?.message.content).toBe("hello!");
+});
+
 it("a command's attachment options' files are named in its trigger", () => {
   const sent = run({ request: { kind: "command", command: "upload", attachments: [{ id: "pf_1", name: "cat.png", url: "https://x/cat.png", contentType: "image/png", size: 3 }] }, actions: [{ type: "reply", id: "61", message: { content: "got it" } }] });
   expect(previewEntries([sent], [], words)[0]).toMatchObject({ trigger: "used /mochi upload with cat.png" });

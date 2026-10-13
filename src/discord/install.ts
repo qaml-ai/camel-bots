@@ -17,7 +17,8 @@
  *
  * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname, for its look in Discord). A bot whose
  * manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
- * one with `roles` ROLE_PERMISSIONS, and one with `manageChannels` MANAGE_CHANNEL_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
+ * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, and one with `manageChannels`
+ * MANAGE_CHANNEL_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -37,8 +38,14 @@ export const BOT_PERMISSIONS =
 export const CHANNEL_PERMISSIONS =
   Permissions.CREATE_PRIVATE_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.MANAGE_THREADS | Permissions.MANAGE_CHANNELS;
 
-/** What `moderation` adds (ctx.discord.kick, ban, unban, timeout): Kick Members, Ban Members, Moderate Members. */
-export const MODERATION_PERMISSIONS = Permissions.KICK_MEMBERS | Permissions.BAN_MEMBERS | Permissions.MODERATE_MEMBERS;
+/**
+ * What `moderation` adds (ctx.discord.kick, ban, unban, timeout, setNickname): Kick Members, Ban Members, Moderate
+ * Members, Manage Nicknames.
+ */
+export const MODERATION_PERMISSIONS = Permissions.KICK_MEMBERS | Permissions.BAN_MEMBERS | Permissions.MODERATE_MEMBERS | Permissions.MANAGE_NICKNAMES;
+
+/** What `messages` adds (ctx.discord.deleteMessage and deleteMessages: anyone's messages): Manage Messages. A DM needs none. */
+export const MESSAGE_PERMISSIONS = Permissions.MANAGE_MESSAGES;
 
 /**
  * What `roles` adds (ctx.discord.addRole and the rest): Manage Roles, to give and take roles below the app's own, make
@@ -60,9 +67,9 @@ export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissi
 export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; manageChannels?: boolean } | null | undefined, options: { sharedApp?: boolean } = {}): bigint {
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean } | null | undefined, options: { sharedApp?: boolean } = {}): bigint {
   return BOT_PERMISSIONS | (options.sharedApp ? SHARED_APP_PERMISSIONS : 0n) | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
-    | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n);
+    | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
@@ -70,7 +77,8 @@ export function permissionNames(permissions: bigint): string[] {
   const names: Array<[bigint, string]> = [
     [Permissions.MANAGE_CHANNELS, "Manage Channels"], [Permissions.MANAGE_THREADS, "Manage Threads"], [Permissions.CREATE_PUBLIC_THREADS, "Create Public Threads"],
     [Permissions.CREATE_PRIVATE_THREADS, "Create Private Threads"], [Permissions.KICK_MEMBERS, "Kick Members"], [Permissions.BAN_MEMBERS, "Ban Members"],
-    [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_ROLES, "Manage Roles"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
+    [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_NICKNAMES, "Manage Nicknames"], [Permissions.MANAGE_ROLES, "Manage Roles"],
+    [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }
