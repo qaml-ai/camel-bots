@@ -149,8 +149,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     id, provider: id.split("/")[0], modelId: id.split("/").slice(1).join("/"), name: id, api: "openai-responses", reasoning: true, input: ["text"],
     contextWindow: 272_000, maxTokens: 128_000, toolCallStreaming: true, available, ...(cost ? { cost: { ...cost, cacheRead: 0, cacheWrite: 0 } } : {}),
   });
-  const settings: { runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>> } = {
-    runCostUsd: 0.02, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
+  /** The images asked for on their own (POST /v1/images): each request's body. */
+  const images: any[] = [];
+  const settings: {
+    runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>>;
+    imageBytes: number; imageCostUsd: number; imageReply?: (body: any) => [number, unknown] | undefined;
+  } = {
+    runCostUsd: 0.02, imageBytes: 120 * 1024, imageCostUsd: 0.0132, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
   };
   const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
@@ -271,6 +276,17 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/models" && method === "GET") return [200, settings.models.filter(entry => query.get("available") !== "true" || entry.available)];
+    // An image made on its own (POST /v1/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
+    // `imageReply` says otherwise (a status and body: a refusal).
+    if (path === "/v1/images" && method === "POST") {
+      images.push(body);
+      const refused = settings.imageReply?.(body);
+      if (refused) return refused;
+      const jpeg = body.format === "jpeg";
+      const data = Buffer.concat([Buffer.from(jpeg ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(settings.imageBytes)]);
+      const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
+      return [200, { images: [{ contentType: jpeg ? "image/jpeg" : "image/png", width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
+    }
     // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
       runs.push(body);
@@ -367,6 +383,14 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
+      // A link signed now to one of its files, by the path it sees (/workspace/…), as an operator may ask for one.
+      if (rest === "links" && method === "POST") {
+        const wanted = String(body?.path ?? "");
+        const mount = agent.mounts.filter(entry => wanted.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+        const inVolume = mount ? wanted.slice(mount.path.length) : "";
+        if (!mount || !(volumes.get(mount.volumeId) ?? workspaces.get(mount.volumeId))?.files.has(inVolume)) return refuse(404, "not_found", `${wanted}: no such file`);
+        return [201, { url: `${url}/signed/${mount.volumeId}${inVolume.split("/").map(encodeURIComponent).join("/")}`, method: "GET", path: wanted, expiresAt: Date.now() + 900_000 }];
+      }
       // No /files: as on camelRun, an agent's files by path are its own token's route, never an operator's.
       if (rest?.startsWith("files")) return refuse(404, "NOT_FOUND", "Unknown agent route");
       if (rest === undefined && method === "GET") {
@@ -596,7 +620,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings, model,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, images, settings, model,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

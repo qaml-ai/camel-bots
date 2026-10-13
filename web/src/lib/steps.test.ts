@@ -84,14 +84,14 @@ it("says a call that was closed or failed didn't happen, and names the Discord a
 });
 
 it("says when camel-builder draws an image and shows it, and sums the drawing up without the showing", () => {
-  expect(stepLabel(tool("generate_image", { prompt: "a die" }, "running"), { plain: true })).toBe("Drawing an image");
-  expect(stepLabel(tool("generate_image", { prompt: "a die" }), { plain: true })).toBe("Drew an image");
-  expect(stepLabel(tool("generate_image", { prompt: "a die" }, "error"), { plain: true })).toBe("Didn't draw an image");
-  expect(stepLabel(tool("present_file", { path: "/workspace/tool-outputs/generate_image/c1/mochi.png" }, "running"), { plain: true })).toBe("Showing you the image");
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }, "running"), { plain: true })).toBe("Drawing an image");
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }), { plain: true })).toBe("Drew an image");
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }, "error"), { plain: true })).toBe("Didn't draw an image");
+  expect(stepLabel(tool("present_file", { path: "/workspace/drawings/c1-picture.jpg" }, "running"), { plain: true })).toBe("Showing you the image");
   expect(stepLabel(tool("present_file", { path: "/workspace/notes.md" }), { plain: true })).toBe("Showed you a file");
   expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }, "input_required"))).toBe("Waiting for you to change its picture");
   expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }))).toBe("Changed its picture");
-  expect(stepsSummary([tool("generate_image", { prompt: "a die" }), tool("present_file", { path: "/workspace/a.png" })], { plain: true })).toBe("Drew an image");
+  expect(stepsSummary([tool("bot__draw_picture", { prompt: "a die", kind: "picture" }), tool("present_file", { path: "/workspace/a.png" })], { plain: true })).toBe("Drew an image");
 });
 
 it("folds a run of steps into one line: built or updated, and how its checks went", () => {

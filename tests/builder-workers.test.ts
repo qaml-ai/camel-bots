@@ -133,7 +133,7 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
   assert.equal(workerDefinition.delegate, undefined, "workers start none");
   // camel-builder's limits for them, with no delegate tool of its own.
   const builderDefinition = definition.find((entry: { name: string }) => entry.name === "camel-builder");
-  assert.deepEqual([builderDefinition.delegate, builderDefinition.builtins], [{ maxParallel: MAX_WORKERS, maxDepth: 1 }, ["ask_user", "generate_image"]]);
+  assert.deepEqual([builderDefinition.delegate, builderDefinition.builtins], [{ maxParallel: MAX_WORKERS, maxDepth: 1 }, ["ask_user"]]);
   assert.deepEqual(workerDefinition.mcpServers.map((server: { url: string; audience: string }) => [server.url, server.audience]), [[tools, `urn:camelrun:test:${workerDefinitionKey(publicUrl)}`]]);
   // No spend limit of its own: camelRun gives it a share of what camel-builder may still spend.
   assert.equal(worker.spendLimit, undefined);

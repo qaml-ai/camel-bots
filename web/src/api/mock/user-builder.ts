@@ -130,7 +130,7 @@ function shown(id: string, part: Part): AssistantPart {
   return tool(id, part, part.error ? "error" : "done");
 }
 /**
- * A picture camel-builder "drew" for a bot (an SVG standing in for generate_image's PNG): its emoji on a soft gradient,
+ * A picture camel-builder "drew" for a bot (an SVG standing in for draw_picture's JPEG): its emoji on a soft gradient,
  * square, or a wide banner.
  */
 function drawing(emoji: string, banner: boolean): string {
@@ -383,17 +383,17 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     }
 
     /**
-     * "draw": a picture (or a banner) drawn (generate_image, into its workspace) and shown (present_file), then set behind
+     * "draw": a picture (or a banner) drawn (draw_picture, into its workspace) and shown (present_file), then set behind
      * an approval: on its own app with set_app_pictures, on Camel's app with set_bot_profile.
      */
     async function draw(target: MockBot, banner: boolean) {
       const name = target.bot.name;
       const what = banner ? "banner" : "picture";
-      const path = `/workspace/tool-outputs/generate_image/${id}-p${record.parts.length}/${name}-${what}.png`;
+      const path = `/workspace/drawings/${id}-p${record.parts.length}-${what}.jpg`;
       const url = drawing(target.bot.avatarEmoji, banner);
-      await step({ name: "generate_image", args: { prompt: `A friendly ${what} for ${name}`, size: banner ? "1536x1024" : "1024x1024" }, result: JSON.stringify({ path, contentType: "image/png", costUsd: 0.0132 }) }, 2400);
+      await step({ name: "bot__draw_picture", args: { prompt: `A friendly ${what} for ${name}`, kind: banner ? "banner" : "picture" }, result: JSON.stringify({ path, kind: banner ? "banner" : "picture", costUsd: 0.0132 }) }, 2400);
       if (stopped) return null;
-      record.parts.push({ name: "present_file", args: { path }, result: JSON.stringify({ path }), file: { path, name: path.split("/").pop()!, contentType: "image/png", url } });
+      record.parts.push({ name: "present_file", args: { path }, result: JSON.stringify({ path }), file: { path, name: path.split("/").pop()!, contentType: "image/jpeg", url } });
       files.set(path, url);
       show();
       await wait(300 * speed());
@@ -531,7 +531,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     loadOlder: async () => false,
     async fileUrl(path) {
       const file = files.get(path);
-      if (!file) throw new Error(`${path}: no such file`);
+      // As the chat's route refuses one: a ChatError, 404.
+      if (!file) throw { code: "not_found", message: `${path}: no such file`, status: 404 };
       return file;
     },
     async stop() {

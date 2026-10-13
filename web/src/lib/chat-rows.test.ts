@@ -113,11 +113,11 @@ describe("the chat's rows", () => {
         builder(
           "a1",
           [
-            tool("p1", "generate_image", { prompt: "a die" }),
-            file("f1", "/workspace/tool-outputs/generate_image/p1/mochi.png", "image/png"),
+            tool("p1", "bot__draw_picture", { prompt: "a die", kind: "picture" }),
+            file("f1", "/workspace/drawings/p1-picture.jpg", "image/jpeg"),
             // Not an image: not shown (as before).
             file("f2", "/workspace/notes.pdf", "application/pdf"),
-            tool("p2", "bot__set_app_pictures", { bot: "b1", avatar: "/workspace/tool-outputs/generate_image/p1/mochi.png" }),
+            tool("p2", "bot__set_app_pictures", { bot: "b1", avatar: "/workspace/drawings/p1-picture.jpg" }),
           ],
           at + min,
         ),

@@ -248,15 +248,16 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   const agent = agentOf("gu")!;
   await db.query("insert into app_bots (bot, owner) values ('b00000000000000a7', $1)", [USERS.gu.id]);
   await db.query("insert into discord_bots (bot, name) values ('b00000000000000a7', 'pebble')");
-  // What generate_image drew, in its workspace; present_file shows it, by a signed link.
-  const drawn = "/tool-outputs/generate_image/call_g1/pebble.png";
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(300)]);
+  // What draw_picture drew, in its workspace; present_file shows it, by a signed link that has run out by the time
+  // the answer is written: the operator's own link is asked for instead.
+  const drawn = "/drawings/0a1b2c3d4e5f-picture.jpg";
+  const png = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(300)]);
   camelRun.workspace(agent.id).put(drawn, png);
   const before = rest.requests.length;
-  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "g1", toolName: "generate_image", args: { prompt: "a round grey pebble with a smile" } });
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "g1", toolName: "bot__draw_picture", args: { prompt: "a round grey pebble with a smile", kind: "picture" } });
   await until(() => posts("gu").some(request => request.body.content === "-# 🎨 drawing an image"), 8000);
-  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_end", toolCallId: "g1", toolName: "generate_image", result: {}, isError: false });
-  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: `/workspace${drawn}`, size: png.length, contentType: "image/png" }, url: camelRun.workspace(agent.id).link(drawn), expiresAt: Date.now() + 3600_000 });
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_end", toolCallId: "g1", toolName: "bot__draw_picture", result: {}, isError: false });
+  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: `/workspace${drawn}`, size: png.length, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/workspace${drawn}`, expiresAt: Date.now() - 1000 });
   await camelRun.say(agent.id, prompt.requestId, "Here's a picture for pebble. Want it as its picture in Discord?");
   // The call that sets it asks first: no line says it's changing anything while the card waits.
   const asks = { bot: "b00000000000000a7", avatar: `/workspace${drawn}` };
@@ -272,7 +273,9 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   assert.equal(texts.at(-1)!.body.content, "Here's a picture for pebble. Want it as its picture in Discord?");
   const attached = rest.requests.findIndex(request => request.method === "PATCH" && request.path === `/channels/${DMS.gu}/messages/${idOf(answer)}` && request.files);
   assert.ok(attached >= 0 && attached < rest.requests.indexOf(card), "attached before the card");
-  assert.deepEqual(rest.requests[attached]!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["pebble.png", "image/png", true]]);
+  assert.deepEqual(rest.requests[attached]!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["0a1b2c3d4e5f-picture.jpg", "image/jpeg", true]]);
+  // It was shown here already: the card doesn't show it again.
+  assert.equal(card.files, undefined);
   await eventually(async () => (await turnOf(prompt.requestId)).state === "waiting");
   const lines = () => [...posts("gu"), ...edits("gu")].map(request => String(request.body.content ?? ""));
   assert.ok(!lines().some(line => line.includes("🖼")), JSON.stringify(lines()));
@@ -288,6 +291,24 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
   camelRun.end(agent.id, resumed, { reply: "Done: pebble has its new picture." });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+
+  // A picture not shown in this turn (one they sent earlier): the card shows it, so they see what they approve.
+  camelRun.workspace(agent.id).put("/uploads/r0/me.jpg", png);
+  dm("gu", "use the photo I sent as its picture");
+  const upload = await prompted("gu", "use the photo I sent as its picture");
+  camelRun.suspend(agent.id, upload.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "/workspace/uploads/r0/me.jpg" } } }]);
+  const latestCard = () => posts("gu").filter(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")).at(-1);
+  await until(() => latestCard() !== card, 8000);
+  assert.deepEqual(latestCard()!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["new-picture.jpg", "image/jpeg", true]]);
+  assert.deepEqual(latestCard()!.body.attachments, [{ id: 0, filename: "new-picture.jpg" }]);
+
+  // An answer that was only an image, which couldn't be fetched at all: it says so.
+  dm("gu", "show me the old one");
+  const lost = await prompted("gu", "show me the old one");
+  camelRun.emit(agent.id, lost.requestId, { type: "file_presented", file: { type: "file", path: "/workspace/drawings/gone.jpg", size: 10, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/gone.jpg` });
+  camelRun.end(agent.id, lost.requestId, { reply: "" });
+  await until(() => posts("gu").some(request => request.body.content === "-# The image couldn't be shown."), 8000);
+  await eventually(async () => (await turnOf(lost.requestId)).state === "ended", 8000);
 
   // Taking them off asks as plainly, with the other pair of buttons.
   dm("gu", "take its picture and banner off");

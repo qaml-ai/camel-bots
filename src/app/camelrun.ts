@@ -158,12 +158,30 @@ export class CamelRun {
    * node's key. At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
-    const response = file.url
-      ? await (this.config.fetch ?? fetch)(new URL(file.url, this.config.url), { signal: AbortSignal.timeout(30_000) })
-      : await (this.config.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(agentId)}/files/${file.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`, this.config.url), {
-        headers: { authorization: `Bearer ${this.config.apiKey}` }, signal: AbortSignal.timeout(30_000),
-      });
-    if (!response.ok) throw new CamelRunError(response.status, `camelRun answered ${response.status} for a presented file`);
+    const doFetch = this.config.fetch ?? fetch;
+    const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
+    const key = { authorization: `Bearer ${this.config.apiKey}` };
+    // Its signed link first; one refused (it ran out: links last 15 minutes), or none, then the operator's own ways to
+    // the agent's file: a link signed for it now (POST /v1/agents/:id/links), else its files by path.
+    const tries: Array<() => Promise<Response>> = [
+      ...(file.url ? [() => doFetch(new URL(file.url!, this.config.url), { signal: AbortSignal.timeout(30_000) })] : []),
+      async () => {
+        const signed = await doFetch(new URL(`${agent}/links`, this.config.url), {
+          method: "POST", headers: { ...key, "content-type": "application/json" }, body: JSON.stringify({ path: file.path }), signal: AbortSignal.timeout(15_000),
+        });
+        const link = signed.ok ? await signed.json().catch(() => null) as { url?: unknown } | null : null;
+        if (typeof link?.url !== "string") return signed;
+        return doFetch(new URL(link.url, this.config.url), { signal: AbortSignal.timeout(30_000) });
+      },
+      () => doFetch(new URL(`${agent}/files/${file.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`, this.config.url), { headers: key, signal: AbortSignal.timeout(30_000) }),
+    ];
+    let response: Response | null = null;
+    for (const attempt of tries) {
+      response = await attempt().catch(() => null);
+      if (response?.ok) break;
+      await response?.body?.cancel().catch(() => {});
+    }
+    if (!response?.ok) throw new CamelRunError(response?.status ?? 502, `camelRun answered ${response?.status ?? "nothing"} for a presented file`);
     if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
     const data = new Uint8Array(await response.arrayBuffer());
     if (data.byteLength > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);

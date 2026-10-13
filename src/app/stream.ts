@@ -178,6 +178,19 @@ export class TurnStream {
       }
     }
     this.state.attached = true;
+    // An answer that was its images alone, none of which could be fetched: it says so, rather than nothing at all.
+    if (!files.length && !this.state.messages.length) {
+      const note = { content: "-# The image couldn't be shown.", allowed_mentions: NONE };
+      const hook = this.hook;
+      if (target.kind === "interaction" && hook) await rest.patch(`${hook}/messages/@original`, { auth: false, body: note });
+      else if (!(target.kind === "interaction" && target.ephemeral)) {
+        const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
+          body: { ...note, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) },
+        });
+        this.state.messages.push({ id: sent.id, via: "channel" });
+        await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+      }
+    }
     if (files.length) {
       const checked = checkFiles(files);
       const body = { attachments: checked.map((file, id) => ({ id, filename: file.name })) };
@@ -212,6 +225,9 @@ export class TurnStream {
 
   /** Whether the turn presented an image: its answer may then be the image alone. */
   get hasImages(): boolean { return !!this.state.images?.length; }
+
+  /** The paths of the images the turn presented (and its answer took). */
+  get presented(): string[] { return (this.state.images ?? []).map(image => image.path); }
 
   /** The messages written, by id. */
   get messages(): Snowflake[] { return this.state.messages.map(message => message.id); }

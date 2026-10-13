@@ -93,7 +93,7 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
 
 it("words changing a bot's own app's picture or banner, from the call's files, by the bot's name or else its app's", () => {
   const juniper = { ...mochi, name: "juniper", app: { id: "1300", name: "Juniper", avatarUrl: null, status: "ready" as const } };
-  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/tool-outputs/generate_image/c1/juniper.png" }, juniper)).toMatchObject({
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/drawings/c1-picture.jpg" }, juniper)).toMatchObject({
     title: "Change juniper's picture in Discord?",
     detail: "Everyone sees the change on Discord, in every server juniper is in.",
     confirm: "Change it",
@@ -103,7 +103,7 @@ it("words changing a bot's own app's picture or banner, from the call's files, b
     declined: "Left juniper's picture as it was",
     failed: "Didn't change juniper's picture",
     // The card shows what it would set (as set_bot_profile's does).
-    images: [{ label: "Picture", path: "/workspace/tool-outputs/generate_image/c1/juniper.png" }],
+    images: [{ label: "Picture", path: "/workspace/drawings/c1-picture.jpg" }],
   });
   expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper)).toMatchObject({
     title: "Change juniper's picture and banner in Discord?",

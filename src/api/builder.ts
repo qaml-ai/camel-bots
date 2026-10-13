@@ -16,8 +16,7 @@ import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, typ
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
-import { shrinkPng } from "./pictures.ts";
-import { previewSpent } from "../app/ai.ts";
+import { imageEstimate, previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
@@ -179,8 +178,14 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * their approval in the identity token): what can't be undone.
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
-/** The largest file read for a look's picture: a drawn one is a PNG of a few MB at most, made smaller to fit (lookPicture). */
-const LOOK_FILE_BYTES = 16 * 1024 * 1024;
+/**
+ * draw_picture: what it draws (a JPEG, which comes out well under a look's 700 KB), where (the agent's own workspace,
+ * which set_bot_profile and set_app_pictures read), and how many pictures one run of camel-builder may draw.
+ */
+export const DRAW_LIMITS = Object.freeze({ perRun: 4, format: "jpeg", quality: "medium", folder: "drawings", promptCharacters: 4_000, timeoutMs: 110_000 } as const);
+const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
+/** Where the agent's own files are drawn into: its workspace, at /workspace. */
+const WORKSPACE = "/workspace";
 /** A WebP file, by its bytes ("RIFF", its length, "WEBP"): own apps' pictures may be one. */
 const isWebp = (bytes: Uint8Array) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
@@ -342,9 +347,8 @@ export class Builder {
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
-      // draws a bot's picture or banner with generate_image (into its workspace, where set_bot_profile and
-      // set_app_pictures read it), billed to its spend limit, so to the person's day, like its model calls.
-      builtins: ["ask_user", "generate_image"],
+      // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
+      builtins: ["ask_user"],
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
@@ -483,29 +487,118 @@ export class Builder {
     }).catch(error => { throw new Error(`camelRun didn't answer for ${path} (${(error as Error).message}); try again`); });
     if (response.status === 404) throw new Error(`${path}: no such file`);
     if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
+    // Too large: refused as soon as its length says so, before its bytes are read.
+    const tooLarge = () => Object.assign(new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`), { tooLarge: true });
+    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw tooLarge();
+    }
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
+    if (data.byteLength > maxBytes) throw tooLarge();
     return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
   }
 
   /**
    * One of the agent's files as a look's picture or banner (set_bot_profile, set_app_pictures): a data URI of a PNG,
-   * JPEG or GIF (or WebP, with `webp`: own apps take it) of at most `maxBytes`, its type read from its bytes. A PNG
-   * over that, as a drawn one is (generate_image: about 1.3 MB), is made smaller to fit (shrinkPng). "none" is null,
-   * which removes it; undefined leaves it as it is.
+   * JPEG or GIF (or WebP, with `own`: own apps take it) of at most `maxBytes`, its type read from its bytes. A larger
+   * file is refused, in words the person can act on: a drawing is drawn again smaller; a file of theirs goes through
+   * the bot's Settings, which shrink a picture to fit. "none" is null, which removes it; undefined leaves it as it is.
    */
-  private async lookPicture(agent: string, path: string | undefined, maxBytes: number, options: { webp?: boolean } = {}): Promise<string | null | undefined> {
+  private async lookPicture(agent: string, path: string | undefined, kind: "picture" | "banner", maxBytes: number, options: { own?: boolean } = {}): Promise<string | null | undefined> {
     if (path === undefined) return undefined;
     if (path === "none") return null;
-    const { data: read } = await this.agentFile(agent, path, LOOK_FILE_BYTES);
-    const type = imageType(read) ?? (options.webp && isWebp(read) ? "image/webp" : null);
-    if (!type) throw new Error(`${path}: a PNG, JPEG${options.webp ? ", GIF or WebP" : " or GIF"} image (convert it first)`);
-    const data = type === "image/png" ? shrinkPng(read, maxBytes) : read.byteLength <= maxBytes ? read : null;
-    if (!data) {
-      const size = read.byteLength >= 1024 * 1024 ? `${(read.byteLength / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(read.byteLength / 1024)} KB`;
-      throw new Error(`${path} is ${size}, over the ${Math.floor(maxBytes / 1024)} KB a picture can be, and couldn't be made smaller: use a PNG (generate_image draws one) or a smaller file`);
+    let read: Uint8Array;
+    try { read = (await this.agentFile(agent, path, maxBytes)).data; }
+    catch (error) {
+      if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
+      const limit = `${Math.floor(maxBytes / 1024)} KB`;
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: draw it again with draw_picture (it draws a smaller one)`);
+      const what = kind === "picture" ? "That picture" : "That banner";
+      // Settings: Look in Discord on the camel app (both); under its own app, Picture (no banner there).
+      if (!options.own) throw new Error(`${what} is over ${limit}. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.`);
+      if (kind === "picture") throw new Error(`${what} is over ${limit}. Upload it in Settings → Picture instead: it's shrunk to fit there.`);
+      throw new Error(`${what} is over ${limit}, the most Discord takes here. Send a smaller one.`);
     }
-    return `data:${type};base64,${Buffer.from(data).toString("base64")}`;
+    const type = imageType(read) ?? (options.own && isWebp(read) ? "image/webp" : null);
+    if (!type) throw new Error(`${path}: a PNG, JPEG${options.own ? ", GIF or WebP" : " or GIF"} image (convert it first)`);
+    return `data:${type};base64,${Buffer.from(read).toString("base64")}`;
+  }
+
+  /**
+   * What camel-builder spent outside its agent's own spend limit (a picture it drew: camelRun bills an image made with
+   * images.generate to the tenant, not to an agent), counted in the person's day as admit counts a budget change: what
+   * the limit counted so far and `usd` are kept in spend_before, and the limit is set again to what is left of the day,
+   * so the turn it is in stops at the day's budget too. Never throws: a failure is logged.
+   */
+  private async chargeOutsideLimit(owner: string, agent: string, usd: number): Promise<void> {
+    if (!(usd > 0)) return;
+    const { db } = this.config;
+    try {
+      const { rows: [limit] } = await db.query(`
+        select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_before
+        from builder_agents where owner = $1`, [owner, agent]);
+      // Set on each day's first message (admit): a turn drawing has had one.
+      if (!limit?.current) {
+        console.error(JSON.stringify({ type: "builder_spend_uncounted", owner, usd }));
+        return;
+      }
+      const [spent, previews] = await Promise.all([this.agentSpent(agent), previewSpent(db, owner)]);
+      const before = Number(limit.spend_before) + spent + usd;
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.max(0, Math.round((this.limits.dailyUsd - previews - before) * 1e6) / 1e6) } }, INPUTS_CALL_MS, "set the agent's spend limit");
+      await db.query("update builder_agents set spend_before = $3 where owner = $1 and spend_agent = $2", [owner, agent, before]);
+      void recordBuilderSpend(db, owner, agent, limit.spend_day, before);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_spend_charge_failed", owner, usd, error: clipError(error, 200) }));
+    }
+  }
+
+  /**
+   * draw_picture: a bot's picture or banner drawn by camelRun (images.generate) as a JPEG, written into the agent's own
+   * workspace (/workspace/drawings/), its cost counted in the person's day (chargeOutsideLimit). Refused past
+   * DRAW_LIMITS.perRun in one run of the agent, or when the day's budget can't pay for it. Made once per call:
+   * camelRun's retry of the same call answers what was drawn.
+   */
+  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner" }, context: ToolContext) {
+    const { db } = this.config;
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const done = (await db.query("select result from builder_calls where key = $1 and result is not null", [key])).rows[0];
+    if (done) return done.result;
+    const run = context.identity?.requestId ?? "run";
+    const tool = `draw_picture:${run}`.slice(0, 200);
+    const { rows: [{ n }] } = await db.query("select count(*)::int as n from builder_calls where owner = $1 and tool = $2 and result is not null", [caller.owner, tool]);
+    if (n >= DRAW_LIMITS.perRun) throw new Error(`That's ${DRAW_LIMITS.perRun} pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more.`);
+    const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
+    if (!prompt) throw new Error("Say what to draw: a prompt");
+    const left = this.limits.dailyUsd - await this.builderSpent(caller.owner) - await previewSpent(db, caller.owner);
+    if (left < imageEstimate({ prompt, quality: DRAW_LIMITS.quality })) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
+    let made;
+    try {
+      made = await this.agents.images.generate(prompt, {
+        format: DRAW_LIMITS.format, quality: DRAW_LIMITS.quality, size: DRAW_SIZES[args.kind],
+        subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+      });
+    } catch (error) {
+      const { status, code } = error as { status?: number; code?: string };
+      console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
+      // camelRun's words for a refusal name the categories, never the prompt.
+      if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
+      if (code === "IMAGE_UNAVAILABLE") throw new Error("Drawing pictures isn't available right now");
+      throw new Error("Drawing the picture failed; try again in a moment");
+    }
+    await this.chargeOutsideLimit(caller.owner, caller.agent, Number(made.costUsd ?? 0));
+    const image = made.images[0];
+    if (typeof image?.data !== "string") throw new Error("Drawing the picture failed; try again in a moment");
+    const data = Buffer.from(image.data, "base64");
+    // Into its own workspace, where it presents it and the look tools read it.
+    const mount = (await this.agents.runtime.mounts(caller.agent)).find(entry => entry.path === WORKSPACE);
+    if (!mount) throw new Error("No workspace to draw into");
+    const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.jpg`;
+    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), DRAW_LIMITS.folder, name].join("/");
+    await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType: image.contentType || "image/jpeg" });
+    const result = { path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], kb: Math.ceil(data.byteLength / 1024), costUsd: made.costUsd, drawnThisTurn: n + 1, perTurn: DRAW_LIMITS.perRun };
+    await db.query("insert into builder_calls (key, owner, tool, claim, result) values ($1, $2, $3, 'drawn', $4) on conflict (key) do nothing", [key, caller.owner, tool, JSON.stringify(result)]);
+    this.pruneCalls();
+    return result;
   }
 
   /**
@@ -1601,8 +1694,18 @@ export class Builder {
           };
         },
       }),
+      draw_picture: tool({
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs 1-5¢ of the person's daily budget; ${DRAW_LIMITS.perRun} at most in one turn. Never other bots' logos, real people, brands or Discord's marks.`,
+        input: schema.Object({
+          prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
+          kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
+        }),
+        // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer.
+        timeoutMs: 120_000,
+        execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
+      }),
       set_bot_profile: tool({
-        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with generate_image) or /bot, 700 KB at most (a larger PNG is made smaller to fit); \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.",
+        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.",
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),
@@ -1617,12 +1720,12 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "set_bot_profile", async () => {
             if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
-            const picture = (path: string | undefined) => this.lookPicture(caller.agent, path, PROFILE_LIMITS.imageBytes);
+            const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, PROFILE_LIMITS.imageBytes);
             const input = {
               ...(args.displayName !== undefined ? { displayName: args.displayName || null } : {}),
               ...(args.bio !== undefined ? { bio: args.bio || null } : {}),
-              ...(args.avatar !== undefined ? { avatar: await picture(args.avatar) } : {}),
-              ...(args.banner !== undefined ? { banner: await picture(args.banner) } : {}),
+              ...(args.avatar !== undefined ? { avatar: await picture(args.avatar, "picture") } : {}),
+              ...(args.banner !== undefined ? { banner: await picture(args.banner, "banner") } : {}),
             };
             if (!Object.keys(input).length) throw new Error("Nothing to change: pass displayName, bio, avatar, banner or clear");
             return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, input) };
@@ -1818,7 +1921,7 @@ export class Builder {
         },
       }),
       set_app_pictures: tool({
-        description: "Set the picture (`avatar`) and `banner` of a bot's own Discord app (`bot`: its id, list_bots; or `app`: one of the person's apps, list_apps): Discord shows them for the app everywhere. Each from a file: a PNG, JPEG, GIF or WebP under /workspace (the person's attachments, or one you drew with generate_image) or /bot, 700 KB at most (a larger PNG is made smaller to fit); \"none\" removes it. The person approves it in a card that shows this call; don't call it again after a decline. A bot on the camel app: set_bot_profile.",
+        description: "Set the picture (`avatar`) and `banner` of a bot's own Discord app (`bot`: its id, list_bots; or `app`: one of the person's apps, list_apps): Discord shows them for the app everywhere. Each from a file: a PNG, JPEG, GIF or WebP under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; \"none\" removes it. The person approves it in a card that shows this call; don't call it again after a decline. A bot on the camel app: set_bot_profile.",
         input: schema.Object({
           bot: schema.Optional(botId),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
@@ -1833,8 +1936,8 @@ export class Builder {
             // A bot by its id only, as the approved tools take it.
             const bot = args.bot === undefined ? undefined : (await this.botById(caller.owner, args.bot)).id;
             const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on the camel app, whose picture is camel's own: set_bot_profile gives it a look in its servers`);
-            const picture = (path: string | undefined) => this.lookPicture(caller.agent, path, MAX_IMAGE_BYTES, { webp: true });
-            const [avatar, banner] = [await picture(args.avatar), await picture(args.banner)];
+            const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, MAX_IMAGE_BYTES, { own: true });
+            const [avatar, banner] = [await picture(args.avatar, "picture"), await picture(args.banner, "banner")];
             const app = await bots.updateApp(caller.owner, target.app.applicationId, { ...(avatar !== undefined ? { avatar } : {}), ...(banner !== undefined ? { banner } : {}) });
             const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
             return {

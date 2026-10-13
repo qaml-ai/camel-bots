@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * camel-builder draws a bot's picture (generate_image) and sets it: the step while it draws, the image in its message,
+ * camel-builder draws a bot's picture (draw_picture) and sets it: the step while it draws, the image in its message,
  * and, for a bot on its own app, the card that sets it (set_app_pictures), with the picture it would set. DRAW_SHOTS
  * names a folder to keep screenshots of each in.
  */
@@ -44,12 +44,19 @@ test("a picture drawn for a bot on its own app: Drawing an image while it draws,
   await expect(drawn).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("You changed juniper's picture", { exact: true })).toBeVisible();
 
-  // Its file gone (its link fails, and so does a new one): the message says so, and what to do.
-  await page.route("https://gone.example/**", (route) => route.abort());
-  await page.evaluate(() => {
-    const raw = window.sessionStorage.getItem("camel-bots:mock")!;
-    window.sessionStorage.setItem("camel-bots:mock", raw.replace(/"url":"data:image\/svg\+xml,[^"]*"/g, '"url":"https://gone.example/juniper-picture.png"'));
-  });
+  // Its link stops loading, and so does a new one (a server's trouble, say): it didn't load, and can be tried again.
+  const saved = await page.evaluate(() => window.sessionStorage.getItem("camel-bots:mock")!);
+  await page.route("https://flaky.example/**", (route) => route.abort());
+  await page.evaluate((raw) => window.sessionStorage.setItem("camel-bots:mock", raw.replace(/"url":"data:image\/svg\+xml,[^"]*"/g, '"url":"https://flaky.example/juniper-picture.jpg"')), saved);
+  await page.goto("/");
+  const failed = page.getByText("The image didn't load.");
+  await expect(failed).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await failed.scrollIntoViewIfNeeded();
+  await shot(page, "06-image-didnt-load");
+
+  // Its file gone (the chat's route answers 404 for it): the message says so, and what to do.
+  await page.evaluate((raw) => window.sessionStorage.setItem("camel-bots:mock", raw.replace(/"url":"data:image\/svg\+xml,[^"]*"/g, '"url":""')), saved);
   await page.goto("/");
   const gone = page.getByText("This image isn't available any more. Ask camel-builder to draw a new one.", { exact: true });
   await expect(gone).toBeVisible({ timeout: 10_000 });

@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, containsToken, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, FILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
 import { MAX_MESSAGE, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
@@ -107,6 +107,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
     case "set_app_pictures": return "🖼 changing its picture";
+    case "draw_picture": return "🎨 drawing an image";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -271,8 +272,12 @@ export class BuilderDm {
   }
 
   /** A message of camel-builder's own in a DM (no mentions), recorded as its, so a reply to it comes back here. */
-  private async say(channel: Snowflake, content: string, components?: Component[]) {
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content, allowed_mentions: NONE, ...(components ? { components } : {}) } });
+  private async say(channel: Snowflake, content: string, components?: Component[], files: Array<{ name: string; data: Uint8Array; contentType: string }> = []) {
+    const checked = files.length ? checkFiles(files) : [];
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, {
+      body: { content, allowed_mentions: NONE, ...(components ? { components } : {}), ...(checked.length ? { attachments: checked.map((file, id) => ({ id, filename: file.name })) } : {}) },
+      ...(checked.length ? { files: checked } : {}),
+    });
     await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
     return sent;
   }
@@ -403,16 +408,39 @@ export class BuilderDm {
   }
 
   /** Post the cards of the inputs the turn's run waits on that have none yet. */
-  private async postCards(turn: TurnRow) {
+  private async postCards(turn: TurnRow, shown = new Set<string>()) {
     const pending = (await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request).reverse();
     for (const input of pending) {
       if (turn.inputs[input.id]) continue;
       const { content, components } = await this.card(turn.owner, input);
-      const sent = await this.say(turn.channel, content, components);
+      const sent = await this.say(turn.channel, content, components, await this.cardPictures(turn, input, shown));
       turn.inputs[input.id] = { message: sent.id, content };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
     }
     return pending.length;
+  }
+
+  /**
+   * The pictures a look's card sets (set_app_pictures, set_bot_profile: its picture and banner, by the agent's path), to
+   * go with the card, so the person sees what they approve: those the run that asks didn't show already (a drawing from
+   * an earlier turn, a picture they sent). One that can't be read is left out (the card says what changes in words).
+   */
+  private async cardPictures(turn: TurnRow, input: AgentInput, shown: Set<string>): Promise<Array<{ name: string; data: Uint8Array; contentType: string }>> {
+    if (input.kind !== "approval" || !["set_app_pictures", "set_bot_profile"].includes(toolName(String(input.detail.tool ?? "")))) return [];
+    const args = (input.detail.arguments ?? {}) as { avatar?: unknown; banner?: unknown };
+    const files = [];
+    for (const [kind, path] of [["picture", args.avatar], ["banner", args.banner]] as const) {
+      if (typeof path !== "string" || path === "none" || shown.has(path)) continue;
+      try {
+        const data = await this.options.camelRun.download(turn.agent, { path }, FILE_LIMITS.bytes);
+        const type = imageType(data) ?? (data.length > 12 && Buffer.from(data.subarray(8, 12)).toString("latin1") === "WEBP" ? "image/webp" : null);
+        if (!type) continue;
+        files.push({ name: `new-${kind}.${type.split("/")[1]!.replace("jpeg", "jpg")}`, data, contentType: type });
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_dm_card_picture_failed", turn: turn.id, error: (error as Error).message }));
+      }
+    }
+    return files;
   }
 
   /** The turn row whose card an input of the owner's is. */
@@ -817,10 +845,11 @@ export class BuilderDm {
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
       await stream.finish(streamed);
+      const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
       await this.save(turn);
-      await this.postCards(turn);
+      await this.postCards(turn, shown);
       return;
     }
     const text = result?.reply || streamed;
