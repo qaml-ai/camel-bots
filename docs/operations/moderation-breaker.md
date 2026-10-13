@@ -9,11 +9,12 @@ refuses them for a cool-off.
 
 ## What happens
 
-- **Counted** (in a rolling 10 minutes, per bot, across all its servers): members banned or kicked, and other people's
-  messages deleted (`deleteMessage` one, `deleteMessages` each of its messages). Timeouts, roles, unbans, nicknames,
-  DMs (their own 10 a minute), sends, replies and deletes of the bot's own messages and channels are never counted and
-  never stopped.
-- **The limits**: 20 members, 500 messages. The call that would pass one trips the breaker (a bulk delete is refused
+- **Counted** (in a rolling 10 minutes, per bot, across all its servers): members banned or kicked, channels deleted
+  that the bot didn't make (`deleteChannel` with `manageChannels`), and other people's messages deleted
+  (`deleteMessage` one, `deleteMessages` each of its messages). Timeouts, roles, unbans, nicknames, DMs (their own 10
+  a minute), locking, hiding, copying and editing channels, sends, replies and deletes of the bot's own messages and
+  channels are never counted and never stopped.
+- **The limits**: 20 members, 5 channels, 500 messages. The call that would pass one trips the breaker (a bulk delete is refused
   whole).
 - **Tripped**, for 30 minutes:
   - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
@@ -39,8 +40,7 @@ is taken back.
 | channels deleted (not the bot's own) | 5 | 300 | Nobody deletes six of a server's channels in ten minutes on purpose; a /nuke of one channel is one delete. Deleted channels can't be restored. |
 | other people's messages deleted | 500 | 60,000 (60 bulk deletes a minute) | Five full purges of 100, or an automod deleting 50 messages a minute for ten minutes. |
 
-The channel kind starts counting when the call that deletes any channel is released (`deleteChannel` with
-`manageChannels`): its name goes in `DESTRUCTIVE` in breaker.ts.
+A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
 
 Environment overrides (whole numbers above 0; set in `app_env`): `MODERATION_BREAKER_MEMBERS`,
 `MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_MESSAGES` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to

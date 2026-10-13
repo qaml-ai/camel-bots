@@ -50,7 +50,8 @@ const release = {
 };
 // What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
 // or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars
-// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it, GPT-6 Luna otherwise.
+// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it; else BOT_MODEL when that is GPT-6
+// Luna; else GPT-6 Luna on Azure, OpenAI or OpenRouter, the first listed.
 const profiler = profilerFromEnv(env);
 if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
 // The alert-triage agent's tool server (/ops/triage/mcp, docs/operations/triage-agent.md): only with TRIAGE=on and the

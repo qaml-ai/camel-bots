@@ -3,8 +3,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 /**
  * The read-only ops tokens (OPS_READ_TOKEN, docs/operations/observability.md): a bearer for GET /api/ops/:tool and
  * nothing else, for a scheduled agent that can't sign in with Discord. It reads what the team's dashboard reads (the
- * tools of src/ops/mcp.ts: counts, names, times and redacted error text), never the operator API's (OPS_TOKEN) message
- * content or its writes. Several at once, so one can be rotated in before the other goes; each is known in the logs by
+ * tools of src/ops/mcp.ts: counts, names, times and redacted error text), but for READ_TOKEN_EXCLUDED's, and never the
+ * operator API's (OPS_TOKEN) message content or its writes. Several at once, so one can be rotated in before the other goes; each is known in the logs by
  * its id (the first 6 hex of its sha256), never itself, and is held to `perMinute` requests a minute.
  */
 export class OpsReadTokens {
@@ -46,6 +46,12 @@ export class OpsReadTokens {
     return ++used.count <= this.perMinute;
   }
 }
+
+/**
+ * The tools a read token doesn't open (403 `not_for_read_token`): `spend`, what each named person and bot cost us. The
+ * agent it is for files issues about production's health and needs none of it; the team's session and /ops/mcp have it.
+ */
+export const READ_TOKEN_EXCLUDED: readonly string[] = ["spend"];
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 /** How a token is named in the logs: the first 6 hex of its sha256. */

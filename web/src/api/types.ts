@@ -133,6 +133,48 @@ export const opsBotInsightsSchema = z.object({
   summary: z.object({ month: z.string(), spent_usd: z.number(), cap_usd: z.number() }),
 });
 export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
+/**
+ * What camelBots' AI cost (`spend`, src/ops/spend.ts), in USD by UTC day (oldest first, today the last): camelRun's
+ * total (null: before its meter was read back to), and what it went to, each dollar in one: camel-builder, test runs,
+ * bots' own AI, the profiler, the team's accounts (when they aren't counted in the rest), and what we can't attribute
+ * (`other_usd`, never below 0; null with no total). `over_usd`: what our records counted past camelRun's total. Beside
+ * them, the top people and bots, and the month against the cap. Fields past the first release's are optional: an
+ * older node's answer still parses (an API from before the tool has no /api/ops/spend: 404).
+ */
+export const opsSpendDaySchema = z.object({
+  day: z.string(), camelrun_usd: z.number().nullable(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), profiler_usd: z.number(),
+  team_usd: z.number().optional(), other_usd: z.number().nullable(), over_usd: z.number().optional(),
+});
+export type OpsSpendDay = z.infer<typeof opsSpendDaySchema>;
+export const opsSpendPersonSchema = z.object({
+  id: z.string(), name: z.string().nullable(), team: z.boolean(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), total_usd: z.number(),
+});
+export type OpsSpendPerson = z.infer<typeof opsSpendPersonSchema>;
+export const opsSpendBotSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string().nullable(), team: z.boolean(), deleted: z.boolean().optional(),
+  usd: z.number(), days: z.number().optional(),
+});
+export type OpsSpendBot = z.infer<typeof opsSpendBotSchema>;
+const money = z.number().nullable().optional();
+export const opsSpendSchema = z.object({
+  rows: z.array(opsSpendDaySchema),
+  people: z.array(opsSpendPersonSchema).optional(),
+  bots: z.array(opsSpendBotSchema).optional(),
+  summary: z.object({
+    month: z.string(), team_included: z.boolean().optional(),
+    month_spent_usd: money, cap_usd: money, cap_share: money, daily_rate_usd: money, rate_days: z.number().optional(), days_left: z.number().optional(), projected_month_usd: money,
+    window: z.object({
+      days: z.number(), camelrun_usd: z.number(), camelrun_days: z.number(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), profiler_usd: z.number(),
+      team_usd: z.number().optional(), other_usd: z.number(), over_usd: z.number().optional(),
+    }),
+    active_builders: z.number().optional(), per_active_builder_usd: money, bots_used: z.number().optional(), per_bot_used_usd: money,
+    /** YYYY-MM-DD: camelRun's meter is known from; camel-builder's spend read as it went from; the first day rebuilt from its history. */
+    camelrun_known_from: z.string().nullable().optional(), builder_read_from: z.string().nullable().optional(), builder_rebuilt_from: z.string().nullable().optional(),
+    /** Whether camel-builder's days before builder_read_from are rebuilt from its history yet. */
+    builder_rebuilt: z.enum(["done", "running", "not_started"]).optional(),
+  }),
+});
+export type OpsSpend = z.infer<typeof opsSpendSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),
@@ -583,7 +625,7 @@ export const botChangesSchema = z.object({
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "reactions", "members", "edits"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
 });

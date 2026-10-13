@@ -19,8 +19,10 @@ export const Me = z.object({
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
-  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"),
-  summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
+  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
+  summary: z.record(z.string(), z.unknown()).optional().describe("health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used"),
+  people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
+  bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 
@@ -298,8 +300,8 @@ export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
-  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "reactions", "members", "edits"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels)"),
+  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"]), added: z.boolean().describe("Not in the live version") }))
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels)"),
 }).meta({ id: "BotChanges" });
 export const BotReach = z.object({
   blocked: z.array(z.object({

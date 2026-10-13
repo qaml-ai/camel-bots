@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type {
-  BanOptions, BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
@@ -9,7 +9,7 @@ import {
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
-  checkBan, checkChannelOptions, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
+  checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
@@ -65,7 +65,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "modals">;
+  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals">;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -80,7 +80,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
-    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
+    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
@@ -304,21 +304,89 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`${this.place(where)}: ${said.join(", ")}`, { channel: where });
   }
 
-  async deleteChannel(channel: Snowflake) {
-    requireCapability(this.manifest, "channels", "deleteChannel");
-    if (this.testChannel(snowflake(channel, "channel"))) throw new HostError("ctx.discord.deleteChannel takes a channel the bot made (createChannel)");
-    this.note(`Deleted ${this.place(snowflake(channel, "channel"))}`, { channel });
+  async deleteChannel(channel: Snowflake, options: ModerationOptions = {}) {
+    if (!this.manifest.manageChannels) requireCapability(this.manifest, "channels", "deleteChannel");
+    const where = snowflake(channel, "channel");
+    const checked = checkModeration(options);
+    if (!this.manifest.manageChannels && this.testChannel(where)) {
+      throw new HostError("ctx.discord.deleteChannel takes a channel the bot made (createChannel); any channel in its servers needs `manageChannels: true` in the bot's manifest");
+    }
+    this.note(`Deleted ${this.place(where)}${this.why(checked)}`, { channel });
   }
 
-  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null) {
-    requireCapability(this.manifest, "channels", "setPermissions");
-    requireCapability(this.manifest, "roles", "setPermissions");
+  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null, options: ModerationOptions = {}) {
+    if (!this.manifest.manageChannels) {
+      requireCapability(this.manifest, "channels", "setPermissions");
+      requireCapability(this.manifest, "roles", "setPermissions");
+    }
     const where = snowflake(channel, "channel");
-    if (this.testChannel(where)) throw new HostError("ctx.discord.setPermissions takes a channel the bot made (createChannel)");
+    if (!this.manifest.manageChannels && this.testChannel(where)) {
+      throw new HostError("ctx.discord.setPermissions takes a channel the bot made (createChannel); any channel in its servers needs `manageChannels: true` in the bot's manifest");
+    }
     const who = checkTarget(target);
     const bits = checkPermissions(permissions);
-    const name = "user" in who ? this.person(who.user) : this.role(who.role);
-    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${allowed(bits.permissions) || "none"}` : `Removed ${name}'s permissions in ${this.place(where)}`, { channel: where });
+    const checked = checkModeration(options);
+    const everyone = "role" in who && who.role === this.event.guild;
+    if (everyone && !this.manifest.manageChannels) throw new HostError("@everyone's permissions are the server's to set, not a bot's");
+    const name = "user" in who ? this.person(who.user) : everyone ? "@everyone" : this.role(who.role);
+    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${allowed(bits.permissions) || "none"}${this.why(checked)}` : `Removed ${name}'s permissions in ${this.place(where)}${this.why(checked)}`, { channel: where });
+  }
+
+  // Any channel (`manageChannels`; one made here with `channels`): checked as live, then described, never done.
+
+  private manageable(channel: Snowflake, call: string) {
+    const where = snowflake(channel, "channel");
+    if (!this.manifest.manageChannels && !(this.manifest.channels && this.made.has(where))) requireCapability(this.manifest, "manageChannels", call);
+    return where;
+  }
+
+  /** The test channel's settings (or a channel made here): a text channel, nothing set. */
+  async getChannel(channel: Snowflake): Promise<ChannelInfo> {
+    requireCapability(this.manifest, ["channels", "manageChannels"], "getChannel");
+    const id = snowflake(channel, "channel");
+    const label = this.labels.get(id);
+    return {
+      id, guild: this.event.guild ?? "100000000000000000", name: label?.startsWith("#") ? label.slice(1) : "channel", type: "text", topic: null, category: null,
+      slowmode: 0, nsfw: false, position: 0, overwrites: [],
+    };
+  }
+
+  async editChannel(channel: Snowflake, edit: ChannelEdit, options: ModerationOptions = {}) {
+    const where = this.manageable(channel, "editChannel");
+    const body = checkChannelEdit(edit);
+    const checked = checkModeration(options);
+    const said = [
+      body.name !== undefined ? `renamed it #${body.name}` : "", body.topic !== undefined ? (body.topic ? `set its topic “${body.topic}”` : "cleared its topic") : "",
+      body.rate_limit_per_user !== undefined ? (body.rate_limit_per_user ? `slowmode ${body.rate_limit_per_user} s` : "slowmode off") : "",
+      body.nsfw !== undefined ? (body.nsfw ? "marked it age-restricted" : "unmarked it age-restricted") : "",
+      body.parent_id !== undefined ? (body.parent_id ? `moved it to category ${body.parent_id}` : "took it out of its category") : "",
+      body.position !== undefined ? `moved it to position ${body.position}` : "",
+    ].filter(Boolean);
+    this.note(`${this.place(where)}: ${said.join(", ")}${this.why(checked)}`, { channel: where });
+  }
+
+  private everyone(call: string, channel: Snowflake, done: string, options: ModerationOptions) {
+    if (!this.manifest.manageChannels && !this.manifest.roles) requireCapability(this.manifest, "manageChannels", call);
+    const where = this.manageable(channel, call);
+    this.note(`${done} ${this.place(where)} for @everyone${this.why(checkModeration(options))}`, { channel: where });
+  }
+
+  async lockChannel(channel: Snowflake, options: ModerationOptions = {}) { this.everyone("lockChannel", channel, "Locked", options); }
+  async unlockChannel(channel: Snowflake, options: ModerationOptions = {}) { this.everyone("unlockChannel", channel, "Unlocked", options); }
+  async hideChannel(channel: Snowflake, options: ModerationOptions = {}) { this.everyone("hideChannel", channel, "Hid", options); }
+  async unhideChannel(channel: Snowflake, options: ModerationOptions = {}) { this.everyone("unhideChannel", channel, "Unhid", options); }
+
+  async cloneChannel(channel: Snowflake, options: CloneOptions = {}) {
+    requireCapability(this.manifest, "manageChannels", "cloneChannel");
+    const where = snowflake(channel, "channel");
+    const opts = checkClone(options);
+    const label = this.labels.get(where);
+    const name = opts.name ?? (label?.startsWith("#") ? label.slice(1) : "channel");
+    const id = fakeId();
+    this.note(`Copied ${this.place(where)} as #${name}, with its settings and permissions (not its messages)${this.why(opts)}`, { id, channel: where });
+    this.labels.set(id, `#${name}`);
+    this.made.add(id);
+    return { id };
   }
 
   // Moderation and roles: checked as live (manage.ts), then described, never done. The test server is any server.

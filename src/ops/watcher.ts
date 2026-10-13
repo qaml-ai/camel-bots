@@ -1,12 +1,13 @@
 import type { Db } from "../db.ts";
-import type { CamelRun } from "../app/camelrun.ts";
+import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
-import { backfillBuilderHistory } from "./activity.ts";
+import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
+import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, saveUsage, usageMonthDays } from "./spend.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -116,10 +117,13 @@ export const THRESHOLDS = Object.freeze({
 
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
- * this month (every round), and the shared app's reach (once a day).
+ * this month (every round), and the shared app's reach (once a day). With `usage`, camelRun's meter per day and model
+ * (GET /v1/usage), the month so far each round: it gives the month's spend, and is kept for the `spend` tool
+ * (camelrun_usage_daily, src/ops/spend.ts); a year of it is read once apart (OpsWatcher's background reads).
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
+  usage?: (days: number) => Promise<UsageDay[]>;
   appReach?: () => Promise<AppReach>;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
@@ -136,12 +140,29 @@ export interface AppReach {
   userAuthorizations: number | null;
 }
 
-/** Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'); a failed read is logged and skipped. */
+/**
+ * Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'; with `usage`, camelrun_usage_daily too);
+ * a failed read is logged and skipped.
+ */
 export async function refreshExternal(db: Db, reads: ExternalReads, now = new Date()): Promise<void> {
   const save = (key: string, value: unknown) => db.query(`
     insert into ops_state (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
     [key, JSON.stringify(value), now]);
-  if (reads.monthSpend) {
+  if (reads.usage) {
+    // The cap's reading first, on its own (the 50% and 80% findings read it), then the meter's rows for the spend tool:
+    // a failure keeping the rows never keeps the cap's reading stale.
+    const days = usageMonthDays(now);
+    let rows: UsageDay[] | null = null;
+    try {
+      rows = await reads.usage(days);
+      await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: monthTotal(rows, now), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() });
+    }
+    catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
+    if (rows) {
+      try { await saveUsage(db, rows, days, now); }
+      catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_usage_failed", error: clip(error, 200) })); }
+    }
+  } else if (reads.monthSpend) {
     try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
   }
@@ -235,9 +256,9 @@ async function botFailures(db: Db): Promise<Finding[]> {
 
 /**
  * A bot banning, kicking, timing out or renaming many members at once, or DMing many (counted on their own: spam under
- * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages aren't counted:
- * below the moderation breaker's limit they are an automod's ordinary work, and past it the breaker stops the bot and
- * has its own finding (moderation_breaker).
+ * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages and channels aren't
+ * counted: below the moderation breaker's limits they are ordinary work, and past them the breaker stops the bot and has
+ * its own finding (moderation_breaker).
  */
 const MASS_ACTIONS = ["ban", "kick", "timeout", "setNickname"] as const;
 
@@ -903,9 +924,14 @@ export class OpsWatcher {
   private running?: Promise<unknown>;
   private refreshing?: Promise<boolean>;
   private prunedAt = 0;
-  /** builder_daily's backfill from camelRun's histories (backfillBuilderHistory): running, or done on this node. */
+  /**
+   * The backfills from camelRun's histories, in turn: builder_daily's (backfillBuilderHistory), then camel-builder's spend
+   * (backfillBuilderSpend). The one running, and how many are over on this node.
+   */
   private backfill?: Promise<void>;
-  private backfilled = false;
+  private backfilled = 0;
+  /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
+  private capturing?: Promise<void>;
   private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
@@ -933,9 +959,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh and the backfill under way are done (stopped, after `stop`). */
+  /** Once a servers refresh, the backfill and the spend reads under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill]);
+    await Promise.all([this.refreshing, this.backfill, this.capturing]);
   }
 
   /**
@@ -970,6 +996,7 @@ export class OpsWatcher {
     }
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
+    this.startSpendCapture();
     const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -990,17 +1017,47 @@ export class OpsWatcher {
   }
 
   /**
-   * Once ever, by the lease holder: builder_daily's days before capture, from camelRun's histories. In the background
-   * (minutes, a person a second), never holding up the checks. Over once it is done, here or before; asked again next
-   * round while people are left to try again, while another node runs it (which may die), and after a failure.
+   * Once ever, by the lease holder: builder_daily's days before capture, then camel-builder's spend before it was read
+   * (src/ops/spend.ts), from camelRun's histories. In the background (minutes, a person a second), never holding up the
+   * checks. Each is over once it is done, here or before; asked again next round while people are left to try again,
+   * while another node runs it (which may die), and after a failure.
    */
   private startBackfill() {
-    const { camelRun } = this.options;
-    if (!camelRun || this.backfilled || this.backfill) return;
-    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal, node: this.options.node ?? null })
-      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled = true; })
-      .catch(error => console.error(JSON.stringify({ type: "builder_backfill_failed", error: (error as Error).message })))
+    const { camelRun, db } = this.options;
+    if (!camelRun || this.backfill) return;
+    const options = { signal: this.stopping.signal, node: this.options.node ?? null };
+    const passes: Array<[failed: string, run: () => Promise<BackfillResult>]> = [
+      ["builder_backfill_failed", () => backfillBuilderHistory(db, camelRun, options)],
+      ["builder_spend_backfill_failed", () => backfillBuilderSpend(db, camelRun, options)],
+    ];
+    const next = passes[this.backfilled];
+    if (!next) return;
+    const [failed, run] = next;
+    this.backfill = run()
+      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
+      .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
       .finally(() => { this.backfill = undefined; });
+  }
+
+  /**
+   * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
+   * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend limits, read before their next
+   * day resets them (captureBuilderSpend), a camelRun read at a time.
+   */
+  private startSpendCapture() {
+    const { camelRun, db } = this.options;
+    const usage = this.options.external?.usage;
+    if ((!camelRun && !usage) || this.capturing) return;
+    this.capturing = (async () => {
+      // Once: camelRun's meter a year back, a long read of its own.
+      if (usage) {
+        await backfillUsage(db, usage).catch(error => console.error(JSON.stringify({ type: "ops_camelrun_usage_backfill_failed", error: clip(error, 200) })));
+      }
+      if (camelRun && !this.stopping.signal.aborted) {
+        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), { signal: this.stopping.signal })
+          .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
+      }
+    })().finally(() => { this.capturing = undefined; });
   }
 }
 

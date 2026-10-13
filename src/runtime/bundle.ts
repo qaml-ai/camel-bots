@@ -69,6 +69,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   history: z.boolean().optional(),
   moderation: z.boolean().optional(),
   roles: z.boolean().optional(),
+  manageChannels: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
   messages: z.boolean().optional(),

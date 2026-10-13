@@ -1,14 +1,18 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
-import { api, type OpsFinding, type OpsHealth } from "@/api";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
+import { api, type OpsFinding, type OpsHealth, type OpsSpendBot } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { count, shortAgo, spend } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { Meter, Stat } from "./charts";
 import { Card, Figure, OPS_OPTIONS, SectionHead, opsKey } from "./parts";
+import { SpendSection, type SpendView } from "./spend-section";
 
-/** Health: is the system healthy right now (the watcher's findings, the nodes), and what this month costs. */
+/**
+ * Health: is the system healthy right now (the watcher's findings, the nodes), and what it costs: AI spend per day by what
+ * it went to, who and which bots drive it, the month at its pace against camelRun's cap, and the profiler's own cap.
+ */
 
 const FINDINGS_DAYS = 7;
 
@@ -158,7 +162,10 @@ function Nodes({ health }: { health: OpsHealth }) {
   );
 }
 
-export function HealthTab({ health }: { health: UseQueryResult<OpsHealth> }) {
+export function HealthTab({ health, spendView, setSpendView, onPerson, onBot }: {
+  health: UseQueryResult<OpsHealth>; spendView: SpendView; setSpendView: Dispatch<SetStateAction<SpendView>>;
+  onPerson: (id: string, team: boolean) => void; onBot: (bot: OpsSpendBot) => void;
+}) {
   const findings = useQuery({ queryKey: opsKey("findings", FINDINGS_DAYS), queryFn: () => api.ops.findings(FINDINGS_DAYS), ...OPS_OPTIONS });
   const insights = useQuery({ queryKey: opsKey("bot_insights"), queryFn: () => api.ops.botInsights(), ...OPS_OPTIONS });
   const profiler = insights.data?.summary;
@@ -187,7 +194,7 @@ export function HealthTab({ health }: { health: UseQueryResult<OpsHealth> }) {
         </Card>
       </div>
 
-      <SectionHead title="Spend">This month, by UTC days. camelRun's meter is above, with the health figures.</SectionHead>
+      <SpendSection view={spendView} setView={setSpendView} onPerson={onPerson} onBot={onBot} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title="Bot profiler"

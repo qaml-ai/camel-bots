@@ -46,6 +46,7 @@ const CAPABILITY = {
   moderation: "kick, ban, time out and rename members (its servers are asked for Kick Members, Ban Members, Timeout Members and Manage Nicknames)",
   roles: "give, take and make roles, and change who may use the channels it made (its servers are asked for Manage Roles)",
   messages: "delete anyone's messages in its channels and DM its servers' members (its servers are asked for Manage Messages)",
+  manageChannels: "edit, lock, hide, copy and delete any channel in its servers, and set anyone's permissions there (its servers are asked for Manage Channels and Manage Roles)",
   reactions: "see reactions in its channels and on its messages",
   members: "see members join and leave its servers (Discord's Server Members intent)",
   edits: "see messages edited and deleted in its channels",
