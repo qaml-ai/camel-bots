@@ -328,10 +328,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // No look yet: it shows as camelBot, where camelBot always shows, and, only because Dice Goblins shows another
   // person's bot's look, the way out.
   await expect(look).toContainText(
-    "Until you set a look, mochi shows as camelBot in its servers. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead: to always show mochi's own look, use your own app.",
+    "Until you set a look, mochi shows as camelBot in its servers. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead. If you want to show your custom look, use your own app.",
   );
   await expect(look).not.toContainText("command list");
-  await expect(look).toContainText("Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.");
+  await expect(look).toContainText("Don't make it look like another bot, a person or Discord. Discord's rules don't allow it.");
   // No look yet: camel's own in the preview. Dice Goblins already has another person's camel bot with one, added first.
   await expect(look.getByLabel("Preview")).toContainText("camel");
   const server = look.getByRole("listitem").filter({ hasText: "Dice Goblins" });
@@ -391,7 +391,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
   // Saved: what people see, except where another bot's look shows.
   await expect(look).toContainText(
-    "In its servers, people see Mochi the Dice Goblin instead of camelBot. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead: to always show mochi's own look, use your own app.",
+    "In its servers, people see Mochi the Dice Goblin instead of camelBot. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead. If you want to show your custom look, use your own app.",
   );
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.

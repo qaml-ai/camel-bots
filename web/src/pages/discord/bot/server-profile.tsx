@@ -48,7 +48,7 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
           Look in Discord
         </b>
         <LookIntro bot={bot} data={profile.data} />
-        <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.</span>
+        <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord. Discord's rules don't allow it.</span>
       </div>
       {profile.isPending ? (
         <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -81,7 +81,7 @@ function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined })
       {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`} DMs and
       Discord's add screen always show camelBot.
       {/* Only where another person's (or bot's) look shows: and the way out. */}
-      {instead ? ` ${instead}: to always show ${bot.name}'s own look, use your own app.` : null}
+      {instead ? ` ${instead}. If you want to show your custom look, use your own app.` : null}
     </span>
   );
 }
