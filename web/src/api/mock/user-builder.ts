@@ -245,6 +245,14 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         save(state);
       }
       const version = Number(/\bv(\d+)\b/i.exec(text)?.[1]) || undefined;
+      // "remove it from #dice-tower": out of that one channel.
+      const leaving = /\b(remove|take)\b/i.test(text) ? target.bot.bindings.find((binding) => text.includes(`#${binding.channelName}`)) : undefined;
+      if (leaving) {
+        const said = await uninstall(target, leaving);
+        if (said === null) break;
+        replies.push(said);
+        continue;
+      }
       // "delete it", "delete @mochi": the bot, not something in it ("delete the old command").
       const outcome = /\bdelete (it|this bot|the bot|@\S+)/i.test(text)
         ? await remove(target)
@@ -335,6 +343,23 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         // As the tool answers: the version itself ({version, …}), and whether the draft has changes since the last save.
         async () => JSON.parse(about(target, { version: await actions.release(target.bot.id, version), unsavedDraft: false })) as Record<string, unknown>,
         { done: (result) => (version ? `@${name} is on v${version} again.` : `Published @${name} v${made(result)}.`), declined: `OK, @${name} isn't published.`, failed: `I couldn't publish @${name}` },
+      );
+    }
+    // As the tool answers: the channel it left, by name.
+    async function uninstall(target: MockBot, binding: MockBot["bot"]["bindings"][number]) {
+      const { id: bot, name } = target.bot;
+      const { guildId: guild, guildName, channelId: channel, channelName } = binding;
+      return approved(
+        "bot__uninstall",
+        { bot, guild, channel },
+        async () => {
+          await wait(300 * speed());
+          target.bot.bindings = target.bot.bindings.filter((other) => other.channelId !== channel);
+          target.bot.updatedAt = Date.now();
+          save(state);
+          return JSON.parse(about(target, { removed: { guild, guildName, channel, channelName } })) as Record<string, unknown>;
+        },
+        { done: () => `@${name} is out of #${channelName}.`, declined: `OK, @${name} stays in #${channelName}.`, failed: `I couldn't take @${name} out of #${channelName}` },
       );
     }
     async function rollback(target: MockBot, version: number) {

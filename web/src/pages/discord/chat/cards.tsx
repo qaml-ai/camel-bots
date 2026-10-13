@@ -238,7 +238,6 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
 
   // Done: green, except a bot deleted, which is nothing to celebrate.
   const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
-  const generic = !["publish_bot", "rollback_bot", "delete_bot"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.
@@ -286,7 +285,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
         <p className="font-semibold text-dc-strong">{words.title}</p>
         <p className="text-sm">{words.detail}</p>
         {/* A call it has no words for: what it would run with, as it is. */}
-        {generic ? <Arguments input={input} args={args} /> : null}
+        {words.generic ? <Arguments input={input} args={args} /> : null}
         {summary ? (
           <p className="text-[13px] text-muted-foreground">
             camel-builder's note: <q className="italic">{summary}</q>

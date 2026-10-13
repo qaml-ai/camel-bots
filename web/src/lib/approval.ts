@@ -13,6 +13,8 @@ import { toolName } from "./steps";
 export interface ApprovalWords {
   title: string;
   detail: string;
+  /** Only a tool with no words of its own (the plain "Allow …?"): the card shows what it would run with, as it is. */
+  generic?: true;
   /** The button that lets it run, and its colour. */
   confirm: string;
   tone: "green" | "blurple" | "danger";
@@ -179,6 +181,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       return {
         title: `Allow “${what}”?`,
         detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
+        generic: true,
         confirm: "Allow",
         tone: "blurple",
         cancel: "Not now",

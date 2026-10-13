@@ -259,6 +259,21 @@ test("publishing an earlier version, rolling back and deleting each say what the
   await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^penny,/ })).toHaveCount(0);
 });
 
+test("taking a bot out of a channel says where in words, with no ids", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi remove it from #dice-tower");
+  const card = replies(page).last();
+  await expect(card).toContainText("Remove mochi from #dice-tower on Dice Goblins?");
+  await expect(card).toContainText("mochi stops reading and answering in #dice-tower on Dice Goblins.");
+  // Its words say it all: no box of the call's arguments (the bot's, server's and channel's ids).
+  await expect(card).not.toContainText("bot_mochi");
+  await expect(card).not.toContainText("900000000000000002");
+  await expect(card).not.toContainText("920000000000000002");
+  await card.getByRole("button", { name: "Remove it" }).click();
+  await expect(card).toContainText("You removed mochi from #dice-tower on Dice Goblins");
+  await expect(card).toContainText("@mochi is out of #dice-tower.");
+});
+
 test("an approval for a bot that's gone offers nothing", async ({ page }) => {
   await page.clock.install();
   await page.clock.resume();
