@@ -110,7 +110,12 @@ test("the confirmation: hello, the summary box, the quote trimmed to 500 charact
     assert.ok(email.text.includes(line), `${line} in:\n${email.text}`);
   }
   assert.ok(email.html.includes(`href="${CAMELAI_INVITE}"`) && email.html.includes(">Join the camelAI Discord</a>"));
-  assert.ok(email.html.includes("border-top:4px solid #5865f2"));
+  // In the users' look (src/api/user-email.ts): the blurple embed with the request, the quote kept as written.
+  assert.ok(email.html.includes("border-left:4px solid #5865f2"));
+  assert.ok(email.html.includes(">HR-7KQ2</strong>") && email.html.includes(">What you wrote</p>"));
+  assert.ok(email.html.includes("Since this morning it says &quot;The application did not respond&quot;."));
+  assert.ok(!email.html.includes("<img"), "no logo without the app's URL");
+  assert.match(helpConfirmationEmail(row(), "https://bots.example").html, /<img src="https:\/\/bots\.example\/apple-touch-icon\.png" width="40" height="40" alt="camel bots"/);
   // Only what the user wrote: none of the team's context.
   for (const internal of ["agt_5fd21c9e", "TypeError", "Chrome 141", "ops reply", "rpt_1"]) assert.ok(!email.text.includes(internal) && !email.html.includes(internal), internal);
   // A bot under its own app is named as its app is.
@@ -134,9 +139,12 @@ test("everything the user or a bot wrote is escaped in the HTML", () => {
     reports: [{ id: "r", kind: "bug", summary: evil, at: "2026-10-12T09:00:00.000Z", replied: true }],
     page: `https://bots.example/"><script>`,
   });
-  for (const email of [helpInternalEmail(sneaky), helpConfirmationEmail(sneaky)]) {
+  // The internal email has no image at all; the confirmation only its logo.
+  const images = (html: string) => (html.match(/<img\b[^>]*>/g) ?? []).map(img => /src="([^"]*)"/.exec(img)?.[1]);
+  assert.deepEqual(images(helpInternalEmail(sneaky).html), []);
+  assert.deepEqual(images(helpConfirmationEmail(sneaky, "https://bots.example").html), ["https://bots.example/apple-touch-icon.png"]);
+  for (const email of [helpInternalEmail(sneaky), helpConfirmationEmail(sneaky, "https://bots.example")]) {
     assert.ok(!email.html.includes("<script>"), "no script tag");
-    assert.ok(!email.html.includes("<img"), "no img tag");
     assert.ok(!email.html.includes("<b>pat</b>"));
     assert.ok(email.html.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;img src=x onerror=1&gt;"));
   }

@@ -191,6 +191,9 @@ test("with an email: stored once as HR-XXXX (201, then 200 for the same requestI
   assert.equal(confirmation.subject, "We got your request: Dice stopped rolling");
   assert.ok(confirmation.text.startsWith("Hey Ana, we've got your request and the team is on it."));
   assert.ok(confirmation.text.includes(`Request ID: ${id}`) && confirmation.text.includes("Bot: dice"));
+  // In the users' look, with the app's logo; the team's own email has no image.
+  assert.ok(confirmation.html?.includes(`<img src="${new URL("/apple-touch-icon.png", publicUrl)}"`) && confirmation.html.includes(`>${id}</strong>`));
+  assert.ok(!internal.html?.includes("<img"));
   const done = await row(id);
   assert.ok(done.emailed_at && done.confirm_emailed_at);
   assert.equal(done.email_attempts, 1);

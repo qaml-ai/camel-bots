@@ -100,6 +100,8 @@ test("a code to the address, then the code back: it's their email (added), shown
   assert.equal(email.cc, undefined);
   const code = codeSentTo("Ana.New@Example.com");
   assert.equal(email.text, `Your camel bots code is ${code}. Enter it in camel bots to confirm this email. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.\n`);
+  assert.ok(email.html?.includes(`>${code}</p>`), "the code in the HTML too, as plain digits");
+  assert.ok(email.html?.includes(`<img src="${publicUrl}/apple-touch-icon.png"`), "the logo from the app's URL (src/app/node.ts passes it)");
   const { rows: [stored] } = await db.query("select address, address_key, code_hash, attempts, expires_at - created_at as life from email_codes where user_id = $1", [USERS.ana.id]);
   assert.equal(stored.address_key, "ana.new@example.com");
   assert.match(stored.code_hash, /^[0-9a-f]{64}$/);
