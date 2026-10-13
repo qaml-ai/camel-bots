@@ -8,7 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { redactSecrets, scrub } from "../src/ops/events.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
-import { OpsReadTokens, tokenId } from "../src/ops/read-tokens.ts";
+import { OpsReadTokens, READ_TOKEN_EXCLUDED, tokenId } from "../src/ops/read-tokens.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -80,8 +80,21 @@ const logged = async <T>(run: () => Promise<T>): Promise<{ result: T; lines: any
   }
 };
 
-test("a read token answers every tool, the same rows as the team's session, and its arguments' limits", async () => {
-  for (const name of OPS_TOOL_NAMES) {
+test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend", async () => {
+  // What each person and bot cost is the team's alone: a read token is refused it, whatever it asks.
+  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend"]);
+  for (const name of READ_TOKEN_EXCLUDED) {
+    for (const query of ["", "?days=7", "?team=true"]) {
+      const refused = await get(`/api/ops/${name}${query}`, bearer(READ));
+      assert.equal(refused.status, 403, name);
+      const body = await refused.json();
+      assert.deepEqual(Object.keys(body), ["error"]);
+      assert.equal(body.error.code, "not_for_read_token");
+    }
+    // The team's session still reads it.
+    assert.equal((await get(`/api/ops/${name}`, { cookie: miguel })).status, 200);
+  }
+  for (const name of OPS_TOOL_NAMES.filter(tool => !READ_TOKEN_EXCLUDED.includes(tool))) {
     // The session first: its first request marks the user seen.
     const viaSession = await (await get(`/api/ops/${name}`, { cookie: miguel })).json();
     const viaToken = await get(`/api/ops/${name}`, bearer(READ));
@@ -153,12 +166,13 @@ test("each use is logged by the token's id, route, status and time; never the to
     await get("/api/ops/health", bearer(READ));
     await get("/api/ops/nope", bearer(ROTATED));
     await get("/api/ops/users", bearer(`x${READ}`));
+    await get("/api/ops/spend", bearer(READ));
     await get("/api/ops/users", { cookie: miguel });
   });
   const expected = createHash("sha256").update(READ).digest("hex").slice(0, 6);
   assert.equal(tokenId(READ), expected);
   assert.deepEqual(lines.map(line => [line.token, line.route, line.status]), [
-    [expected, "/api/ops/health", 200], [tokenId(ROTATED), "/api/ops/nope", 404], [null, "/api/ops/users", 401],
+    [expected, "/api/ops/health", 200], [tokenId(ROTATED), "/api/ops/nope", 404], [null, "/api/ops/users", 401], [expected, "/api/ops/spend", 403],
   ]);
   assert.ok(lines.every(line => typeof line.ms === "number" && line.ms >= 0));
   for (const token of [READ, ROTATED]) assert.ok(!raw.includes(token));

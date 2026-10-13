@@ -53,6 +53,22 @@ export interface RunResult {
  */
 export interface CamelRunModel { id: string; available?: boolean; reasoning?: boolean; maxTokens?: number; cost?: { input?: number; output?: number } }
 
+/**
+ * One row of camelRun's meter (GET /v1/usage): a UTC day's (YYYY-MM-DD) spend on one model, of one kind (turn: agents'
+ * own responses; compaction: summaries of older context; transcription; image). `cost` is what the monthly cap counts
+ * (provider-reported, or a catalog estimate); `platformCost` the part on camelRun's keys, paid from credit.
+ */
+export interface UsageDay {
+  day: string; model: string; kind: string; cost: number; platformCost?: number;
+  responses?: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
+}
+
+/** The rows' cost in `now`'s UTC month. */
+export const monthTotal = (days: UsageDay[], now = new Date()) => {
+  const month = now.toISOString().slice(0, 7);
+  return days.filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+};
+
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
 
@@ -164,11 +180,23 @@ export class CamelRun {
     });
   }
 
-  /** The tenant's model spend this UTC month in USD (GET /v1/usage, summed from the month's first day): what its monthly cap counts. */
-  async monthSpend(now = new Date()): Promise<number> {
-    const month = now.toISOString().slice(0, 7);
-    const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
-    return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  /**
+   * The tenant's AI spend per UTC day, model and kind over the last `days` (1 to 365), today's so far included (GET
+   * /v1/usage): what its monthly cap counts (`monthTotal` sums the month's). Per day and model only: camelRun's meter
+   * says nothing of which agent spent it.
+   */
+  async usage(days: number): Promise<UsageDay[]> {
+    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v1/usage?days=${Math.min(365, Math.max(1, Math.floor(days)))}`);
+    return usage?.days ?? [];
+  }
+
+  /**
+   * What the agent's spend limit has counted since it was last set (GET /v1/agents/:id's `spendLimit.spent`): 0 with no
+   * limit, null when camelRun has no such agent.
+   */
+  async agentSpent(agentId: string, signal?: AbortSignal): Promise<number | null> {
+    const agent = await this.call<{ spendLimit?: { spent?: number } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
+    return agent ? Number(agent.spendLimit?.spent ?? 0) : null;
   }
 
   /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */

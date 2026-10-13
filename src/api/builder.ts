@@ -20,6 +20,7 @@ import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
+import { recordBuilderSpend } from "../ops/spend.ts";
 import { tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
@@ -500,7 +501,9 @@ export class Builder {
    * own spend limit, set afresh (and so counted from zero) on the first message of each day to what previews left of
    * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. When the budget changed
    * since (a deploy raised or lowered it), the next message sets it again to what is left, keeping what was spent. A
-   * message that is let through counts towards the rate, and for operations by where it came from (`source`).
+   * message that is let through counts towards the rate, and for operations by where it came from (`source`). What the
+   * day's turns spent so far, read here anyway, is kept for the team's dashboard (recordBuilderSpend, not waited for:
+   * it never holds up nor fails the message); the watcher reads the rest before the next day's limit resets it.
    */
   async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
     const { db } = this.config;
@@ -511,13 +514,15 @@ export class Builder {
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
     const previews = await previewSpent(db, owner);
-    const { rows: [limit] } = await db.query(
-      "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, spend_usd, spend_before from builder_agents where owner = $1", [owner, agent]);
+    const { rows: [limit] } = await db.query(`
+      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_usd, spend_before
+      from builder_agents where owner = $1`, [owner, agent]);
     // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
     let before = 0;
     if (limit?.current) {
       before = Number(limit.spend_before);
       const spent = await this.agentSpent(agent);
+      void recordBuilderSpend(db, owner, agent, limit.spend_day, before + spent);
       if (before + spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
       if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner, source);
       // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.

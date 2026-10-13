@@ -39,7 +39,7 @@ camelRun.settings.runReply = body => {
 const REFUSED = { status: "failed", output: null, error: { code: "model_error", message: "This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy" }, usage: { costUsd: 0.0012 } };
 
 beforeEach(async () => {
-  await db.query("truncate bot_insights, bot_releases, bot_versions, bot_ideas, discord_bots, app_bots, ops_events cascade");
+  await db.query("truncate bot_insights, bot_releases, bot_versions, bot_ideas, discord_bots, app_bots, ops_events, profiler_spend_daily cascade");
   await db.query("delete from ops_state");
   camelRun.runs.length = 0;
   camelRun.heal();
@@ -184,10 +184,15 @@ test("the month's cap stops the sweep before a run could pass it; a new month st
   assert.equal(camelRun.runs.length, 2);
   // The tool says what was spent, against the cap.
   assert.deepEqual((await tool().run({})).summary, { month: new Date().toISOString().slice(0, 7), spent_usd: 0.04, cap_usd: 0.08 });
+  // And each UTC day's, for the spend tool.
+  const daily = async () => (await db.query("select to_char(day, 'YYYY-MM-DD') as day, usd::float8 as usd from profiler_spend_daily order by day")).rows;
+  assert.deepEqual(await daily(), [{ day: new Date().toISOString().slice(0, 10), usd: 0.04 }]);
 
   await db.query("update ops_state set value = '{\"month\":\"2000-01\",\"usd\":0.08,\"capUsd\":0.08}' where key = 'profiler_spend'");
   assert.equal((await profiler({ monthlyUsd: 0.08 }).run())?.profiled, 2);
   assert.equal((await spend()).usd, 0.04);
+  // A new month starts the month's from nothing; the day's goes on.
+  assert.deepEqual(await daily(), [{ day: new Date().toISOString().slice(0, 10), usd: 0.08 }]);
   // A cap that isn't a number of dollars is none: nothing runs.
   await db.query("delete from ops_state");
   await db.query("truncate bot_insights");

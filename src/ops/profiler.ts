@@ -20,8 +20,8 @@ import { TEAM_SQL } from "./queries.ts";
  * What it reads, as the founder decided (2026-10-12): the bot's name and description, and its live version's manifest
  * and bundle (bot_versions). Never a draft or saved work, the version's notes (NOTES.md), the idea it began as
  * (bot_ideas), or anything its owner wrote to camel-builder. The model is a stateless camelRun run with no tools, billed
- * to the node's key under a monthly cap of its own (ops_state 'profiler_spend'), never to the bot's or its owner's
- * budget. "Needs a look" is the dashboard's only: nothing is emailed or enforced. Publishing never waits on it.
+ * to the node's key under a monthly cap of its own (ops_state 'profiler_spend'; each UTC day's in profiler_spend_daily,
+ * for the `spend` tool), never to the bot's or its owner's budget. "Needs a look" is the dashboard's only: nothing is emailed or enforced. Publishing never waits on it.
  *
  * The model is GPT-6 Luna (the founder's choice), the first of PREFERRED_MODELS that camelRun lists for the tenant
  * (GET /v1/models?available=true, read at most hourly), or PROFILER_MODEL when it is listed. With none, rounds wait.
@@ -371,12 +371,19 @@ export async function profilerSpend(db: Db, now = new Date()): Promise<{ month: 
   return { month, spent_usd: kept.month === month ? Math.round(Number(kept.usd ?? 0) * 1e6) / 1e6 : 0, cap_usd: Number(kept.capUsd ?? PROFILER_LIMITS.monthlyUsd) };
 }
 
-/** Add `usd` to the month's spend (a new month starts at it), with the cap it is held to. */
-async function addSpend(db: Db, month: string, usd: number, capUsd: number) {
+/**
+ * Add `usd` to the month's spend (a new month starts at it), with the cap it is held to, and to its UTC `day`'s
+ * (profiler_spend_daily, for the `spend` tool), in one statement.
+ */
+async function addSpend(db: Db, month: string, usd: number, capUsd: number, day: string) {
   await db.query(`
+    with daily as (
+      insert into profiler_spend_daily (day, usd) select $4::date, $2::numeric where $2::numeric > 0
+      on conflict (day) do update set usd = profiler_spend_daily.usd + excluded.usd
+    )
     insert into ops_state (key, value, updated_at) values ('profiler_spend', jsonb_build_object('month', $1::text, 'usd', $2::numeric, 'capUsd', $3::numeric)::text, now())
     on conflict (key) do update set updated_at = now(), value = jsonb_build_object('month', $1::text, 'capUsd', $3::numeric, 'usd', $2::numeric
-      + case when ops_state.value::jsonb->>'month' = $1 then coalesce((ops_state.value::jsonb->>'usd')::numeric, 0) else 0 end)::text`, [month, usd, capUsd]);
+      + case when ops_state.value::jsonb->>'month' = $1 then coalesce((ops_state.value::jsonb->>'usd')::numeric, 0) else 0 end)::text`, [month, usd, capUsd, day]);
 }
 
 interface Due {
@@ -583,7 +590,7 @@ export class BotProfiler {
     const cap = this.monthlyUsd;
     const month = new Date(this.now()).toISOString().slice(0, 7);
     // Written each round, so the tool shows the cap, and a new month starts at nothing.
-    await addSpend(db, month, 0, cap);
+    await addSpend(db, month, 0, cap, new Date(this.now()).toISOString().slice(0, 10));
     let spent = (await profilerSpend(db, new Date(this.now()))).spent_usd;
     this.abort = new AbortController();
     for (const due of await dueBots(db, model.id, this.options.perRound ?? PROFILER_LIMITS.perRound)) {
@@ -609,7 +616,8 @@ export class BotProfiler {
         if (outcome.costUsd > 0) {
           spent += outcome.costUsd;
           done.spentUsd += outcome.costUsd;
-          await addSpend(db, month, outcome.costUsd, cap);
+          // The month's is the round's (its cap holds for the round); the day's is when the run ended.
+          await addSpend(db, month, outcome.costUsd, cap, new Date(this.now()).toISOString().slice(0, 10));
         }
         if (this.stopped) { done.stopped = true; break; }
       }
