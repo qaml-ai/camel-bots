@@ -271,6 +271,49 @@ for (const [label, make, skipped] of implementations) {
     await d.abortAction(b, "k1");
     assert.equal(await d.startAction(b, "k1", action), null);
   });
+
+  test(`${label}: the moderation breaker: what a bot destroyed in the window, its trip, and a clean start once it lifts`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, guild } = ids();
+    await d.upsertBot({ id: a, name: `n${a}` });
+    await d.upsertBot({ id: b, name: `n${b}` });
+    const act = (key: string, action: string, n?: number) => d.startAction(a, key, { guild, action, target: "300000000000000001", reason: null, ...(n ? { n } : {}) });
+    // Counted from before Discord answers; `n` summed; a refused one taken back; other actions and bots not counted.
+    await act("k1", "ban");
+    await act("k2", "kick");
+    await d.finishAction(a, "k2");
+    await act("k3", "purge", 40);
+    await act("k4", "timeout");
+    await act("k5", "ban");
+    await d.abortAction(a, "k5");
+    await d.startAction(b, "k1", { guild, action: "ban", target: "300000000000000001", reason: null });
+    assert.equal(await d.destroyed(a, ["ban", "kick"], 600_000), 2);
+    assert.equal(await d.destroyed(a, ["purge"], 600_000), 40);
+    assert.equal(await d.destroyed(a, ["ban", "kick"], 0), 0, "nothing in an empty window");
+    // Tripped once: a second trip while it is on changes nothing.
+    assert.equal(await d.breaker(a), null);
+    const trip = await d.tripBreaker(a, { kind: "members", count: 3, max: 2, guild }, 60_000);
+    assert.deepEqual([trip.kind, trip.count, trip.max, trip.guild], ["members", 3, 2, guild]);
+    assert.ok(Math.abs(trip.until.getTime() - Date.now() - 60_000) < 5_000);
+    assert.deepEqual(await d.tripBreaker(a, { kind: "channels", count: 9, max: 5, guild }, 3_600_000), trip);
+    assert.deepEqual(await d.breaker(a), trip);
+    assert.equal(await d.breaker(b), null);
+    assert.equal(await d.destroyed(a, ["ban", "kick"], 600_000), 2, "still counted while it is on");
+    // Lifted (docs/operations/moderation-breaker.md): what came before doesn't count again, and it can trip anew.
+    if (d instanceof PgBotDirectory) await pg!.db.query("update moderation_breakers set until = now() where bot = $1", [a]);
+    else (d as MemoryBotDirectory).breakers.get(a)!.until = new Date();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(await d.breaker(a), null);
+    assert.equal(await d.destroyed(a, ["ban", "kick"], 600_000), 0);
+    await act("k6", "ban");
+    assert.equal(await d.destroyed(a, ["ban", "kick"], 600_000), 1);
+    const again = await d.tripBreaker(a, { kind: "channels", count: 6, max: 5, guild }, 60_000);
+    assert.deepEqual([again.kind, again.count], ["channels", 6]);
+    if (d instanceof PgBotDirectory) {
+      const { rows } = await pg!.db.query("select trips, notified_at from moderation_breakers where bot = $1", [a]);
+      assert.deepEqual(rows, [{ trips: 2, notified_at: null }]);
+    }
+  });
 }
 
 test("postgres: a guild holds at most 100 bots", { skip }, async () => {

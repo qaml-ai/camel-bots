@@ -6,7 +6,7 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler, sharedIntents,
-  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
+  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
@@ -155,6 +155,8 @@ export interface NodeConfig {
     github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
     writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
   };
+  /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
+  moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -263,7 +265,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
     agents,
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), threads, ...(apps ? { apps } : {}) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {

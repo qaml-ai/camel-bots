@@ -382,7 +382,8 @@ declare module "camel-bots" {
       // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
       // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
       // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
-      // retried event doesn't do it twice.
+      // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
+      // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
       /** Remove a member (they can join again with an invite). */
       kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
       /** Ban a user (a member or not), deleting their recent messages when asked. */

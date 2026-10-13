@@ -18,6 +18,7 @@ import {
   checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
+import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { ValidationError, editBody, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
@@ -70,6 +71,8 @@ export interface DiscordHostOptions {
   createLimiter?: SendLimiter;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
   moderationLimiter?: SendLimiter;
+  /** The moderation breaker's limits (breaker.ts): its defaults unless the node says otherwise. */
+  breaker?: BreakerLimits;
   /** Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them). */
   log?: (message: string) => void;
 }
@@ -121,6 +124,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   readonly #moderationLimiter: SendLimiter;
+  readonly #breaker: BreakerLimits;
   readonly #log: (message: string) => void;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
@@ -145,6 +149,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
+    this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
   }
 
@@ -658,9 +663,30 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
+   * The moderation breaker (breaker.ts), for a destructive action just recorded (`fresh`: by this run, not a retry's
+   * first one, which counted it): refused while the bot's breaker is tripped, and past its kind's limit in the window,
+   * which trips it (its owner is told, and the team: owner-notices.ts, watcher.ts). A refused action is taken back.
+   */
+  async #guard(kind: DestructiveKind, entry: ModerationAction, key: string, fresh: boolean): Promise<void> {
+    let trip = await this.#directory.breaker(this.#bot);
+    if (!trip) {
+      if (!fresh) return;
+      const max = this.#breaker.max[kind];
+      const count = await this.#directory.destroyed(this.#bot, actionsOf(kind), this.#breaker.windowMin * 60_000);
+      if (count <= max) return;
+      trip = await this.#directory.tripBreaker(this.#bot, { kind, count, max, guild: entry.guild }, this.#breaker.cooloffMin * 60_000);
+      console.log(JSON.stringify({ type: "metric", name: "moderation_breaker_tripped", bot: this.#bot, kind, count, max, guild: entry.guild, until: trip.until.toISOString() }));
+      this.#log(breakerMessage(trip, this.#breaker));
+    }
+    if (fresh) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+    throw new HostError(breakerMessage(trip, this.#breaker));
+  }
+
+  /**
    * Take a moderation or role action once per key: counted and rate-limited, recorded before Discord is asked, skipped
    * when a run of the same event did it already, and said in the bot's logs. `gone`: the refusal a run that never heard
-   * back leaves for its retry (a kick's member is gone), taken as done then.
+   * back leaves for its retry (a kick's member is gone), taken as done then. A destructive one (breaker.ts) goes
+   * through the bot's breaker first.
    */
   async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp): Promise<void> {
     this.#take();
@@ -671,6 +697,8 @@ export class DiscordBotHost implements DiscordHost {
       this.#acted = true;
       return;
     }
+    const destructive = DESTRUCTIVE[entry.action];
+    if (destructive) await this.#guard(destructive, entry, key, !prior);
     try {
       await call();
     } catch (error) {
