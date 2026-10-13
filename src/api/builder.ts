@@ -1787,7 +1787,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile and presence on Discord are camel's own: only a bot under its own Discord app has one to change`);
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
             ...(args.status !== undefined ? { presenceStatus: args.status } : {}), ...(args.activityType !== undefined ? { activityType: args.activityType } : {}),

@@ -1,9 +1,11 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
+import { emojiPicture } from "@/lib/image";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
+import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
-import type { BuilderState, PreviewRequest, PreviewRun } from "../types";
+import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
 
@@ -12,7 +14,8 @@ import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, s
  * (docs/builder.md). Its tools reach the chat as `bot__<tool>` with a `bot` argument, and each result starts with
  * `bot: {id, name}`; camelRun's file tools (read, edit) and `ask_user` are bare. Which bot a message is about: the last
  * one it @mentions, else the one being viewed when that's the open one (or none is open), else it asks "Which bot?" (a
- * question input). "publish" asks for an approval (publish_bot) and "my own app" or "token" for a bot token (a url
+ * question input). "publish" asks for an approval (publish_bot), "look" for one of its look (set_bot_profile, Camel's
+ * app only) and "my own app" or "token" for a bot token (a url
  * input at /connect/<id>), as camelRun asks: answering marks the input `answering` until it's settled, a failed answer
  * leaves it pending with its error, and closed calls get camelRun's own words (`lib/inputs.ts`).
  */
@@ -29,6 +32,8 @@ export interface MockActions {
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
+  /** Its look in Discord on Camel's app (set_bot_profile). */
+  look: (id: string, patch: ProfilePatch) => Promise<Record<string, unknown>>;
   /** A preview of the builder's, in the bot's test channel: its draft's `commands`. */
   preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
   /** What the person tried in test channels since the builder was last told: the block that leads their message. */
@@ -145,6 +150,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   const listeners = new Set<() => void>();
   let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
+  // Its workspace's files, by path (a picture the person "sent"), for chat.fileUrl.
+  const files = new Map<string, string>();
   // Messages wait for the turn before them, as camelRun queues them; they show at once, as "sending".
   let queue: Promise<void> = Promise.resolve();
   // The input the running turn waits on, its tool part, and how the turn goes on once it's settled.
@@ -254,7 +261,9 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
             ? await publish(target, version)
             : /\btoken\b|\bown (discord )?app\b/i.test(text)
               ? await token(target)
-              : await build(target, text);
+              : /\blook\b/i.test(text) && !target.bot.app
+                ? await look(target)
+                : await build(target, text);
       // Closed by a new message or stop: nothing more for this turn.
       if (outcome === null) break;
       replies.push(outcome);
@@ -344,6 +353,29 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         { bot: target.bot.id, version },
         async () => JSON.parse(about(target, { version: await actions.rollback(target.bot.id, version) })) as Record<string, unknown>,
         { done: (result) => `@${name} is back on v${version}'s code, as v${made(result)}.`, declined: `OK, @${name} stays as it is.`, failed: `I couldn't roll @${name} back` },
+      );
+    }
+    // Its look in Discord on Camel's app: a name, an About me, and a picture (the attachment's stand-in: its emoji).
+    async function look(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      const displayName = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+      const bio = target.bot.description || `${displayName}, at your service.`;
+      const path = "/workspace/picture.png";
+      const picture = emojiPicture(target.bot.avatarEmoji, "#5865f2");
+      files.set(path, picture);
+      return approved(
+        "bot__set_bot_profile",
+        { bot, displayName, bio, avatar: path },
+        async () => ({ bot: { id: bot, name }, ...(await actions.look(bot, { displayName, bio, avatar: picture })) }),
+        {
+          // As docs/builder.md asks: where it shows, naming the servers that show another bot's look (its result's).
+          done: (result) => {
+            const elsewhere = otherLooks((result as { servers?: ServerIdentity[] }).servers ?? [], bot);
+            return `Done: @${name}'s look is set. In its servers it shows as “${displayName}”${elsewhere ? `, except in ${elsewhere}` : ""}. DMs still show camelBot.`;
+          },
+          declined: `OK, @${name}'s look stays as it is.`,
+          failed: `I couldn't change @${name}'s look`,
+        },
       );
     }
     // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.
@@ -472,6 +504,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
+    async fileUrl(path) {
+      const file = files.get(path);
+      if (!file) throw new Error(`${path}: no such file`);
+      return file;
+    },
     async stop() {
       stopped = true;
       if (waiting) settle({ closed: ABORTED });

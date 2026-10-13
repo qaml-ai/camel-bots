@@ -292,8 +292,9 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.match((await tool("update_app_profile", { app: pebbleApp.id, url: "" })).value, /needs its stream's link/);
   const playing = (await tool("update_app_profile", { app: pebbleApp.id, activityType: "playing" })).value.app;
   assert.deepEqual([playing.activityType, playing.url], ["playing", null]);
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
+  // On the camel app its look is set_bot_profile's, and its presence is camel's.
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on the camel app: .* set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile/);
   assert.match((await tool("update_app_profile", { description: "x" })).value, /Pass bot .* or app \(list_apps\)$/);
 });
 

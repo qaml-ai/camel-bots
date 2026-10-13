@@ -3,7 +3,7 @@ import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
@@ -274,6 +274,11 @@ export const mockApi: Api = {
   async guilds() {
     await latency();
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
+  },
+  // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.
+  async camelBot() {
+    await latency();
+    return { ...CAMEL_BOT };
   },
   async channels(guildId, botId) {
     const app = botId ? find(botId).bot.app : null;
@@ -648,6 +653,7 @@ export const mockApi: Api = {
     // real one lives on the server, with what it's waiting on.
     const chat = (userChat ??= mockUserBuilder(state, {
       release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
+      look: (bot, patch) => mockApi.saveServerProfile(bot, patch),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
       news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
       team: () => {

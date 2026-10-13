@@ -10,6 +10,7 @@ import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
+import { lookInstead, sharesAServer } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
@@ -32,8 +33,8 @@ function useSaveProfile(botId: string) {
 
 /**
  * Its look in Discord on Camel's app (docs/discord-ui.md, "Server profile"): the name, picture, banner and About me
- * camel takes on in its servers, and per server whose look shows there and why: every camel bot in a server is one
- * Discord member, so a server shows the first bot added there with a look.
+ * camelBot takes on in its servers, and per server whose look shows there and why: every Camel bot in a server shows
+ * one look, the first bot added there with a look of its own.
  */
 export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?: () => void }) {
   const profile = useServerProfile(bot.id);
@@ -44,10 +45,8 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
         <b id={titleId} className="font-semibold text-dc-strong">
           Look in Discord
         </b>
-        <span className="text-[13px] text-muted-foreground">
-          In its servers, camel takes on this name and picture, so people see {bot.name}, not camel. The command stays{" "}
-          <code className="font-mono text-foreground">/{bot.name}</code> and Discord keeps the APP tag.
-        </span>
+        <LookIntro bot={bot} data={profile.data} />
+        <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.</span>
       </div>
       {profile.isPending ? (
         <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -61,10 +60,27 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
       ) : (
         <>
           <ProfileForm key={profile.data.profile?.updatedAt ?? "none"} bot={bot} data={profile.data} />
-          {profile.data.servers.length ? <ServerList bot={bot} profile={profile.data.profile} servers={profile.data.servers} onSwitchApp={onSwitchApp} /> : null}
+          <ServerList bot={bot} profile={profile.data.profile} servers={profile.data.servers} onSwitchApp={onSwitchApp} />
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * What its look does, as it stands: with one saved, people see it in its servers; with none, camelBot shows there.
+ * A server that shows another bot's look is named only when there is one.
+ */
+function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined }) {
+  const saved = data?.profile;
+  const instead = data ? lookInstead(data.servers, bot.id) : null;
+  return (
+    <span className="text-[13px] text-muted-foreground">
+      {saved ? `In its servers, people see ${saved.displayName || bot.name} instead of camelBot.` : `Until you set a look, ${bot.name} shows as camelBot in its servers.`} DMs and
+      Discord's add screen always show camelBot.
+      {/* Only where another person's (or bot's) look shows: and the way out. */}
+      {instead ? ` ${instead}: to always show ${bot.name}'s own look, use your own app.` : null}
+    </span>
   );
 }
 
@@ -77,6 +93,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const avatarFile = useRef<HTMLInputElement>(null);
   const bannerFile = useRef<HTMLInputElement>(null);
   const nameId = useId();
+  const nameHintId = useId();
   const nameProblemId = useId();
   const bioId = useId();
   const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
@@ -99,6 +116,12 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   };
   // The preview never shows a refused name: it keeps the one saved.
   const shownName = (nameRefused ? saved?.displayName : name.trim()) || bot.name;
+  // Removing it changes every server it's in: camelBot there, unless another Camel bot there has a look of its own.
+  const removed = !data.servers.length
+    ? `${bot.name}'s look is removed`
+    : sharesAServer(data.servers)
+      ? `${bot.name}'s look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look`
+      : `${bot.name}'s look is removed: it shows as camelBot in all its servers`;
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in. */}
@@ -133,10 +156,10 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           variant="grey"
           className={small}
           disabled={save.isPending}
-          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is its ${bot.avatarEmoji}`)}
+          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is now ${bot.avatarEmoji}`)}
         >
           <Smile aria-hidden />
-          Use its {bot.avatarEmoji}
+          Use {bot.name}'s {bot.avatarEmoji} picture
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}
@@ -154,8 +177,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           if (textChanged && !nameRefused) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
         }}
       >
-        <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">
-          Display name
+        <div className="grid gap-1 text-[13px] text-muted-foreground">
+          <label htmlFor={nameId}>Name people see in its servers</label>
           <input
             id={nameId}
             value={name}
@@ -163,16 +186,21 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             placeholder={bot.name}
             autoComplete="off"
             aria-invalid={!!nameRefused}
-            aria-describedby={nameRefused ? nameProblemId : undefined}
+            aria-describedby={nameRefused ? `${nameProblemId} ${nameHintId}` : nameHintId}
             onChange={(event) => setName(event.target.value)}
             className={cn(field, "h-8", nameRefused && "border-dc-red-text focus:border-dc-red-text")}
           />
-        </label>
-        {nameRefused ? (
-          <p id={nameProblemId} role="alert" className="-mt-2 text-[13px] text-dc-red-text">
-            {nameRefused}
-          </p>
-        ) : null}
+          {/* A known name (a popular bot's, Discord's or camel's own), right under the field. */}
+          {nameRefused ? (
+            <p id={nameProblemId} role="alert" className="text-[13px] text-dc-red-text">
+              {nameRefused}
+            </p>
+          ) : null}
+          {/* What blank means: its own name (src/discord/server-profiles.ts, `nick: display_name ?? name`). */}
+          <span id={nameHintId} className="text-xs">
+            Leave blank to use {bot.name}.
+          </span>
+        </div>
         <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
           About me
           <textarea
@@ -197,8 +225,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             </Button>
           ) : null}
           {saved ? (
-            <Button type="button" variant="text-link" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name} looks like camel again`)}>
-              Use camel's look
+            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, removed)}>
+              Remove {bot.name}'s look
             </Button>
           ) : null}
         </div>
@@ -210,8 +238,18 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** Each of its servers: whose look shows there, and for a shared server, why and who can change it. */
+/**
+ * Each of its servers: whose look shows there, and for a shared server, why and who can change it. In none yet: where
+ * its look will show.
+ */
 function ServerList({ bot, profile, servers, onSwitchApp }: { bot: Bot; profile: BotProfile | null; servers: ServerIdentity[]; onSwitchApp?: () => void }) {
+  if (!servers.length)
+    return (
+      <div className="grid gap-1">
+        <b className="text-[13px] font-semibold text-dc-strong">In its servers</b>
+        <p className="text-[13px] text-muted-foreground">{bot.name} isn't in a server yet. Its look shows once you add it to one.</p>
+      </div>
+    );
   return (
     <div className="grid gap-2">
       <div className="grid gap-0.5">

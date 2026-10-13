@@ -1,13 +1,14 @@
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp } from "@/api/queries";
+import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { approvalWords, closedWords } from "@/lib/approval";
+import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
+import { otherLooks, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -198,6 +199,41 @@ function Arguments({ input, args }: { input?: ChatInput; args: Record<string, un
 }
 
 /**
+ * The pictures a look would get (set_bot_profile's picture and banner, files in camel-builder's workspace), shown as
+ * they are through the chat's signed links; one that can't be shown says so in words.
+ */
+function NewPictures({ images, chat }: { images: NonNullable<ApprovalWords["images"]>; chat: BuilderChat }) {
+  return (
+    <div className="flex flex-wrap items-end gap-3 py-1">
+      {images.map((image) => (
+        <NewPicture key={image.label} label={image.label} path={image.path} chat={chat} />
+      ))}
+    </div>
+  );
+}
+
+function NewPicture({ label, path, chat }: { label: "Picture" | "Banner"; path: string; chat: BuilderChat }) {
+  const link = useQuery({ queryKey: ["builder", "file-url", path], queryFn: () => chat.fileUrl(path), staleTime: 60_000, retry: false });
+  const [broken, setBroken] = useState(false);
+  const banner = label === "Banner";
+  return (
+    <figure className="grid gap-1">
+      {link.data && !broken ? (
+        <img
+          src={link.data}
+          alt={banner ? "Its new banner" : "Its new picture"}
+          onError={() => setBroken(true)}
+          className={cn("border border-input bg-black/20 object-cover", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")}
+        />
+      ) : link.isPending && !broken ? (
+        <span aria-hidden className={cn("bg-black/20", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")} />
+      ) : null}
+      <figcaption className="text-[12.5px] text-muted-foreground">{link.isError || broken ? `${label}: a new one` : `New ${label.toLowerCase()}`}</figcaption>
+    </figure>
+  );
+}
+
+/**
  * The person's one check before what can't be undone: publishing (a new version, or an earlier one again), rolling
  * back, deleting, or any other call that asks first. It runs only once they say so. Only for a bot they have: one
  * missing from their list is looked for again, and the card offers nothing until it's found.
@@ -209,7 +245,20 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   const data = part.result?.data as Record<string, unknown> | undefined;
   const tool = input?.detail.tool ?? part.name;
   const bot = botById(bots, args.bot) ?? appBot(bots, args.app) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
-  const words = approvalWords(tool, args, bot, data);
+  // Its look (set_bot_profile): the servers where another bot's look shows, said only when there are some and only for
+  // a bot with a look already, which stays behind it there (one without may have been added there first: not said);
+  // whether a server has another Camel bot; and its look now, so removing what it doesn't have is left out.
+  const looks = toolName(tool) === "set_bot_profile" && !!bot && !bot.app;
+  const profile = useServerProfile(bot?.id ?? "", looks).data;
+  // Its look as it was when asked: once answered, the look is the new one, so the card keeps what it said. Answered
+  // before this page opened: unknown, so every change is said.
+  const asked = useRef<ApprovalContext["current"]>(undefined);
+  if (input && profile) asked.current = profile.profile;
+  const context: ApprovalContext =
+    looks && bot && profile
+      ? { elsewhere: profile.profile ? otherLooks(profile.servers, bot.id) : null, shared: sharesAServer(profile.servers), current: input ? profile.profile : asked.current }
+      : {};
+  const words = approvalWords(tool, args, bot, data, context);
   const outcome = inputOutcome(part);
   const { problem, answer } = useAnswer(chat);
   const [choice, setChoice] = useState<boolean | null>(null);
@@ -238,7 +287,8 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
 
   // Done: green, except a bot deleted, which is nothing to celebrate.
   const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
-  const generic = !["publish_bot", "rollback_bot", "delete_bot"].includes(toolName(tool));
+  // set_bot_profile's words name every change (its name and About me in full), so no arguments box either.
+  const generic = !["publish_bot", "rollback_bot", "delete_bot", "set_bot_profile"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.
@@ -253,7 +303,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
           {words.confirm}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
-          {words.tone === "green" ? "Not now" : "Cancel"}
+          {words.cancel ?? (words.tone === "green" ? "Not now" : "Cancel")}
         </Button>
       </>
     );
@@ -284,6 +334,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
     <>
       <Embed accent={accent}>
         <p className="font-semibold text-dc-strong">{words.title}</p>
+        {words.images ? <NewPictures images={words.images} chat={chat} /> : null}
         <p className="text-sm">{words.detail}</p>
         {/* A call it has no words for: what it would run with, as it is. */}
         {generic ? <Arguments input={input} args={args} /> : null}

@@ -22,6 +22,23 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/camel-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say */
+        get: operations["getApiCamelbot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/{tool}": {
         parameters: {
             query?: never;
@@ -850,6 +867,16 @@ export interface components {
         UpdateMe: {
             notifyOffline?: boolean;
         };
+        CamelBot: {
+            /** @description Its name as Discord shows it: camelBot */
+            name: string;
+            /** @description Its username as profiles show it in small print: camelBot#8972 */
+            tag: string;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description Its About me */
+            bio: string | null;
+        };
         Guild: {
             id: string;
             name: string;
@@ -1672,6 +1699,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCamelbot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CamelBot"];
                 };
             };
             /** @description An error */
