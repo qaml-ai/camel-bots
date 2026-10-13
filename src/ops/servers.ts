@@ -212,9 +212,13 @@ const createdAt = (id: string) => isSnowflake(id) ? new Date(Number((BigInt(id) 
  * ready own app's for it (kept apart in discord_guilds and app_guilds) merged by its id. `apps` names each app in it;
  * its name and details are the freshest row's that has them (a row's freshness: its gateway write or its count, the
  * later), its member and online counts the latest counted, `joined_at` when the first of our apps joined. Our bots in
- * it are all of theirs, and their last 7 days' used events (USAGE_SQL, as the bots tool's events_7d): counted by bot,
- * so a bot's events and people count in each server it is in; the week's are read once, as (bot, person) pairs, and a
- * person reached by two of its bots is one. Never the owner's id, nor anything of a message.
+ * it are all of theirs, and their last 7 days (USAGE_SQL), by the server each event came from (bot_events.guild): its
+ * used events, quiet ones included (as the bots tool's events_7d), and the people they did something visible for
+ * (quiet use reaches nobody; a person once however many of its bots they used); an event with no server (a DM, a
+ * schedule, an agent's turn started from neither, or one recorded before migrations/063) counts in every server its bot
+ * is in, as all of them did before. `used_7d` and `heard_7d` are the server's own alone: events that came from it, used
+ * (quiet ones included) and heard. The week's events are read once, by bot, person and server. Never the owner's id,
+ * nor anything of a message.
  */
 export async function dashboardServers(db: Db, team: string[]) {
   const { rows } = await db.query(`
@@ -240,20 +244,35 @@ export async function dashboardServers(db: Db, team: string[]) {
     ),
     features as (select distinct on (guild) guild, features from installs where features is not null order by guild, fresh desc),
     bots as (select i.guild, array_agg(distinct x.bot) as bots from installs i cross join lateral unnest(i.bots) x (bot) group by i.guild),
+    -- The week's events, read once: by bot, person and the server each came from, with how many were used and heard.
     pairs as materialized (
-      select e.bot, e.user_id, count(*)::int as n from bot_events e where e.at > now() - interval '7 days' and ${USAGE_SQL("e")} = 'used' group by e.bot, e.user_id
+      select e.bot, e.user_id, e.guild, count(*) filter (where u.usage in ('used', 'quiet'))::int as used,
+        bool_or(u.usage = 'used') as seen, count(*) filter (where u.usage = 'heard')::int as heard
+      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
+      where e.at > now() - interval '7 days' group by e.bot, e.user_id, e.guild
     ),
+    -- The used events that say no server, by bot and person (heard ones left out first: they are most of the rows, and
+    -- each of these is joined to every server its bot is in).
+    unplaced as (
+      select bot, user_id, sum(used)::int as used, bool_or(seen) as seen from pairs where guild is null group by bot, user_id having sum(used) > 0
+    ),
+    -- Each server's used events: its own, and its bots' that say no server.
     week as (
-      select b.guild, sum(p.n)::int as events_7d, count(distinct p.user_id)::int as people_reached_7d
-      from bots b cross join lateral unnest(b.bots) x (bot) join pairs p on p.bot = x.bot group by b.guild
-    )
+      select x.guild, sum(x.used)::int as events_7d, count(distinct x.user_id) filter (where x.seen)::int as people_reached_7d
+      from (
+        select p.guild, p.user_id, p.used, p.seen from pairs p where p.guild is not null and p.used > 0
+        union all
+        select b.guild, u.user_id, u.used, u.seen from bots b cross join lateral unnest(b.bots) x (bot) join unplaced u on u.bot = x.bot
+      ) x group by x.guild
+    ),
+    own as (select guild, sum(used)::int as used, sum(heard)::int as heard from pairs where guild is not null group by guild)
     select s.*, f.features, coalesce(b.bots, '{}') as bots,
       array(select d.name from discord_bots d where d.bot = any(b.bots) order by d.name) as bot_names,
-      coalesce(w.events_7d, 0) as events_7d, coalesce(w.people_reached_7d, 0) as people_reached_7d,
+      coalesce(w.events_7d, 0) as events_7d, coalesce(w.people_reached_7d, 0) as people_reached_7d, coalesce(o.used, 0) as used_7d, coalesce(o.heard, 0) as heard_7d,
       case when s.owner_id is null then null else exists (select 1 from app_bots o where o.bot = any(b.bots) and o.owner = s.owner_id) end as owner_is_builder,
       coalesce(cardinality(b.bots), 0) > 0 and not exists (
         select 1 from unnest(b.bots) x (bot) left join app_bots o on o.bot = x.bot where o.owner is null or not ${TEAM_SQL("o.owner")}) as team
-    from servers s left join features f using (guild) left join bots b using (guild) left join week w using (guild)
+    from servers s left join features f using (guild) left join bots b using (guild) left join week w using (guild) left join own o using (guild)
     order by s.member_count desc nulls last, s.name, s.guild`, [team]);
   return rows.map((row) => {
     const features = row.features as string[] | null;
@@ -264,7 +283,8 @@ export async function dashboardServers(db: Db, team: string[]) {
       verified_or_partnered: features ? features.includes("VERIFIED") || features.includes("PARTNERED") : null,
       boost_tier: row.boost_tier as number | null, created: createdAt(row.guild), joined_at: iso(row.joined_at), counted_at: iso(row.counted_at),
       owner_is_builder: row.owner_is_builder as boolean | null, bots: row.bot_names as string[],
-      events_7d: row.events_7d as number, people_reached_7d: row.people_reached_7d as number, team: row.team as boolean,
+      events_7d: row.events_7d as number, people_reached_7d: row.people_reached_7d as number, used_7d: row.used_7d as number, heard_7d: row.heard_7d as number,
+      team: row.team as boolean,
     };
   });
 }

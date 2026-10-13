@@ -89,7 +89,7 @@ export async function execute(options: {
 /**
  * Run one bot handler for one event, in a fresh v8-exec process. Every `ctx.*` call crosses the bridge to `host`; what
  * the host throws, the bot gets as an error it can catch. Bot errors and limits come back in the outcome; nothing here
- * throws but invalid `limits`.
+ * throws but invalid `limits`. Once it resolves, none of the handler's SQL is running or left to run.
  */
 export async function runEvent(options: { version: BotVersion; event: BotEvent; host: BotHost; limits?: Partial<EventLimits>; pool?: CodeExecutor }): Promise<EventOutcome> {
   const { event, host } = options;
@@ -97,10 +97,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const started = performance.now();
   const logs: Log[] = [];
   const transaction = { open: false };
+  const tools = bridge(host, event, transaction);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
     const { result, cpuMs } = await execute({
-      script: options.version.script, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: bridge(host, event, transaction),
+      script: options.version.script, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: tools,
       ...(options.pool ? { pool: options.pool } : {}),
       onLog: log => {
         logs.push(log);
@@ -122,6 +123,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     if (/timed out/.test(message)) return outcome({ ok: false, reason: "wall", error: `Time limit exceeded: the event took over ${limits.wallMs} ms${message.match(/ while .* still running/)?.[0] ?? ""}` });
     return outcome({ ok: false, reason: "host", error: message.slice(0, 2000) });
   } finally {
+    // A handler stopped by a limit may leave SQL queued behind a statement still running. `host.sql` is the bot's
+    // database, not this event's: what ran later would land in the bot's next event.
+    await tools.end();
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
     if (transaction.open) await host.sql.rollback().catch(() => {});
   }
@@ -251,8 +255,11 @@ class EventFiles {
   }
 }
 
-/** The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge {
+/**
+ * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
+ * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
+ */
+function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge & { end(): Promise<void> } {
   const files = new EventFiles();
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
@@ -309,8 +316,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
   // each starts only once the one before it has settled, so a Promise.all keeps its order, in a transaction or out.
   let statements: Promise<unknown> = Promise.resolve();
+  let ended = false;
   const serial = <T>(statement: () => Promise<T>) => {
-    const result = statements.then(statement);
+    const result = statements.then(() => {
+      if (ended) throw new Error("The handler has stopped: its SQL calls still waiting were not run");
+      return statement();
+    });
     statements = result.catch(() => {});
     return result;
   };
@@ -455,6 +466,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       // The host's errors reach the bot as their message alone.
       try { return (await tools[name as keyof typeof tools](args)) ?? null; }
       catch (error) { throw new Error(errorText(error).slice(0, 2000)); }
+    },
+    async end() {
+      ended = true;
+      await statements;
     },
   };
 }

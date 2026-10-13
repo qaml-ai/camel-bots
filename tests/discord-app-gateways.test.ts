@@ -479,6 +479,15 @@ test("an app's identifies are budgeted: one failing over and over goes offline l
 test("each check keeps an app's commands and buttons reaching its bot: an emptied endpoint is set again, one elsewhere and refused commands are said", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  // Endpoint/command changes happen before the audit's final persistence. Keep that write slow so the
+  // test catches attempts to start the next audit from an intermediate side effect.
+  let completedAudits = 0;
+  const persistProblem = apps.setCommandsProblem.bind(apps);
+  apps.setCommandsProblem = async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await persistProblem(...args);
+    completedAudits++;
+  };
   const app = fakes.add({ owner: ANA });
   await apps.connect(ANA, app.token);
   const ours = apps.interactionsUrl(app.id);
@@ -488,29 +497,32 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }] });
   const checking = (checkMs: number) => new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
   const problem = async () => (await apps.find(app.id))!.commandsProblem;
-  const settled = async (check: () => boolean | Promise<boolean>) => { for (let i = 0; i < 200 && !(await check()); i++) await new Promise(resolve => setTimeout(resolve, 20)); };
 
   const a = checking(0);
   after(() => a.stop());
   await a.reconcile();
   await gateway.until(() => gateway.connections.some(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const audit = async () => {
+    const before = completedAudits;
+    await a.reconcile();
+    await until(() => completedAudits > before);
+    // Let #audit return and its finally clear the in-flight guard before another scenario starts.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
   // The first check, right after connecting: commands registered elsewhere (or never) become the bot's released ones.
-  await a.reconcile();
-  await settled(() => app.commands.length === 1);
+  await audit();
   assert.deepEqual(app.commands.map(c => c.name), ["roll"]);
   assert.equal(await problem(), null);
 
   // A save of the portal's General Information page from a stale tab empties the endpoint: set again at the next check.
   app.endpoint = null;
-  await a.reconcile();
-  await settled(() => app.endpoint === ours);
+  await audit();
   assert.equal(app.endpoint, ours);
   assert.equal(await problem(), null);
 
   // Pointed elsewhere by its owner: left alone, and said, with the portal page to fix it on.
   app.endpoint = "https://example.org/hooks/discord";
-  await a.reconcile();
-  await settled(async () => (await problem()) !== null);
+  await audit();
   assert.equal((await problem())?.kind, "endpoint");
   assert.match((await problem())!.detail, /Interactions Endpoint URL is https:\/\/example\.org\/hooks\/discord, not camel's/);
   assert.equal(app.endpoint, "https://example.org/hooks/discord");
@@ -520,8 +532,7 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
 
   // Emptied: camel's again, and the problem goes.
   app.endpoint = null;
-  await a.reconcile();
-  await settled(async () => (await problem()) === null);
+  await audit();
   assert.equal(app.endpoint, ours);
 
   // Discord refuses the commands: said, and tried again at the next check.
@@ -530,13 +541,11 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
     ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { 0: { name: { _errors: [{ message: "Command name is invalid" }] } } } } }
     : handler!(req);
   await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }, { name: "flip", description: "Flip a coin" }] });
-  await a.reconcile();
-  await settled(async () => (await problem()) !== null);
+  await audit();
   assert.deepEqual([(await problem())?.kind, appHealth((await apps.find(app.id))!).commandsFixUrl], ["registration", undefined]);
   assert.match((await problem())!.detail, /Discord didn't take mochi's slash commands \(Discord refused them: Command name is invalid\)/);
   rest.handler = handler;
-  await a.reconcile();
-  await settled(async () => (await problem()) === null);
+  await audit();
   assert.deepEqual(app.commands.map(c => c.name).sort(), ["flip", "roll"]);
   a.stop();
 
@@ -549,8 +558,10 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   const conn = gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)).at(-1)!;
   app.endpoint = null;
   const id = snowflake();
+  const beforeInteraction = completedAudits;
   gateway.dispatch(conn, gateway.sessionOf(conn)!, "INTERACTION_CREATE", { id, application_id: app.id, type: 2, token: "itok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER }, data: { name: "roll" } });
-  await settled(() => app.endpoint === ours && rest.find("POST", `/interactions/${id}/itok/callback`).length === 1);
+  await until(() => completedAudits > beforeInteraction && rest.find("POST", `/interactions/${id}/itok/callback`).length === 1);
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(app.endpoint, ours);
   const [callback] = rest.find("POST", `/interactions/${id}/itok/callback`);
   assert.deepEqual(callback!.body, { type: 4, data: { content: OVER_GATEWAY, flags: 64 } });

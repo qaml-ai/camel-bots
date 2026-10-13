@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, ScheduleEvent, SqlRow } from "../src/types.ts";
 
@@ -418,6 +418,58 @@ test("a handler stopped mid-transaction is rolled back", { skip, timeout: 30_000
   const outcome = await run(bot, events.message, host, { cpuMs: 200 });
   assert.equal(outcome.reason, "cpu");
   assert.deepEqual({ ...db.prepare("select count(*) as n from n").get() }, { n: 0 });
+});
+
+test("SQL a handler left queued when a limit stopped it never runs; its event ends once the statement running has, then rolls back", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      // The reply lets the statements out of the sandbox before it spins.
+      async message(event, ctx) {
+        ctx.sql.query("select 'slow'");
+        ctx.sql.exec("insert into n values (1)");
+        await ctx.reply("on it");
+        for (;;) {}
+      },
+      async command(event, ctx) {
+        await ctx.sql.transaction(tx => Promise.all([tx.query("select 'slow'"), tx.exec("insert into n values (2)")]));
+      },
+    };
+  `);
+  for (const [event, limits, reason, expected] of [
+    [events.message, { cpuMs: 200 }, "cpu", ["query", "query done", "ended"]],
+    [events.command, { wallMs: 300 }, "wall", ["begin", "query", "query done", "rollback", "ended"]],
+  ] as const) {
+    const { host, db } = fakeHost();
+    db.exec("create table n (v integer)");
+    // The bot's database outlives the event (BotDatabase): a statement run after it would land in the bot's next event.
+    const order: string[] = [];
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    const { exec, query, begin, rollback } = host.sql;
+    host.sql.exec = async (sql, params) => { order.push(sql); return exec(sql, params); };
+    host.sql.query = async (sql, params) => { order.push("query"); await released; order.push("query done"); return query(sql, params); };
+    host.sql.begin = async () => { order.push("begin"); await begin(); };
+    host.sql.rollback = async () => { order.push("rollback"); await rollback(); };
+    // The query finishes only once the guest is gone, so the insert behind it is still queued when the handler stops.
+    const watched: CodeExecutor = {
+      open() {
+        const guest = pool.open();
+        return {
+          get dispatched() { return guest.dispatched; },
+          send: message => guest.send(message),
+          listen: (onMessage, onClose) => guest.listen(onMessage, onClose),
+          end() { guest.end(); setImmediate(release); },
+        };
+      },
+    };
+    const outcome = await runEvent({ version: bot, event, host, limits, pool: watched });
+    order.push("ended");
+    await released;
+    await sleep(20);
+    assert.equal(outcome.reason, reason, outcome.error);
+    assert.deepEqual(order, expected);
+    assert.deepEqual({ ...db.prepare("select count(*) as n from n").get() }, { n: 0 });
+  }
 });
 
 test("kv: get, set, delete and list over the bot's database, with JSON values", { skip, timeout: 30_000 }, async () => {

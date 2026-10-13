@@ -29,7 +29,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -902,8 +902,10 @@ export interface components {
             releasedVersion: number | null;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
-            /** @description ISO 8601: its latest event */
+            /** @description ISO 8601: when it was last used: its latest event that was a use (an event's `used`) */
             lastActivityAt: string | null;
+            /** @description How many of its events in the last 24 hours were uses (an event's `used`) */
+            usesLast24h: number;
             bindings: components["schemas"]["Binding"][];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
             notAddedChannels: {
@@ -1267,7 +1269,7 @@ export interface components {
             wallMs: number;
             cpuMs: number | null;
             at: string;
-            /** @description A command's name or a component's customId; null for messages and schedules */
+            /** @description A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages */
             name: string | null;
             /** @description Who did it; null for schedules */
             user: {
@@ -1276,6 +1278,10 @@ export interface components {
             } | null;
             /** @description Where, when it is a channel the bot is in */
             channelName: string | null;
+            /** @description The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was */
+            ignored: boolean;
+            /** @description It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted */
+            used: boolean;
         };
         BotLog: {
             id: string;
@@ -1289,6 +1295,8 @@ export interface components {
             items: components["schemas"]["BotEvent"][];
             /** @description Pass as ?cursor for older ones */
             nextCursor: string | null;
+            /** @description With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page) */
+            hidden?: boolean;
         };
         LogPage: {
             /** @description Newest first */
@@ -1666,12 +1674,18 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
+                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
                 /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
                 /** @description events_hourly: hour (rows per UTC hour, the default) or day (per UTC day) */
                 by?: string;
+                /** @description cohorts: 1 to 12 sign-up weeks (12 by default) */
+                weeks?: string;
+                /** @description bot_insights: only this category */
+                category?: string;
+                /** @description bot_insights: review, only bots that need a look */
+                risk?: string;
             };
             header?: never;
             path: {
@@ -3121,6 +3135,8 @@ export interface operations {
             query?: {
                 /** @description From a page's nextCursor */
                 cursor?: string;
+                /** @description hide: leave out what the bot ignored (an event's `ignored`); everything by default */
+                ignored?: string;
             };
             header?: never;
             path: {
