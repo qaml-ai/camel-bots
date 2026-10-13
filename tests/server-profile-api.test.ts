@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault, NAME_REFUSED, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { LocalTokenVault, PROFILE_LIMITS } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -139,10 +139,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal(patches().length, 1);
   const theirs = (await api(bo, "GET", `/api/bots/${quiz}/profile`)).body.servers[0];
   assert.equal(theirs.reason, "first");
-  assert.match(theirs.why, /^the first bot added here with a look \(added \d{4}-\d{2}-\d{2}\)$/);
+  assert.equal(theirs.why, "it was added here before any other bot with a look");
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
   // quiz isn't shown: its page says why, and what would change that. There is no choosing.
-  assert.equal(theirs.notShown, "another bot's look is shown here: dice was added first; to show this bot's look, dice's look has to be cleared or dice removed from the server");
+  assert.equal(theirs.notShown, "This bot shows as dice here, because dice was added first. To show this bot's look, dice's owner can remove its look, or someone who manages the server can remove dice. Or switch this bot to its own app.");
   assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
@@ -196,8 +196,8 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, banner: null });
   const look = (await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look;
-  assert.deepEqual([look.shows, look.why.startsWith("the first bot added here with a look"), look.notShown],
-    ["@quiz (someone else's)", true, "another bot's look is shown here: quiz was added first; to show this bot's look, quiz's look has to be cleared or quiz removed from the server"]);
+  assert.deepEqual([look.shows, look.why, look.notShown],
+    ["@quiz (someone else's)", "it was added here before any other bot with a look", "This bot shows as quiz here, because quiz was added first. To show this bot's look, quiz's owner can remove its look, or someone who manages the server can remove quiz. Or switch this bot to its own app."]);
   // A look for dice again: added first, so it's dice's again. Deleting it takes its profile; quiz's shows.
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
@@ -209,11 +209,12 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   await apply();
   assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: "Rolls." }, { bio: "Rolls." }]);
   const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
-  assert.deepEqual([partial.state, partial.error], ["partial", NAME_REFUSED]);
+  const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.";
+  assert.deepEqual([partial.state, partial.error], ["partial", nameRefused]);
   const grant = new URL(partial.grantUrl);
   assert.deepEqual([grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), (BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n], [APP, GUILD, true]);
   assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look,
-    { shows: "@dice", why: partial.why, state: "partial", error: NAME_REFUSED, grantUrl: partial.grantUrl });
+    { shows: "@dice", why: partial.why, state: "partial", error: nameRefused, grantUrl: partial.grantUrl });
   noNickname = false;
   await node!.directory.rolesChanged!(GUILD, { role: GUILD });
   await apply();

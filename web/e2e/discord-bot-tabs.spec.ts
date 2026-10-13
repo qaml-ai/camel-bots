@@ -309,10 +309,15 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // No look yet: camel's own in the preview. Dice Goblins already has another person's camel bot with one, added first.
   await expect(look.getByLabel("Preview")).toContainText("camel");
   const server = look.getByRole("listitem").filter({ hasText: "Dice Goblins" });
-  // Why that one: it was added first with a look, and when.
-  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look (added Oct 1, 2026).");
-  await expect(server).toContainText("Another bot's look is shown here: goblin-gm was added first. To show mochi's look, goblin-gm's look has to be cleared or goblin-gm removed from the server.");
-  await expect(server).toContainText("goblin-gm and mochi share this server's camel identity");
+  // The rule, said once above the servers; then why that one (it was added first), and who can change it, never whose
+  // bot it is.
+  await expect(look).toContainText("Servers mochi is inAll Camel bots in a server share one look in Discord: the look of the first bot added there that has one.");
+  await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because it was added here first.");
+  await expect(server).toContainText(
+    "To show mochi's look, goblin-gm's owner can remove its look, or someone who manages the server can remove goblin-gm. Or switch mochi to your own app.",
+  );
+  await expect(server).not.toContainText("share this server's camel identity");
+  await expect(server).not.toContainText("(added");
   // Nothing to pick: the rule is automatic.
   await expect(server.getByRole("button")).toHaveCount(0);
 
@@ -332,7 +337,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
-  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
+  await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because it was added here first.");
 
   // Back to camel's look.
   await look.getByRole("button", { name: "Use camel's look" }).click();
@@ -341,24 +346,24 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
-  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
+  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner: camel's own look shows here. No bot here has a look yet.");
 });
 
-test("Look in Discord: no date when it isn't known when a bot was added, and a server where only the name didn't change", async ({ page }) => {
+test("Look in Discord: no dates, the bots that show as this one, and a server where only the name didn't change", async ({ page }) => {
   const look = (await open(page, "bot_mochi", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
   const line = (name: string) => look.getByRole("listitem").filter({ hasText: name });
-  // Known: the date. Not known (added before such dates were kept): none, rather than a made-up one.
-  await expect(line("Dice Goblins")).toContainText("the first bot added here with a look (added Oct 1, 2026).");
-  await expect(line("Cozy Corner")).toContainText("Cozy Corner shows mochi's look: the first bot added here with a look.");
-  await expect(line("Cozy Corner")).not.toContainText("(added");
-  // No Change Nickname in Book Club: not a failure. What's missing, that it fixes itself, and the link that grants it.
+  // No date, known or not (whose date it was wasn't clear): "added here first" says it.
+  await expect(line("Dice Goblins")).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because it was added here first.");
+  await expect(look).not.toContainText("(added");
+  // Its look, and the surprise: another bot there shows as it too.
+  await expect(line("Cozy Corner")).toContainText("Cozy Corner: mochi's look shows here.quizzy is in this server too, so it also shows as mochi.");
+  // No Change Nickname in Book Club: not a failure. What's updated, what isn't, that it fixes itself, and the link.
   const book = line("Book Club");
+  await expect(book).toContainText("Book Club: picture and About me updated, name not yet.");
   await expect(book).toContainText("Name not updated");
   await expect(book).not.toContainText("Not updated");
-  await expect(book).toContainText(
-    "Everything but the name is updated. To change its name, camel needs the Change Nickname permission here. Once someone who manages this server grants it, the name updates on its own.",
-  );
-  const grant = book.getByRole("link", { name: "Grant permissions (opens in a new tab)" });
+  await expect(book).toContainText("Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.");
+  const grant = book.getByRole("link", { name: "Let camel change its name (opens Discord in a new tab)" });
   await expect(grant).toHaveAttribute("target", "_blank");
   await expect(grant).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize\?.*guild_id=900000000000000005/);
   await expect(line("Cozy Corner").getByRole("link")).toHaveCount(0);

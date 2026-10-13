@@ -18,7 +18,7 @@
  * their permissions there change (retryRefusedName, from the gateway), as when someone grants it.
  *
  * When a bot was added to a server (discord_bindings.created_at) is unknown (null) for servers it was added to before
- * those times were kept and recorded nowhere else (migrations/070): those sort first, and no date is said.
+ * those times were kept and recorded nowhere else (migrations/071): those sort first, and no date is said.
  */
 
 import { createHash } from "node:crypto";
@@ -128,7 +128,7 @@ export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 export interface ServerBot {
   bot: string;
   name: string;
-  /** When it was first added there; null: before such times were kept (migrations/070), so before any known one. */
+  /** When it was first added there; null: before such times were kept (migrations/071), so before any known one. */
   boundAt: Date | null;
   /** When the bot was made: which of two added at unknown times counts as first (the older bot). */
   madeAt?: Date;
@@ -196,7 +196,7 @@ export interface ServerStatus {
   reason: "first" | "none";
   /** When the identity bot was added there; null: not known (added before such times were kept). */
   identityAddedAt: string | null;
-  /** The reason in words, for camel-builder: "the first bot added here with a look (added 2026-10-12)", no date when unknown. */
+  /** The reason in words, for camel-builder: "it was added here before any other bot with a look". */
   why: string;
   /** When the bot asked about isn't the one shown: why, and what would change it. */
   notShown: string | null;
@@ -213,8 +213,15 @@ export interface ServerStatus {
   grantUrl: string | null;
 }
 
-/** What a partial server's `error` says. */
-export const NAME_REFUSED = "Everything but the name is updated here: camel needs the Change Nickname permission in this server to change its name";
+/** Names in a list, as people say them: "a", "a and b", "a, b and c". */
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** What a partial server's `error` says: what of `member` (what it should show) is updated, and what the name needs. */
+export function nameRefused(member: MemberProfile): string {
+  const parts = [member.avatar && "picture", member.banner && "banner", member.bio && "About me"].filter((part): part is string => !!part);
+  const done = parts.length ? `${listed(parts).replace(/^./, first => first.toUpperCase())} updated here, name not yet.` : "Name not updated here yet.";
+  return `${done} Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.`;
+}
 
 interface Claimed { guild: string; seq: string; attempts: number; applied: MemberProfile | null }
 
@@ -368,14 +375,16 @@ export class ServerProfiles {
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
         reason: shown ? "first" : "none", identityAddedAt: addedAt,
-        why: shown ? `the first bot added here with a look${addedAt ? ` (added ${addedAt.slice(0, 10)})` : ""}` : "camel's own look: no bot here has one yet",
+        why: shown ? "it was added here before any other bot with a look" : "camel's own look: no bot here has one yet",
         notShown: shown && shown.bot !== bot
-          ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+          ? `This bot shows as ${shown.name} here, because ${shown.name} was added first. To show this bot's look, ${shown.owner === viewer
+            ? `remove ${shown.name}'s look, or remove ${shown.name} from the server`
+            : `${shown.name}'s owner can remove its look, or someone who manages the server can remove ${shown.name}`}. Or switch this bot to its own app.`
           : null,
         identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
         state: done && !row.error ? "applied" : partial ? "partial" : row.error && !row.due_at ? "failed" : "pending",
-        error: partial ? NAME_REFUSED : row.error ?? null,
+        error: partial ? nameRefused(member) : row.error ?? null,
         appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
         retryAt: waiting ? new Date(row.due_at).toISOString() : null,
         grantUrl: partial && this.#appId && grant !== null ? grantUrl(this.#appId, row.guild, grant) : null,

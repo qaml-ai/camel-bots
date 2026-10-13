@@ -450,7 +450,7 @@ export function seedState(scenario: string | null): MockState {
   }
   if (scenario === "looks") {
     const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
-    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: null, bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
+    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: appPicture("bot_mochi", "Mochi"), bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
     mochi.bot.bindings.push(
       { guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000001", channelName: "general" },
       { guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" },

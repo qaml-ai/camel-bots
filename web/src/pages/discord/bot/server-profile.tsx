@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, ImagePlus, Loader2, Smile } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
+import { api, type Bot, type BotProfile, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
 import { errorText, keys, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -60,7 +60,7 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
       ) : (
         <>
           <ProfileForm key={profile.data.profile?.updatedAt ?? "none"} bot={bot} data={profile.data} />
-          {profile.data.servers.length ? <ServerList bot={bot} servers={profile.data.servers} /> : null}
+          {profile.data.servers.length ? <ServerList bot={bot} profile={profile.data.profile} servers={profile.data.servers} /> : null}
         </>
       )}
     </section>
@@ -190,58 +190,66 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** Each of its servers: whose look shows there, and for a shared server, who shares it and how to change it. */
-function ServerList({ bot, servers }: { bot: Bot; servers: ServerIdentity[] }) {
+/** Each of its servers: whose look shows there, and for a shared server, why and who can change it. */
+function ServerList({ bot, profile, servers }: { bot: Bot; profile: BotProfile | null; servers: ServerIdentity[] }) {
   return (
     <div className="grid gap-2">
-      <b className="text-[13px] font-semibold text-dc-strong">In its servers</b>
+      <div className="grid gap-0.5">
+        <b className="text-[13px] font-semibold text-dc-strong">Servers {bot.name} is in</b>
+        {/* The rule, once for every row. */}
+        <span className="text-[13px] text-muted-foreground">All Camel bots in a server share one look in Discord: the look of the first bot added there that has one.</span>
+      </div>
       <ul className="grid gap-2">
         {servers.map((server) => (
-          <ServerLine key={server.guildId} bot={bot} server={server} />
+          <ServerLine key={server.guildId} bot={bot} profile={profile} server={server} />
         ))}
       </ul>
     </div>
   );
 }
 
-function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
+/**
+ * One server: whose look shows there and why, in plain sentences that make sense alone. Another bot's look: what
+ * caused it and who can change it (never whose bot it is). This bot's look: which other bots show as it too. The name
+ * refused: what is updated and what's missing, with Discord's page that allows it.
+ */
+function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | null; server: ServerIdentity }) {
   const where = server.guildName ?? "A server";
   const shown = server.identity;
   const isMe = shown?.id === bot.id;
-  const sharing = [...(shown ? [shown.name] : []), ...server.others.map((other) => other.name)];
+  const others = server.others.filter((other) => other.id !== bot.id).map((other) => other.name);
+  let headline: string;
+  let detail: string | null = null;
+  if (!shown) {
+    headline = "camel's own look shows here. No bot here has a look yet.";
+  } else if (isMe) {
+    headline = server.state === "partial" ? updatedButName(profile) : `${bot.name}'s look shows here.`;
+    if (others.length) detail = `${listed(others)} ${others.length === 1 ? "is in this server too, so it also shows" : "are in this server too, so they also show"} as ${bot.name}.`;
+  } else {
+    headline = `${bot.name} shows as ${shown.name}, ${shown.mine ? "your other bot" : "someone else's bot"}, because it was added here first.`;
+    detail = shown.mine
+      ? `To show ${bot.name}'s look, remove ${shown.name}'s look, or remove ${shown.name} from the server. Or switch ${bot.name} to your own app.`
+      : `To show ${bot.name}'s look, ${shown.name}'s owner can remove its look, or someone who manages the server can remove ${shown.name}. Or switch ${bot.name} to your own app.`;
+  }
   return (
     <li className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         {shown ? <span aria-hidden>{shown.emoji}</span> : <CamelAvatar className="size-5" />}
         <span className="min-w-0 flex-1">
-          <strong className="font-semibold text-dc-strong">{where}</strong>{" "}
-          {isMe ? `shows ${bot.name}'s look` : shown ? `shows ${shown.name}'s look${shown.mine ? "" : " (someone else's bot)"}` : "shows camel's own look"}: {whyText(server)}.
+          <strong className="font-semibold text-dc-strong">{where}:</strong> {headline}
         </span>
         <StateChip server={server} />
       </div>
-      {shown && !isMe ? (
-        <p className="text-[13px] text-muted-foreground">
-          Another bot's look is shown here: {shown.name} was added first. To show {bot.name}'s look, {shown.name}'s look has to be cleared or {shown.name} removed from
-          the server.
-        </p>
-      ) : null}
-      {sharing.length > 1 ? (
-        <p className="text-[13px] text-muted-foreground">
-          {listed(sharing)} share this server's camel identity: every camel bot in a server is the same Discord member, so they all reply with one name and picture.
-        </p>
-      ) : null}
+      {detail ? <p className="text-[13px] text-muted-foreground">{detail}</p> : null}
       {server.state === "partial" ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
-          <p className="min-w-0 flex-1 basis-64">
-            Everything but the name is updated. To change its name, camel needs the Change Nickname permission here. Once someone who manages this server
-            grants it, the name updates on its own.
-          </p>
+          <p className="min-w-0 flex-1 basis-64">Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.</p>
           {server.grantUrl ? (
             <Button asChild variant="grey" className={small}>
               <a href={server.grantUrl} target="_blank" rel="noreferrer">
-                Grant permissions
+                Let camel change its name
                 <ExternalLink aria-hidden className="size-3.5" />
-                <span className="sr-only"> (opens in a new tab)</span>
+                <span className="sr-only"> (opens Discord in a new tab)</span>
               </a>
             </Button>
           ) : null}
@@ -258,14 +266,10 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
   );
 }
 
-/**
- * Why the server shows the look it shows (the first bot added there with one, else camel's), in words, with the date it
- * was added in the person's own format (none when it isn't known: added before such dates were kept).
- */
-function whyText(server: ServerIdentity): string {
-  if (server.reason === "none") return "no bot here has one yet";
-  const added = server.identityAddedAt ? new Date(server.identityAddedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
-  return `the first bot added here with a look${added ? ` (added ${added})` : ""}`;
+/** Its look, applied but for the name: "picture and About me updated, name not yet." */
+function updatedButName(profile: BotProfile | null): string {
+  const parts = [profile?.avatarUrl && "picture", profile?.bannerUrl && "banner", profile?.bio && "About me"].filter((part): part is string => !!part);
+  return parts.length ? `${listed(parts)} updated, name not yet.` : "name not updated yet.";
 }
 
 function StateChip({ server }: { server: ServerIdentity }) {

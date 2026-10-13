@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { migrate } from "../src/db.ts";
-import { DiscordRest, NAME_REFUSED, PgBotDirectory, ProfileError, ServerProfiles, cleanText, identityOf, parseImage, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { DiscordRest, PgBotDirectory, ProfileError, ServerProfiles, cleanText, identityOf, parseImage, PROFILE_LIMITS } from "../src/discord/index.ts";
 import { FakeRest, type FakeResponse } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -107,9 +107,9 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const [server] = await profiles.servers(pebble, ANA);
     assert.deepEqual([server.identity, server.state, server.error], [{ id: pebble, name: "pebble", emoji: "🪨", mine: true }, "applied", null]);
     assert.equal((await row(G1)).applied_bot, pebble);
-    // Why it's shown: the first bot added there with a look, and when.
+    // Why it's shown: the first bot added there with a look (when, as data; the words say no date).
     const addedAt = (await db.query("select created_at from discord_bindings where guild = $1 and bot = $2", [G1, pebble])).rows[0].created_at.toISOString();
-    assert.deepEqual([server.reason, server.identityAddedAt, server.why], ["first", addedAt, `the first bot added here with a look (added ${addedAt.slice(0, 10)})`]);
+    assert.deepEqual([server.reason, server.identityAddedAt, server.why], ["first", addedAt, "it was added here before any other bot with a look"]);
 
     // Only what changed is sent again; saving the same thing sends nothing. A rename shows as its name there.
     await profiles.save(pebble, ANA, { displayName: "Pebble the Scorekeeper", bio: "I keep score." });
@@ -128,14 +128,17 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const shared = (await profiles.servers(mochi, BO))[0];
     assert.deepEqual([shared.identity?.id, shared.identity?.mine, shared.others], [pebble, false, [{ id: mochi, name: "mochi", emoji: "🎲", mine: true }]]);
     // Why, on each bot's page: pebble was added first with a look; mochi isn't shown, and what would change that.
-    assert.deepEqual([shared.reason, shared.why.startsWith("the first bot added here with a look (added "), shared.notShown], ["first", true,
-      "another bot's look is shown here: pebble was added first; to show this bot's look, pebble's look has to be cleared or pebble removed from the server"]);
+    // Someone else's bot: its owner can remove its look, or a server manager the bot (never who owns it).
+    const notShown = "This bot shows as pebble here, because pebble was added first. To show this bot's look, pebble's owner can remove its look, or someone who manages the server can remove pebble. Or switch this bot to its own app.";
+    assert.deepEqual([shared.reason, shared.why, shared.notShown], ["first", "it was added here before any other bot with a look", notShown]);
+    // The viewer's own bot: they can do it themselves.
+    assert.equal((await profiles.servers(mochi, ANA))[0].notShown,
+      "This bot shows as pebble here, because pebble was added first. To show this bot's look, remove pebble's look, or remove pebble from the server. Or switch this bot to its own app.");
     assert.equal((await profiles.servers(pebble, ANA))[0].notShown, null);
     // When pebble was added isn't known (before those times were kept): no date is said, and it still counts as first.
     await db.query("update discord_bindings set created_at = null where guild = $1 and bot = $2", [G1, pebble]);
     const unknown = (await profiles.servers(mochi, BO))[0];
-    assert.deepEqual([unknown.identity?.id, unknown.identityAddedAt, unknown.why], [pebble, null, "the first bot added here with a look"]);
-    assert.equal(unknown.notShown, "another bot's look is shown here: pebble was added first; to show this bot's look, pebble's look has to be cleared or pebble removed from the server");
+    assert.deepEqual([unknown.identity?.id, unknown.identityAddedAt, unknown.why, unknown.notShown], [pebble, null, "it was added here before any other bot with a look", notShown]);
     // Only mochi's not known: mochi counts as first. Neither known: the older bot, pebble.
     await db.query("update discord_bindings set created_at = case when bot = $2 then null else now() end where guild = $1", [G1, mochi]);
     assert.equal((await profiles.servers(pebble, ANA))[0].identity?.id, mochi);
@@ -184,7 +187,8 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     assert.deepEqual(patches(G2).slice(-2), [{ nick: "Pebble", bio: "Scores." }, { bio: "Scores." }]);
     const g2 = async () => (await profiles.servers(pebble, ANA)).find(entry => entry.guildId === G2)!;
     status = await g2();
-    assert.deepEqual([status.state, status.error, status.retryAt], ["partial", NAME_REFUSED, null]);
+    assert.deepEqual([status.state, status.error, status.retryAt], ["partial",
+      "Picture and About me updated here, name not yet. Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.", null]);
     const grant = new URL(status.grantUrl!);
     assert.deepEqual([grant.origin, grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), grant.searchParams.get("disable_guild_select")], ["https://discord.com", APP, G2, "true"]);
     assert.ok((BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n, "it asks for Change Nickname");
@@ -266,8 +270,8 @@ test("profiles reach Discord through the queue: only what changed, the identity 
   }
 });
 
-test("migration 070: a binding's real add time where every add of its bot was recorded, else none; servers whose look may change are worked out again", async () => {
-  const { pool } = await testDatabase({ upTo: "068_triage_problems.sql" });
+test("migration 071: a binding's real add time where every add of its bot was recorded, else none; servers whose look may change are worked out again", async () => {
+  const { pool } = await testDatabase({ upTo: "070_triage_status.sql" });
   const db = pool();
   // As in production: ops events began three days ago (035), server profiles a day ago (053).
   await db.query("update schema_migrations set applied_at = now() - interval '72 hours' where name = '035_ops.sql'");
@@ -307,7 +311,7 @@ test("migration 070: a binding's real add time where every add of its bot was re
   await db.query(`insert into guild_bot_profiles (guild, seq, error) values ($1, 3, 'Discord didn''t let camel change its name in this server: its role needs Change Nickname'),
     ($2, 2, 'camel isn''t in this server anymore')`, [G3, G4]);
 
-  assert.ok((await migrate(db)).includes("070_server_profile_fixes.sql"));
+  assert.ok((await migrate(db)).includes("071_server_profile_fixes.sql"));
   const added = async (name: keyof typeof made, guild: string) =>
     (await db.query("select created_at from discord_bindings where guild = $1 and bot = $2", [guild, id(name)])).rows[0].created_at?.getTime() ?? null;
   const event = async (name: keyof typeof made, guild: string) =>
