@@ -256,9 +256,9 @@ async function botFailures(db: Db): Promise<Finding[]> {
 
 /**
  * A bot banning, kicking, timing out or renaming many members at once, or DMing many (counted on their own: spam under
- * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages aren't counted:
- * below the moderation breaker's limit they are an automod's ordinary work, and past it the breaker stops the bot and
- * has its own finding (moderation_breaker).
+ * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages and channels aren't
+ * counted: below the moderation breaker's limits they are ordinary work, and past them the breaker stops the bot and has
+ * its own finding (moderation_breaker).
  */
 const MASS_ACTIONS = ["ban", "kick", "timeout", "setNickname"] as const;
 

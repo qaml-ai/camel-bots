@@ -1436,10 +1436,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "messages" | "reactions" | "members" | "edits";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

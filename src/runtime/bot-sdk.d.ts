@@ -409,12 +409,35 @@ declare module "camel-bots" {
        */
       addMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
       removeMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
-      /** A member's or a role's permissions in a channel the bot made (not @everyone's, a bot role's or its own); null removes them. Needs `channels` and `roles`. */
-      setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions?: ChannelPermissions | null): Promise<void>;
+      /**
+       * A member's or a role's permissions (replacing what they had there; null removes them): in a channel the bot made
+       * (`channels` and `roles`; not @everyone's), or in any channel of its servers with `manageChannels`, @everyone's
+       * too (`{ role: event.guild }`). Never a bot role's or its own.
+       */
+      setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions?: ChannelPermissions | null, options?: ModerationOptions): Promise<void>;
       /** Rename, archive (or reopen) or lock a thread in the bot's channels. */
       editThread(thread: Snowflake, edit: { name?: string; archived?: boolean; locked?: boolean }): Promise<void>;
-      /** Delete a channel or thread the bot made. */
-      deleteChannel(channel: Snowflake): Promise<void>;
+      /** Delete a channel or thread the bot made, or (with `manageChannels`) any in its servers. */
+      deleteChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      // Any channel in the bot's servers needs `manageChannels: true` (its servers are asked for Manage Channels and
+      // Manage Roles); a channel it made, `channels` alone (lock and hide with `roles` too). 30 changes a minute; each in
+      // the audit log with its reason and in the bot's logs. Past 5 channels deleted (not its own) in 10 minutes a bot's
+      // deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
+      /** A channel's settings and who may do what there (`channels` or `manageChannels`). */
+      getChannel(channel: Snowflake): Promise<ChannelInfo>;
+      /** Rename it, set its topic, slowmode (seconds), age restriction, category or position. Discord allows 2 renames or topics per 10 minutes. */
+      editChannel(channel: Snowflake, edit: ChannelEdit, options?: ModerationOptions): Promise<void>;
+      /** Stop @everyone posting there (and in its threads), or let them again; roles allowed to post still can, and so can the bot. */
+      lockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      unlockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Hide it from @everyone (roles allowed to see it still do, and so does the bot), or show it again. */
+      hideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      unhideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      /**
+       * A new channel like this one: its settings, category and permissions, not its messages (its name by default).
+       * A copy of a channel the bot is added to is added too: `/nuke` is clone, then delete the old one.
+       */
+      cloneChannel(channel: Snowflake, options?: ModerationOptions & { name?: string }): Promise<{ id: Snowflake }>;
       /** One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a message. */
       fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
       // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
@@ -548,6 +571,25 @@ declare module "camel-bots" {
     /** Minutes idle before it archives itself: 60, 1440 (the default), 4320 or 10080. */
     autoArchive?: 60 | 1440 | 4320 | 10080;
   }
+
+  /** A channel as getChannel gives it. */
+  export interface ChannelInfo {
+    id: Snowflake;
+    guild: Snowflake;
+    name: string;
+    type: "text" | "voice" | "category" | "announcement" | "stage" | "forum" | "media" | "thread" | "other";
+    topic: string | null;
+    category: Snowflake | null;
+    /** Seconds between a member's messages (0: off). */
+    slowmode: number;
+    nsfw: boolean;
+    position: number;
+    /** Members' and roles' own permissions there; @everyone is the role whose id is the server's. */
+    overwrites: Array<({ user: Snowflake } | { role: Snowflake }) & { allow: ChannelPermission[]; deny: ChannelPermission[] }>;
+  }
+
+  /** `slowmode` 0-21600 seconds; `topic` or `category` null clears it. */
+  export interface ChannelEdit { name?: string; topic?: string | null; slowmode?: number; nsfw?: boolean; category?: Snowflake | null; position?: number }
 
   export interface ChannelOptions {
     /** 1-100 characters (Discord lowercases it and makes spaces dashes). */
@@ -731,6 +773,11 @@ declare module "camel-bots" {
      * asked for Manage Roles, and its owner sees that when publishing it.
      */
     roles?: boolean;
+    /**
+     * It reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there
+     * (@everyone's too): its servers are asked for Manage Channels and Manage Roles, and its owner sees that when publishing it.
+     */
+    manageChannels?: boolean;
     /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
     reactions?: boolean;
     /**

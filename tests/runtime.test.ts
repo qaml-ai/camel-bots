@@ -62,6 +62,13 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       deleteChannel: async channel => record("deleteChannel", channel),
       fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
       setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
+      getChannel: async channel => (record("getChannel", channel), { id: channel, guild: "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 3, overwrites: [{ role: "g1", allow: [], deny: ["send"] }] }),
+      editChannel: async (channel, edit, options) => record("editChannel", channel, edit, options),
+      lockChannel: async (channel, options) => record("lockChannel", channel, options),
+      unlockChannel: async (channel, options) => record("unlockChannel", channel, options),
+      hideChannel: async (channel, options) => record("hideChannel", channel, options),
+      unhideChannel: async (channel, options) => record("unhideChannel", channel, options),
+      cloneChannel: async (channel, options) => (record("cloneChannel", channel, options), { id: "c10" }),
       kick: async (guild, user, options) => record("kick", guild, user, options),
       ban: async (guild, user, options) => record("ban", guild, user, options),
       unban: async (guild, user, options) => record("unban", guild, user, options),
@@ -380,6 +387,42 @@ test("reactions and members run their handlers; the manifest asks for each exact
   // Both or neither.
   await assert.rejects(bundleBot({ "bot.ts": "export default { reaction() {} };" }, "bot.ts", { pool }), /the reaction handler needs `reactions: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.members: true needs a member handler/);
+});
+
+test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { manageChannels: true };
+    export default {
+      async message(event, ctx) {
+        const channel = await ctx.discord.getChannel(event.channel);
+        await ctx.discord.editChannel(event.channel, { slowmode: 30, topic: null }, { reason: "raid" });
+        await ctx.discord.lockChannel(event.channel, { reason: "raid" });
+        await ctx.discord.unlockChannel(event.channel);
+        await ctx.discord.hideChannel(event.channel);
+        await ctx.discord.unhideChannel(event.channel, { reason: "over" });
+        await ctx.discord.setPermissions(event.channel, { role: event.guild }, { deny: ["send"] }, { reason: "lock" });
+        const copy = await ctx.discord.cloneChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.deleteChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.send(copy.id, channel.name + " " + channel.overwrites[0].deny.join());
+      },
+    };
+  `);
+  assert.equal(bot.manifest.manageChannels, true);
+  const { host, calls } = fakeHost({ discord: { deleteChannel: async (channel, options) => { calls.push(["deleteChannel", channel, options]); } } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["getChannel", "c1"],
+    ["editChannel", "c1", { slowmode: 30, topic: null }, { reason: "raid" }],
+    ["lockChannel", "c1", { reason: "raid" }],
+    ["unlockChannel", "c1", {}],
+    ["hideChannel", "c1", {}],
+    ["unhideChannel", "c1", { reason: "over" }],
+    ["setPermissions", "c1", { role: "g1" }, { deny: ["send"] }],
+    ["cloneChannel", "c1", { reason: "nuke" }],
+    ["deleteChannel", "c1", { reason: "nuke" }],
+    ["send", "c10", "general send"],
+  ]);
 });
 
 test("edits and deletes run their handlers with `edits`; anyone's messages, DMs and nicknames reach the host", { skip, timeout: 30_000 }, async () => {

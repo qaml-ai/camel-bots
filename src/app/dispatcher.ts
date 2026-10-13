@@ -240,6 +240,7 @@ export class Dispatcher {
     const app = (await directory.bot(event.bot))?.app;
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
+      manageChannels: manifest.manageChannels === true,
     };
     const modals = Object.keys(manifest.modals ?? {});
     // Its moderation and role actions go in its logs, with the handler's own.

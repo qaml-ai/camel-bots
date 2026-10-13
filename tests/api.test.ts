@@ -478,6 +478,22 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(joined.outcome.ok, true, joined.outcome.error);
   assert.equal(joined.actions[0].message.content, "leave Sam");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "not an emoji" })).status, 400);
+  // A /nuke on any channel: publishing shows what it asks; previews describe it.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { manageChannels: true } satisfies Manifest;
+    export default {
+      async message(event, ctx) {
+        const copy = await ctx.discord.cloneChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.deleteChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.lockChannel(copy.id);
+      },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities, [{ name: "manageChannels", added: true }]);
+  const nuked = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "nuke" })).body;
+  assert.equal(nuked.outcome.ok, true, nuked.outcome.error);
+  assert.deepEqual(nuked.actions.map((action: { note: string }) => action.note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Copied #try as #try, with its settings and permissions (not its messages) (reason: nuke)", "Deleted #try (reason: nuke)", "Locked #try for @everyone",
+  ]);
   // A mod log on edits and deletes, which deletes, DMs and renames: publishing shows what it asks; previews run it.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { edits: true, messages: true, moderation: true } satisfies Manifest;

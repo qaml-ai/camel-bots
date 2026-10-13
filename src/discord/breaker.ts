@@ -24,6 +24,7 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   kick: "members",
   deleteMessage: "messages",
   deleteMessages: "messages",
+  deleteChannel: "channels",
 });
 
 export interface BreakerLimits {

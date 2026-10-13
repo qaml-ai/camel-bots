@@ -95,6 +95,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
   a made channel's people later. Its app gives only permissions it has. There, only messages that address the bot
   reach it (commands and buttons work anywhere).
 - 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
+- `manageChannels: true`: any channel in its servers. `getChannel`, `editChannel`, `lockChannel`, `hideChannel`,
+  `cloneChannel`, `deleteChannel`, `setPermissions` (@everyone: `{ role: event.guild }`). /nuke: clone, then delete.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
 
 ## Moderation, roles, reactions and members
