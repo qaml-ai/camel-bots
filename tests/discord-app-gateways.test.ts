@@ -21,6 +21,10 @@ const pg = await testDatabase();
 const skip = pg ? false : "TEST_DATABASE_URL is not set";
 const rest = await new FakeRest().start();
 const gateway = await new FakeGateway().start();
+// No heartbeats here (the first would come within the hour): at the fake's usual 50 ms, a runner stalled that long has
+// the client beat again before it reads the ack, take the connection for a zombie and resume on a new one, and these
+// tests follow the connection an app identified on. discord-gateway.test.ts covers heartbeats, zombies and resumes.
+gateway.heartbeatInterval = 3_600_000;
 const fakes = new FakeApps();
 rest.handler = req => req.path === "/gateway/bot"
   ? { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } }
@@ -365,9 +369,11 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
 
   const a = holder(60_000);
   await a.reconcile();
-  // Once it has READY: a heartbeat carries the sequence it saw.
-  await gateway.until(() => mine().length === 1 && mine()[0]!.received.some(p => p.op === 1 && p.d >= 1));
+  // Once it has READY: asked for a heartbeat after it, the one it answers with carries the sequence it saw.
+  await gateway.until(() => mine().length === 1 && sent(mine()[0]!, 2).length === 1);
   const [first] = mine();
+  first!.send({ op: 1 });
+  await gateway.until(() => first!.received.some(p => p.op === 1 && p.d >= 1));
   const session = gateway.sessionOf(first!)!;
   await a.handoff();
   await gateway.until(() => first!.closeCode !== undefined);

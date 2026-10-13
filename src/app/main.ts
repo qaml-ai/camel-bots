@@ -66,6 +66,10 @@ const triageLimits = {
   ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
   ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
 };
+// TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
+// triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.
+const alarmPrefixes = (env.TRIAGE_ALARM_PREFIXES ?? "").split(",").map(prefix => prefix.trim()).filter(prefix => /^[A-Za-z0-9_.-]{3,100}$/.test(prefix));
+const triageAlarms = alarmPrefixes.length && env.AWS_REGION ? { prefixes: alarmPrefixes, region: env.AWS_REGION } : undefined;
 if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
@@ -99,7 +103,7 @@ const node = await createNode({
   help: { ...(env.HELP_TO ? { to: env.HELP_TO } : {}) },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
-  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel and Illiana by default.
+  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel, Illiana and lettucee by default.
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
@@ -110,7 +114,7 @@ const node = await createNode({
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
-  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits } } : {}),
+  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
   // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),

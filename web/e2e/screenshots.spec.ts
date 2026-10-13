@@ -65,6 +65,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("table", { name: "Bots" }).getByRole("row").nth(1)).toBeVisible();
     await expect(page.getByRole("table", { name: "Largest servers" })).toBeVisible();
     await page.screenshot({ path: `${DIR}/11-ops-usage-${width}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("tab", { name: "Support" }).click();
+    await expect(page.getByRole("table", { name: "People who got stuck" }).getByRole("row").nth(1)).toBeVisible();
+    await expect(page.getByRole("table", { name: "Needs a look" })).toBeVisible();
+    await page.screenshot({ path: `${DIR}/11b-ops-support-${width}.png`, fullPage: true, animations: "disabled" });
     await page.getByRole("tab", { name: "Health" }).click();
     await expect(page.getByRole("region", { name: "Bot profiler" }).getByRole("meter")).toBeVisible();
     await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem")).toHaveCount(3);
@@ -73,6 +77,10 @@ for (const width of [1440, 390]) {
     await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
     await expect(page.getByRole("region", { name: "Largest servers" }).getByText(/^Shows after the next count/)).toBeVisible();
     await page.screenshot({ path: `${DIR}/13-ops-usage-fresh-${width}.png`, fullPage: true, animations: "disabled" });
+    // A week like production's: many bots flagged, many people stuck; the 10 most serious first.
+    await page.goto("/ops?mock=seeded&fast&mockOps=busy&tab=support");
+    await expect(page.getByRole("button", { name: /^Show all \d+$/ }).first()).toBeVisible();
+    await page.screenshot({ path: `${DIR}/14-ops-support-busy-${width}.png`, fullPage: true, animations: "disabled" });
   });
 }
 

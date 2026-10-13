@@ -31,7 +31,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Email a 6-digit code to an address the user wants to add (it works 15 minutes; a new one replaces the user's older ones). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour for the address or 10 for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent; 503 email_unavailable when this server sends no email */
+        /** Email a 6-digit code to an address the user wants to add (it works 15 minutes; once sent, it replaces the user's older ones). An address counts as its mailbox for the limits (any case, any +tag). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour or 10 a day for the address (whoever asked), or 10 an hour for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent (an older code still works); 503 email_unavailable when this server sends no email */
         post: operations["postApiMeEmailCode"];
         delete?: never;
         options?: never;
@@ -65,7 +65,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send the camel bots team a help request, with what the app knows about the user and the bot attached for the team. 201 with created true; again with the same requestId, 200 with that request. The team is emailed; the user is CC'd on a confirmation when they have an email (replyEmail). 429 help_rate_limited past 5 an hour (with retryAfter) */
+        /** Send the camel bots team a help request, with what the app knows about the user and the bot attached for the team. 201 with created true; again with the same requestId and the same request, 200 with that request; 409 request_changed when that requestId was sent with another topic, bot, blocking or description (send a changed request with a new requestId). The team is emailed; the user is CC'd on a confirmation when they have an email (replyEmail). 429 help_rate_limited past 5 an hour (with retryAfter) */
         post: operations["postApiHelp"];
         delete?: never;
         options?: never;
@@ -80,7 +80,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend and blockers): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -239,7 +239,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch the Message Content intent on (apps in fewer than 100 servers) */
+        /** Switch the Message Content intent on (until the app needs Discord's privileged-intent review) */
         post: operations["postApiAppsBy_appIdMessagecontent"];
         delete?: never;
         options?: never;
@@ -927,7 +927,7 @@ export interface components {
         HelpRequest: {
             /**
              * Format: uuid
-             * @description One per draft, reused when it is sent again: a request is stored once per requestId
+             * @description One per draft, reused when it is sent again unchanged: a request is stored once per requestId (sent again changed: 409 request_changed)
              */
             requestId: string;
             /** @enum {string} */

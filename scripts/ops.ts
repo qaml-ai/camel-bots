@@ -263,6 +263,12 @@ const commands: Record<string, () => Promise<void> | void> = {
       problem: problem.key, class: problem.class, open: problem.open, bots: problem.affected, all: problem.occurrences, oldest: ago(problem.oldest_open), issue: issueOf(problem.issue), next: problem.next,
     })), 70);
     if (body.others.length) table("feature themes and other issues", body.others.map((other: any) => ({ key: other.key, requesters: other.requesters, issue: issueOf(other.issue) })), 90);
+    for (const entry of [...body.problems, ...body.others].filter((entry: any) => entry.issue?.status)) {
+      console.log(`\nstatus of ${entry.key}: ${entry.issue.status}${entry.issue.status_paths?.length ? ` (${entry.issue.status_paths.join(", ")})` : ""}${entry.issue.status_note ? `: ${entry.issue.status_note}` : ""}`);
+    }
+    for (const note of body.notes ?? []) {
+      console.log(`\n--- note for the ${note.requesters.length} who asked for ${note.key} (${note.requesters.join(", ")}); kept here only, nothing is sent ---\n${note.note}`);
+    }
     table(`${body.occurrences.length} open occurrences of users' faults (a draft is kept here only: nothing is sent)`, body.occurrences.map((occurrence: any) => ({
       problem: occurrence.problem, bot: occurrence.bot_name ? `@${occurrence.bot_name}` : occurrence.bot ?? occurrence.finding, owner: occurrence.owner, since: ago(occurrence.opened_at), times: occurrence.count,
       draft: occurrence.draft ? `yes, ${ago(occurrence.drafted_at)}` : "none",
@@ -272,7 +278,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     }
     table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
       at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",
-      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
+      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? write.detail?.note ?? (write.detail?.status ? `${write.detail.status}${write.detail.pr ? ` in #${write.detail.pr}` : ""} ${(write.detail.paths ?? []).join(", ")}` : undefined) ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
     })), 90);
   },
   async reports() {

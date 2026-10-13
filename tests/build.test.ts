@@ -63,10 +63,12 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
   }
 });
 
-test("a typecheck past its memory is stopped, and the next one runs on a new worker", async () => {
+test("a typecheck past its memory is stopped, and the next one runs on a new worker", async t => {
+  // The time limit's clock stands still, so the memory limit stops it: how long that takes is the machine's business
+  // (2 s on a laptop, 21 s on a busy CI runner).
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const builds = new Builds({ workers: 1, wallMs: 60_000, memoryMb: 128 });
   try {
-    // The memory limit, not the (generous) time limit, stops it: how long that takes is the machine's business.
     await assert.rejects(builds.typecheck({ "bot.ts": BOMB }), (error: unknown) =>
       error instanceof BundleError && /^The check used too much memory:\nIt needed over 128 MB/.test(error.message) && error.problems.length === 1);
     assert.deepEqual(await builds.typecheck({ "bot.ts": TEMPLATE }), []);
@@ -76,8 +78,10 @@ test("a typecheck past its memory is stopped, and the next one runs on a new wor
   }
 });
 
-test("typechecks run side by side on the pool's workers, and bundles beside them", async () => {
-  // Limits loose enough for a busy CI runner's cold starts: the bomb holds its worker for seconds before its memory runs out.
+test("typechecks run side by side on the pool's workers, and bundles beside them", async t => {
+  // The time limit runs on the test's clock, so a busy CI runner's cold starts never reach it. The bomb holds its
+  // worker for seconds before its memory runs out (over a minute on a busy runner), until the test ends its time.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const builds = new Builds({ workers: 2, wallMs: 60_000, memoryMb: 512 });
   try {
     // Both workers started, and the library parsed on each (a cold start is slow on a busy machine).
@@ -89,7 +93,8 @@ test("typechecks run side by side on the pool's workers, and bundles beside them
     assert.deepEqual(await builds.typecheck({ "bot.ts": TEMPLATE }), []);
     assert.match(await builds.bundle({ "bot.ts": TEMPLATE }, "bot.ts"), /__bot/);
     assert.equal(stopped, false);
-    await assert.rejects(bomb, /used too much memory/);
+    t.mock.timers.tick(60_000);
+    await assert.rejects(bomb, /took too long:\nIt ran past 60 s/);
   } finally {
     await builds.close();
   }

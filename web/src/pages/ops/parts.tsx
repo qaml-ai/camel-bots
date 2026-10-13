@@ -175,12 +175,13 @@ export interface TableState {
  * A table that scrolls inside its card (its first column held at the left), sorted by any column; with `search`, a
  * search box, a "the team's too" switch and a count above it. With `expand`, a row opens to show more beneath it (its
  * first cell's button, or a click anywhere on it). Search and the switch, the open rows and the sort can be held by the
- * caller (`state`, `open`, `sort`), so they outlast the table (a tab closed and opened again).
+ * caller (`state`, `open`, `sort`), so they outlast the table (a tab closed and opened again). With `more`, only that
+ * many rows show at first (sorted and searched as the whole), and a button shows the rest.
  */
 export function Table<T extends { id: string }>(props: {
   label: string; rows: T[]; columns: ColumnDef<T>[]; initial: Sort<string>; filter?: (rows: T[], state: TableState) => T[];
   search?: string; teamLabel?: string; state?: [TableState, (state: TableState) => void]; above?: ReactNode; expand?: (row: T) => ReactNode;
-  open?: [Set<string>, (open: Set<string>) => void]; sort?: [Sort<string>, (sort: Sort<string>) => void]; maxHeight?: string; empty?: string;
+  open?: [Set<string>, (open: Set<string>) => void]; sort?: [Sort<string>, (sort: Sort<string>) => void]; maxHeight?: string; empty?: string; more?: number;
 }) {
   const own = useState<TableState>({ query: "", team: false });
   const [state, setState] = props.state ?? own;
@@ -189,7 +190,9 @@ export function Table<T extends { id: string }>(props: {
   const ownSort = useState<Sort<string>>(props.initial);
   const [sort, setSort] = props.sort ?? ownSort;
   const { rows, filter } = props;
-  const shown = useMemo(() => sortRows(filter ? filter(rows, state) : rows, sort), [rows, filter, state, sort]);
+  const found = useMemo(() => sortRows(filter ? filter(rows, state) : rows, sort), [rows, filter, state, sort]);
+  const [all, setAll] = useState(false);
+  const shown = props.more && !all ? found.slice(0, props.more) : found;
   const toggle = (id: string) => {
     const next = new Set(open);
     if (next.has(id)) next.delete(id);
@@ -207,7 +210,7 @@ export function Table<T extends { id: string }>(props: {
             className="h-8 max-w-sm min-w-0 flex-1 basis-56 text-sm"
           />
           {props.teamLabel ? <Toggle id={switchId} label={props.teamLabel} checked={state.team} onChange={(team) => setState({ ...state, team })} /> : null}
-          <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums">{count(shown.length)} shown</span>
+          <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums">{count(found.length)} {props.more ? "found" : "shown"}</span>
         </div>
       ) : null}
       <div className="overflow-auto overscroll-x-contain rounded-lg border" style={{ maxHeight: props.maxHeight ?? "34rem" }}>
@@ -299,6 +302,11 @@ export function Table<T extends { id: string }>(props: {
           </tbody>
         </table>
       </div>
+      {props.more && found.length > props.more ? (
+        <Button variant="grey" size="sm" className="mt-2.5" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${count(found.length)}`}
+        </Button>
+      ) : null}
     </>
   );
 }
