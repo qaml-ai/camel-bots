@@ -195,8 +195,13 @@ export class BuilderDm {
     }
     const own = ownWords(text);
     const said = skipped ? `${own}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : own;
+    // Files alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
+    // them. A stopgap until it takes image-only prompts (as agents' sends, src/app/agents.ts).
+    const pictures = files.every(file => file.contentType?.startsWith("image/"));
+    const alone = !led(lead, said).trim() && files.length && !files.some(file => /^(audio|video)\//.test(file.contentType ?? ""))
+      ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
     const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: led(lead, said),
+      text: led(lead, said) || alone,
       requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
       ...(files.length ? { files } : {}),
     });
