@@ -8,7 +8,7 @@ import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, 
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
-import { AboutMeNotes } from "@/components/discord/made-with";
+import { AboutMeNotes, aboutMeTooLongHere } from "@/components/discord/made-with";
 import { TokenField } from "@/components/discord/token-field";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -488,6 +488,8 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const presenceChange = presencePatch(app, presence);
   const problem = presenceChange ? presenceProblem(presence) : null;
   const changed = about !== app.description || presenceChange !== null;
+  // An About me that loaded longer than it takes (written in Discord's developer portal): Save shows, off, until it fits.
+  const aboutTooLong = aboutMeTooLongHere(about, "ownApp");
   const field = "h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
   const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong";
   const line = presenceLine(presence);
@@ -575,12 +577,12 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
             {discordSays(update.error)}
           </p>
         ) : null}
-        {changed ? (
+        {changed || aboutTooLong ? (
           <div>
             <Button
               variant="blurple"
               className={small}
-              disabled={update.isPending || problem !== null}
+              disabled={update.isPending || problem !== null || aboutTooLong}
               onClick={() =>
                 update.mutate(
                   { ...(about !== app.description ? { description: about } : {}), ...presenceChange },

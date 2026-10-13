@@ -322,6 +322,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await look.getByLabel("Display name").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
+  // The preview follows the About me as it's typed, before Save, with the line under it.
+  await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelBots/);
   await look.getByRole("button", { name: "Save" }).click();
   await expect(look.getByRole("alert")).toHaveText(`"Camel" is camel's or Discord's own name. Pick another.`);
   await look.getByLabel("Display name").fill("Mochi the Dice Goblin");
@@ -383,9 +385,13 @@ test("About me stops at its limit, with a quiet count near it; an own app's writ
   const own = page.getByRole("tabpanel");
   await own.getByRole("button", { name: "More profile options" }).click();
   await expect(own.getByLabel("About me")).toHaveValue(long);
-  await expect(own.getByLabel("About me")).toHaveAccessibleDescription(`Camel adds “Made with camelBots · bots.camelai.com” at the end once this is 360 characters or less (now ${long.length}).`);
+  await expect(own.getByLabel("About me")).toHaveAccessibleDescription(
+    `Too long: ${long.length} of 360 characters. Cut ${long.length - 360} to save. Camel adds “Made with camelBots · bots.camelai.com” after your text.`);
+  // Save shows, off, until it fits.
+  await expect(own.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
   await own.getByLabel("About me").fill("Says hi to new members.");
   await expect(own.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  await expect(own.getByRole("button", { name: "Save to Discord" })).toBeEnabled();
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {

@@ -421,7 +421,7 @@ test("an own app's About me: Discord gets it with the made-with line, it's read 
   await d.updateProfile(ANA, app.id, { description: "x".repeat(360) });
   assert.equal([...app.description].length, 400);
   await assert.rejects(d.updateProfile(ANA, app.id, { description: "x".repeat(361) }),
-    (error: AppError) => error.status === 400 && error.message === `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361.`);
+    (error: AppError) => error.status === 400 && error.message === `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361: cut 1.`);
 
   // Connected before the line: a change to its name or picture adds it (once), the owner's text kept. Its presence
   // alone goes by the gateway, with no call to Discord.

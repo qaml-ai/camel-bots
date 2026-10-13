@@ -22,8 +22,8 @@ test("the line, after a blank line, and the room it leaves: 150 on Camel's app, 
   assert.equal(aboutMeMax("camelApp", { line: false }), 190);
   assert.equal(aboutMeMax("ownApp", { line: false }), 400);
   // Refused (for camel-builder, which shortens it): what fits, who adds the line, and how long it is.
-  assert.equal(aboutMeTooLong("camelApp", ` ${"🎲".repeat(151)} `), `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.`);
-  assert.equal(aboutMeTooLong("ownApp", "x".repeat(400)), `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 400.`);
+  assert.equal(aboutMeTooLong("camelApp", ` ${"🎲".repeat(151)} `), `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`);
+  assert.equal(aboutMeTooLong("ownApp", "x".repeat(400)), `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 400: cut 40.`);
 });
 
 test("composed when sent: the person's text, a blank line and the line; the line alone without text", () => {

@@ -46,7 +46,9 @@ export const ABOUT_ME_MAX = Object.freeze({ camelApp: aboutMeMax("camelApp"), ow
 
 /** Why an About me was refused (to camel-builder, and in Settings): longer than fits before the line. */
 export function aboutMeTooLong(app: AboutMeApp, text: string): string {
-  return `About me fits ${aboutMeMax(app)} characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${aboutMeLength(ownAboutMe(text).trim())}.`;
+  const max = aboutMeMax(app);
+  const length = aboutMeLength(ownAboutMe(text).trim());
+  return `About me fits ${max} characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${length}: cut ${length - max}.`;
 }
 
 /** Whether a text (the line taken off) fits before the line. */

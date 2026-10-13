@@ -6,7 +6,7 @@ import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfi
 import { errorText, keys, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
-import { AboutMeNotes, AboutMeText } from "@/components/discord/made-with";
+import { AboutMeNotes, AboutMeText, aboutMeTooLongHere } from "@/components/discord/made-with";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
@@ -83,6 +83,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const nameChanged = name.trim() !== (saved?.displayName ?? "");
   const bioChanged = bio.trim() !== (saved?.bio ?? "");
   const textChanged = nameChanged || bioChanged;
+  // One that loaded longer than it takes (saved before the line, until a node start cuts it): Save shows, off.
+  const bioTooLong = aboutMeTooLongHere(bio, "camelApp");
   const send = (patch: ProfilePatch | null, done: string) => {
     setProblem(null);
     save.mutate(patch, { onSuccess: () => toast.success(done), onError: (error) => setProblem(errorText(error)) });
@@ -119,7 +121,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             <strong className="truncate font-semibold text-dc-strong">{saved ? shownName : "camel"}</strong>
             <AppTag />
           </div>
-          {saved ? <AboutMeText text={saved.bio} app="camelApp" className="text-[13px] text-muted-foreground" /> : null}
+          {saved ? <AboutMeText text={bio} app="camelApp" className="text-[13px] text-muted-foreground" /> : null}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -152,7 +154,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         onSubmit={(event) => {
           event.preventDefault();
           // Only what changed: a new name alone never fails on the About me it has.
-          if (textChanged) {
+          if (textChanged && !bioTooLong) {
             send({ ...(nameChanged ? { displayName: name.trim() || null } : {}), ...(bioChanged ? { bio: bio.trim() || null } : {}) }, `${bot.name}'s look is saved`);
           }
         }}
@@ -183,8 +185,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {textChanged ? (
-            <Button type="submit" variant="blurple" className={small} disabled={save.isPending}>
+          {textChanged || bioTooLong ? (
+            <Button type="submit" variant="blurple" className={small} disabled={save.isPending || bioTooLong}>
               Save
             </Button>
           ) : null}

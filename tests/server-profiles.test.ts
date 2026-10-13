@@ -39,7 +39,7 @@ test("images, names and bios are checked as Discord takes them", () => {
   // The line typed (or pasted) by the person is taken off first: it neither counts nor shows twice.
   assert.equal(cleanText(`${"x".repeat(150)}\n\n${MADE_WITH_LINE}\n${MADE_WITH_LINE}`, "bio"), "x".repeat(150));
   assert.equal(cleanText(MADE_WITH_LINE, "bio"), null);
-  assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.` });
+  assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.` });
   for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde"]) refused(() => cleanText(name, "displayName"), "reserved");
   assert.equal(cleanText("camelot", "displayName"), "camelot");
 });
@@ -311,7 +311,7 @@ test("the made-with line: servers whose look was set before it get it once after
     assert.ok(fitted.endsWith("…") && [...fitted].length <= 150 && long.startsWith(fitted.slice(0, -1)));
     assert.equal((await profiles.save(pebble, ANA, { displayName: "Pebble!" }))!.bio, fitted);
     await assert.rejects(profiles.save(pebble, ANA, { bio: long }), (error: unknown) => error instanceof ProfileError && error.message ===
-      `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${[...long].length}.`);
+      `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${[...long].length}: cut ${[...long].length - 150}.`);
     await dueNow();
     while (await profiles.runDue()) await dueNow();
     assert.deepEqual(patches(G1).at(-1), { nick: "Pebble!", bio: about(fitted) });
