@@ -332,16 +332,28 @@ The route is always created. The nodes use it only once `mail_feedback_enabled` 
 set (`src/api/mail.ts`). The identity, `mail.camelai.com`, is camelRun's and is not touched, so camelRun's email is
 unaffected. Feedback forwarding to the sender goes on too.
 
-Turning it on, in this order:
+Turning it on, in this order, after the infrastructure and rollout are approved. Keep the Get help PR **unmerged**
+until step 7: a merge to main automatically deploys after CI passes, and Get help and email codes are available as
+soon as that image runs. `mail_feedback_enabled` gates their feedback route, not those features. For this staged
+prerequisite, run the applies from the **reviewed, unmerged PR checkout**. This is an exception to the usual main-only
+apply guidance; the checkout must include current main's infrastructure changes.
 
-1. Merge the app change. Its deploy changes nothing yet: without `SES_CONFIGURATION_SET` the node sends as before.
-2. `infra/apply.sh`. The plan creates five resources (the configuration set, its event destination, the topic, its
-   policy, the subscription) and updates `aws_iam_role_policy.task` in place. No task definition or service changes.
-   SNS emails support@camelai.com ("AWS Notification - Subscription Confirmation").
+1. Use the production AWS credentials for account 904534089871, region us-west-2, and the required
+   `CLOUDFLARE_API_TOKEN`. Inspect the reviewed checkout and its plan before applying.
+2. Create the route while leaving it out of the tasks' environment:
+
+   ```sh
+   infra/apply.sh mail_feedback_enabled=false mail_feedback_email=support@camelai.com
+   ```
+
+   For this mail change, expect five new resources (the configuration set, its event destination, the topic, its
+   policy, the subscription) and an in-place update to `aws_iam_role_policy.task`. Review any other changes before
+   proceeding; this stage needs no service or task definition changes. SNS emails support@camelai.com
+   ("AWS Notification - Subscription Confirmation").
 3. Someone at support clicks "Confirm subscription" within 48 hours. If nobody does, SNS deletes the pending
    subscription, and running `infra/apply.sh` again sends a new confirmation.
-4. Check it is confirmed. The subscription has a real ARN, not `PendingConfirmation`, and `PendingConfirmation` is
-   `false`:
+4. Check it is confirmed. The subscription for support@camelai.com has a real ARN, not `PendingConfirmation`, and
+   `PendingConfirmation` is `false`:
 
    ```sh
    aws sns list-subscriptions-by-topic --region us-west-2 \
@@ -349,22 +361,47 @@ Turning it on, in this order:
    aws sns get-subscription-attributes --region us-west-2 --subscription-arn <that ARN> --query Attributes.PendingConfirmation
    ```
 
-5. Turn it on. This replaces both task definitions: Terraform registers a new revision of each with `image_tag` and the
-   new environment. The services keep running their own revisions, because they ignore `task_definition`. `apply.sh`
-   refuses to switch it on while the subscription is unconfirmed:
+   Then wait for any Deploy run to finish and hold other merges and deployments through step 6. Capture the running
+   task definition ARNs for rollback and read their images from ECS, not from Terraform state or its stored
+   `image_tag`. Both services must be stable and running the same image; otherwise resolve that before proceeding.
 
    ```sh
-   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh mail_feedback_enabled=true
+   nodes_before=$(aws ecs describe-services --region us-west-2 --cluster camel-bots --services camel-bots --query 'services[0].taskDefinition' --output text)
+   gateway_before=$(aws ecs describe-services --region us-west-2 --cluster camel-bots --services camel-bots-gateway --query 'services[0].taskDefinition' --output text)
+   nodes_image=$(aws ecs describe-task-definition --region us-west-2 --task-definition "$nodes_before" --query 'taskDefinition.containerDefinitions[0].image' --output text)
+   gateway_image=$(aws ecs describe-task-definition --region us-west-2 --task-definition "$gateway_before" --query 'taskDefinition.containerDefinitions[0].image' --output text)
+   test "$nodes_image" = "$gateway_image" || { echo 'The services run different images; stop here.'; exit 1; }
+   running_tag=${nodes_image##*:}
    ```
 
-6. Deploy the running tag (`infra/ecs-deploy.sh <tag>`, as in "The credential"), or let the next deploy from main do
-   it. Each new revision copies the family's latest revision, which is now Terraform's, and swaps in the image. Before
-   rolling, compare that revision's container definition with the running one. Only the image and
-   `SES_CONFIGURATION_SET` should differ.
-7. Then check that `help_email_failed`, `email_code_failed`, `issue_report_email_failed` and `ops_alert_email_failed`
-   stay absent from the logs. A send naming a configuration set the role may not use, or one that does not exist,
-   fails. Optionally, and only with the rollout's approval, because it emails support: send one message in the set to
-   SES's mailbox simulator to see a notification arrive.
+5. Turn it on, preserving that live image tag. This replaces both Terraform-managed task definitions: it registers a
+   new revision of each with the existing image and the new environment. The services keep running their own
+   revisions, because they ignore `task_definition`. `apply.sh` refuses first activation while the subscription is
+   unconfirmed:
+
+   ```sh
+   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
+     infra/apply.sh mail_feedback_enabled=true image_tag="$running_tag"
+   ```
+
+6. Compare each family's latest definition with the recorded running one. The image, secrets and other application
+   settings must be preserved; the intended environment change is `SES_CONFIGURATION_SET=camel-bots-mail`. Confirm
+   no competing deploy has changed either service, then activate the environment with the **explicit existing tag**:
+
+   ```sh
+   infra/ecs-deploy.sh "$running_tag"
+   ```
+
+   Do not omit the argument: that would build and deploy the unmerged feature checkout. The script copies each
+   family's latest definition and sets its image to the supplied tag. Verify both services are healthy on that image
+   and their running definitions contain `SES_CONFIGURATION_SET=camel-bots-mail`. The old image ignores the variable;
+   this prepares the environment without releasing Get help.
+7. Now merge the approved Get help PR. Its automatic deploy uses the merged commit's image and preserves the latest
+   definitions' environment, so its first emails use the confirmed feedback route. Verify the new image and the
+   variable on both services, then check that `help_email_failed`, `email_code_failed`, `issue_report_email_failed`
+   and `ops_alert_email_failed` stay absent from the logs. A send naming a configuration set the role may not use, or
+   one that does not exist, fails. Optionally, and only with the rollout's approval, because it emails support: send
+   one message in the set to SES's mailbox simulator to see a notification arrive.
 
    ```sh
    aws sesv2 send-email --region us-west-2 --configuration-set-name camel-bots-mail \
@@ -379,8 +416,9 @@ address again and the new subscription is confirmed. `apply.sh` warns about this
 
 - To stop sending in the set: run `ALLOW_DESTROY='…both task definitions…' infra/apply.sh mail_feedback_enabled=false`,
   then deploy the running tag. Email goes back to SES's default, with feedback forwarded to the sender.
-- If email is failing and cannot wait, first point both services back at the revisions they ran before step 6 (same
-  image, no `SES_CONFIGURATION_SET`):
+- If email is failing and cannot wait, first point both services back at the pre-activation revisions recorded in
+  step 4 (`nodes_before` and `gateway_before`, without `SES_CONFIGURATION_SET`). If step 7 has shipped, this also
+  rolls back the feature image; leave its additive database migration in place:
 
   ```sh
   aws ecs update-service --cluster camel-bots --service <service> --task-definition <family>:<revision>
