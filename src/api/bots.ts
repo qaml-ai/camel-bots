@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji, parseImage, pictureUrl,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -15,7 +15,7 @@ import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
-import { appHealth, avatarUrl } from "./apps.ts";
+import { appHealth, avatarUrl, bannerUrl } from "./apps.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
@@ -108,6 +108,22 @@ export function filePath(path: string): string {
   if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
   return path;
 }
+
+/** The shared app's own profile on Discord (Bots.camelProfile). */
+export interface CamelProfile {
+  /** Its display name (its global name, else its username): camelBot. */
+  name: string;
+  username: string;
+  /** Its username's number (camelBot#8972); null without one. */
+  discriminator: string | null;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  /** Its About me. */
+  bio: string | null;
+}
+/** What the shared app's profile is while Discord hasn't said. */
+const CAMEL_PROFILE: CamelProfile = Object.freeze({ name: "camelBot", username: "camelBot", discriminator: null, avatarUrl: null, bannerUrl: null, bio: null });
+const CAMEL_PROFILE_MS = 10 * 60_000;
 
 export interface BotsDeps {
   db: Db;
@@ -319,6 +335,38 @@ export class Bots {
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
   }
 
+  #camel: { at: number; profile: Promise<CamelProfile> } | null = null;
+
+  /**
+   * The shared app's own profile on Discord (its bot user, GET /users/@me, and its About me, the application's
+   * description), as a server shows it where no bot has a look, and behind a look's empty fields. Asked of Discord at
+   * most every 10 minutes; while Discord doesn't answer, the last answer (or just its name).
+   */
+  camelProfile(): Promise<CamelProfile> {
+    const now = Date.now();
+    if (this.#camel && now - this.#camel.at < CAMEL_PROFILE_MS) return this.#camel.profile;
+    const last = this.#camel?.profile;
+    const profile = (async (): Promise<CamelProfile> => {
+      const [user, app] = await Promise.all([
+        this.deps.rest.get<{ id: string; username: string; discriminator?: string; global_name?: string | null; avatar?: string | null; banner?: string | null; bio?: string }>("/users/@me"),
+        this.deps.rest.get<{ description?: string }>("/applications/@me").catch(() => ({ description: "" })),
+      ]);
+      return {
+        name: user.global_name || user.username, username: user.username,
+        discriminator: user.discriminator && user.discriminator !== "0" ? user.discriminator : null,
+        avatarUrl: avatarUrl(user.id, user.avatar ?? null), bannerUrl: bannerUrl(user.id, user.banner ?? null),
+        bio: user.bio || app.description || null,
+      };
+    })().catch(async error => {
+      console.error(JSON.stringify({ type: "camel_profile_failed", error: (error as Error).message }));
+      // Asked again a minute later, not at once.
+      this.#camel = { at: now - CAMEL_PROFILE_MS + 60_000, profile: last ?? Promise.resolve(CAMEL_PROFILE) };
+      return last ?? CAMEL_PROFILE;
+    });
+    this.#camel = { at: now, profile };
+    return profile;
+  }
+
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
   async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
     const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
@@ -330,7 +378,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -353,7 +401,9 @@ export class Bots {
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids);
     return rows.map(row => ({
-      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji,
+      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
+      picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
       releasedVersion: row.version,
       // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
@@ -415,8 +465,11 @@ export class Bots {
    * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
    * never on Camel's app: its profile is made under the app, so no server's names constrain it.
    */
-  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; appId?: string }) {
+  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
     if (containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    // An uploaded picture is a bot on Camel's app's: under its own app, the app's picture is its picture.
+    if (input.picture !== undefined && input.appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
+    const picture = input.picture === undefined ? null : parseImage(input.picture, "avatar");
     let name: string;
     if (input.appId) {
       const app = await this.apps().owned(user, input.appId).catch(error => { throw this.conflict(error); });
@@ -431,8 +484,11 @@ export class Bots {
     const bot = `b${randomBytes(8).toString("hex")}`;
     // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
     // holds an app without an owner.
-    await this.deps.db.query(input.avatarEmoji ? "insert into app_bots (bot, owner, avatar_emoji) values ($1, $2, $3)" : "insert into app_bots (bot, owner) values ($1, $2)",
-      [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
+    const columns: Record<string, unknown> = {
+      bot, owner: user, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
+      ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
+    };
+    await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
     try {
       // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
       await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
@@ -450,10 +506,17 @@ export class Bots {
     return this.get(user, bot);
   }
 
-  /** A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; paused?: boolean }) {
+  /**
+   * A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. So is an
+   * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour.
+   */
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean }) {
     await this.owned(user, bot);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    if (input.picture !== undefined && (await this.deps.admin.directory.bot(bot))?.app) {
+      throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
+    }
+    const picture = input.picture == null ? null : parseImage(input.picture, "avatar");
     if (input.name !== undefined || input.description !== undefined) {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {
@@ -464,9 +527,22 @@ export class Bots {
       catch (error) { throw this.conflict(error); }
     }
     await this.deps.db.query(`
-      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused), updated_at = now() where bot = $1`,
-      [bot, input.avatarEmoji ?? null, input.paused ?? null]);
+      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
+        avatar_color = case when $4 then $5 else avatar_color end,
+        picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
+        picture_hash = case when $6 then $9 else picture_hash end, updated_at = now()
+      where bot = $1`,
+      [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
+        input.picture !== undefined, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null]);
     return this.get(user, bot);
+  }
+
+  /** A bot's public picture by its hash: an image of its server profile, or the picture uploaded for it in Camel. */
+  async pictureFile(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
+    const profile = await this.profiles.picture(bot, hash);
+    if (profile) return profile;
+    const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
+    return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
   }
 
   // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one
@@ -486,8 +562,11 @@ export class Bots {
     }
     const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
-    if (input === null) await this.profiles.clear(bot);
-    else await this.profiles.save(bot, user, input);
+    if (input === null) {
+      await this.profiles.clear(bot);
+      // Back to camel's look: in Camel it shows its emoji again, so an uploaded picture goes too.
+      await this.deps.db.query("update app_bots set picture = null, picture_type = null, picture_hash = null where bot = $1", [bot]);
+    } else await this.profiles.save(bot, user, input);
     void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
     return this.serverProfile(user, bot);
   }

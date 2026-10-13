@@ -1605,7 +1605,10 @@ export class Builder {
               ...(args.banner !== undefined ? { banner: await picture(args.banner) } : {}),
             };
             if (!Object.keys(input).length) throw new Error("Nothing to change: pass displayName, bio, avatar, banner or clear");
-            return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, input) };
+            const saved = await bots.saveServerProfile(caller.owner, found.id, input);
+            // Its picture is the bot's everywhere: Camel shows it too ("none": its emoji again).
+            if (input.avatar !== undefined) await bots.update(caller.owner, found.id, { picture: input.avatar });
+            return { bot: found, ...saved };
           }, async kept => kept);
         },
       }),

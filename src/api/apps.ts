@@ -5,7 +5,7 @@ import { AppFlags, appInstallUrl } from "../discord/index.ts";
 
 const cdn = "https://cdn.discordapp.com";
 export const avatarUrl = (user: string, hash: string | null) => hash ? `${cdn}/avatars/${user}/${hash}.png?size=256` : null;
-const bannerUrl = (user: string, hash: string | null) => hash ? `${cdn}/banners/${user}/${hash}.png?size=600` : null;
+export const bannerUrl = (user: string, hash: string | null) => hash ? `${cdn}/banners/${user}/${hash}.png?size=600` : null;
 const hasContent = (flags: number) => (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
 const hasMembers = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0;
 

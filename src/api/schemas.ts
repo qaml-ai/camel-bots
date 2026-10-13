@@ -56,6 +56,8 @@ export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
   description: z.string(), avatarEmoji: z.string(),
+  avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),
+  picture: z.string().nullable().describe("On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its"),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
@@ -69,6 +71,11 @@ export const Bot = z.object({
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
+/** The colour behind a bot's emoji. */
+const avatarColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour as #rrggbb").transform(color => color.toLowerCase());
+/** A bot's picture, as a data: URI (PNG, JPEG or GIF, 700 KB at most). */
+const botPicture = z.string().max(1_000_000);
+
 /** Bot names are its slash command (`/mochi`): lowercase letters, digits, - and _. Spaces become dashes. */
 const botName = z.string().trim().min(1).max(32).transform(name => name.toLowerCase().replace(/\s+/g, "-"))
   .pipe(z.string().regex(/^[a-z0-9_-]{1,32}$/, "1-32 letters, digits, - or _"));
@@ -77,6 +84,8 @@ export const CreateBot = z.object({
   name: botName.optional().describe("On the camel app: its name, free among the user's bots"),
   description: z.string().trim().min(1).max(100),
   avatarEmoji: z.string().min(1).max(16).optional(),
+  avatarColor: avatarColor.optional(),
+  picture: botPicture.optional().describe("On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most)"),
   appId: snowflake.optional().describe("Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app"),
 }).refine(input => (input.name === undefined) !== (input.appId === undefined), "Give either name (a bot on the camel app) or appId (a bot under your own Discord app)")
   .meta({ id: "CreateBot", description: "Exactly one of name and appId" });
@@ -88,6 +97,7 @@ export const StartIdea = z.object({
   name: botName.describe("Its name: numbered (name-2, …) when the user has a bot by that name"),
   description: z.string().trim().min(1).max(100),
   avatarEmoji: z.string().min(1).max(16).optional(),
+  avatarColor: avatarColor.optional(),
 }).meta({ id: "StartIdea" });
 export const IdeaStarted = z.object({
   bot: Bot,
@@ -96,6 +106,8 @@ export const IdeaStarted = z.object({
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
+  avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
+  picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
 }).meta({ id: "UpdateBot" });
 
 export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).meta({ id: "FileEntry" });
@@ -327,6 +339,11 @@ export const UpdateBotProfile = z.object({
   avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
+export const CamelProfile = z.object({
+  name: z.string().describe("Its display name: camelBot"), username: z.string(),
+  discriminator: z.string().nullable().describe("Its username's number (camelBot#8972); null without one"),
+  avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(), bio: z.string().nullable().describe("Its About me"),
+}).meta({ id: "CamelProfile", description: "The shared camel app's own profile on Discord: what a server shows where no camel bot has a look, and behind a look's empty fields (its banner and About me)" });
 export const BotProfile = z.object({
   displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   updatedAt: z.string().describe("ISO 8601"),

@@ -333,11 +333,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const user = signedIn(context).user.id;
     const input = await body(request, S.StartIdea);
     const started = await ideas.start(user, params.id, async () =>
-      (await bots.create(user, { name: await bots.freeName(user, input.name), description: input.description, ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}) })).id);
+      (await bots.create(user, {
+        name: await bots.freeName(user, input.name), description: input.description,
+        ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
+      })).id);
     return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
   });
 
   // The user.
+  // The shared app's own profile on Discord, for the web's previews: public, as on Discord.
+  route("GET", "/api/camel/profile", async () => ok(S.CamelProfile, await bots.camelProfile()));
   route("GET", "/api/me", async (_request, _params, context) => {
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
@@ -614,10 +619,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
         return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
       }
-      // A bot's profile picture, public as it is on Discord: by its hash, so cached for good.
+      // A bot's profile picture (or the picture uploaded for it in Camel), public as it is on Discord: by its hash, so
+      // cached for good.
       const picture = request.method === "GET" && PICTURE_PATH.exec(path);
       if (picture) {
-        const found = await bots.profiles.picture(picture[1]!, picture[2]!);
+        const found = await bots.pictureFile(picture[1]!, picture[2]!);
         if (!found) return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
         return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
       }
@@ -648,6 +654,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/camel/profile", summary: "The shared camel app's own profile on Discord (its bot user's name, avatar and banner, and its About me), read from Discord at most every 10 minutes: what a server shows where no camel bot has a look, and behind a look's empty banner and About me. No sign-in needed", response: S.CamelProfile },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   {
@@ -677,11 +684,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
-  { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
+  { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
-  { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camel's own (or another camel bot's there)", response: S.ServerProfile },
+  { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camel's own (or another camel bot's there), and its uploaded picture goes too (Camel shows its emoji again)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
