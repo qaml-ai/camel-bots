@@ -18,7 +18,7 @@
  * their permissions there change (retryRefusedName, from the gateway), as when someone grants it.
  *
  * When a bot was added to a server (discord_bindings.created_at) isn't known (added_known false) for servers it was
- * added to before those times were kept and recorded nowhere else (migrations/071): those sort first, and no date is
+ * added to before those times were kept and recorded nowhere else (migrations/073): those sort first, and no date is
  * said. created_at itself is never null, so code from before that migration reads it as it did.
  */
 
@@ -129,7 +129,7 @@ export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 export interface ServerBot {
   bot: string;
   name: string;
-  /** When it was first added there; null: not known, before such times were kept (migrations/071), so before any known one. */
+  /** When it was first added there; null: not known, before such times were kept (migrations/073), so before any known one. */
   boundAt: Date | null;
   /** When the bot was made: which of two added at unknown times counts as first (the older bot). */
   madeAt?: Date;

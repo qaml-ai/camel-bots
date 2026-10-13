@@ -288,7 +288,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
   }
 });
 
-test("migration 071: each binding's best time on record, unknown only where nothing says; created_at stays non-null for the old code", async () => {
+test("migration 073: each binding's best time on record, unknown only where nothing says; created_at stays non-null for the old code", async () => {
   const { pool } = await testDatabase({ upTo: "070_triage_status.sql" });
   const db = pool();
   // As in production: ops events began three days ago (035), server profiles a day ago (053).
@@ -330,7 +330,7 @@ test("migration 071: each binding's best time on record, unknown only where noth
   await db.query(`insert into guild_bot_profiles (guild, seq, error) values ($1, 3, 'Discord didn''t let camel change its name in this server: its role needs Change Nickname'),
     ($2, 2, 'camel isn''t in this server anymore')`, [G3, G4]);
 
-  assert.ok((await migrate(db)).includes("071_server_profile_fixes.sql"));
+  assert.ok((await migrate(db)).includes("073_server_profile_fixes.sql"));
   const binding = async (name: keyof typeof made, guild: string) => {
     const { rows: [row] } = await db.query("select created_at, added_known from discord_bindings where guild = $1 and bot = $2", [guild, id(name)]);
     return [row.created_at.getTime(), row.added_known];
