@@ -4,9 +4,9 @@ import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Tr
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type DiscordApp, type PresenceStatus } from "@/api";
-import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCheck, useUpdateBot } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { TokenField } from "@/components/discord/token-field";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -112,6 +112,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
     },
     onError: (error) => toast.error(errorText(error)),
   });
+  const camel = useCamelBot();
   const commandPart = command ? (
     <>
       , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
@@ -122,23 +123,22 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <b className="text-sm font-semibold text-dc-strong">Discord app</b>
       <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
-        {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelAvatar className="size-10" />}
+        {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-dc-strong">
-            <strong className="font-semibold">{own ? own.name : "camel"}</strong>
+            <strong className="font-semibold">{own ? own.name : camel.name}</strong>
             <AppTag />
             {own ? <StatusChip status={own.status} /> : null}
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {/* On Camel's app, its servers show its look (Look in Discord, below), or another bot's there: never "Replies as camel". */}
+            {/* On Camel's app, its servers show its look (Look in Discord, below), or another bot's there: never "Replies as camelBot". */}
             {own ? (
               <>
-                Your app. Replies as {own.name}
-                {commandPart}.
+                Your own app. Replies as {own.name} everywhere, DMs too{commandPart}.
               </>
             ) : (
               <>
-                Camel's app{commandPart}. Its name and picture in its servers are set in Look in Discord, below. DMs show camel.
+                Camel's app{commandPart}. Its look in its servers (its name and picture there) is set in Look in Discord, below. DMs show {camel.name}.
               </>
             )}
           </p>
@@ -289,7 +289,8 @@ function NameRow({ bot }: { bot: Bot }) {
       title="Name"
       hint={
         <>
-          People use <code className="font-mono text-foreground">{commandText({ ...bot, name: next || bot.name }, command ?? "help")}</code>. Lowercase, because it's also the command.
+          Used in its commands (<code className="font-mono text-foreground">{commandText({ ...bot, name: next || bot.name }, command ?? "help")}</code>) and here in
+          Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below.
         </>
       }
       error={(changed ? problem : null) ?? (rename.isError ? errorText(rename.error) : null)}
@@ -395,7 +396,7 @@ function useAppUpdate(appId: string, botId: string) {
 function PictureRow({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
   return (
-    <Row title="Picture" hint="Shown in Camel only. Its picture in Discord is set in Look in Discord, below." column>
+    <Row title="Picture" hint="Its emoji here in Camel. Its picture in Discord is under Look in Discord, below." column>
       <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
         {EMOJI_CHOICES.map((emoji) => (
           <button

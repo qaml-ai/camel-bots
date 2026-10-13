@@ -1,7 +1,7 @@
-import { Plus } from "lucide-react";
-import type { ReactNode } from "react";
-import type { Me } from "@/api";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import { MoreHorizontal, Plus, SquareSlash } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import type { CamelBotProfile, Me } from "@/api";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Markdown } from "@/components/markdown";
 import type { KindInfo } from "@/lib/create-flow";
 import { chattingTimes, commandsTimes, dmsTimes, profileTimes, typed, type SceneId } from "@/lib/scene-tour";
@@ -11,8 +11,9 @@ import { AppTag, Callout, clock, Pill, Tag, UserFace } from "./discord-bits";
 /**
  * Step 2's four scenes, each the same moment in Discord with Camel's app or the bot's own app (docs/discord-ui.md):
  * Commands, Chatting, Profile and DMs. A scene is drawn at time `t`; past its end, it's its last frame. On Camel's app
- * the bot has its look (the name step's "Use this name and picture in Discord", on by default): in the server, camel
- * shows the bot's name and picture; the command picker and DMs still show camel.
+ * the bot has its look as Create makes it (the name step's "Use this name and picture in Discord", on by default): its
+ * name and picture in the server, its command list included; camelBot's own banner and About me where it has none of
+ * its own; and camelBot in DMs. As checked in Discord (desktop) in October 2026.
  */
 
 /** How the bot looks: its picture, or its emoji until it has one (on a round tile of `color`, as it's drawn for Discord). */
@@ -28,8 +29,10 @@ export interface SceneProps {
   name: string;
   appName: string;
   look: Look;
-  /** Its look on Camel's app: in its servers, camel takes on its name (`name`) and this picture. */
+  /** Its look on Camel's app: in its servers, camelBot takes on its name (`name`) and this picture. */
   camelLook: Look;
+  /** camelBot, Camel's app's own Discord user: DMs show it, and a look falls back to its banner and About me. */
+  camel: CamelBotProfile;
   kind: KindInfo;
   me: Me;
   t: number;
@@ -49,6 +52,10 @@ export function BotFace({ look, size }: { look: Look; size: number }) {
   );
 }
 
+/** camelBot's banner as a style: its Discord banner, or Camel's blue while that isn't known. */
+export const camelBanner = (camel: CamelBotProfile): CSSProperties | undefined =>
+  camel.bannerUrl ? { backgroundImage: `url("${camel.bannerUrl}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined;
+
 /** Who replies in a server, and their picture at `size` px: the bot's look on Camel's app, or its own app. */
 export function author(props: Pick<SceneProps, "own" | "name" | "appName" | "look" | "camelLook">, size = 28) {
   return {
@@ -57,11 +64,11 @@ export function author(props: Pick<SceneProps, "own" | "name" | "appName" | "loo
   };
 }
 
-/** The app itself, as the command picker and DMs show it: camel, or the bot's own app. */
-export function appAuthor(props: Pick<SceneProps, "own" | "appName" | "look">, size = 28) {
+/** The app itself, as DMs and the command list's heading name it: camelBot, or the bot's own app. */
+export function appAuthor(props: Pick<SceneProps, "own" | "appName" | "look" | "camel">, size = 28) {
   return {
-    name: props.own ? props.appName : "camel",
-    face: props.own ? <BotFace look={props.look} size={size} /> : <CamelAvatar style={{ width: size, height: size }} />,
+    name: props.own ? props.appName : props.camel.name,
+    face: props.own ? <BotFace look={props.look} size={size} /> : <CamelBotFace camel={props.camel} size={size} />,
   };
 }
 
@@ -71,7 +78,7 @@ const Kit = () => (
   </span>
 );
 
-/** One message in the window: picture, name, time and label, an optional "used /command" line above it. */
+/** One message in the window: picture, name, time and label, an optional "used <command>" line above it. */
 function SceneMessage({ face, name, app, used, tag, enter, children }: { face: ReactNode; name: ReactNode; app?: boolean; used?: ReactNode; tag?: ReactNode; enter?: boolean; children: ReactNode }) {
   return (
     <div className={cn("pt-1", enter && "animate-in duration-300 fade-in slide-in-from-bottom-2")}>
@@ -142,7 +149,21 @@ function Popup({ children }: { children: ReactNode }) {
 
 const Log = ({ children }: { children: ReactNode }) => <div className="flex min-h-0 flex-1 flex-col justify-end gap-0.5 overflow-hidden px-3 pb-1.5">{children}</div>;
 
-/** 1. Commands: "/" lists the command under its app (camel, or the bot's own), and the reply comes with the bot's look. */
+/** A command as Discord's "used" line shows it: a blue pill with a command icon, no "/". */
+function UsedCommand({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-0.5 rounded-[3px] bg-dc-mention px-1 font-medium text-dc-mention-text">
+      <SquareSlash aria-hidden className="size-3" />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * 1. Commands: "/" opens the command list. Its heading is the app's name (camelBot, or the bot's own app) with the
+ * bot's picture; the command's row has its picture, the command over its description, and its name. The reply comes
+ * with the bot's look, under a "used" line.
+ */
 function Commands(props: SceneProps) {
   const { own, name, kind, me } = props;
   const { start, sent, done, len } = commandsTimes({ name, appName: props.appName, command: kind.command.name });
@@ -169,7 +190,7 @@ function Commands(props: SceneProps) {
                 <UserFace me={me} className="size-4 text-[16px]" />
                 <span className="font-medium text-dc-strong">{me.name}</span> used{" "}
                 <Callout on={finished}>
-                  <span className="text-dc-link">{command}</span>
+                  <UsedCommand>{command.slice(1)}</UsedCommand>
                 </Callout>
               </>
             }
@@ -186,17 +207,19 @@ function Commands(props: SceneProps) {
       <SceneInput placeholder={`Message #${kind.channel}`} value={text} caret={!!text}>
         {text ? (
           <Popup>
-            <div className="flex items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1">
-              <span className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap">
-                <b className="text-dc-strong">{command}</b>
-                <span className="truncate text-[12.5px] text-muted-foreground">{kind.command.description}</span>
-              </span>
+            <div className="flex items-center gap-1.5 px-2 pt-0.5 text-[11.5px] font-semibold text-muted-foreground">
+              {author(props, 14).face}
               <Callout on={t >= start + 500}>
-                <span className="flex flex-none items-center gap-1.5 text-[12.5px] text-muted-foreground">
-                  {appAuthor(props, 16).face}
-                  {appAuthor(props).name}
-                </span>
+                <span>{appAuthor(props).name}</span>
               </Callout>
+            </div>
+            <div className="flex items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1">
+              {author(props, 22).face}
+              <span className="grid min-w-0 flex-1 leading-tight">
+                <b className="truncate text-dc-strong">{command}</b>
+                <span className="truncate text-[12px] text-muted-foreground">{kind.command.description}</span>
+              </span>
+              <span className="flex-none text-[12px] text-muted-foreground">{who.name}</span>
             </div>
           </Popup>
         ) : null}
@@ -218,13 +241,14 @@ function Chatting(props: SceneProps) {
     if (!own) composer = typed(`${name}, ${word}`, t, start);
     else if (t < pick) {
       composer = typed(mention, t, start);
+      // Discord's member suggestions: its picture and name, its username on the right, and no APP tag.
       if (t >= start + 2 * 60)
         popup = (
           <Popup>
             <div className="flex items-center gap-2 rounded-md bg-[#2e2f35] px-2 py-1 text-dc-strong">
               <BotFace look={props.look} size={18} />
-              <b>{appName}</b>
-              <AppTag />
+              <b className="min-w-0 flex-1 truncate">{appName}</b>
+              <span className="flex-none text-[12px] text-muted-foreground">{appName}</span>
             </div>
           </Popup>
         );
@@ -262,11 +286,12 @@ function Chatting(props: SceneProps) {
 }
 
 /**
- * 3. Profile: clicking its name opens its profile. On Camel's app, its look in this server (picture, banner, name and
- * About me) with camel, its username, in small print, and no status of its own. On its own app, its own profile.
+ * 3. Profile: clicking its name opens its profile in this server. On Camel's app: its picture and name, camelBot's tag
+ * (camelBot#8972) with the commands badge in small print, and camelBot's own banner and About me, which a look without
+ * its own shows; no status of its own. On its own app, its own profile. Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
-  const { own, kind } = props;
+  const { own, kind, camel } = props;
   const { start, open, len } = profileTimes();
   const t = Math.min(props.t, len);
   const who = author(props);
@@ -285,14 +310,31 @@ function Profile(props: SceneProps) {
           <Tag on={t >= open + 500} className="absolute -top-2.5 right-2.5 z-10 bg-[#3c45a5] text-white">
             {own ? "its own profile" : "its profile in this server"}
           </Tag>
-          <div className={cn("h-10 rounded-t-[10px]", own ? "bg-[#4e5058]" : "bg-brand")} style={own || !props.camelLook.color ? undefined : { background: props.camelLook.color }} />
-          <div className="-mt-6 ml-2.5 w-fit rounded-full outline-[5px] outline-[#111214]">{author(props, 44).face}</div>
-          <div className="grid gap-[3px] px-3 pt-1 pb-3">
+          <div className={cn("relative h-10 rounded-t-[10px]", own ? "bg-[#4e5058]" : "bg-brand")} style={own ? undefined : camelBanner(camel)}>
+            <span aria-hidden className="absolute top-3 right-2 grid size-5 place-items-center rounded-full bg-black/55 text-white">
+              <MoreHorizontal className="size-3" />
+            </span>
+          </div>
+          <div className="relative -mt-6 ml-2.5 w-fit rounded-full outline-[5px] outline-[#111214]">
+            {author(props, 44).face}
+            <span aria-hidden className="absolute right-0 bottom-0 size-3 rounded-full bg-[#23a55a] outline-[3px] outline-[#111214]" />
+          </div>
+          <div className="grid gap-[3px] px-3 pt-1 pb-2.5">
             <div className="flex items-center gap-1.5 text-[15px] font-bold text-dc-strong">
               <span className="min-w-0 truncate">{who.name}</span> <AppTag />
             </div>
-            {own ? <div className="text-[13px] text-foreground">{kind.profile.status}</div> : <div className="text-xs text-muted-foreground">camel</div>}
-            <div className="text-[13px] text-foreground">{kind.profile.about}</div>
+            {own ? (
+              <div className="text-[13px] text-foreground">{kind.profile.status}</div>
+            ) : (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                {camel.tag}
+                <span title="Supports commands" className="rounded-[4px] bg-[#23a55a]/20 px-1 font-mono text-[10px] leading-4 font-bold text-[#3ec27b]">
+                  {"{/}"}
+                </span>
+              </div>
+            )}
+            <div className="line-clamp-3 text-[13px] text-foreground">{own ? kind.profile.about : (camel.bio ?? "")}</div>
+            <div className="mt-1 truncate rounded-md bg-[#1e1f22] px-2 py-1 text-[12px] text-dc-faint">Message @{who.name}</div>
           </div>
         </div>
       ) : null}
@@ -300,7 +342,10 @@ function Profile(props: SceneProps) {
   );
 }
 
-/** 4. DMs: straight to the bot, or to camel (never its look: a look is per server), which passes them to the Camel bot used last. */
+/**
+ * 4. DMs: straight to the bot, or to camelBot (never its look: a look is per server), which passes a DM to the Camel bot
+ * whose message it replies to, or whose command or button the person used last (src/discord/messages.ts, dmTarget).
+ */
 function Dms(props: SceneProps) {
   const { own, name, appName, kind, me } = props;
   const word = kind.command.name;
@@ -325,7 +370,7 @@ function Dms(props: SceneProps) {
             face={who.face}
             name={<Callout on={t >= reply + 500}>{who.name}</Callout>}
             app
-            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `passed to ${name}, the bot used last`}</Tag>}
+            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `passed to ${name}, whose command you used last`}</Tag>}
           >
             <Markdown text={kind.reply} />
           </SceneMessage>

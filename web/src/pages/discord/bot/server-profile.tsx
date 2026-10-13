@@ -9,6 +9,7 @@ import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
+import { otherLooks } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
@@ -31,8 +32,8 @@ function useSaveProfile(botId: string) {
 
 /**
  * Its look in Discord on Camel's app (docs/discord-ui.md, "Server profile"): the name, picture, banner and About me
- * camel takes on in its servers, and per server whose look shows there and why: every camel bot in a server is one
- * Discord member, so a server shows the first bot added there with a look.
+ * camelBot takes on in its servers, and per server whose look shows there and why: every Camel bot in a server shows
+ * one look, the first bot added there with a look of its own.
  */
 export function ServerProfileRow({ bot }: { bot: Bot }) {
   const profile = useServerProfile(bot.id);
@@ -43,11 +44,7 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
         <b id={titleId} className="font-semibold text-dc-strong">
           Look in Discord
         </b>
-        <span className="text-[13px] text-muted-foreground">
-          In its servers, camel takes on this name and picture, so people see {bot.name}, not camel. The command stays{" "}
-          <code className="font-mono text-foreground">/{bot.name}</code> and Discord keeps the APP tag. DMs, Discord's add screen and its command list still
-          show camel.
-        </span>
+        <LookIntro bot={bot} data={profile.data} />
         <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.</span>
       </div>
       {profile.isPending ? (
@@ -66,6 +63,25 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * What its look does, as it stands: with one saved, people see it in its servers; with none, camelBot shows there.
+ * A server that shows another bot's look is named only when there is one.
+ */
+function LookIntro({ bot, data }: { bot: Bot; data: ServerProfile | undefined }) {
+  const saved = data?.profile;
+  const elsewhere = data ? otherLooks(data.servers, bot.id) : null;
+  const shown = saved?.displayName || bot.name;
+  return (
+    <span className="text-[13px] text-muted-foreground">
+      {saved
+        ? `In its servers, camelBot takes on this look, so people see ${shown}, not camelBot${elsewhere ? `, except in ${elsewhere}` : ""}.`
+        : `In its servers, ${bot.name} shows as camelBot until you set a look here${elsewhere ? `, except in ${elsewhere}` : ""}.`}{" "}
+      Without a banner or About me of its own, it shows camelBot's. The command stays <code className="font-mono text-foreground">/{bot.name}</code> and Discord
+      keeps the APP tag. DMs and Discord's add screen always show camelBot.
+    </span>
   );
 }
 
@@ -133,7 +149,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, PICTURE_COLORS[bot.avatarEmoji] ?? "#5865f2") }, `${bot.name}'s picture is its ${bot.avatarEmoji}`)}
         >
           <Smile aria-hidden />
-          Use its {bot.avatarEmoji}
+          Use {bot.name}'s {bot.avatarEmoji} picture
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}
@@ -152,7 +168,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         }}
       >
         <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">
-          Display name
+          Name people see in its servers
           <input id={nameId} value={name} maxLength={NAME_MAX} placeholder={bot.name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={cn(field, "h-8")} />
         </label>
         <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
@@ -179,8 +195,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             </Button>
           ) : null}
           {saved ? (
-            <Button type="button" variant="text-link" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name} looks like camel again`)}>
-              Use camel's look
+            <Button type="button" variant="grey" className={small} disabled={save.isPending} onClick={() => send(null, `${bot.name} looks like camelBot again`)}>
+              Use camelBot's look
             </Button>
           ) : null}
         </div>

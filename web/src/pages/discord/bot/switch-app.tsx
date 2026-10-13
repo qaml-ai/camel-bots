@@ -3,7 +3,7 @@ import { Check, ExternalLink, Loader2, Lock, Plus } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
-import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useGuilds, useServerProfile } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useCamelBot, useGuilds, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { switchPlan } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
+import { otherLooks } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
 import { useConfirmFocus } from "./confirm-focus";
@@ -44,17 +45,25 @@ function incompleteText(error: unknown): string {
 }
 
 /**
- * Who its replies come from after the switch, and what happens to its look in Discord (Look in Discord, Camel's app
- * only): a server shows a bot's look only while the bot is on Camel's app, so on its own app the look is kept but
- * unused, and back on Camel's app it's used again (src/discord/server-profiles.ts, `desired`).
+ * What the switch changes, said before it: who its replies come from, what happens to its look in Discord (Look in
+ * Discord, Camel's app only), and back on Camel's app, what it gives up. A server shows a bot's look only while the bot
+ * is on Camel's app, so on its own app the look is kept but unused, and back on Camel's app it's used again
+ * (src/discord/server-profiles.ts, `desired`). `camelBot`: Camel's app's own Discord user's name.
  */
-function lookChange(from: Bot["app"], to: DiscordApp | null, hasLook: boolean, plan: { from: string; to: string }): { replies: string; note: string | null } {
-  if (!from && to && hasLook) return { replies: `Replies come from ${plan.to}, with its name and picture everywhere, DMs too.`, note: "Its look in Discord stays saved: switch back to Camel's app and it's used again." };
-  if (from && !to)
+function switchNotes(from: Bot["app"], to: DiscordApp | null, hasLook: boolean, camelBot: string): string[] {
+  const was = from?.name ?? camelBot;
+  if (!from && to)
     return hasLook
-      ? { replies: `Replies come from camel instead of ${plan.from}, with its saved look in its servers. DMs show camel.`, note: null }
-      : { replies: `Replies come from camel instead of ${plan.from}.`, note: "You can give it its own name and picture in its servers in Settings, under Look in Discord." };
-  return { replies: `Replies come from ${plan.to} instead of ${plan.from}.`, note: null };
+      ? [`Replies come from ${to.name}, with its name and picture everywhere, DMs too.`, "Its look in Discord stays saved: switch back to Camel's app and it's used again."]
+      : [`Replies come from ${to.name} instead of ${camelBot}, everywhere, DMs too.`];
+  if (from && !to)
+    return [
+      hasLook ? `Replies come from ${camelBot} instead of ${was}, with its saved look in its servers. DMs show ${camelBot}.` : `Replies come from ${camelBot} instead of ${was}.`,
+      ...(hasLook ? [] : ["You can give it its own look in its servers in Settings, under Look in Discord."]),
+      "Other people can't add it to their servers anymore: only you can.",
+      "In a server with other Camel bots, they all show one look: the first one added there with a look of its own.",
+    ];
+  return [`Replies come from ${to?.name ?? camelBot} instead of ${was}.`];
 }
 
 const CAMEL = "camel";
@@ -68,7 +77,7 @@ type Before = { name: string; app: Bot["app"] };
 
 /**
  * The Switch app picker (docs/discord-ui.md): which Discord app a bot runs on, Camel's or one of the person's, one app
- * per bot. It opens on the app it uses now ("Now"), so a careless tap changes nothing; then what switching changes, and
+ * per bot. It opens on the app it uses now ("Current"), so a careless tap changes nothing; then what switching changes, and
  * the servers its new app still needs adding to (PUT /api/bots/{id}/app). Another app is connected right in its row.
  */
 export function SwitchAppDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -85,8 +94,10 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const bots = useBots();
   const command = useFirstCommand(bot);
   // Its look on Camel's app (Look in Discord): kept while it's on its own app, and used again back on Camel's app
-  // (src/discord/server-profiles.ts: its servers only show a Camel's-app bot's look).
-  const hasLook = !!useServerProfile(bot.id).data?.profile;
+  // (src/discord/server-profiles.ts: its servers only show a Camel's-app bot's look). Read again after the switch.
+  const lookQuery = useServerProfile(bot.id);
+  const hasLook = !!lookQuery.data?.profile;
+  const camel = useCamelBot();
   const current = bot.app?.id ?? CAMEL;
   const [step, setStep] = useState<"app" | "confirm" | "done">("app");
   const [choice, setChoice] = useState(current);
@@ -162,6 +173,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       storeBot(client, moved);
       void client.invalidateQueries({ queryKey: keys.apps });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      // Which of its servers show its look now (none while it's on its own app).
+      void client.invalidateQueries({ queryKey: keys.serverProfile(bot.id) });
       setIncomplete(null);
       setStep("done");
     },
@@ -231,14 +244,14 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           app.status === "deleted"
             ? `Deleted on Discord, so it can't be used again${user ? ` (${user.id === bot.id ? "this bot's" : `your ${user.name} bot's`} app)` : ""}. Removing it frees its place.`
             : user?.id === bot.id
-            ? `This bot's own app. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`
+            ? `Your own app, used by this bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`
             : user
-              ? `Used by your ${user.name} bot. One app runs one bot.`
+              ? `Your own app, used by your ${user.name} bot. One app runs one bot.`
               : app.status === "needs_token"
-                ? "Not used by a bot. Discord stopped accepting its token: paste a new token to use it."
+                ? "Your own app, not used by a bot. Discord stopped accepting its token: paste a new token to use it."
                 : app.status === "disabled"
-                  ? "Not used by a bot. It's turned off right now."
-                  : `Not used by a bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`;
+                  ? "Your own app, not used by a bot. It's turned off right now."
+                  : `Your own app, not used by a bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`;
         return {
           id: app.id,
           picture: <BotPicture picture={app.avatarUrl} emoji={app.name.slice(0, 1).toUpperCase()} className="size-10 text-[32px]" />,
@@ -262,7 +275,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   <Plus className="size-5" />
                 </span>
               ),
-              name: <>Connect another app</>,
+              name: <>Connect your own app</>,
               sub: !full
                 ? `Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). ${counted} of ${MAX_APPS} apps connected.`
                 : all.some((app) => !usedBy(app))
@@ -321,7 +334,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   <span className="grid min-w-0 gap-0.5">
                     <span className="flex flex-wrap items-center gap-1.5 font-semibold text-dc-strong">
                       {row.name}
-                      {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold uppercase">Now</span> : null}
+                      {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold">Current</span> : null}
                     </span>
                     <span className="text-[13px] text-muted-foreground">{row.sub}</span>
                   </span>
@@ -419,7 +432,9 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   } else if (step === "confirm") {
     const was = before ?? { name: bot.name, app: bot.app };
     const plan = switchPlan(was, target, command, others);
-    const look = lookChange(was.app, target, hasLook, plan);
+    const notes = switchNotes(was.app, target, hasLook, camel.name);
+    // Its name stays the app's back on Camel's app: its old name doesn't come back (src/api/bots.ts, `move`).
+    const back = command ? commandText({ name: plan.name, app: null }, command) : null;
     const stands = move.isError ? movedAnyway(move.error) : null;
     body = (
       <>
@@ -440,10 +455,24 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   {was.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
                 </>
               )}
+              {target ? (
+                <>
+                  {" "}
+                  If you switch back to Camel's app later, it stays {plan.name}
+                  {back ? (
+                    <>
+                      {" "}
+                      (<code className="font-mono text-[13px] text-dc-strong">{back}</code>)
+                    </>
+                  ) : null}
+                  : the name {was.name} doesn't come back.
+                </>
+              ) : null}
             </li>
           ) : null}
-          <li>{look.replies}</li>
-          {look.note ? <li>{look.note}</li> : null}
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
           {plan.command ? (
             <li>
               Commands change from <code className="font-mono text-[13px] text-dc-strong">{plan.command.before}</code> to{" "}
@@ -491,8 +520,17 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   } else {
     // Moved off one of the person's apps: it's free now.
     const freed = before?.app && before.app.id !== bot.app?.id ? before.app : undefined;
-    // Its look in Discord: kept while it's on its own app, used again back on Camel's app.
-    const lookAfter = !hasLook || !before || !before.app === !bot.app ? "" : bot.app ? " Its look on Camel's app stays saved." : " Its servers use its saved look again.";
+    // Its look in Discord: kept while it's on its own app, used again back on Camel's app, where a server that shows
+    // another bot's look (added there first) is named once its servers are read again.
+    const elsewhere = lookQuery.data && !lookQuery.isFetching ? otherLooks(lookQuery.data.servers, bot.id) : null;
+    const lookAfter =
+      !hasLook || !before || !before.app === !bot.app
+        ? ""
+        : bot.app
+          ? " Its look on Camel's app stays saved."
+          : lookQuery.isFetching
+            ? ""
+            : ` Its servers show its saved look again${elsewhere ? `, except ${elsewhere}` : ""}.`;
     body = (
       <>
         <div
@@ -502,7 +540,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         >
           {incomplete ? <p>{incomplete}</p> : null}
           <p>
-            {incomplete ? "" : "Done. "}It now uses {bot.app ? "its own Discord app" : "Camel's app"}
+            {incomplete ? "" : "Done. "}It now uses {bot.app ? `your own app, ${bot.app.name}` : "Camel's app"}
             {before && before.name !== bot.name ? `, so it's called ${bot.name}` : ""}. It keeps its channels.{lookAfter}
           </p>
         </div>
@@ -560,24 +598,28 @@ function NewToken({ app, autoFocus, onSaved }: { app: DiscordApp; autoFocus: boo
   );
 }
 
-/** "It keeps its channels." and the servers it'll need adding to, where its new app isn't yet. */
+/**
+ * "It keeps its channels.", and, said before the switch, the servers where it won't answer until its new app is added
+ * there: by you next, or by someone who manages one you don't.
+ */
 function KeepsChannels({ bot, target }: { bot: Bot; target: DiscordApp | null }) {
+  const camel = useCamelBot();
   const missing = (useServers(bot, target?.id ?? null) ?? []).filter((server) => !server.added);
-  const name = target ? target.name : "camel";
+  const name = target ? target.name : camel.name;
   const names = (servers: Server[], joiner: string) => servers.map((server) => server.name).join(joiner);
   const addable = missing.filter((server) => server.canAdd);
   const blocked = missing.filter((server) => !server.canAdd);
-  const yet = ` ${name} isn't in ${names(missing, " or ")} yet`;
+  const until = ` but it won't answer in ${names(missing, " or ")} until ${name} is added there`;
+  const others = blocked.length === 1 ? `${names(blocked, "")} needs someone who manages it to add ${name}` : `${names(blocked, " and ")} need someone who manages them to add ${name}`;
   return (
     <li>
-      It keeps its channels.
       {!missing.length
-        ? ""
+        ? "It keeps its channels."
         : !blocked.length
-          ? `${yet}: you'll add it next.`
+          ? `It keeps its channels,${until}. You'll add it next.`
           : !addable.length
-            ? `${yet}. Adding it there needs Manage Server.`
-            : `${yet}: you'll add it to ${names(addable, " and ")} next. Adding it to ${names(blocked, " and ")} needs Manage Server.`}
+            ? `It keeps its channels,${until}. ${others}.`
+            : `It keeps its channels,${until}. You'll add it to ${names(addable, " and ")} next. ${others}.`}
     </li>
   );
 }
@@ -629,9 +671,10 @@ function ServersToAdd({ bot }: { bot: Bot }) {
     if (missing.length) setListed(true);
     if (opened && known && !addable) setOpened(false);
   }, [opened, known, missing.length, addable]);
-  const name = bot.app?.name ?? "camel";
+  const camel = useCamelBot();
+  const name = bot.app?.name ?? camel.name;
   if (!servers?.length) return null;
-  if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{bot.app ? "Its own Discord app" : "camel"} is already in all its servers.</p>;
+  if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{name} is already in all its servers.</p>;
   return (
     <div className="grid gap-2 text-sm">
       <p>{missing.length && !addable ? `Someone who manages these servers needs to add ${name} so it can answer there:` : `Add ${name} to these servers so it can answer there:`}</p>

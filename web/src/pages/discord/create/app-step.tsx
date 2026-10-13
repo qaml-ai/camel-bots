@@ -1,6 +1,7 @@
 import { Check, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Me } from "@/api";
+import { useCamelBot } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS, type AppChoice, type KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,7 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
 }) {
   const [comparing, setComparing] = useState(false);
   const camelLook: Look = { emoji, color: PICTURE_COLORS[emoji] ?? "#5865f2" };
+  const camel = useCamelBot();
   return (
     <>
       <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
@@ -45,7 +47,7 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
             onOpenChange={setComparing}
             app={app}
             onChoose={onApp}
-            who={{ name, appName, look, camelLook }}
+            who={{ name, appName, look, camelLook, camel }}
             kind={kind}
             trigger={
               <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]">
@@ -58,7 +60,7 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
             {nav}
           </div>
         </div>
-        <SceneCarousel app={app} name={name} appName={appName} look={look} camelLook={camelLook} kind={kind} me={me} />
+        <SceneCarousel app={app} name={name} appName={appName} look={look} camelLook={camelLook} camel={camel} kind={kind} me={me} />
       </div>
     </>
   );

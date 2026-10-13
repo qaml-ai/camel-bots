@@ -122,10 +122,10 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toStep2(page);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
-  // On Camel's app: the picker lists it under camel, and the reply comes with its look, brainy.
+  // On Camel's app the reply comes with its look, brainy, under "Rowan used [brainy trivia]" (no "/").
   await expect(stage(page)).toContainText("its name and picture in this server");
   // (Its picture, its emoji, comes between.)
-  await expect(stage(page)).toContainText(/used \/brainy trivia\S*brainy\s*APP/u);
+  await expect(stage(page)).toContainText(/used brainy trivia\S*brainy\s*APP/u);
   await page.clock.runFor(30_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
@@ -135,13 +135,14 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, "Profile")).toBeFocused();
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
-  // Its look in this server, with camel, its username, in small print, its About me, and no status of its own.
+  // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print, camelBot's About me
+  // (it has none of its own yet), no status of its own, and the message box.
   await expect(stage(page)).toContainText("its profile in this server");
-  await expect(stage(page)).toContainText(/brainy\s*APP\s*camel\s*Posts trivia questions and keeps score\./);
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*The easiest way to build a full scale Discord bot\. Get started bots\.camelai\.com\s*Message @brainy/);
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
-  // DMs are with camel: a look is per server.
+  // DMs are with camelBot: a look is per server.
   await tab(page, "DMs").click();
-  await expect(stage(page)).toContainText(/camel\s*APP.*passed to brainy, the bot used last/);
+  await expect(stage(page)).toContainText(/camelBot\s*APP.*passed to brainy, whose command you used last/);
   await tab(page, "Profile").click();
 
   await pickCard(page, "Your own app");
@@ -162,33 +163,41 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   // It opens on its title.
   await expect(dialog.getByRole("heading", { name: "Camel's app or your own?" })).toBeFocused();
   const rows = dialog.getByRole("heading", { level: 3 });
-  await expect(rows).toHaveText(["Who replies", "Its profile", "Slash commands", "Setup and upkeep"]);
-  // On Camel's app, its look in its servers; camel in DMs.
-  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText("In its servers, replies show its own name and picture. In DMs, it's camel.");
-  const commands = dialog.getByRole("region", { name: "Slash commands" });
-  await expect(commands).toContainText("/brainy trivia");
-  await expect(commands).toContainText("/trivia");
+  await expect(rows).toHaveText(["Who replies", "Its profile", "Letting others add it", "Setting it up"]);
+  // On Camel's app, its look in its servers; camelBot in DMs.
+  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText("In its servers, replies show its own name and picture. In DMs, it's camelBot.");
+  const others = dialog.getByRole("region", { name: "Letting others add it" });
+  await expect(others).toContainText("Only you can add it to servers.");
+  await expect(others).toContainText("Anyone with its invite link can add it to a server they manage");
   // Each cell says which option it is, for screen readers too, under the column headers.
-  await expect(commands).toContainText("Camel's app");
-  await expect(commands).toContainText("Your own app");
+  await expect(others).toContainText("Camel's app");
+  await expect(others).toContainText("Your own app");
+  // The token, once, in plain words.
+  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("Discord gives you a key for it (a token): paste it here once.");
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
   await dialog.getByRole("button", { name: "More differences (5)" }).click();
   await expect(rows).toHaveText([
     "Who replies",
     "Its profile",
+    "Letting others add it",
+    "Setting it up",
     "Slash commands",
-    "Setup and upkeep",
     "Talking to it",
     "Direct messages",
     "Adding it to a server",
-    "Letting others add it",
     "Sharing a server with other Camel bots",
   ]);
-  await expect(dialog.getByRole("heading", { name: "Talking to it" })).toBeFocused();
-  const others = dialog.getByRole("region", { name: "Letting others add it" });
-  await expect(others).toContainText("Only you can add it to servers.");
-  await expect(others).toContainText("Anyone with its invite link can add it to a server they manage");
+  await expect(dialog.getByRole("heading", { name: "Slash commands" })).toBeFocused();
+  const commands = dialog.getByRole("region", { name: "Slash commands" });
+  await expect(commands).toContainText("/brainy trivia");
+  await expect(commands).toContainText("/trivia");
+  await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
+    "DMs show camelBot, not its look. A DM goes to the Camel bot whose message the person replies to, or whose command or button they used last.",
+  );
+  await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
+    "In one server, all Camel bots show the same name and picture: the look of the first bot added there with a look of its own. Their commands keep their own names, like /brainy and /mochi.",
+  );
   const head = dialog.locator("[data-slot=compare-head]");
   const before = (await head.boundingBox())!;
   await head.evaluate((element) => element.parentElement!.scrollTo(0, 10_000));
