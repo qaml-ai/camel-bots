@@ -70,7 +70,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
-      {bot.app ? null : <ServerProfileRow bot={bot} />}
+      {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
       <MoreRow bot={bot} />
     </div>
   );

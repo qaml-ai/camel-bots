@@ -114,9 +114,9 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
     reason: shown ? "first" : "none", identityAddedAt: added,
     why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
     notShown: shown && shown.id !== botId
-      ? `This bot shows as ${shown.name} here, because ${shown.name} was added first. To show this bot's look, ${shown.mine
-        ? `remove ${shown.name}'s look, or remove ${shown.name} from the server`
-        : `${shown.name}'s owner can remove its look, or someone who manages the server can remove ${shown.name}`}. Or switch this bot to its own app.`
+      ? `This bot shows as ${shown.name} here, because ${shown.name} was added here first. To show this bot's look here, ${shown.mine
+        ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
+        : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
       : null,
     identity: shown ? strip(shown) : null,
     others: bots.filter((bot) => bot !== shown).map(strip),

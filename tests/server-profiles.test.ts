@@ -129,11 +129,11 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     assert.deepEqual([shared.identity?.id, shared.identity?.mine, shared.others], [pebble, false, [{ id: mochi, name: "mochi", emoji: "🎲", mine: true }]]);
     // Why, on each bot's page: pebble was added first with a look; mochi isn't shown, and what would change that.
     // Someone else's bot: its owner can remove its look, or a server manager the bot (never who owns it).
-    const notShown = "This bot shows as pebble here, because pebble was added first. To show this bot's look, pebble's owner can remove its look, or someone who manages the server can remove pebble. Or switch this bot to its own app.";
+    const notShown = "This bot shows as pebble here, because pebble was added here first. To show this bot's look here, pebble's owner can remove its look, or someone who manages this server can remove pebble. Or connect your own Discord app for this bot.";
     assert.deepEqual([shared.reason, shared.why, shared.notShown], ["first", "it was added here before any other bot with a look", notShown]);
     // The viewer's own bot: they can do it themselves.
     assert.equal((await profiles.servers(mochi, ANA))[0].notShown,
-      "This bot shows as pebble here, because pebble was added first. To show this bot's look, remove pebble's look, or remove pebble from the server. Or switch this bot to its own app.");
+      "This bot shows as pebble here, because pebble was added here first. To show this bot's look here, remove pebble's look (that changes pebble in all its servers), or remove pebble from this server. Or connect your own Discord app for this bot.");
     assert.equal((await profiles.servers(pebble, ANA))[0].notShown, null);
     // When pebble was added isn't known (before those times were kept): no date is said, and it still counts as first.
     await db.query("update discord_bindings set added_known = false where guild = $1 and bot = $2", [G1, pebble]);

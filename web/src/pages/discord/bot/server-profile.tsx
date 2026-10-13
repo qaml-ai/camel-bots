@@ -34,7 +34,7 @@ function useSaveProfile(botId: string) {
  * camel takes on in its servers, and per server whose look shows there and why: every camel bot in a server is one
  * Discord member, so a server shows the first bot added there with a look.
  */
-export function ServerProfileRow({ bot }: { bot: Bot }) {
+export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?: () => void }) {
   const profile = useServerProfile(bot.id);
   const titleId = useId();
   return (
@@ -60,7 +60,7 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
       ) : (
         <>
           <ProfileForm key={profile.data.profile?.updatedAt ?? "none"} bot={bot} data={profile.data} />
-          {profile.data.servers.length ? <ServerList bot={bot} profile={profile.data.profile} servers={profile.data.servers} /> : null}
+          {profile.data.servers.length ? <ServerList bot={bot} profile={profile.data.profile} servers={profile.data.servers} onSwitchApp={onSwitchApp} /> : null}
         </>
       )}
     </section>
@@ -191,7 +191,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** Each of its servers: whose look shows there, and for a shared server, why and who can change it. */
-function ServerList({ bot, profile, servers }: { bot: Bot; profile: BotProfile | null; servers: ServerIdentity[] }) {
+function ServerList({ bot, profile, servers, onSwitchApp }: { bot: Bot; profile: BotProfile | null; servers: ServerIdentity[]; onSwitchApp?: () => void }) {
   return (
     <div className="grid gap-2">
       <div className="grid gap-0.5">
@@ -201,7 +201,7 @@ function ServerList({ bot, profile, servers }: { bot: Bot; profile: BotProfile |
       </div>
       <ul className="grid gap-2">
         {servers.map((server) => (
-          <ServerLine key={server.guildId} bot={bot} profile={profile} server={server} />
+          <ServerLine key={server.guildId} bot={bot} profile={profile} server={server} onSwitchApp={onSwitchApp} />
         ))}
       </ul>
     </div>
@@ -210,10 +210,11 @@ function ServerList({ bot, profile, servers }: { bot: Bot; profile: BotProfile |
 
 /**
  * One server: whose look shows there and why, in plain sentences that make sense alone. Another bot's look: what
- * caused it and who can change it (never whose bot it is). This bot's look: which other bots show as it too. The name
- * refused: what is updated and what's missing, with Discord's page that allows it.
+ * caused it and who can change it (never whose bot it is), or its own Discord app instead (the Switch app picker).
+ * This bot's look: which other bots show as it too. The name refused: what is updated and what's missing, with
+ * Discord's page that allows it.
  */
-function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | null; server: ServerIdentity }) {
+function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: BotProfile | null; server: ServerIdentity; onSwitchApp?: () => void }) {
   const where = server.guildName ?? "A server";
   const shown = server.identity;
   const isMe = shown?.id === bot.id;
@@ -226,11 +227,13 @@ function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | 
     headline = server.state === "partial" ? updatedButName(profile) : `${bot.name}'s look shows here.`;
     if (others.length) detail = `${listed(others)} ${others.length === 1 ? "is in this server too, so it also shows" : "are in this server too, so they also show"} as ${bot.name}.`;
   } else {
-    headline = `${bot.name} shows as ${shown.name}, ${shown.mine ? "your other bot" : "someone else's bot"}, because it was added here first.`;
+    headline = `${bot.name} shows as ${shown.name}, ${shown.mine ? "your other bot" : "someone else's bot"}, because ${shown.name} was added here first.`;
+    // Removing one of your own bots' looks changes that bot in all its servers: said so.
     detail = shown.mine
-      ? `To show ${bot.name}'s look, remove ${shown.name}'s look, or remove ${shown.name} from the server. Or switch ${bot.name} to your own app.`
-      : `To show ${bot.name}'s look, ${shown.name}'s owner can remove its look, or someone who manages the server can remove ${shown.name}. Or switch ${bot.name} to your own app.`;
+      ? `To show ${bot.name}'s look here, remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server.`
+      : `To show ${bot.name}'s look here, ${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}.`;
   }
+  const ownApp = shown && !isMe;
   return (
     <li className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +243,21 @@ function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | 
         </span>
         <StateChip server={server} />
       </div>
-      {detail ? <p className="text-[13px] text-muted-foreground">{detail}</p> : null}
+      {detail ? (
+        <p className="text-[13px] text-muted-foreground">
+          {detail}
+          {ownApp && onSwitchApp ? (
+            <>
+              {" "}
+              Or{" "}
+              <button type="button" onClick={onSwitchApp} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                connect your own Discord app for {bot.name}
+              </button>
+              .
+            </>
+          ) : null}
+        </p>
+      ) : null}
       {server.state === "partial" ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
           <p className="min-w-0 flex-1 basis-64">Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.</p>

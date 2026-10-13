@@ -393,9 +393,9 @@ export class ServerProfiles {
         reason: shown ? "first" : "none", identityAddedAt: addedAt,
         why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
         notShown: shown && shown.bot !== bot
-          ? `This bot shows as ${shown.name} here, because ${shown.name} was added first. To show this bot's look, ${shown.owner === viewer
-            ? `remove ${shown.name}'s look, or remove ${shown.name} from the server`
-            : `${shown.name}'s owner can remove its look, or someone who manages the server can remove ${shown.name}`}. Or switch this bot to its own app.`
+          ? `This bot shows as ${shown.name} here, because ${shown.name} was added here first. To show this bot's look here, ${shown.owner === viewer
+            ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
+            : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
           : null,
         identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),

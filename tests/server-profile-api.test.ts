@@ -142,7 +142,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal(theirs.why, "it was added here before any other bot with a look");
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
   // quiz isn't shown: its page says why, and what would change that. There is no choosing.
-  assert.equal(theirs.notShown, "This bot shows as dice here, because dice was added first. To show this bot's look, dice's owner can remove its look, or someone who manages the server can remove dice. Or switch this bot to its own app.");
+  assert.equal(theirs.notShown, "This bot shows as dice here, because dice was added here first. To show this bot's look here, dice's owner can remove its look, or someone who manages this server can remove dice. Or connect your own Discord app for this bot.");
   assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
@@ -197,7 +197,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, banner: null });
   const look = (await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look;
   assert.deepEqual([look.shows, look.why, look.notShown],
-    ["@quiz (someone else's)", "it was added here before any other bot with a look", "This bot shows as quiz here, because quiz was added first. To show this bot's look, quiz's owner can remove its look, or someone who manages the server can remove quiz. Or switch this bot to its own app."]);
+    ["@quiz (someone else's)", "it was added here before any other bot with a look", "This bot shows as quiz here, because quiz was added here first. To show this bot's look here, quiz's owner can remove its look, or someone who manages this server can remove quiz. Or connect your own Discord app for this bot."]);
   // A look for dice again: added first, so it's dice's again. Deleting it takes its profile; quiz's shows.
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
