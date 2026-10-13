@@ -28,11 +28,15 @@ import { opsEvent } from "../ops/events.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
 export const AppFlags = {
-  /** The Server Members intent, for apps in 100 servers or more (Discord approves it), and below (switched on in the portal). */
+  /**
+   * The Server Members intent once Discord's privileged-intent review grants it; `_LIMITED`, switched on by the app
+   * itself (the portal's switch) before that review applies. The review is by the users an app reaches, not its servers
+   * (https://discord.com/developers/docs/gateway/getting-started-with-privileged-intent-review).
+   */
   GATEWAY_GUILD_MEMBERS: 1 << 14,
   GATEWAY_GUILD_MEMBERS_LIMITED: 1 << 15,
   GATEWAY_MESSAGE_CONTENT: 1 << 18,
-  /** The same intent for apps in fewer than 100 servers; the only kind an app may switch on through the API. */
+  /** The same intent, switched on by the app before Discord's review applies; the only kind the API switches on. */
   GATEWAY_MESSAGE_CONTENT_LIMITED: 1 << 19,
 } as const;
 
@@ -778,7 +782,8 @@ export class DiscordApps {
 
   /**
    * Switch the Message Content intent on, as the developer portal's switch does. Discord lets an app do this itself
-   * only while it is in fewer than 100 servers (the "limited" flag); past that it needs verification.
+   * (the "limited" flag) until it needs Discord's privileged-intent review, by the users it reaches; then it applies
+   * in the portal.
    */
   enableMessageContent(owner: string, applicationId: Snowflake): Promise<AppRecord> {
     return this.#enableIntent(owner, applicationId, AppFlags.GATEWAY_MESSAGE_CONTENT, AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED, "Message Content Intent");
@@ -786,7 +791,8 @@ export class DiscordApps {
 
   /**
    * Switch the Server Members intent on (members joining and leaving, for a bot with `members`), the same way: by the
-   * app itself under 100 servers. Its gateway reconnects with it at the next reconcile (its intents changed).
+   * app itself until it needs Discord's review. Its gateway reconnects with it at the next reconcile (its intents
+   * changed).
    */
   enableServerMembers(owner: string, applicationId: Snowflake): Promise<AppRecord> {
     return this.#enableIntent(owner, applicationId, AppFlags.GATEWAY_GUILD_MEMBERS, AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED, "Server Members Intent");

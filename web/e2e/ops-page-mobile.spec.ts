@@ -16,7 +16,7 @@ const scrollsInside = (page: Page, name: string) =>
 test("phone: no sideways page scroll on any tab, charts fit, tables scroll in their own box", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=team");
   // The tabs share the width.
-  for (const name of ["Growth", "Usage", "Health"]) await expect(page.getByRole("tab", { name })).toBeVisible();
+  for (const name of ["Growth", "Usage", "Support", "Health"]) await expect(page.getByRole("tab", { name })).toBeVisible();
   await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   await expect(page.getByRole("img", { name: /in 90 days$/ })).toBeVisible();
   // The activity card's switch and four ranges wrap under its title.
@@ -52,6 +52,19 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   const box = (await bots.evaluate((table) => table.parentElement!.getBoundingClientRect().left));
   const first = (await bots.getByRole("columnheader", { name: "Bot", exact: true }).boundingBox())!;
   expect(Math.abs(first.x - box)).toBeLessThan(2);
+
+  // Support: the figures two by two, its tables in their own box, its chart within the screen.
+  await page.getByRole("tab", { name: "Support" }).click();
+  await expect(page.getByRole("table", { name: "People who got stuck" }).getByRole("row").nth(1)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Needs a look" })).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
+  expect(await scrollsInside(page, "People who got stuck")).toBe(true);
+  expect(await scrollsInside(page, "Needs a look")).toBe(true);
+  const blockers = (await page.getByRole("img", { name: /^What blocked builders per day/ }).boundingBox())!;
+  expect(blockers.x + blockers.width).toBeLessThanOrEqual(375);
+  await page.getByText("1 bot the AI wouldn't read").click();
+  await expect(page.getByRole("list", { name: "Bots the AI wouldn't read" })).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
 
   await page.getByRole("tab", { name: "Health" }).click();
   await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem").first()).toBeVisible();

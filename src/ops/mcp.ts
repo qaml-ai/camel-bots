@@ -31,7 +31,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend", "blockers"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -214,6 +214,20 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
         .describe("true: count the team's accounts in camel-builder, previews and bots, and list them; false (the default): their spend is team_usd alone"),
     }),
     async run(args) { return await spendReport(db, team, args.days, args.team); },
+  });
+
+  define({
+    name: "blockers", title: "What blocks builders",
+    description: "What stopped outside people building, the last UTC days (today's so far the last), the team's accounts left out: counts, names and times; never what anyone wrote, and no error text but a failing bot's latest error line (cut short, tokens, emails and keys removed, anything in quotes emptied to \"…\", long numbers folded). " +
+      "rows, one per person with any, latest first: id, name, budget (times camel-builder turned them away at their daily budget) and budget_days (days it did), tool_errors (camel-builder's tool calls that failed for them, its own retried mistakes included), turn_errors (its replies that failed, refusals not counted), refusals (replies the AI provider's safety filter refused), reports (issue reports camel-builder sent for them), apps_need_token and apps_turned_off (their own Discord apps that need a fix now, whenever that began), last_at (the latest of those events in the window; null: only an app) and app_refused_at (when Discord last refused one of those apps' tokens; null: not known). " +
+      "days, one per UTC day, oldest first, a day with none all zeros: day, people (people with any of those events that day), budget, tool_errors, turn_errors, refusals, reports. " +
+      `bots: outside bots failing a lot in the window (at least ${Q.FAILING_BOTS.failed} failures, on at least ${Q.FAILING_BOTS.share * 100}% of all their events), the most failed first, at most ${Q.FAILING_BOTS.most}: id, name, owner, owner_id, events (all of them), failed, last_failed_at, reason (why most of its failures failed: code, cpu, memory, wall, host, agent or error), reason_failed (how many failures that is) and error (that reason's latest example, its first line); bots_below: how many other outside bots failed in the window. ` +
+      "With parts \"days\", days alone (for a chart: no people, no bots).",
+    input: z.object({
+      days: z.number().int().min(1).max(14).default(7).describe("How many UTC days, today's included (1 to 14: ops events are kept 14 days; 7 by default)"),
+      parts: z.enum(["all", "days"]).default("all").describe("all (the default): rows, days and bots; days: days alone"),
+    }),
+    async run(args) { return args.parts === "days" ? await Q.blockerDays(db, team, args.days) : await Q.blockers(db, team, args.days, scrub); },
   });
 
   if (tools.map(tool => tool.name).join() !== OPS_TOOL_NAMES.join()) throw new Error("OPS_TOOL_NAMES is out of date");

@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsSpend, OpsUser,
+  OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsUser,
   AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
@@ -162,5 +162,11 @@ export interface Api {
     cohorts(weeks: number): Promise<OpsCohort[]>;
     /** What AI cost the last `days` UTC days (1 to 90), by what it went to, who and which bots; `team`: the team's accounts counted in too. */
     spend(days: number, team: boolean): Promise<OpsSpend>;
+    /** camel-builder's issue reports of the last `days` (1 to 30), newest first: the tool's one-line summary, never more. */
+    reports(days: number): Promise<OpsReport[]>;
+    /** What blocked outside builders the last `days` UTC days (1 to 14): per person, per day, and the bots that failed. */
+    blockers(days: number): Promise<OpsBlockers>;
+    /** The same days' counts alone, for a chart (`blockers?parts=days`): no people, no bots. */
+    blockerDays(days: number): Promise<OpsBlockerDay[]>;
   };
 }

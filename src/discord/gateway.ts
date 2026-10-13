@@ -127,6 +127,8 @@ export class Shard extends EventEmitter {
   #stopped = false;
   #attempts = 0;
   #presence: Presence | undefined;
+  /** A presence set while the session was down, still to send. */
+  #presenceUnsent = false;
   #handshake: NodeJS.Timeout | null = null;
   /** Between READY or RESUMED and the connection's end: events are flowing. */
   #live = false;
@@ -144,10 +146,14 @@ export class Shard extends EventEmitter {
     }
   }
 
-  /** Change what the bot shows: now when connected, and on every later IDENTIFY. */
+  /**
+   * Change what the bot shows: now when the session is up, and on every later IDENTIFY. While it is down (between
+   * connections, or not yet READY or RESUMED on a new one) the change is sent once it is up: a RESUME carries no presence.
+   */
   setPresence(presence: Presence): void {
     this.#presence = presence;
-    this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
+    if (this.#live) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
+    else this.#presenceUnsent = true;
   }
 
   get sessionId() {
@@ -262,6 +268,8 @@ export class Shard extends EventEmitter {
         if (payload.t === "READY" || payload.t === "RESUMED") {
           this.#clearHandshake();
           this.#live = true;
+          if (this.#presenceUnsent && this.#presence) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
+          this.#presenceUnsent = false;
         }
         if (payload.t === "READY") {
           const d = payload.d as { session_id: string; resume_gateway_url: string };
@@ -292,6 +300,8 @@ export class Shard extends EventEmitter {
     }
     this.emit("identifying");
     this.#armHandshake(ws);
+    // The IDENTIFY carries the presence as it is now.
+    this.#presenceUnsent = false;
     this.#send({
       op: GatewayOp.IDENTIFY,
       d: {
