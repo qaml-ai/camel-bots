@@ -265,7 +265,8 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(panel).toContainText("Camel's app, with /mochi roll. Its look in its servers (its name and picture there) is set in Look in Discord, below. DMs show camelBot.");
   // Its two names and two pictures, each said where it shows.
   await expect(panel).toContainText("Used in its commands (/mochi roll) and here in Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below.");
-  await expect(panel).toContainText("Its emoji here in Camel. Its picture in Discord is under Look in Discord, below.");
+  // #161's words for the picture: one picture, in Camel and in its look.
+  await expect(panel).toContainText("Its picture here in Camel, and in its look in Discord when it has one. To use a picture of your own, upload it under Look in Discord, below.");
   await expect(panel.getByRole("button", { name: /^More for/ })).toHaveCount(0);
 
   // Name: Save only once it changed; the rules only when one is broken.
@@ -854,7 +855,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
 test("Switch app with a look: it's kept on its own app, and used again back on Camel's app", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "apps", "Settings");
   await panel.getByRole("region", { name: "Look in Discord" }).getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
-  await expect(page.getByText("mochi's picture is now 🎲")).toBeVisible();
+  await expect(page.getByText("mochi's picture is its 🎲, in Camel and Discord")).toBeVisible();
   await panel.getByRole("button", { name: "Change" }).click();
   let dialog = picker(page, "mochi");
   await dialog.getByRole("radio", { name: /^Pebble/ }).click();

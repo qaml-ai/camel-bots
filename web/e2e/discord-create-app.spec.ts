@@ -141,7 +141,7 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print (the label says
   // why), its own About me with camelBots' line after it, no status of its own, and the message box.
   await expect(stage(page)).toContainText("its profile in this server: camelBot in small print");
-  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelBots · bots\.camelai\.com\s*Message @brainy/);
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelBots\s·\sbots\.camelai\.com\s*Message @brainy/);
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
   // DMs are with camelBot: a look is per server.
   await tab(page, "DMs").click();
