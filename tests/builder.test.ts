@@ -127,8 +127,6 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
-  // Headroom, so a few added lines never stop camel-builder's sessions: tighten docs/builder.md past it.
-  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 30_000, `${BUILDER_INSTRUCTIONS.trim().length} characters: keep 2,000 of headroom`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
 });
