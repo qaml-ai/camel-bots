@@ -63,6 +63,13 @@ it("asks plainly for any other tool that waits for an approval", () => {
   expect(approvalWords("web_search", { query: "dice" }, null).detail).toBe("camel-builder wants to run this. It runs only if you allow it.");
 });
 
+it("shows a call's arguments only for a tool it has no words for", () => {
+  // Every tool with its own words: never the box of ids.
+  const args = { bot: "b1", version: 1, guild: "g", channel: "c", app: "1300", displayName: "Mochi", avatar: "/workspace/picture.png" };
+  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
+  expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi).generic).toBe(true);
+});
+
 it("says why a call closed without an answer", () => {
   expect(closedWords("superseded")).toBe("Not answered: you sent a new message");
   expect(closedWords("expired")).toBe("Not answered in time");
