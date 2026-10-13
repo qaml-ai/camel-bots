@@ -281,6 +281,19 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
     for (let n = 0; n < DRAW_LIMITS.perTurn; n++) assert.equal(typeof (await call("draw_picture", { prompt: `Slot ${n}`, kind: "picture" })).value.path, "string");
   }).finally(() => { camelRun.settings.imageReply = undefined; });
 
+  // A message that sets the limit again (drawings were charged beside it), whose answer from camelRun comes after the
+  // deadline though camelRun set it: the agent is read back, and the $1.25 its limit had counted is kept.
+  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
+  await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
+  await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, 0.0132)", [USERS.ana.id]);
+  agent.spendLimit = { usd: 5, spent: 1.25 };
+  assert.equal(await day(), 1.2632);
+  camelRun.delayAnswer((method, path) => method === "PATCH" && /\/configuration$/.test(path) ? 11_000 : 0);
+  const late = await quietly(() => send()).finally(() => camelRun.delayAnswer(() => 0));
+  assert.equal(late.status, 200, JSON.stringify(late.body));
+  assert.deepEqual(agent.spendLimit, { usd: 3.7368, spent: 0 });
+  assert.equal(await day(), 1.2632);
+
   // A file path from the model is asked for only under /workspace or /bot, with no "." or ".." segment.
   for (const path of ["/workspace/../../v1/volumes/vol_x/files/a.png", "/workspace/./a.png", "/etc/passwd", "/workspace", "/workspace//a.png"]) assert.equal(agentFilePath(path), null, path);
   assert.equal(agentFilePath("/workspace/drawings/a1-picture.jpg"), "/workspace/drawings/a1-picture.jpg");
