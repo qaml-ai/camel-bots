@@ -10,6 +10,21 @@ const name = (page: Page) => page.getByRole("textbox", { name: "Name" });
 const button = (page: Page, label: string | RegExp) => page.getByRole("button", { name: label, exact: typeof label === "string" });
 const radio = (page: Page, label: RegExp) => page.getByRole("radio", { name: label });
 const footer = (page: Page) => page.locator("main footer");
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+/** A bot's look in Discord as the mock server keeps it (null: none). */
+const savedLook = (page: Page, botName: string) =>
+  page.evaluate((botName) => {
+    const state = JSON.parse(window.sessionStorage.getItem("camel-bots:mock") ?? "{}");
+    return (state.bots?.find((entry: { bot: { name: string } }) => entry.bot.name === botName)?.profile ?? null) as { avatarUrl: string | null; bannerUrl: string | null; bio: string | null } | null;
+  }, botName);
+/** From a description to "Name your bot", on Camel's app. */
+async function toName(page: Page, words: string) {
+  await page.goto("/new?mock=seeded&fast");
+  await box(page).fill(words);
+  await button(page, "Continue").click();
+  await button(page, "Continue").click();
+  await expect(name(page)).toBeVisible();
+}
 const fade = (page: Page) => footer(page).evaluate((element) => getComputedStyle(element, "::before").opacity);
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
@@ -324,4 +339,81 @@ test("when your bots can't be listed, Close still leads out, and the server's wo
   await expect(page.getByRole("button", { name: "Use “quizzy-2”" })).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("its look in Discord can have a banner and an About me: shown only while it's on, and made with it at Create", async ({ page }) => {
+  await toName(page, "Roll dice for our D&D group");
+  await expect(name(page)).toHaveValue("clatter");
+  const look = page.getByRole("checkbox", { name: /Use this name and picture in Discord/ });
+  const about = page.getByRole("textbox", { name: /About me/ });
+  const profile = page.getByRole("region", { name: "In Discord" }).getByRole("group", { name: "Its profile in Discord" });
+  await expect(look).toBeChecked();
+  await expect(button(page, "Add a banner")).toBeVisible();
+  await expect(about).toHaveValue("");
+  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder.")).toBeVisible();
+  // Nothing to show in its profile yet: no profile in the preview.
+  await expect(profile).toHaveCount(0);
+
+  // A banner, shrunk as Settings does, then an About me: its profile shows both, as Discord's does.
+  await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
+  await expect(button(page, "Change the banner")).toBeVisible();
+  await expect(profile).toBeVisible();
+  await expect(profile.locator("div").first()).toHaveCSS("background-image", /data:image\/png;base64,/);
+  await about.fill("Rolls dice for the table.");
+  await expect(profile).toContainText("clatter");
+  await expect(profile).toContainText("Rolls dice for the table.");
+
+  // They're part of that look: off, they go (and camel's own profile shows in Discord); on again, they're kept.
+  await look.uncheck();
+  await expect(about).toHaveCount(0);
+  await expect(button(page, /banner/)).toHaveCount(0);
+  await expect(profile).toHaveCount(0);
+  await look.check();
+  await expect(about).toHaveValue("Rolls dice for the table.");
+  await expect(button(page, "Remove the banner")).toBeVisible();
+
+  // Removed, the banner's colour shows in its place.
+  await button(page, "Remove the banner").click();
+  await expect(button(page, "Add a banner")).toBeVisible();
+  await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
+  await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
+
+  await button(page, "Create clatter").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  const saved = await savedLook(page, "clatter");
+  expect(saved?.avatarUrl).toMatch(/^data:image\/png;base64,/);
+  expect(saved?.bannerUrl).toMatch(/^data:image\/png;base64,/);
+  expect(saved?.bio).toBe("Rolls dice for the table.");
+});
+
+test("without its look in Discord, Create saves none, banner and About me included", async ({ page }) => {
+  await toName(page, "Roll dice for our D&D group");
+  await page.getByRole("textbox", { name: /About me/ }).fill("Rolls dice for the table.");
+  await page.getByRole("checkbox", { name: /Use this name and picture in Discord/ }).uncheck();
+  await button(page, "Create clatter").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  expect(await savedLook(page, "clatter")).toBeNull();
+});
+
+test("when its look in Discord doesn't save, the bot is still made, and a notice says so and opens Settings", async ({ page }) => {
+  await toName(page, "Roll dice for our D&D group");
+  await page.getByRole("textbox", { name: /About me/ }).fill("Rolls dice for the table.");
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    api.saveServerProfile = async () => {
+      throw new Error("Something went wrong. Try again.");
+    };
+  });
+  await button(page, "Create clatter").click();
+  // Made, and building: the chat opens on it as always.
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  expect(await serverNames(page)).toContain("clatter");
+  expect(await savedLook(page, "clatter")).toBeNull();
+  const notice = page.getByRole("listitem").filter({ hasText: "clatter's look in Discord didn't save" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("clatter is made, but replies as camel for now. Try again in Settings, under Look in Discord.");
+  await notice.getByRole("button", { name: "Open Settings" }).click();
+  await expect(page).toHaveURL(/\/bots\/[^/?]+\?tab=settings$/);
+  await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" })).toBeVisible();
 });

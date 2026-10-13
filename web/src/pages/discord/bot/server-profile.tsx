@@ -6,20 +6,19 @@ import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfi
 import { errorText, keys, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { ProfileCard } from "@/components/discord/profile-card";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
-import { emojiPicture, imageDataUri } from "@/lib/image";
+import { emojiPicture } from "@/lib/image";
+import { LOOK_LIMITS, profileImage } from "@/lib/look";
 import { cn } from "@/lib/utils";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
 /** Discord's limits for a member's nick and bio. */
-const NAME_MAX = 32;
-const BIO_MAX = 190;
+const NAME_MAX = LOOK_LIMITS.name;
+const BIO_MAX = LOOK_LIMITS.bio;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
-
-/** A picture file as Discord takes a member's: PNG when it fits, else JPEG (no WebP), 700 KB at most. */
-const pictureOf = (file: File, width: number, height: number) => imageDataUri(file, width, height, 700 * 1024, "image/jpeg");
 
 function useSaveProfile(botId: string) {
   const client = useQueryClient();
@@ -87,7 +86,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
     event.target.value = "";
     if (!file) return;
     try {
-      const uri = kind === "avatar" ? await pictureOf(file, 512, 512) : await pictureOf(file, 960, 384);
+      const uri = await profileImage(file, kind);
       send({ [kind]: uri }, kind === "avatar" ? `${bot.name}'s picture is saved` : `${bot.name}'s banner is saved`);
     } catch (error) {
       setProblem(errorText(error));
@@ -97,26 +96,23 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in. */}
-      <div role="group" aria-label="Preview" className="overflow-hidden rounded-lg border bg-dc-field sm:max-w-sm">
-        <div
-          className="h-16 bg-cover bg-center"
-          style={saved?.bannerUrl ? { backgroundImage: `url("${saved.bannerUrl}")` } : { background: PICTURE_COLORS[bot.avatarEmoji] ?? "var(--color-brand)" }}
-        />
-        <div className="-mt-7 flex items-end gap-2 px-3">
-          {saved?.avatarUrl ? (
+      <ProfileCard
+        role="group"
+        aria-label="Preview"
+        className="rounded-lg border bg-dc-field sm:max-w-sm"
+        banner={saved?.bannerUrl}
+        bannerColor={PICTURE_COLORS[bot.avatarEmoji] ?? "var(--color-brand)"}
+        face={
+          saved?.avatarUrl ? (
             <BotPicture picture={saved.avatarUrl} emoji={bot.avatarEmoji} className="size-14 border-4 border-dc-field text-[56px]" />
           ) : (
             <CamelAvatar className="size-14 border-4 border-dc-field" />
-          )}
-        </div>
-        <div className="grid gap-0.5 px-3 pt-1 pb-3">
-          <div className="flex items-center gap-1.5">
-            <strong className="truncate font-semibold text-dc-strong">{saved ? shownName : "camel"}</strong>
-            <AppTag />
-          </div>
-          {saved?.bio ? <p className="text-[13px] whitespace-pre-line text-muted-foreground">{saved.bio}</p> : null}
-        </div>
-      </div>
+          )
+        }
+        name={saved ? shownName : "camel"}
+        tag={<AppTag />}
+        bio={saved?.bio}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <input ref={avatarFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={picked("avatar")} />
         <input ref={bannerFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={picked("banner")} />

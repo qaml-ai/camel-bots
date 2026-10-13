@@ -22,6 +22,9 @@ export interface FlowDraft {
   emoji?: string;
   /** On Camel's app: camel takes on its name and picture in its servers (its server profile); unset, yes. */
   discordLook?: boolean;
+  /** That look's banner (a data: URI) and About me, both optional. */
+  banner?: string;
+  about?: string;
   /** Your own app: the one connected (or connected before) on "Connect your Discord app". */
   appId?: string;
   /** It was picked from the apps you connected before, not connected with a token now. */
@@ -32,6 +35,10 @@ export interface FlowDraft {
   appName?: string;
   /** A new picture for your own app; null keeps the one Discord has, its default for an app with none. */
   appPicture?: AppPicture | null;
+  /** A new banner for your own app (a data: URI), or null for none; unset, Discord's. */
+  appBanner?: string | null;
+  /** Its own app's About me; unset, Discord's. */
+  appAbout?: string;
 }
 
 /** A new picture for your own app: one of the presets (`emoji`), or an upload, as the image Discord gets. */

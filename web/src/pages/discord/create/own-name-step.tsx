@@ -5,8 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { appNameProblem, freePictures, PICTURE_COLORS, type AppPicture, type KindInfo } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
+import { LOOK_LIMITS } from "@/lib/look";
 import { cn } from "@/lib/utils";
 import { Callout, PeekMessage, SlashRow, Tag } from "./discord-bits";
+import { LookFields } from "./look-fields";
+import { PreviewProfile } from "./preview-profile";
 import { BotFace } from "./scenes";
 import { FieldLabel, StepHead } from "./step-head";
 
@@ -15,13 +18,15 @@ export interface TooSoon {
   text: string;
   name: boolean;
   picture: boolean;
+  banner: boolean;
 }
 
 /**
  * The last step on your own app, "Name your bot": its name and picture as Discord has them, and changes to them, which
- * go to Discord too (`PATCH /api/apps/{id}`, at Create). One preview: how it shows in Discord.
+ * go to Discord too (`PATCH /api/apps/{id}`, at Create), then its banner and About me (both optional). One preview: how
+ * it shows in Discord, with its profile once it has a banner or an About me.
  */
-export function OwnNameStep({ app, name, onName, picture, onPicture, usedPictures, tooSoon, kind, onEnter }: {
+export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onBanner, about, onAbout, usedPictures, tooSoon, kind, onEnter }: {
   app: DiscordApp;
   name: string;
   onName: (name: string | undefined) => void;
@@ -29,6 +34,12 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   picture: AppPicture | undefined;
   /** null: keep the picture Discord has (its default, for an app with none). */
   onPicture: (picture: AppPicture | null | undefined) => void;
+  /** A new banner, or null for none; unset, Discord's. */
+  banner: string | null | undefined;
+  onBanner: (banner: string | null | undefined) => void;
+  /** Its About me; unset, Discord's. */
+  about: string | undefined;
+  onAbout: (about: string) => void;
   usedPictures: readonly string[];
   tooSoon: TooSoon | null;
   kind: KindInfo;
@@ -40,6 +51,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   const problem = appNameProblem(name);
   const shown = name.trim() || app.name;
   const look = { emoji: kind.emoji, avatarUrl: picture?.uri ?? app.avatarUrl };
+  const shownBanner = banner === undefined ? app.bannerUrl : banner;
+  const shownAbout = about ?? app.description;
   return (
     <>
       <StepHead title="Name your bot">This is {app.name} in Discord. Changes here update it there too.</StepHead>
@@ -70,6 +83,15 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
         <FieldLabel>Picture</FieldLabel>
         <AppPicturePicker app={app} picture={picture} onPicture={onPicture} used={usedPictures} label={`Picture for ${shown}`} />
       </div>
+      <LookFields
+        banner={shownBanner}
+        onBanner={onBanner}
+        about={shownAbout}
+        onAbout={onAbout}
+        aboutMax={LOOK_LIMITS.appAbout}
+        // camel-builder changes its name (update_bot) and About me (update_app_profile), not its picture or banner.
+        later="You can change these anytime in Settings, or ask camel-builder to change the name or About me."
+      />
       {tooSoon ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/35 bg-warning/10 px-4 py-3 text-sm text-foreground">
           <TriangleAlert aria-hidden className="size-[18px] shrink-0 text-warning" />
@@ -82,6 +104,11 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
           {tooSoon.picture && picture ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(null)}>
               Keep the current picture
+            </Button>
+          ) : null}
+          {tooSoon.banner && banner !== undefined ? (
+            <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onBanner(undefined)}>
+              Keep the current banner
             </Button>
           ) : null}
         </div>
@@ -113,6 +140,19 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
           >
             {kind.reply}
           </PeekMessage>
+          {shownBanner || shownAbout.trim() ? (
+            <PreviewProfile
+              face={
+                <span className="flex-none rounded-full border-4 border-[#111214]">
+                  <BotFace look={look} size={48} />
+                </span>
+              }
+              name={<span className="max-w-[20ch] truncate">{shown}</span>}
+              banner={shownBanner}
+              color={picture?.emoji ? (PICTURE_COLORS[picture.emoji] ?? "#4e5058") : "#4e5058"}
+              about={shownAbout}
+            />
+          ) : null}
         </div>
       </section>
     </>

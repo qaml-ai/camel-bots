@@ -83,7 +83,7 @@ function Page({ bot }: { bot: Bot }) {
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
   const [switching, setSwitching] = useState(false);
-  const [section, setSection] = useState<Section>("activity");
+  const [section, setSection] = useState<Section>(search.tab ?? "activity");
   const { servers, waiting, waitFor } = useAppServers(bot);
   const status = statusLine(bot, servers);
   // Where focus goes once a fix makes the last notice go: the line that now says how it's doing.

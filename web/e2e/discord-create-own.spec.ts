@@ -7,6 +7,7 @@ const button = (page: Page, label: string | RegExp) => page.getByRole("button", 
 const dots = (page: Page) => page.getByRole("navigation", { name: "Steps" });
 const token = (page: Page) => page.getByLabel("Bot token");
 const found = (page: Page) => page.locator("[data-slot=found-app]");
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 /** A bot token the mock's pretend Discord takes: the app's id in base64, then any secret ("reset" and "grant" mean things). */
 const tokenFor = (id: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(id).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
@@ -262,6 +263,35 @@ test("a new app with no picture gets the suggested preset, sent to Discord at Cr
   const after = await server(page);
   expect(after.apps[0].avatarUrl).toMatch(/^data:image\/png/);
   expect(after.bots.find((bot) => bot.app?.id === "1300000000000000045")!.avatarEmoji).toBe("💡");
+});
+
+test("your own app's banner and About me, optional, go to Discord at Create, and its profile shows them", async ({ page }) => {
+  await toConnect(page, "free-app");
+  await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
+  await button(page, "Continue").click();
+  const about = page.getByRole("textbox", { name: /About me/ });
+  const profile = page.getByRole("region", { name: "In Discord" }).getByRole("group", { name: "Its profile in Discord" });
+  // As Discord has them: none yet, so no profile in the preview.
+  await expect(about).toHaveValue("");
+  await expect(button(page, "Add a banner")).toBeVisible();
+  await expect(profile).toHaveCount(0);
+  // camel-builder changes its name and About me, not its picture or banner: the line says only that.
+  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder to change the name or About me.")).toBeVisible();
+
+  await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
+  await about.fill("Rolls marbles for you.");
+  await expect(profile).toContainText("Marble");
+  await expect(profile).toContainText("Rolls marbles for you.");
+  await expect(profile.locator("div").first()).toHaveCSS("background-image", /data:image\/png;base64,/);
+  // Nothing goes to Discord until Create.
+  const before = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.apps()).find((app) => app.id === "1300000000000000101")))!;
+  expect([before.bannerUrl, before.description]).toEqual([null, ""]);
+
+  await button(page, "Create Marble").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  const after = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.apps()).find((app) => app.id === "1300000000000000101")))!;
+  expect(after.bannerUrl).toMatch(/^data:image\/png;base64,/);
+  expect(after.description).toBe("Rolls marbles for you.");
 });
 
 test("a bot token in the name is caught: names are public", async ({ page }) => {
