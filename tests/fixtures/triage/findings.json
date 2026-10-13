@@ -94,7 +94,9 @@
     "summary": "Own app Trivia Night: token rejected (401) for owner eve.secret@example.com",
     "detail": {
       "application": "500000000000000777",
-      "error": "401: Unauthorized, Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl.abcdefghijklmnopqrstuvwxyz0123456789AB"
+      "error": "401: Unauthorized, Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl.abcdefghijklmnopqrstuvwxyz0123456789AB",
+      "status": "needs_token",
+      "bot": "b5ec0000000000001"
     }
   }
 }
