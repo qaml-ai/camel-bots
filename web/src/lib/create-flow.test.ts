@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appNameProblem, flowSteps, freePictures, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture } from "./create-flow";
+import { appNameProblem, flowSteps, freePictures, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture } from "./create-flow";
 
 describe("the steps", () => {
   it("are 3 on Camel's app and 4 on your own app", () => {
@@ -37,16 +37,28 @@ describe("names on Camel's app", () => {
     expect(nameProblem("camel", mine)).toMatch(/saved for Camel/);
     expect(nameProblem("help", mine)).toMatch(/saved for Camel/);
     expect(nameProblem("quizzy", mine)).toBe("You already have a bot called quizzy.");
+    // A known bot's name, or Discord's or camel's own (the server's list): why, in plain words. The fix is the button.
+    expect(nameProblem("mee6", mine)).toBe("mee6 is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name.");
+    for (const name of ["carl-bot", "carlbot", "dyno-bot", "poketwo", "dank-memer", "ticket_tool"]) expect(nameProblem(name, mine), name).toMatch(/is a known bot/);
+    expect(nameProblem("clyde", mine)).toBe("clyde is one of Discord's own names. Discord doesn't allow pretending to be Discord or its staff. Choose another name.");
+    expect(nameProblem("camel-bot", mine)).toBe("camel-bot is camel's own name. Choose another name.");
+    for (const name of ["dynamo", "mudae-fan", "craigslist-helper", "carl"]) expect(nameProblem(name, mine), name).toBeNull();
   });
 
   it("offer a fix that works", () => {
     expect(nameFix("Brainy Bot!", mine)).toBe("brainy-bot");
     expect(nameFix("Mochi", mine)).toBe("mochi-2");
     expect(nameFix("quizzy", mine)).toBe("quizzy-2");
-    expect(nameFix("camel", mine)).toBe("camel-bot");
+    expect(nameFix("help", mine)).toBe("help-bot");
+    // A known bot's name: a number after it, free among your bots. Discord's and camel's own: none, as a number after
+    // them still reads as theirs.
+    expect(nameFix("mee6", mine)).toBe("mee6-1");
+    expect(nameFix("mee6", [...mine, "mee6-1"])).toBe("mee6-2");
+    expect(nameFix("carl-bot", mine)).toBe("carl-bot-1");
+    for (const name of ["camel", "camel-bot", "discord", "clyde"]) expect(nameFix(name, mine), name).toBeNull();
     expect(nameFix("!!!", mine)).toBeNull();
     expect(nameFix("brainy", mine)).toBeNull();
-    for (const name of ["Brainy Bot!", "Mochi", "quizzy", "camel", "x".repeat(40)]) expect(nameProblem(nameFix(name, mine)!, mine)).toBeNull();
+    for (const name of ["Brainy Bot!", "Mochi", "quizzy", "help", "mee6", "carl-bot", "x".repeat(40)]) expect(nameProblem(nameFix(name, mine)!, mine)).toBeNull();
     // Numbered names still fit in 32.
     const long = "a".repeat(32);
     expect(nameFix(long, [long])).toBe(`${"a".repeat(30)}-2`);
@@ -69,10 +81,19 @@ describe("names on Camel's app", () => {
     expect(suggestName("A dice bot called “Ziggy Stardust”, that rolls", [])).toBe("ziggy-stardust");
     expect(suggestName('A bot named "Dice Goblin"', [])).toBe("dice-goblin");
     expect(suggestName("A dice bot called Ziggy", ["ziggy"])).toBe("ziggy-2");
-    // A name Camel keeps gets -bot, as the server makes names.
-    expect(suggestName("A bot named camel", [])).toBe("camel-bot");
-    expect(suggestName("A bot named camel", ["camel-bot"])).toBe("camel-bot-2");
-    for (const words of ["Roll dice", "Trivia night", "hi", "named HELP"]) expect(nameProblem(suggestName(words, mine), mine)).toBeNull();
+    // A name Camel keeps gets -bot, as the server makes names; a known bot's its fix; Discord's or camel's own the
+    // kind's names instead. Never one the server refuses: an idea's link makes its bot with it.
+    expect(suggestName("A bot named help", [])).toBe("help-bot");
+    expect(suggestName("A bot named help", ["help-bot"])).toBe("help-bot-2");
+    expect(suggestName("A bot called MEE6 for my server", [])).toBe("mee6-1");
+    expect(suggestName("A bot called MEE6 for my server", ["mee6-1"])).toBe("mee6-2");
+    expect(suggestName("Roll dice, a bot named camel", [])).toBe("mochi");
+    expect(suggestName("Roll dice, a bot named Clyde", [])).toBe("mochi");
+    for (const words of ["Roll dice", "Trivia night", "hi", "named HELP", "named camel", "called Dyno", "called discord"]) expect(nameProblem(suggestName(words, mine), mine), words).toBeNull();
+    // None of the names it suggests is a known one.
+    for (const words of ["Roll dice", "trivia", "welcome", "a fun fact", "hello"]) {
+      for (const name of KINDS[kindOf(words)].names) expect(nameProblem(name, []), name).toBeNull();
+    }
   });
 });
 
@@ -92,6 +113,13 @@ describe("your own app", () => {
     expect(appNameProblem("Trivia Pal")).toBeNull();
     expect(appNameProblem("  Q  ")).toBe("Use at least 2 characters.");
     expect(appNameProblem("x".repeat(33))).toBe("Use 32 characters or fewer.");
+  });
+
+  it("takes no new name that's a known bot's or Discord's own; the one the app has stays", () => {
+    expect(appNameProblem("Dank Memer", "Pebble")).toBe("Dank Memer is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like Dank Memer 1.");
+    expect(appNameProblem("Discord Staff")).toMatch(/^Discord Staff is one of Discord's own names\./);
+    expect(appNameProblem(" MEE6 ", "MEE6")).toBeNull();
+    expect(appNameProblem("Dynamo")).toBeNull();
   });
 
   it("needs Message Content only for a bot that reads ordinary messages", () => {

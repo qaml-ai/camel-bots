@@ -202,7 +202,10 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
     ["dice bot!", /Use letters, numbers, - or _/, "dice-bot"],
     ["Mochi", /You already have a bot called mochi\./, "mochi-2"],
     ["quizzy", /You already have a bot called quizzy\./, "quizzy-2"],
-    ["camel", /saved for Camel itself/, "camel-bot"],
+    ["help", /saved for Camel itself/, "help-bot"],
+    // A popular bot's name: Discord doesn't allow pretending to be it, and a number after it is one click away.
+    ["mee6", /mee6 is a known bot\. Discord doesn't allow pretending to be other bots or people\. Choose another name\./, "mee6-1"],
+    ["carl-bot", /carl-bot is a known bot\./, "carl-bot-1"],
   ];
   for (const [typed, problem, fix] of cases) {
     await name(page).fill(typed);
@@ -213,6 +216,13 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
     await expect(name(page)).toHaveValue(fix);
     await expect(page.getByText(problem)).toHaveCount(0);
     await expect(button(page, `Create ${fix}`)).toBeEnabled();
+  }
+  // Camel's and Discord's own names get no fix: a number after them still reads as theirs.
+  for (const [typed, problem] of [["camel", /saved for Camel itself/], ["clyde", /clyde is one of Discord's own names/]] as const) {
+    await name(page).fill(typed);
+    await expect(page.getByText(problem)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Use “/ })).toHaveCount(0);
+    await expect(button(page, /^Create/)).toBeDisabled();
   }
   await name(page).fill("");
   await expect(page.getByText("Give it a name.")).toBeVisible();

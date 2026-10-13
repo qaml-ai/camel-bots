@@ -37,7 +37,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   useEffect(() => field.current?.focus(), []);
-  const problem = appNameProblem(name);
+  const problem = appNameProblem(name, app.name);
   const shown = name.trim() || app.name;
   const look = { emoji: kind.emoji, avatarUrl: picture?.uri ?? app.avatarUrl };
   return (

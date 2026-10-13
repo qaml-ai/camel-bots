@@ -95,7 +95,7 @@ export function CreateFlow({ me }: { me: Me }) {
       patch({ appName: undefined, appPicture: undefined, emoji: pushedEmoji });
     },
   );
-  const ownProblem = appNameProblem(ownName);
+  const ownProblem = appNameProblem(ownName, appConnected?.name);
   // The server's word on a name it turned down, while that's still the name.
   const refused = create.refused?.name === name ? create.refused : null;
   const problem = nameProblem(name, yourNames) ?? refused?.text ?? null;

@@ -54,6 +54,12 @@ describe("handleProblem", () => {
     expect(handleProblem("Help", [])).toBe("help is one of Camel's own words. Pick another name.");
     expect(handleProblem("quizzy", ["quizzy"])).toBe("You already have a bot called quizzy.");
   });
+  it("says a known bot's name can't be used, with one that can", () => {
+    expect(handleProblem("MEE6", [])).toBe("mee6 is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like mee6-1.");
+    expect(handleProblem("Carl Bot", ["carl-bot-1"])).toBe("carl-bot is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like carl-bot-2.");
+    expect(handleProblem("system", [])).toBe("system is one of Discord's own names. Discord doesn't allow pretending to be Discord or its staff. Choose another name.");
+    expect(handleProblem("dynamo", [])).toBeNull();
+  });
 });
 
 describe("switchPlan", () => {

@@ -1,3 +1,4 @@
+import { knownNameRefusal } from "@known-names";
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
@@ -165,6 +166,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
           throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's profile (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
         }
         if (patch.name.trim().length < 2) throw new ApiError(400, "discord", "Must be between 2 and 32 in length.");
+        const known = patch.name.trim() !== entry.app.name ? knownNameRefusal(patch.name) : null;
+        if (known) throw new ApiError(400, "known_name", known.text);
         entry.nameChanges = [...recent, Date.now()];
         entry.app.name = patch.name.trim();
       }

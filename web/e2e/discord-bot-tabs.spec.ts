@@ -271,6 +271,10 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
   await name.fill("Help");
   await expect(panel.getByRole("alert")).toHaveText("help is one of Camel's own words. Pick another name.");
+  // A popular bot's name: Discord doesn't allow pretending to be it, and here's one that works.
+  await name.fill("MEE6");
+  await expect(panel.getByRole("alert")).toHaveText("mee6 is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like mee6-1.");
+  await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
   await name.fill("Mochi Two");
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel).toContainText("People use /mochi-two roll.");
@@ -323,7 +327,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await look.getByLabel("Display name").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
   await look.getByRole("button", { name: "Save" }).click();
-  await expect(look.getByRole("alert")).toHaveText(`"Camel" is camel's or Discord's own name. Pick another.`);
+  await expect(look.getByRole("alert")).toHaveText("Camel is camel's own name. Choose another name.");
+  await look.getByLabel("Display name").fill("Dank Memer");
+  await look.getByRole("button", { name: "Save" }).click();
+  await expect(look.getByRole("alert")).toHaveText("Dank Memer is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like Dank Memer 1.");
   await look.getByLabel("Display name").fill("Mochi the Dice Goblin");
   await look.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
@@ -370,6 +377,10 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
 
   // Its name is its app's, changed in Discord too; the bot's name follows. Discord allows about two an hour.
   const name = panel.getByLabel("Name");
+  // Not a popular bot's name: Discord doesn't allow pretending to be it.
+  await name.fill("Dyno");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByRole("alert")).toHaveText("Dyno is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like Dyno-1.");
   await name.fill("Juniper Two");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Renamed to Juniper Two, in Discord too")).toBeVisible();
