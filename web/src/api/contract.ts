@@ -29,7 +29,7 @@ export interface BuilderChat {
   retry(messageId: string): Promise<void>;
   /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
   loadOlder(): Promise<boolean>;
-  /** A link to one of camel-builder's files (an image it showed, by its path), when its message has none or it ran out. */
+  /** A short-lived link to one of camel-builder's files (in its workspace, like a picture the person sent). */
   fileUrl(path: string): Promise<string>;
   stop(): Promise<void>;
   destroy(): void;

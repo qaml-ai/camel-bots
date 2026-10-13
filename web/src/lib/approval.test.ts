@@ -97,13 +97,21 @@ it("words changing a bot's own app's picture or banner, from the call's files, b
     title: "Change juniper's picture in Discord?",
     detail: "Everyone sees the change on Discord, in every server juniper is in.",
     confirm: "Change it",
+    cancel: "Not now",
     tone: "blurple",
     done: "You changed juniper's picture",
     declined: "Left juniper's picture as it was",
     failed: "Didn't change juniper's picture",
+    // The card shows what it would set (as set_bot_profile's does).
+    images: [{ label: "Picture", path: "/workspace/tool-outputs/generate_image/c1/juniper.png" }],
   });
-  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper).title).toBe("Change juniper's picture and banner in Discord?");
-  expect(approvalWords("bot__set_app_pictures", { bot: "b1", banner: "none" }, juniper)).toMatchObject({ title: "Remove juniper's banner in Discord?", confirm: "Remove it", done: "You removed juniper's banner" });
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper)).toMatchObject({
+    title: "Change juniper's picture and banner in Discord?",
+    images: [{ label: "Picture", path: "/workspace/a.png" }, { label: "Banner", path: "/workspace/b.png" }],
+  });
+  const off = approvalWords("bot__set_app_pictures", { bot: "b1", banner: "none" }, juniper);
+  expect(off).toMatchObject({ title: "Remove juniper's banner in Discord?", confirm: "Remove it", cancel: "Keep it", done: "You removed juniper's banner" });
+  expect(off.images).toBeUndefined();
   // An app that runs no bot: by its name, the result's once it ran.
   expect(approvalWords("bot__set_app_pictures", { app: "1300", avatar: "/workspace/a.png" }, null, { app: { name: "Juniper" } }).title).toBe("Change Juniper's picture in Discord?");
   expect(pictureWords({})).toEqual({ what: "picture", removes: false });

@@ -304,7 +304,7 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
 /** An image camel-builder showed you (one it drew, say), as Discord shows one: it opens full size in a new tab. */
 function PresentedImage({ part, chat }: { part: FilePart; chat: BuilderChat }) {
   const { url, gone, retry } = useFileUrl(chat, part.path, part.url);
-  if (gone) return <p className="mt-1 text-sm text-muted-foreground">This image isn't available any more.</p>;
+  if (gone) return <p className="mt-1 text-sm text-muted-foreground">This image isn't available any more. Ask camel-builder to draw a new one.</p>;
   const alt = part.caption || "Image from camel-builder";
   return (
     <div className="mt-1">

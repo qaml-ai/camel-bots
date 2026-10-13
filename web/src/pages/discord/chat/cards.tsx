@@ -7,7 +7,7 @@ import { errorText, keys, storeApp } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { approvalWords, closedWords } from "@/lib/approval";
+import { approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
@@ -16,7 +16,6 @@ import { toolName } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
 import { focusComposer } from "./chat-store";
-import { useFileUrl } from "./use-file-url";
 
 /**
  * Cards in camel-builder's messages, for the calls that wait on the person (camelRun inputs): which bot ("Which bot?"),
@@ -198,30 +197,38 @@ function Arguments({ input, args }: { input?: ChatInput; args: Record<string, un
   );
 }
 
-/** One picture a card would set, by its file's path: as Discord shows it (a round picture, a 5:2 banner). */
-function NewPicture({ path, kind, chat }: { path: string; kind: "picture" | "banner"; chat: BuilderChat }) {
-  const { url, gone, retry } = useFileUrl(chat, path === "none" ? null : path);
-  const shape = kind === "picture" ? "size-20 rounded-full" : "aspect-[5/2] w-60 rounded-md";
-  if (path === "none") return <p className="text-[13px] text-muted-foreground">No {kind}</p>;
-  // A file the chat can't show (one in the bot's code, say): the card's words say what changes.
-  if (gone) return null;
-  return url ? (
-    <img src={url} alt={`New ${kind}`} onError={retry} className={cn(shape, "border border-input bg-dc-embed object-cover")} />
-  ) : (
-    <div role="img" aria-label={`New ${kind}`} className={cn(shape, "border border-input bg-dc-embed")} />
+/**
+ * The pictures a look would get (set_bot_profile's picture and banner, files in camel-builder's workspace), shown as
+ * they are through the chat's signed links; one that can't be shown says so in words.
+ */
+function NewPictures({ images, chat }: { images: NonNullable<ApprovalWords["images"]>; chat: BuilderChat }) {
+  return (
+    <div className="flex flex-wrap items-end gap-3 py-1">
+      {images.map((image) => (
+        <NewPicture key={image.label} label={image.label} path={image.path} chat={chat} />
+      ))}
+    </div>
   );
 }
 
-/** The picture and banner set_app_pictures would set. */
-function NewPictures({ args, chat }: { args: Record<string, unknown>; chat: BuilderChat }) {
-  const avatar = typeof args.avatar === "string" ? args.avatar : null;
-  const banner = typeof args.banner === "string" ? args.banner : null;
-  if (!avatar && !banner) return null;
+function NewPicture({ label, path, chat }: { label: "Picture" | "Banner"; path: string; chat: BuilderChat }) {
+  const link = useQuery({ queryKey: ["builder", "file-url", path], queryFn: () => chat.fileUrl(path), staleTime: 60_000, retry: false });
+  const [broken, setBroken] = useState(false);
+  const banner = label === "Banner";
   return (
-    <div className="flex flex-wrap items-end gap-3 pt-1">
-      {avatar ? <NewPicture path={avatar} kind="picture" chat={chat} /> : null}
-      {banner ? <NewPicture path={banner} kind="banner" chat={chat} /> : null}
-    </div>
+    <figure className="grid gap-1">
+      {link.data && !broken ? (
+        <img
+          src={link.data}
+          alt={banner ? "Its new banner" : "Its new picture"}
+          onError={() => setBroken(true)}
+          className={cn("border border-input bg-black/20 object-cover", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")}
+        />
+      ) : link.isPending && !broken ? (
+        <span aria-hidden className={cn("bg-black/20", banner ? "h-12 w-[120px] rounded-md" : "size-12 rounded-full")} />
+      ) : null}
+      <figcaption className="text-[12.5px] text-muted-foreground">{link.isError || broken ? `${label}: a new one` : `New ${label.toLowerCase()}`}</figcaption>
+    </figure>
   );
 }
 
@@ -266,8 +273,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
 
   // Done: green, except a bot deleted, which is nothing to celebrate.
   const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
-  const pictures = toolName(tool) === "set_app_pictures";
-  const generic = !["publish_bot", "rollback_bot", "delete_bot", "set_app_pictures"].includes(toolName(tool));
+  const generic =!["publish_bot", "rollback_bot", "delete_bot", "set_app_pictures"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.
@@ -282,7 +288,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
           {words.confirm}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
-          {words.tone === "green" ? "Not now" : "Cancel"}
+          {words.cancel ?? (words.tone === "green" ? "Not now" : "Cancel")}
         </Button>
       </>
     );
@@ -313,10 +319,10 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
     <>
       <Embed accent={accent}>
         <p className="font-semibold text-dc-strong">{words.title}</p>
+        {words.images ? <NewPictures images={words.images} chat={chat} /> : null}
         <p className="text-sm">{words.detail}</p>
         {/* A call it has no words for: what it would run with, as it is. */}
         {generic ? <Arguments input={input} args={args} /> : null}
-        {pictures ? <NewPictures args={args} chat={chat} /> : null}
         {summary ? (
           <p className="text-[13px] text-muted-foreground">
             camel-builder's note: <q className="italic">{summary}</q>

@@ -28,8 +28,9 @@ test("a picture drawn for a bot on its own app: Drawing an image while it draws,
   const card = page.getByText("Change juniper's picture in Discord?", { exact: true });
   await expect(card).toBeVisible();
   await expect(page.getByText("Everyone sees the change on Discord, in every server juniper is in.", { exact: true })).toBeVisible();
-  // The card shows the picture it would set.
-  await expect(page.getByRole("img", { name: "New picture" })).toBeVisible();
+  // The card shows the picture it would set, and its buttons.
+  await expect(page.getByRole("button", { name: "Not now" }).last()).toBeVisible();
+  await expect(page.getByRole("img", { name: "Its new picture" })).toBeVisible();
   await card.scrollIntoViewIfNeeded();
   await shot(page, "02-drawn-image-and-card");
 
@@ -42,6 +43,18 @@ test("a picture drawn for a bot on its own app: Drawing an image while it draws,
   await page.goto("/");
   await expect(drawn).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("You changed juniper's picture", { exact: true })).toBeVisible();
+
+  // Its file gone (its link fails, and so does a new one): the message says so, and what to do.
+  await page.route("https://gone.example/**", (route) => route.abort());
+  await page.evaluate(() => {
+    const raw = window.sessionStorage.getItem("camel-bots:mock")!;
+    window.sessionStorage.setItem("camel-bots:mock", raw.replace(/"url":"data:image\/svg\+xml,[^"]*"/g, '"url":"https://gone.example/juniper-picture.png"'));
+  });
+  await page.goto("/");
+  const gone = page.getByText("This image isn't available any more. Ask camel-builder to draw a new one.", { exact: true });
+  await expect(gone).toBeVisible({ timeout: 10_000 });
+  await gone.scrollIntoViewIfNeeded();
+  await shot(page, "05-image-gone");
 });
 
 test("a picture drawn for a bot on Camel's app shows in the chat the same way", async ({ page }) => {

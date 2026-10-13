@@ -71,6 +71,8 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
   set_app_pictures: { verb: "Change", yes: "Change it", no: "Not now" },
 };
+/** The tools that ask first (src/api/builder.ts, APPROVED_TOOLS): each runs only once the person said yes. */
+const ASKS_FIRST = new Set([...Object.keys(APPROVALS), "set_bot_profile"]);
 
 /**
  * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
@@ -315,6 +317,26 @@ export class BuilderDm {
     return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camel to your apps (${install}), then try again.`;
   }
 
+  /**
+   * set_app_pictures' status line, once the person said yes: whose look, by the bot's name (else its app's), and what of
+   * it ("🖼 changing juniper's picture"). Its plain line when the name can't be read.
+   */
+  private async picturesLine(owner: string, args: unknown): Promise<string> {
+    const given = (args ?? {}) as { bot?: unknown; app?: unknown; avatar?: unknown; banner?: unknown };
+    const { what, removes } = pictureWords(given);
+    try {
+      const { db } = this.options;
+      const whose = typeof given.bot === "string"
+        ? (await db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [given.bot, owner])).rows[0]?.name as string | undefined
+        : typeof given.app === "string"
+          ? (await db.query("select coalesce(d.name, a.name) as name from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [given.app, owner])).rows[0]?.name as string | undefined
+          : undefined;
+      return `🖼 ${removes ? "removing" : "changing"} ${whose ? `${whose}'s` : "its"} ${what}`;
+    } catch {
+      return builderToolStatus("set_app_pictures", args);
+    }
+  }
+
   // --- Cards ---
 
   /** The card posted for an input: what it asks, with its buttons or selects (or a link where Discord can't ask it). */
@@ -349,7 +371,7 @@ export class BuilderDm {
         content: lines.join("\n"),
         components: [row([
           button(pictures?.removes ? "Remove it" : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
-          button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
+          button(pictures?.removes ? "Keep it" : known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };
     }
@@ -637,10 +659,16 @@ export class BuilderDm {
           // A file it presented (an image it drew, say), as bots' turns take them (turns.ts).
           if (event.type === "file_presented" && turn.state === "running" && (data.requestId === turn.request || !data.requestId)) { await stream!.present(event.file, event.url); continue; }
           if (data.requestId !== turn.request || turn.state !== "running") continue;
+          const shown = folded.status;
           folded.take(event);
           if (event.type === "tool_execution_start") {
-            calls.set(event.toolCallId, { name: toolName(String(event.toolName ?? "")), args: event.args });
-            folded.status = builderToolStatus(String(event.toolName ?? ""), event.args);
+            const name = toolName(String(event.toolName ?? ""));
+            calls.set(event.toolCallId, { name, args: event.args });
+            // A call that asks first runs once the person said yes, in the run that resumes the turn: its line shows then,
+            // never while its card waits.
+            folded.status = ASKS_FIRST.has(name) && !turn.request.startsWith("resume_") ? shown
+              : name === "set_app_pictures" ? await this.picturesLine(turn.owner, event.args)
+              : builderToolStatus(String(event.toolName ?? ""), event.args);
           }
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "save") saved = true;
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "publish_bot") {

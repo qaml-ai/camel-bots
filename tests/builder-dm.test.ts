@@ -258,7 +258,10 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_end", toolCallId: "g1", toolName: "generate_image", result: {}, isError: false });
   camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: `/workspace${drawn}`, size: png.length, contentType: "image/png" }, url: camelRun.workspace(agent.id).link(drawn), expiresAt: Date.now() + 3600_000 });
   await camelRun.say(agent.id, prompt.requestId, "Here's a picture for pebble. Want it as its picture in Discord?");
-  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__set_app_pictures to run?", detail: { tool: "bot__set_app_pictures", source: "bot", arguments: { bot: "b00000000000000a7", avatar: `/workspace${drawn}` } } }]);
+  // The call that sets it asks first: no line says it's changing anything while the card waits.
+  const asks = { bot: "b00000000000000a7", avatar: `/workspace${drawn}` };
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__set_app_pictures to run?", detail: { tool: "bot__set_app_pictures", source: "bot", arguments: asks } }]);
   await until(() => posts("gu").some(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")), 8000);
   const card = posts("gu").find(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**"))!;
   assert.equal(card.body.content, "**Change @pebble's picture in Discord?**\n-# Everyone sees the change on Discord, in every server @pebble is in.");
@@ -271,6 +274,28 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   assert.ok(attached >= 0 && attached < rest.requests.indexOf(card), "attached before the card");
   assert.deepEqual(rest.requests[attached]!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["pebble.png", "image/png", true]]);
   await eventually(async () => (await turnOf(prompt.requestId)).state === "waiting");
+  const lines = () => [...posts("gu"), ...edits("gu")].map(request => String(request.body.content ?? ""));
+  assert.ok(!lines().some(line => line.includes("🖼")), JSON.stringify(lines()));
+
+  // Once they said yes, the run that resumes it sets it: then its line says so, naming the bot.
+  await carded(prompt.requestId, input.id);
+  await interact("gu", `cb:a:${input.id}:y`);
+  await until(() => input.state === "answered");
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  await until(() => lines().includes("-# 🖼 changing pebble's picture"), 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
+  camelRun.end(agent.id, resumed, { reply: "Done: pebble has its new picture." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+
+  // Taking them off asks as plainly, with the other pair of buttons.
+  dm("gu", "take its picture and banner off");
+  const removal = await prompted("gu", "take its picture and banner off");
+  const [off] = camelRun.suspend(agent.id, removal.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "none", banner: "none" } } }]);
+  await until(() => posts("gu").some(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**")), 8000);
+  const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
+  assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
 
   // What the drawing cost, camelRun counts on the agent's spend limit with its model calls: the person's day.
   agent.spendLimit!.spent = 0.0062 + 0.0132;

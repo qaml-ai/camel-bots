@@ -158,11 +158,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   state.tokenRequests ??= [];
   save(state);
   const turns = state.chat;
-  /** What it showed (present_file), by path: what `fileUrl` links. */
-  const shownFiles = new Map(turns.flatMap((entry) => entry.parts.flatMap((part) => (part.file ? [[part.file.path, part.file.url] as const] : []))));
   const listeners = new Set<() => void>();
   let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
+  // Its workspace's files, by path, for chat.fileUrl: what it drew (and showed) so far, kept with its turns.
+  const files = new Map<string, string>();
+  for (const part of turns.flatMap((entry) => entry.parts)) if (part.file) files.set(part.file.path, part.file.url);
   // Messages wait for the turn before them, as camelRun queues them; they show at once, as "sending".
   let queue: Promise<void> = Promise.resolve();
   // The input the running turn waits on, its tool part, and how the turn goes on once it's settled.
@@ -393,7 +394,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       await step({ name: "generate_image", args: { prompt: `A friendly ${what} for ${name}`, size: banner ? "1536x1024" : "1024x1024" }, result: JSON.stringify({ path, contentType: "image/png", costUsd: 0.0132 }) }, 2400);
       if (stopped) return null;
       record.parts.push({ name: "present_file", args: { path }, result: JSON.stringify({ path }), file: { path, name: path.split("/").pop()!, contentType: "image/png", url } });
-      shownFiles.set(path, url);
+      files.set(path, url);
       show();
       await wait(300 * speed());
       const own = target.bot.app;
@@ -528,11 +529,10 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
-    // The files it showed (what it drew), by their paths, as camelRun signs links to them.
     async fileUrl(path) {
-      const url = shownFiles.get(path);
-      if (!url) throw new Error("Only files camel-builder showed can be linked");
-      return url;
+      const file = files.get(path);
+      if (!file) throw new Error(`${path}: no such file`);
+      return file;
     },
     async stop() {
       stopped = true;

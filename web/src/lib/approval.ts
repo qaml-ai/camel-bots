@@ -26,6 +26,10 @@ export interface ApprovalWords {
   failed: string;
   /** Once it ran, anything else worth knowing ("Changes since the last save aren't in it."). */
   note?: string;
+  /** The button that says no, when not the usual ("Not now" on a green card, else "Cancel"). */
+  cancel?: string;
+  /** Pictures it would set, by the agent's path (set_bot_profile's picture and banner): the card shows them. */
+  images?: Array<{ label: "Picture" | "Banner"; path: string }>;
 }
 
 type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion"> & Partial<Pick<Bot, "app">>;
@@ -158,15 +162,20 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       const { what, removes } = pictureWords(args);
       const app = bot?.app?.name ?? (result?.app as { name?: unknown } | undefined)?.name;
       const whose = bot || resultName(result) ? name : typeof app === "string" ? app : name;
+      // The pictures it sets, which the card shows (as set_bot_profile's card does); "none" is in the words.
+      const images = ([["Picture", args.avatar], ["Banner", args.banner]] as const).flatMap(([label, path]) => (typeof path === "string" && path !== "none" ? [{ label, path }] : []));
+      // The same buttons as the Discord DM card's (src/app/builder-dm.ts).
       return {
         title: `${removes ? "Remove" : "Change"} ${whose}'s ${what} in Discord?`,
         detail: `Everyone sees the change on Discord, in every server ${whose} is in.`,
         confirm: removes ? "Remove it" : "Change it",
+        cancel: removes ? "Keep it" : "Not now",
         tone: "blurple",
         busy: removes ? "Removing…" : "Changing…",
         done: `You ${removes ? "removed" : "changed"} ${whose}'s ${what}`,
         declined: `Left ${whose}'s ${what} as it was`,
         failed: `Didn't change ${whose}'s ${what}`,
+        ...(images.length ? { images } : {}),
       };
     }
     case "delete_bot":
