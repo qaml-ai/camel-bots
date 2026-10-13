@@ -1816,7 +1816,7 @@ export class Builder {
           bio: schema.Optional(schema.String({ description: "Its About me in its servers; \"\" for none" })),
           avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…), or \"none\"" })),
           banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide, about 5:2), or \"none\"" })),
-          clear: schema.Optional(schema.Boolean({ description: "true: remove its profile (its servers show camel's look)" })),
+          clear: schema.Optional(schema.Boolean({ description: "true: remove its profile (its servers show camelBot's own look)" })),
         }),
         needsApproval: true,
         execute: async (args, context) => {
@@ -2046,7 +2046,7 @@ export class Builder {
           return this.once(context, caller, "set_app_pictures", async () => {
             // A bot by its id only, as the approved tools take it.
             const bot = args.bot === undefined ? undefined : (await this.botById(caller.owner, args.bot)).id;
-            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on the camel app, whose picture is camel's own: set_bot_profile gives it a look in its servers`);
+            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on the camel app, whose picture in Discord is camelBot's: set_bot_profile gives it a look in its servers`);
             const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, MAX_IMAGE_BYTES, { own: true });
             const [avatar, banner] = [await picture(args.avatar, "picture"), await picture(args.banner, "banner")];
             const app = await bots.updateApp(caller.owner, target.app.applicationId, { ...(avatar !== undefined ? { avatar } : {}), ...(banner !== undefined ? { banner } : {}) });

@@ -398,7 +398,7 @@ export class BuilderDm {
 
   private unreachable() {
     const install = `https://discord.com/oauth2/authorize?client_id=${this.options.applicationId}&integration_type=1&scope=applications.commands`;
-    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camel to your apps (${install}), then try again.`;
+    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again.`;
   }
 
   /**

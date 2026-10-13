@@ -46,7 +46,7 @@ export function AccountMenu({ me }: { me: Me }) {
         >
           <span className="grid min-w-0">
             <span>Tell me when a bot goes offline</span>
-            <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camel, and an email to ${me.email}` : "A DM from camel"}</span>
+            <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email}` : "A DM from camelBot"}</span>
           </span>
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />

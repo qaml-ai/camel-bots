@@ -91,7 +91,7 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Sign out"]);
   // Offline notices: on, and turned off and on again right here (the menu stays open).
   const notices = menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot goes offline/ });
-  await expect(notices).toContainText("A DM from camel, and an email to rowan@example.com");
+  await expect(notices).toContainText("A DM from camelBot, and an email to rowan@example.com");
   await expect(notices).toHaveAttribute("aria-checked", "true");
   await notices.click();
   await expect(notices).toHaveAttribute("aria-checked", "false");
