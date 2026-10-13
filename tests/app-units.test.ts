@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi, maskModel, previewSpent } from "../src/app/ai.ts";
+import { CamelRunAi, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
+import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
@@ -365,7 +366,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     await previews.run(preview, { prompt: "again" });
     assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.15);
     builderLeft = 0.6;
-    await assert.rejects(previews.run(preview, { prompt: "more" }), /You've used today's camel-builder budget \(\$10\), which pays for AI in previews/);
+    await assert.rejects(previews.run(preview, { prompt: "more" }), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   } finally { server.close(); }
 });
 
@@ -718,4 +719,14 @@ test("model warnings: a model named for ctx.ai or a manifest agent is ignored, s
     "Agent \"help\"'s model is ignored: camel chooses the model every bot's AI runs on",
   ]);
   assert.deepEqual(modelWarnings(undefined, { "bot.ts": "ctx.ai({ prompt })" }), []);
+});
+
+test("camel-builder's daily limit says what it is and when it starts again, in hours from now", () => {
+  const at = (hour: number, minute = 0) => Date.UTC(2026, 9, 13, hour, minute);
+  assert.equal(resetsIn(at(19)), "in 5 hours");
+  assert.equal(resetsIn(at(19, 1)), "in 5 hours");
+  assert.equal(resetsIn(at(23, 30)), "in about an hour");
+  assert.equal(resetsIn(at(0)), "in 24 hours");
+  assert.equal(dailyBuilderLimit(2, at(19)), "camel-builder's own daily limit ($2, separate from your bots' AI budget) is used up. It resets in 5 hours.");
+  assert.equal(previewBudgetUsed(2, at(22)), "camel-builder's own daily limit ($2, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
 });

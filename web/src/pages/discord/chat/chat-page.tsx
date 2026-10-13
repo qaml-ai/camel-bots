@@ -10,6 +10,7 @@ import { cardPrompt } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
+import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { ChatLog, TeamMessage } from "./chat-log";
@@ -182,7 +183,7 @@ export function ChatPage({ me }: { me: Me }) {
           <span className="flex-1" />
           {panel ? (
             <Button variant="grey" size="sm" aria-label={`Try ${panel.name} in its test channel`} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
-              <BotPicture picture={panel.app?.avatarUrl} emoji={panel.avatarEmoji} className="size-4 text-[16px]" />
+              <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
               Try
             </Button>
           ) : null}

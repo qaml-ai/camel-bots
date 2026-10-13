@@ -1,8 +1,9 @@
+import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
@@ -10,7 +11,8 @@ import { mockHelp, mockMe } from "./help";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
+import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -86,8 +88,9 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
 function serverBots(guildId: string) {
   const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
   return [
-    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false })),
-    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true })),
+    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false, picture: null as string | null })),
+    // Its look's picture, else its uploaded one, as the server gives a row's picture.
+    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true, picture: entry.profile?.avatarUrl ?? entry.bot.picture ?? null })),
   ];
 }
 function identityIn(guildId: string) {
@@ -96,23 +99,54 @@ function identityIn(guildId: string) {
 }
 /** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
 const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
+/** What of a bot's look a server shows when only its name was refused, as the server says it. */
+function updatedHere(botId: string): string {
+  const profile = state.bots.find((entry) => entry.bot.id === botId)?.profile;
+  const parts = [profile?.avatarUrl && "picture", profile?.bannerUrl && "banner", profile?.bio && "About me"].filter((part): part is string => !!part);
+  const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return list ? `${list.charAt(0).toUpperCase()}${list.slice(1)} updated here, name not yet.` : "Name not updated here yet.";
+}
+/**
+ * The other bot whose look a server shows once `botId` has a look of its own, as the server works it out (lookAhead in
+ * src/discord/server-profiles.ts): the first bot there with a look, this one counted as having one (serverBots' order
+ * is the server's: other people's first, then Rowan's in the order they were made), unless that's this one.
+ */
+function lookAhead(guildId: string, botId: string): { id: string; name: string } | null {
+  const bots = serverBots(guildId);
+  if (!bots.some((bot) => bot.id === botId)) return null;
+  const first = bots.find((bot) => bot.hasProfile || bot.id === botId)!;
+  return first.id === botId ? null : { id: first.id, name: first.name };
+}
 function serverIdentity(guildId: string, botId: string): ServerIdentity {
   const { bots, shown } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
   const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
-  const added = shown ? addedAt(shown) : null;
+  const look = state.looks?.[guildId];
+  const added = shown && !look?.addedUnknown ? addedAt(shown) : null;
+  const partial = !!(shown && look?.nameRefused);
   return {
     guildId, guildName: guild?.name ?? null,
     reason: shown ? "first" : "none", identityAddedAt: added,
-    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
     notShown: shown && shown.id !== botId
-      ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+      ? `This bot shows as ${shown.name} here, because ${shown.name} was added here first. To show this bot's look here, ${shown.mine
+        ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
+        : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
       : null,
     identity: shown ? strip(shown) : null,
+    withLook: lookAhead(guildId, botId),
     others: bots.filter((bot) => bot !== shown).map(strip),
-    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+    state: partial ? "partial" : "applied",
+    error: partial ? `${updatedHere(shown!.id)} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.` : null,
+    appliedAt: new Date().toISOString(), retryAt: null,
+    grantUrl: partial ? `https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands&permissions=274945100864&integration_type=0&guild_id=${guildId}&disable_guild_select=true` : null,
   };
 }
+/** A bot's uploaded picture, checked as the server checks it: a PNG, JPEG or GIF data: URI. */
+function mockPicture(picture: string) {
+  if (!/^data:image\/(png|jpeg|gif);base64,/.test(picture)) throw new ApiError(400, "invalid_image", "The avatar must be a PNG, JPEG or GIF image");
+}
+
 function serverProfileOf(entry: MockBot): ServerProfile {
   const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
   return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map((guild) => serverIdentity(guild, entry.bot.id)) };
@@ -166,13 +200,13 @@ function simulateTraffic(entry: MockBot) {
 /**
  * A run in a bot's test channel, by the person (its saved code) or the pretend camel-builder (its draft, `commands`):
  * shown as running, then as what came of it. A message gets the bot's attention as on Discord: its name first
- * ("mochi, hi"), or @camel (@ its app's name under its own app); the welcome bot reads every message.
+ * ("mochi, hi"), or @camelBot or @camel (@ its app's name under its own app); the welcome bot reads every message.
  */
 async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRun["actor"], commands?: readonly string[]): Promise<PreviewRun> {
   const entry = find(id);
   const { clientId, ...asked } = request;
-  const mention = entry.bot.app ? `@${entry.bot.app.name}` : "@camel";
-  const mentionsBot = asked.kind === "message" && (asked.content.toLowerCase().startsWith(mention.toLowerCase()) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
+  const mentions = entry.bot.app ? [`@${entry.bot.app.name}`] : ["@camelbot", "@camel"];
+  const mentionsBot = asked.kind === "message" && (mentions.some((mention) => asked.content.toLowerCase().startsWith(mention.toLowerCase())) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
   // A message's files, as the bot gets them.
   const attachments = asked.kind === "message" ? (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []) : [];
   // Who said it and where, as the server records them; a reply to the bot addresses it.
@@ -264,6 +298,11 @@ export const mockApi: Api = {
     await latency();
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
   },
+  // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.
+  async camelBot() {
+    await latency();
+    return { ...CAMEL_BOT };
+  },
   async channels(guildId, botId) {
     const app = botId ? find(botId).bot.app : null;
     if (app && !(await apps.appGuilds(app.id)).some((guild) => guild.id === guildId)) {
@@ -294,8 +333,11 @@ export const mockApi: Api = {
     await latency();
     return botView(state, find(id).bot);
   },
-  async createBot({ name: picked, description, avatarEmoji, appId }) {
+  async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {
     await latency();
+    fitsRequest({ name: picked, description, avatarEmoji, avatarColor, picture, appId });
+    if (picture !== undefined && appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
+    if (picture !== undefined) mockPicture(picture);
     // With appId, under that app from the start and named after it (numbered when taken), as the server does.
     const app = appId ? await apps.app(appId) : null;
     if (app && app.status !== "ready") throw new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
@@ -303,10 +345,15 @@ export const mockApi: Api = {
     const names = state.bots.map((entry) => entry.bot.name);
     const name = app ? uniqueName(nameFromApp(app.name), names) : picked ?? "";
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
+    const known = app ? null : knownNameRefusal(name);
+    if (known) throw new ApiError(409, "known_name", known.text);
     if (names.includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}`);
     const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const entry: MockBot = {
-      bot: { id, name, description, avatarEmoji: avatarEmoji ?? suggestIdentity(description).emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null },
+      bot: {
+        id, name, description, avatarEmoji: avatarEmoji ?? suggestIdentity(description).emoji, avatarColor: avatarColor ?? null, picture: picture ?? null,
+        status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null,
+      },
       kind: kindOf(description), commands: [], files: sourceFor(name, []), versions: [], testData: {}, events: [], logs: [], turns: [],
     };
     state.bots.push(entry);
@@ -320,25 +367,33 @@ export const mockApi: Api = {
     if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
     return { prompt: idea.prompt, botId: idea.botId && state.bots.some((entry) => entry.bot.id === idea.botId) ? idea.botId : null };
   },
-  async startIdea(id, { name, description, avatarEmoji }) {
+  async startIdea(id, { name, description, avatarEmoji, avatarColor }) {
     const idea = ideas.get(id);
     if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
     if (idea.botId) return { bot: botView(state, find(idea.botId).bot), created: false };
-    const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji });
+    const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji, avatarColor });
     idea.botId = bot.id;
     return { bot, created: true };
   },
   async updateBot(id, patch) {
     await latency();
+    fitsRequest(patch);
     const entry = find(id);
     const { paused, ...rest } = patch;
+    if (rest.picture !== undefined && entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
+    if (rest.picture) mockPicture(rest.picture);
+    if (rest.avatarColor && !/^#[0-9a-f]{6}$/i.test(rest.avatarColor)) throw new ApiError(400, "invalid_request", "avatarColor: a colour as #rrggbb");
     if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
     if (rest.name !== undefined && rest.name !== entry.bot.name) {
       if (entry.bot.app) throw new ApiError(409, "name_from_app", `${entry.bot.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
+      const known = newNameRefusal(rest.name, entry.bot.name);
+      if (known) throw new ApiError(409, "known_name", known.text);
       if (state.bots.some((other) => other !== entry && other.bot.name === rest.name)) throw new ApiError(409, "name_taken", `You already have a bot called ${rest.name}. Pick another name.`);
     }
     Object.assign(entry.bot, rest);
+    // Its picture is the latest choice, as the server has it: an emoji or a colour picked replaces an upload.
+    if ((rest.avatarEmoji !== undefined || rest.avatarColor !== undefined) && rest.picture === undefined) entry.bot.picture = null;
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
     entry.bot.status = statusOf(entry);
     touch(entry);
@@ -497,21 +552,28 @@ export const mockApi: Api = {
   },
   async saveServerProfile(id, patch) {
     await latency();
+    fitsRequest(patch);
     const entry = find(id);
     if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
-    if (patch === null) entry.profile = null;
-    else {
+    if (patch === null) {
+      // Its look goes, as the server does: its picture in Camel stays.
+      entry.profile = null;
+    } else {
       const name = patch.displayName?.trim();
-      if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
       if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
-      if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
+      // A new one can't be a known name; the one it has stays.
+      const known = name ? newNameRefusal(name, entry.profile?.displayName) : null;
+      if (known) throw new ApiError(400, "known_name", known.text);
+      if (patch.bio && !aboutMeFits(patch.bio, "camelApp")) {
+        throw new ApiError(400, "invalid_request", aboutMeTooLong("camelApp", patch.bio));
+      }
       for (const image of [patch.avatar, patch.banner]) {
         if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");
       }
       const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
       entry.profile = {
         displayName: patch.displayName === undefined ? before.displayName : name || null,
-        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        bio: patch.bio === undefined ? before.bio : ownAboutMe(patch.bio).trim() || null,
         avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
         bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
         updatedAt: new Date().toISOString(),
@@ -633,6 +695,7 @@ export const mockApi: Api = {
     // real one lives on the server, with what it's waiting on.
     const chat = (userChat ??= mockUserBuilder(state, {
       release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
+      look: (bot, patch) => mockApi.saveServerProfile(bot, patch),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
       news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
       team: () => {

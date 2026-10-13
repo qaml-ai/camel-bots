@@ -86,6 +86,11 @@ export async function fakeAgentRuntime() {
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(file);
     }
+    // A link signed now to one of an agent's files, by the path it sees (an operator's call): at /signed<path>.
+    if (req.method === "POST" && /^\/v1\/agents\/[^/]+\/links$/.test(path)) {
+      if (!state.files.has(String(body?.path))) return send(404, { error: "No such file" });
+      return send(201, { url: `/signed${String(body.path).split("/").map(encodeURIComponent).join("/")}`, method: "GET", path: body.path, expiresAt: Date.now() + 900_000 });
+    }
     if (req.method === "POST" && path === "/v1/transcriptions") {
       if (state.transcription) return send(state.transcription.status, state.transcription.body);
       return send(200, { text: `What ${new URL(body.url).pathname.split("/").at(-1)} said.`, language: "en", durationSeconds: 8, model: "openai/gpt-transcribe", costUsd: 0.0006 });

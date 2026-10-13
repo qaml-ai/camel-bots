@@ -56,6 +56,9 @@ it("reads camel-builder's own tools, which reach the chat as bot__<tool> with th
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }, "input_required"))).toBe("Waiting for you to publish");
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }))).toBe("Published");
   expect(stepLabel(tool("bot__request_bot_token", { bot: "mochi" }, "input_required"))).toBe("Asking for a bot token");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", displayName: "Mochi" }, "input_required"))).toBe("Waiting for you to change its look");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", displayName: "Mochi" }))).toBe("Changed its look in Discord");
+  expect(stepLabel(tool("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }, "error"))).toBe("Didn't remove its look");
   expect(stepLabel(tool("ask_user", { questions: [] }, "input_required"))).toBe("Asking you");
   const turn = [tool("bot__open_bot", { bot: "mochi" }), tool("bot__read_sdk_reference", {}), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
   expect(stepsSummary(turn)).toBe("Edited bot.ts · Ran 3 checks · Saved");
@@ -81,6 +84,21 @@ it("says a call that was closed or failed didn't happen, and names the Discord a
   expect(stepLabel(tool("ask_user", { questions: [] }, "error"))).toBe("Didn't get an answer");
   expect(stepLabel(tool("bot__list_apps", {}))).toBe("Looked at your Discord apps");
   expect(stepLabel(tool("bot__list_apps", {}, "running"))).toBe("Looking at your Discord apps");
+});
+
+it("says when camel-builder draws an image and shows it, and sums the drawing up without the showing", () => {
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }, "running"), { plain: true })).toBe("Drawing an image");
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }), { plain: true })).toBe("Drew an image");
+  expect(stepLabel(tool("bot__draw_picture", { prompt: "a die", kind: "picture" }, "error"), { plain: true })).toBe("Didn't draw an image");
+  expect(stepLabel(tool("present_file", { path: "/workspace/drawings/c1-picture.jpg" }, "running"), { plain: true })).toBe("Showing you the image");
+  expect(stepLabel(tool("present_file", { path: "/workspace/notes.md" }), { plain: true })).toBe("Showed you a file");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }, "input_required"))).toBe("Waiting for you to change its picture");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }))).toBe("Changed its picture");
+  // What changes, as its card says: the banner, both, or only removing them.
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", banner: "/workspace/b.png" }, "input_required"))).toBe("Waiting for you to change its banner");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }))).toBe("Changed its picture and banner");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", banner: "none" }))).toBe("Removed its banner");
+  expect(stepsSummary([tool("bot__draw_picture", { prompt: "a die", kind: "picture" }), tool("present_file", { path: "/workspace/a.png" })], { plain: true })).toBe("Drew an image");
 });
 
 it("folds a run of steps into one line: built or updated, and how its checks went", () => {

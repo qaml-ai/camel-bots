@@ -1,7 +1,12 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { searchForWorkspaceRoot } from "vite";
 import { defineConfig } from "vitest/config";
+
+// What the server and the web app share: the names a bot can't newly take, the made-with line and the About me limits
+// (src/shared: files without imports, so they build here too; the Dockerfile copies the folder).
+const SHARED = path.resolve(import.meta.dirname, "../src/shared");
 
 // The node serves the build from dist/web at "/", with an SPA fallback to index.html.
 export default defineConfig(({ command }) => {
@@ -20,6 +25,7 @@ export default defineConfig(({ command }) => {
     resolve: {
       alias: {
         "@api-impl": path.resolve(import.meta.dirname, `src/api/impl.${api === "real" ? "real" : "mock"}.ts`),
+        "@shared": SHARED,
         "@": path.resolve(import.meta.dirname, "src"),
       },
     },
@@ -27,6 +33,8 @@ export default defineConfig(({ command }) => {
     build: { outDir: path.resolve(import.meta.dirname, "../dist/web"), emptyOutDir: true },
     server: {
       port: 5178,
+      // The web app's own files, and those it shares with the server.
+      fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), SHARED] },
       // Against a local node (see README.md): VITE_API=real npm run dev, the node on :8080 (or API_TARGET).
       proxy: api === "real" ? Object.fromEntries(["/api", "/auth"].map((prefix) => [prefix, { target: process.env.API_TARGET ?? "http://localhost:8080", changeOrigin: false }])) : undefined,
     },

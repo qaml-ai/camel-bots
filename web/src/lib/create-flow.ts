@@ -1,3 +1,4 @@
+import { knownName, knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
 
@@ -19,9 +20,15 @@ export interface FlowDraft {
   app: AppChoice;
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;
+  /** Its picture: an emoji on a colour (picked together; unset, the suggestion), or on Camel's app an upload instead. */
   emoji?: string;
+  color?: string;
+  picture?: string;
   /** On Camel's app: camel takes on its name and picture in its servers (its server profile); unset, yes. */
   discordLook?: boolean;
+  /** That look's banner (a data: URI) and About me, both optional. */
+  banner?: string;
+  about?: string;
   /** Your own app: the one connected (or connected before) on "Connect your Discord app". */
   appId?: string;
   /** It was picked from the apps you connected before, not connected with a token now. */
@@ -32,11 +39,16 @@ export interface FlowDraft {
   appName?: string;
   /** A new picture for your own app; null keeps the one Discord has, its default for an app with none. */
   appPicture?: AppPicture | null;
+  /** A new banner for your own app (a data: URI), or null for none; unset, Discord's. */
+  appBanner?: string | null;
+  /** Its own app's About me; unset, Discord's. */
+  appAbout?: string;
 }
 
-/** A new picture for your own app: one of the presets (`emoji`), or an upload, as the image Discord gets. */
+/** A new picture for your own app: an emoji on a colour (`emoji`, `color`), or an upload, as the image Discord gets. */
 export interface AppPicture {
   emoji?: string;
+  color?: string;
   uri: string;
 }
 
@@ -154,9 +166,9 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
 
 /**
  * What's wrong with a name for a bot on Camel's app, in plain words, or null. It's also the bot's command (`/mochi
- * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, and
- * one name per bot among your bots. ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither
- * gets here.)
+ * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, not
+ * a known one (a popular bot's, or Discord's or camel's own: `@shared/known-names`), and one name per bot among your bots.
+ * ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither gets here.)
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
   if (!name) return "Give it a name.";
@@ -164,17 +176,28 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
   if (name.length > 32) return "Use 32 characters or fewer.";
   if (!/^[a-z0-9_-]+$/.test(name)) return "Use letters, numbers, - or _.";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
+  const known = knownNameRefusal(name);
+  if (known) return known.text;
   if (yourNames.includes(name)) return `You already have a bot called ${name}.`;
   return null;
 }
 
-/** The one-click fix offered under a broken name, or null when there's nothing close that works. */
-export function nameFix(name: string, yourNames: readonly string[]): string | null {
+/** Whether a name is refused as a known one (a popular bot's, Discord's or camel's own), so nothing shows it as the bot's. */
+export const isKnownName = (name: string) => knownName(name) !== null;
+
+/**
+ * The one-click fix offered under a broken name, or null when there's nothing close that works. For a known name (or
+ * a reserved one whose "-bot" is known: camel-bot), no copy of it, which is still that name: the name camel suggested
+ * for this bot (`suggested`), while it's fine and isn't the one typed.
+ */
+export function nameFix(name: string, yourNames: readonly string[], suggested?: string): string | null {
   if (looksLikeToken(name)) return null;
   let base = slugName(name);
   if (!base) return null;
+  const taken = [...yourNames, ...RESERVED_NAMES];
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
-  const fix = uniqueName(base, [...yourNames, ...RESERVED_NAMES]);
+  if (isKnownName(base)) return suggested && suggested !== name && !nameProblem(suggested, yourNames) ? suggested : null;
+  const fix = uniqueName(base, taken);
   return fix === name ? null : fix;
 }
 
@@ -183,24 +206,42 @@ const ASKED = /\b(?:called|named)\s+(?:["“]([^"”]{1,32})["”]|([A-Za-z0-9][
 
 /**
  * The name suggested for a new bot: one it was asked to have, else its kind's first free one. A name Camel keeps gets
- * "-bot" ("named camel" is camel-bot), and a taken one a number, as the server makes names.
+ * "-bot" ("named help" is help-bot), a known one (a popular bot's, Discord's or camel's own: "named MEE6") the kind's
+ * names instead, and a taken one a number, as the server makes names. It's never one the server refuses: an idea's
+ * link makes its bot with it, without a name step.
  */
 export function suggestName(words: string, yourNames: readonly string[]): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
   const match = ASKED.exec(words);
   let asked = slugName(match?.[1] ?? match?.[2] ?? "");
   if (RESERVED_NAMES.includes(asked)) asked = `${asked}-bot`;
+  if (isKnownName(asked)) asked = "";
   const options = asked ? [asked] : KINDS[kindOf(words)].names;
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
 
-/** The pictures to pick from: an emoji each, as the API stores it (`avatarEmoji`). */
-export const PICTURES = ["🎲", "🧠", "👋", "💡", "🤖", "🐙", "🎵", "💬", "⏰", "🛡️", "📊"];
+/**
+ * The colours an emoji picture is drawn on, to pick from: the presets' colours from the start, so every emoji keeps its
+ * own as its default (and a bot made before colours could be picked looks as it did).
+ */
+export const PICTURE_PALETTE: ReadonlyArray<{ color: string; name: string }> = [
+  { color: "#c0392b", name: "Red" },
+  { color: "#e67e22", name: "Orange" },
+  { color: "#c99a2e", name: "Gold" },
+  { color: "#7cb342", name: "Lime" },
+  { color: "#23a55a", name: "Green" },
+  { color: "#16a085", name: "Teal" },
+  { color: "#2e86c1", name: "Blue" },
+  { color: "#5865f2", name: "Indigo" },
+  { color: "#9b59b6", name: "Purple" },
+  { color: "#e0457b", name: "Pink" },
+  { color: "#4f545c", name: "Grey" },
+];
 
-/** The pictures your other bots don't use, so two bots never look the same in the rail. */
-export const freePictures = (used: readonly string[]): string[] => PICTURES.filter((emoji) => !used.includes(emoji));
-
-/** The colours behind the presets when they become your own app's picture in Discord, which needs an image. */
+/**
+ * Each emoji to pick from (as the API stores it, `avatarEmoji`) and its own colour, the default behind it: what bots are
+ * for first (games, trivia, welcomes, facts, reminders, moderation, polls, tickets, events…), then some fun ones.
+ */
 export const PICTURE_COLORS: Record<string, string> = {
   "🎲": "#5865f2",
   "🧠": "#e67e22",
@@ -213,15 +254,84 @@ export const PICTURE_COLORS: Record<string, string> = {
   "⏰": "#c0392b",
   "🛡️": "#16a085",
   "📊": "#7cb342",
+  "🎮": "#5865f2",
+  "🏆": "#c99a2e",
+  "🎯": "#c0392b",
+  "🎉": "#e0457b",
+  "📅": "#2e86c1",
+  "📢": "#e67e22",
+  "🎫": "#16a085",
+  "✅": "#23a55a",
+  "🔒": "#4f545c",
+  "🗳️": "#2e86c1",
+  "📝": "#16a085",
+  "📚": "#9b59b6",
+  "💰": "#7cb342",
+  "🍕": "#e67e22",
+  "🐱": "#c99a2e",
+  "🐸": "#23a55a",
+  "🦊": "#e67e22",
+  "🚀": "#9b59b6",
+  "✨": "#5865f2",
+  "🔥": "#c0392b",
+  "💜": "#9b59b6",
+  "☀️": "#c99a2e",
+  "🌙": "#2e86c1",
+  "🌵": "#7cb342",
+  "🍄": "#c0392b",
 };
 
-/** What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. */
-export function appNameProblem(name: string): string | null {
+/** The emoji to pick from, in that order. */
+export const PICTURES = Object.keys(PICTURE_COLORS);
+
+/** The colour an emoji picture is drawn on: the one picked, else the emoji's own; null for an emoji with neither. */
+export const pictureColor = (emoji: string, color?: string | null): string | null => color ?? PICTURE_COLORS[emoji] ?? null;
+
+/** A picture as two of your bots must never share it: an emoji on its colour (the same emoji on another is another). */
+export const pictureKey = (emoji: string, color?: string | null) => `${emoji} ${pictureColor(emoji, color) ?? ""}`;
+
+/**
+ * The pictures your bots show in the rail, as `pictureKey`s: their emoji on their colour. One showing an uploaded
+ * picture, or its own app's, never looks like another.
+ */
+export const usedPictures = (bots: ReadonlyArray<{ avatarEmoji: string; avatarColor?: string | null; picture?: string | null; app?: { avatarUrl: string | null } | null }>): string[] =>
+  bots.filter((bot) => !(bot.app ? bot.app.avatarUrl : bot.picture)).map((bot) => pictureKey(bot.avatarEmoji, bot.avatarColor));
+
+/**
+ * The colour picking `emoji` gives: its own when that's free, else the next free one after it (so emoji taken on
+ * their own colours don't all turn the same one); null when it's taken on every colour.
+ */
+export function freeColor(emoji: string, used: readonly string[]): string | null {
+  const own = pictureColor(emoji);
+  if (own && !used.includes(pictureKey(emoji, own))) return own;
+  const from = Math.max(0, PICTURE_PALETTE.findIndex(({ color }) => color === own) + 1);
+  const order = [...PICTURE_PALETTE.slice(from), ...PICTURE_PALETTE.slice(0, from)];
+  return order.find(({ color }) => !used.includes(pictureKey(emoji, color)))?.color ?? null;
+}
+
+/** An emoji on a colour. */
+export interface EmojiPicture {
+  emoji: string;
+  color: string;
+}
+
+/** The pictures to pick, one per emoji, each on the colour picking it gives, so two bots never look the same in the rail. */
+export const freePictures = (used: readonly string[]): EmojiPicture[] =>
+  PICTURES.flatMap((emoji) => {
+    const color = freeColor(emoji, used);
+    return color ? [{ emoji, color }] : [];
+  });
+
+/**
+ * What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. A new one can't be a known
+ * bot's or Discord's own, as the server says; `current`, the name the app has on Discord, stays however it's written.
+ */
+export function appNameProblem(name: string, current?: string): string | null {
   const trimmed = name.trim();
   if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
   if (trimmed.length < 2) return "Use at least 2 characters.";
   if (trimmed.length > 32) return "Use 32 characters or fewer.";
-  return null;
+  return newNameRefusal(trimmed, current)?.text ?? null;
 }
 
 /**
@@ -232,8 +342,13 @@ export function readsMessages(words: string): boolean {
   return /\b(chat(s|ting)?|talk(s|ing)? (to|with)|keywords?|(when|whenever|if) (someone|anyone|people|somebody|a member) (says?|types?|writes?|posts?|sends?|asks?|mentions?)|reads? (every|all|the|their|people's|new)?\s?messages|respond(s|ing)? to (messages|people|anyone|everyone|questions)|repl(y|ies|ying) to (messages|people|anyone|everyone|questions)|listens?( for)?|answers? questions)\b/i.test(words);
 }
 
-/** The kind's own picture when it's free, else the first free one (or the kind's own, when all are taken). */
-export function suggestPicture(words: string, used: readonly string[]): string {
+/**
+ * The kind's own picture when it's free (its emoji on its own colour), else the first emoji free on its own colour,
+ * else the kind's emoji on a free colour (or on its own, when everything is taken).
+ */
+export function suggestPicture(words: string, used: readonly string[]): EmojiPicture {
   const own = KINDS[kindOf(words)].emoji;
-  return used.includes(own) ? (freePictures(used)[0] ?? own) : own;
+  const onOwn = (emoji: string) => !used.includes(pictureKey(emoji));
+  const emoji = onOwn(own) ? own : (PICTURES.find(onOwn) ?? own);
+  return { emoji, color: freeColor(emoji, used) ?? pictureColor(emoji) ?? "#4f545c" };
 }

@@ -242,7 +242,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
@@ -433,7 +433,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
-      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
+      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
+      sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
     camel = createCamelHandler({ subcommands, rest });

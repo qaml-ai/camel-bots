@@ -3,6 +3,7 @@ import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router"
 import { CircleHelp, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { newNameRefusal } from "@shared/known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
@@ -14,6 +15,7 @@ import {
   appName,
   appNameProblem,
   flowSteps,
+  isKnownName,
   KINDS,
   kindOf,
   nameFix,
@@ -23,13 +25,16 @@ import {
   STEP_LABEL,
   suggestName,
   suggestPicture,
-  PICTURE_COLORS,
+  pictureColor,
+  usedPictures as usedPicturesOf,
+  type EmojiPicture,
   type AppPicture,
   type FlowDraft,
   type FlowStep,
 } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY } from "@/lib/kickoff";
+import { camelLook, ownLookChanges } from "@/lib/look";
 import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -61,7 +66,7 @@ export function CreateFlow({ me }: { me: Me }) {
   const appConnected = draft.appId ? (apps.data?.find((candidate) => candidate.id === draft.appId) ?? (connected?.id === draft.appId ? connected : undefined)) : undefined;
   const ownApp = draft.app === "own" ? appConnected : undefined;
   const found: FoundApp | null = appConnected ? { app: appConnected, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
-  const clearApp = { appId: undefined, appBefore: undefined, codeGrant: undefined, appName: undefined, appPicture: undefined };
+  const clearApp = { appId: undefined, appBefore: undefined, codeGrant: undefined, appName: undefined, appPicture: undefined, appBanner: undefined, appAbout: undefined };
 
   const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
@@ -74,35 +79,43 @@ export function CreateFlow({ me }: { me: Me }) {
 
   // Suggestions avoid your bots' names and the pictures they show in the rail (a bot on its own app shows the app's).
   const yourNames = useMemo(() => bots.data?.map((bot) => bot.name) ?? [], [bots.data]);
-  const usedPictures = useMemo(() => bots.data?.filter((bot) => !bot.app?.avatarUrl).map((bot) => bot.avatarEmoji) ?? [], [bots.data]);
+  const usedPictures = useMemo(() => usedPicturesOf(bots.data ?? []), [bots.data]);
   const kind = KINDS[kindOf(draft.words)];
   const suggested = useMemo(() => suggestName(draft.words, yourNames), [draft.words, yourNames]);
   const name = draft.name ?? suggested;
-  const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
-  // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
-  const command = slugName(name) || suggested;
+  // Its picture: an emoji on a colour (picked together, else the suggestion), or on Camel's app one uploaded.
+  const suggestedPicture = useMemo(() => suggestPicture(draft.words, usedPictures), [draft.words, usedPictures]);
+  const emoji = draft.emoji ?? suggestedPicture.emoji;
+  const color = draft.emoji !== undefined ? (draft.color ?? pictureColor(draft.emoji) ?? GREY) : suggestedPicture.color;
+  // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot"); a known one (a popular bot's) never shows.
+  const command = (isKnownName(name) ? "" : slugName(name)) || suggested;
   // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
   // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
   const ownName = draft.appName ?? appConnected?.name ?? appName(command);
-  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? emoji : null);
+  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? { emoji, color } : null);
   const ownPicture = draft.appPicture === null ? undefined : (draft.appPicture ?? preset ?? undefined);
   const ownLook = { emoji: ownPicture?.emoji ?? emoji, avatarUrl: ownPicture?.uri ?? appConnected?.avatarUrl };
+  // What its emoji is drawn on for the bot under its own app: its preset's colour.
+  const ownColor = ownPicture?.emoji ? (ownPicture.color ?? pictureColor(ownPicture.emoji) ?? GREY) : color;
 
   // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
   const create = useCreate(
     (refusedName) => patch({ name: refusedName }),
     // Pushed to Discord: the app has them now, so a second try doesn't send them again. The picture's emoji stays, for
     // the bot a second try makes.
-    (pushed, pushedEmoji) => {
+    (pushed, sent) => {
       if (connected?.id === pushed.id) setConnected(pushed);
-      patch({ appName: undefined, appPicture: undefined, emoji: pushedEmoji });
+      patch(sent);
     },
   );
-  const ownProblem = appNameProblem(ownName);
+  const ownProblem = appNameProblem(ownName, appConnected?.name);
   // The server's word on a name it turned down, while that's still the name.
   const refused = create.refused?.name === name ? create.refused : null;
   const problem = nameProblem(name, yourNames) ?? refused?.text ?? null;
-  const fix = problem ? nameFix(name, refused ? [...yourNames, name] : yourNames) : null;
+  // For a known name (a popular bot's), the one fix offered is the name camel suggested.
+  const fix = problem ? nameFix(name, refused ? [...yourNames, name] : yourNames, suggested) : null;
+  // A known name never shows as the bot's, not even on Create (the words under the field still quote it).
+  const ownRefused = !!appConnected && !!newNameRefusal(ownName, appConnected.name);
 
   // Just after a step changes, Back and Continue ignore clicks: the second click of a double-click (or a double tap)
   // would otherwise land on the next step's button, and skip it, or create the bot.
@@ -137,14 +150,15 @@ export function CreateFlow({ me }: { me: Me }) {
           <span className="truncate">Creating {ownName.trim()}…</span>
         </>
       ) : (
-        <span className="truncate">Create {ownName.trim() || ownApp.name}</span>
+        <span className="truncate">Create {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
       ),
       disabled: !!ownProblem || create.isPending,
       go: () =>
         create.mutate({
           appId: ownApp.id,
-          changes: { name: ownName.trim() !== ownApp.name ? ownName.trim() : undefined, avatar: ownPicture?.uri },
+          changes: ownLookChanges(ownApp, { name: ownName, avatar: ownPicture?.uri, banner: draft.appBanner, about: draft.appAbout }),
           emoji: ownPicture?.emoji ?? emoji,
+          color: ownColor,
           words: draft.words.trim(),
         }),
     };
@@ -156,10 +170,10 @@ export function CreateFlow({ me }: { me: Me }) {
           <span className="truncate">Creating {name}…</span>
         </>
       ) : (
-        <span className="truncate">Create {name || "your bot"}</span>
+        <span className="truncate">Create {(isKnownName(name) ? "" : name) || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
-      go: () => create.mutate({ name, emoji, words: draft.words.trim(), look: draft.discordLook ?? true }),
+      go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
     };
   const back = at > 0 ? () => go(steps[at - 1]) : null;
 
@@ -217,13 +231,13 @@ export function CreateFlow({ me }: { me: Me }) {
         <div
           key={step}
           className={cn(
-            "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-2 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-6",
+            "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-8 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-10",
             wide && "min-[1100px]:max-w-[968px]",
           )}
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} connected={!!appConnected} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep
@@ -258,6 +272,11 @@ export function CreateFlow({ me }: { me: Me }) {
               onName={(value) => patch({ appName: value })}
               picture={ownPicture}
               onPicture={(value) => patch({ appPicture: value })}
+              banner={draft.appBanner}
+              // Removing a banner the app doesn't have in Discord is no change.
+              onBanner={(value) => patch({ appBanner: value === null && !ownApp.bannerUrl ? undefined : value })}
+              about={draft.appAbout}
+              onAbout={(value) => patch({ appAbout: value })}
               usedPictures={usedPictures}
               tooSoon={create.tooSoon}
               kind={kind}
@@ -270,9 +289,16 @@ export function CreateFlow({ me }: { me: Me }) {
               name={name}
               onName={(value) => patch({ name: value })}
               emoji={emoji}
-              onEmoji={(value) => patch({ emoji: value })}
+              color={color}
+              onEmoji={(value) => patch({ emoji: value.emoji, color: value.color, picture: undefined })}
+              picture={draft.picture}
+              onPicture={(value) => patch({ picture: value })}
               look={draft.discordLook ?? true}
               onLook={(value) => patch({ discordLook: value })}
+              banner={draft.banner}
+              onBanner={(value) => patch({ banner: value })}
+              about={draft.about ?? ""}
+              onAbout={(value) => patch({ about: value })}
               usedPictures={usedPictures}
               problem={problem}
               refused={refused}
@@ -369,12 +395,16 @@ function useStuck(scroller: RefObject<HTMLDivElement | null>, step: FlowStep) {
 }
 
 /** A preset picture (an emoji on its colour, drawn as the image Discord takes), for `emoji`; null for none. */
-function usePresetPicture(emoji: string | null): AppPicture | null {
-  return useMemo(() => (emoji ? { emoji, uri: emojiPicture(emoji, PICTURE_COLORS[emoji] ?? "#4f545c") } : null), [emoji]);
+function usePresetPicture(picture: EmojiPicture | null): AppPicture | null {
+  const emoji = picture?.emoji;
+  const color = picture?.color;
+  return useMemo(() => (emoji && color ? { emoji, color, uri: emojiPicture(emoji, color) } : null), [emoji, color]);
 }
 
 /** How long Back and Continue ignore clicks after a step changes. */
 const SETTLE_MS = 400;
+/** What an emoji with no colour of its own is drawn on. */
+const GREY = "#4f545c";
 
 /** A name the server turned down, and how many times it has: each one moves focus back to the name. */
 export interface Refusal {
@@ -383,46 +413,71 @@ export interface Refusal {
   count: number;
 }
 
-/** What Create makes: a bot on Camel's app with its name, or one under your own app, with changes to its profile. */
-type NewBotInput = { emoji: string; words: string } & ({ name: string; look: boolean } | { appId: string; changes: { name?: string; avatar?: string } });
+/**
+ * What Create makes: a bot on Camel's app with its name (and its look in Discord, with a banner and an About me), or
+ * one under your own app, with changes to its profile.
+ */
+type NewBotInput = { emoji: string; color: string; words: string } & (
+  | { name: string; picture?: string; look: boolean; banner?: string; about?: string }
+  | { appId: string; changes: ReturnType<typeof ownLookChanges> }
+);
+
+/** What of a new bot's look in Discord didn't save: all of it (the first save), only its banner, or nothing. */
+type LookFailed = "look" | "banner" | null;
 
 /**
  * "Create <name>": makes the bot, then opens it with the build kicked off. On Camel's app, a name the server turns down
- * (409: one you have already, or one Camel keeps) shows under the name. On your own app, changes to its name and picture
- * go to Discord first (`PATCH /api/apps/{id}`), and the bot is made under it, named after it; when Discord says a change
- * is too soon, nothing is made, and it says so.
+ * (409: one you have already, or one Camel keeps) shows under the name; its look in Discord is saved once it's made, and
+ * if that fails, the bot stands and a notice says where to set it. On your own app, changes to its name, picture, banner
+ * and About me go to Discord first (`PATCH /api/apps/{id}`), and the bot is made under it, named after it; when Discord
+ * says a change is too soon, nothing is made, and it says so.
  */
-function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp, emoji: string) => void) {
+function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp, sent: Partial<FlowDraft>) => void) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [refused, setRefused] = useState<Refusal | null>(null);
   const [tooSoon, setTooSoon] = useState<TooSoon | null>(null);
+  // On your own app, which change to Discord a failure came from: what "too soon" offers to keep follows it.
+  const pushing = useRef<"user" | "banner" | "about" | null>(null);
   const mutation = useMutation({
-    mutationFn: async (input: NewBotInput) => {
+    mutationFn: async (input: NewBotInput): Promise<{ bot: Bot; words: string; lookFailed: LookFailed }> => {
       const description = shortDescription(input.words);
       if ("name" in input) {
-        const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji });
-        // Its look in Discord: its emoji as its picture (its name is its own). The bot stands without it: Settings has it too.
+        // Its picture in Camel: its emoji on its colour, or the one uploaded.
+        const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji, avatarColor: input.color, ...(input.picture ? { picture: input.picture } : {}) });
+        // Its look in Discord: the same picture (its name is its own) with its About me, then its banner, one image a
+        // request (the server takes 1 MB). The bot stands without them: a notice says what didn't save, and Settings has
+        // it too.
+        let lookFailed: LookFailed = null;
         if (input.look) {
-          await api.saveServerProfile(bot.id, { avatar: emojiPicture(input.emoji, PICTURE_COLORS[input.emoji] ?? "#5865f2") }).catch(() => undefined);
+          const [look, banner] = camelLook(input.picture ?? emojiPicture(input.emoji, input.color), input);
+          lookFailed = await api.saveServerProfile(bot.id, look).then(
+            () => (banner ? api.saveServerProfile(bot.id, banner).then(() => null, () => "banner" as const) : null),
+            () => "look" as const,
+          );
         }
-        return { bot, words: input.words };
+        return { bot, words: input.words, lookFailed };
       }
-      const changes: AppPatch = {};
-      if (input.changes.name !== undefined) changes.name = input.changes.name;
-      if (input.changes.avatar !== undefined) changes.avatar = input.changes.avatar;
-      if (Object.keys(changes).length) {
-        const pushed = await api.updateApp(input.appId, changes);
+      // Its name and picture (the bot user's), its banner, then its About me (the application's), one image a request:
+      // each one, once Discord has it, isn't sent again by a second try.
+      const { user, banner, about } = input.changes;
+      const push = async (step: "user" | "banner" | "about", patch: AppPatch, sent: Partial<FlowDraft>) => {
+        pushing.current = step;
+        const pushed = await api.updateApp(input.appId, patch);
         storeApp(client, pushed);
-        onPushed(pushed, input.emoji);
-      }
-      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji }), words: input.words };
+        onPushed(pushed, sent);
+      };
+      if (Object.keys(user).length) await push("user", user, { appName: undefined, appPicture: undefined, emoji: input.emoji });
+      if (banner !== undefined) await push("banner", { banner }, { appBanner: undefined });
+      if (about !== undefined) await push("about", { description: about }, { appAbout: undefined });
+      pushing.current = null;
+      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji, avatarColor: input.color }), words: input.words, lookFailed: null };
     },
     onMutate: () => {
       setRefused(null);
       setTooSoon(null);
     },
-    onSuccess: async ({ bot, words }) => {
+    onSuccess: async ({ bot, words, lookFailed }) => {
       // camel-builder starts on what was asked (all of it, not the short description), once, in the person's chat:
       // "@mochi <what it should do>" (the chat page sends it, and forgets it once sent).
       try {
@@ -438,11 +493,30 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       if (bot.app) void client.invalidateQueries({ queryKey: keys.apps });
+      // Made, but without all of its look in Discord: say what didn't save, plainly, and where to set it, until it's
+      // dismissed or a while. At the top, clear of the message boxes at the bottom of the chat and the test channel.
+      if (lookFailed) {
+        const notice = {
+          action: { label: "Open Settings", onClick: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings" } }) },
+          duration: 20_000,
+          position: "top-right" as const,
+        };
+        if (lookFailed === "look") {
+          toast.error(`${bot.name}'s look didn't save`, { description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, in the Look in Discord section.`, ...notice });
+        } else {
+          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, in the Look in Discord section.", ...notice });
+        }
+      }
     },
     onError: (error, input) => {
       if (!("name" in input)) {
-        // Discord limits how often a bot's profile changes: say so, with a way to keep what it has.
-        if (error instanceof ApiError && error.status === 429) return void setTooSoon({ text: errorText(error), name: input.changes.name !== undefined, picture: input.changes.avatar !== undefined });
+        // Discord limits how often a bot's profile changes: say so, with a way to keep what that change was about.
+        const { user } = input.changes;
+        const step = pushing.current;
+        pushing.current = null;
+        if (error instanceof ApiError && error.status === 429) {
+          return void setTooSoon({ text: errorText(error), name: step === "user" && user.name !== undefined, picture: step === "user" && user.avatar !== undefined, banner: step === "banner" });
+        }
         return void toast.error(errorText(error));
       }
       const name = input.name;

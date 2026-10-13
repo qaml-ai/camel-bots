@@ -337,7 +337,7 @@ test("the account menu's email: Add email or Email · address, opening Your emai
   const menu = page.getByRole("menu");
   // Between who you are and the offline alert.
   expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Add email", "Sign out"]);
-  await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camel");
+  await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camelBot");
   await menu.getByRole("menuitem", { name: "Add email" }).click();
   const yours = page.getByRole("dialog", { name: "Your email" });
   await expect(yours).toContainText("Help replies and offline alerts go to this address.");
@@ -352,7 +352,7 @@ test("the account menu's email: Add email or Email · address, opening Your emai
 
   await avatar.click();
   await expect(menu.getByRole("menuitem", { name: "Email · pat@example.com" })).toBeVisible();
-  await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camel, and an email to pat@example.com");
+  await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camelBot, and an email to pat@example.com");
 
   // Discord's: Change, from the dialog.
   await page.goto("/?mock=seeded&fast&mockEmail=discord");
