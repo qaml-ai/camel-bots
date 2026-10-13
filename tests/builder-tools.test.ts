@@ -160,6 +160,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   // The arguments, by the tool's names.
   assert.match((await tool("create_bot", { description: "x" })).value, /Give either name .* or app/);
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
+  assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is a known bot\. .*Choose another name, like carl-bot-1\./);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
 
   // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
@@ -194,6 +195,12 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   assert.equal((await tool("update_bot", { bot: "dicey", paused: false })).value.status, "draft");
   assert.match((await tool("update_bot", { bot: "dicey", name: "pebble" })).value, /already have a bot called pebble/);
   assert.match((await tool("update_bot", { bot: "dicey" })).value, /Nothing to change/);
+  // A known bot's name is refused in the API's words, with one to offer instead: on the camel app, and under its own
+  // app before Discord is asked.
+  assert.match((await tool("update_bot", { bot: "dicey", name: "Dank Memer" })).value,
+    /dank-memer is a known bot\. Discord doesn't allow pretending to be other bots or people\. Choose another name, like dank-memer-1\./);
+  assert.match((await tool("update_bot", { bot: "pebble", name: "MEE6" })).value, /MEE6 is a known bot\. .*Choose another name, like MEE6-1\./);
+  assert.equal(pebbleApp.username, "Pebble");
 
   const own = (await tool("update_bot", { bot: "pebble", name: "Pebble Rock" })).value;
   assert.deepEqual([own.bot, own.renamedFrom, own.app], [{ id: pebble, name: "pebble-rock" }, "pebble", { id: pebbleApp.id, name: "Pebble Rock" }]);

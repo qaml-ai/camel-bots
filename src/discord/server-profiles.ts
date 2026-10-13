@@ -19,6 +19,7 @@
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
+import { knownNameRefusal } from "./known-names.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -29,12 +30,6 @@ export const PROFILE_LIMITS = Object.freeze({
   /** Each image, decoded: a data URI of it stays under the server's 1 MB body limit (as own apps' images do). */
   imageBytes: 700 * 1024,
 });
-
-/**
- * Names a profile can't take: camel's own, and Discord's (which Discord refuses in names). A picture that copies
- * camel's mark isn't detected: profiles record who set them, for review.
- */
-const RESERVED = /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i;
 
 /** How long after a change its server waits before applying it, so changes made together go in one request. */
 const DEBOUNCE = "2 seconds";
@@ -103,14 +98,19 @@ export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; 
   return { bytes, type: IMAGE_TYPES[real]!, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 32) };
 }
 
-/** A display name or bio, trimmed (empty: none), within its limit and not camel's or Discord's own name. */
-export function cleanText(value: string | null, field: "displayName" | "bio"): string | null {
+/**
+ * A display name or bio, trimmed (empty: none), within its limit. A display name can't newly be a known one (a popular
+ * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays. A picture that copies
+ * camel's mark or another bot's isn't detected: profiles record who set them, for review.
+ */
+export function cleanText(value: string | null, field: "displayName" | "bio", current?: string | null): string | null {
   // A name is one line; a bio keeps its line breaks.
   const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
   if ([...text].length > limit) throw new ProfileError("invalid_request", 400, `The ${field === "bio" ? "bio" : "display name"} must be at most ${limit} characters`);
-  if (field === "displayName" && RESERVED.test(text)) throw new ProfileError("reserved", 400, `"${text}" is camel's or Discord's own name. Pick another.`);
+  const known = field === "displayName" && text !== current ? knownNameRefusal(text, { max: limit }) : null;
+  if (known) throw new ProfileError("known_name", 400, known.text);
   return text;
 }
 
@@ -230,7 +230,10 @@ export class ServerProfiles {
    * before anything is saved.
    */
   async save(bot: string, by: string, input: ProfileInput): Promise<BotProfileView | null> {
-    const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName");
+    // The name it has stays, even a known one (sent again with the rest of the form, or saved before the list had it).
+    const current = input.displayName === undefined ? undefined
+      : (await this.#db.query<{ display_name: string | null }>("select display_name from bot_profiles where bot = $1", [bot])).rows[0]?.display_name ?? null;
+    const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName", current);
     const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
     const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
     const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");

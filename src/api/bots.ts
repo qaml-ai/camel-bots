@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, parseEmoji,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -516,6 +516,11 @@ export class Bots {
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+    } else {
+      // Back on the camel app, the name it took from its own app becomes its command there: not a known one.
+      const current = await this.deps.admin.directory.bot(bot);
+      const known = current?.app ? knownNameRefusal(current.name) : null;
+      if (known) throw new ApiError(409, "known_name", `${known.why} To move it back to the camel app, rename its Discord app first (its name follows the app's).`);
     }
     try { await moveBot(this.deps.admin, bot, app); }
     catch (error) {
@@ -543,10 +548,17 @@ export class Bots {
 
   // Names: a bot's name is unique among its owner's bots, and under its own app it is made from the app's name.
 
-  /** 409 name_taken when another of the owner's bots (not `except`) is called `name`; 400 for a name shaped like a bot's id. */
+  /**
+   * A new name for a bot (made, or renamed): 409 name_taken when another of the owner's bots (not `except`) is called
+   * `name`; 409 known_name for a popular bot's name, or Discord's or camel's own (known-names.ts), with a fix that is
+   * free among their bots; 400 for a name shaped like a bot's id. A bot that has a known name already keeps it.
+   */
   private async nameFree(user: string, name: string, except?: string) {
     if (BOT_ID_SHAPE.test(name)) throw new ApiError(400, "invalid_request", `${name} looks like a bot's id (b and 16 hex digits). Pick another name.`);
-    if ((await this.otherNames(user, except)).includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
+    const others = await this.otherNames(user, except);
+    const known = knownNameRefusal(name, { taken: others });
+    if (known) throw new ApiError(409, "known_name", known.text);
+    if (others.includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
   }
 
   /** `base`, or the first of `base-2`, `base-3`, … that none of the owner's bots is called. */

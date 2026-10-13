@@ -99,9 +99,20 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(await refused({ avatar: `data:image/webp;base64,${randomBytes(30).toString("base64")}` }), [400, "invalid_image"]);
   assert.deepEqual(await refused({ avatar: png().replace("image/png", "image/gif") }), [400, "invalid_image"]);
   assert.deepEqual(await refused({ banner: png(Buffer.concat([PNG, Buffer.alloc(PROFILE_LIMITS.imageBytes)])) }), [413, "image_too_large"]);
-  assert.deepEqual(await refused({ displayName: "Camel" }), [400, "reserved"]);
+  assert.deepEqual(await refused({ displayName: "Camel" }), [400, "known_name"]);
+  // A popular bot's name is refused with one to use instead (src/discord/known-names.ts).
+  const carl = await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Carl Bot" });
+  assert.deepEqual([carl.status, carl.body.error.code, carl.body.error.message],
+    [400, "known_name", "Carl Bot is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like Carl Bot 1."]);
   assert.deepEqual(await refused({ bio: `my token ${Buffer.from("700000000000000099").toString("base64url")}.GaBcDe.${"x".repeat(31)}` }), [400, "token_in_text"]);
   assert.deepEqual(await refused({ displayName: "x".repeat(33) }), [400, "invalid_request"]);
+  // A known name the profile has already (saved before the list had it) stays, sent again with the rest; a new one
+  // like it doesn't.
+  await db.query("insert into bot_profiles (bot, display_name, set_by) values ($1, 'Dyno', $2)", [dice, USERS.ana.id]);
+  const kept = await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dyno", bio: "Rolls dice." });
+  assert.deepEqual([kept.status, kept.body.profile?.displayName], [200, "Dyno"]);
+  assert.deepEqual(await refused({ displayName: "dyno bot" }), [400, "known_name"]);
+  await db.query("delete from bot_profiles where bot = $1", [dice]);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile, null);
 
   // Saved: its picture is public, by its hash, and cached for good.
@@ -179,6 +190,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.bannerUrl}`)).arrayBuffer()), banner);
+  // A known name, approved, is refused in the same words, with one to offer instead.
+  assert.match(String((await call("set_bot_profile", { bot: dice, displayName: "MEE6" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value),
+    /MEE6 is a known bot\. Discord doesn't allow pretending to be other bots or people\. Choose another name, like MEE6-1\./);
   await apply();
   // list_installs says whose look each server shows, and why.
   const why = servers[0].why as string;
