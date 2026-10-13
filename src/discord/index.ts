@@ -15,6 +15,7 @@ export * from "./http.ts";
 export * from "./install.ts";
 export * from "./interactions.ts";
 export * from "./known-names.ts";
+export * from "./made-with.ts";
 export * from "./messages.ts";
 export * from "./modals.ts";
 export * from "./pg-directory.ts";

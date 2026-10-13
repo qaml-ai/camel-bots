@@ -2,6 +2,7 @@ import { MoreHorizontal, Plus, SquareSlash } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { CamelBotProfile, Me } from "@/api";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
+import { AboutMeText } from "@/components/discord/made-with";
 import { Markdown } from "@/components/markdown";
 import type { KindInfo } from "@/lib/create-flow";
 import { chattingTimes, commandsTimes, dmsTimes, profileTimes, typed, type SceneId } from "@/lib/scene-tour";
@@ -15,9 +16,6 @@ import { AppTag, Callout, clock, Pill, Tag, UserFace } from "./discord-bits";
  * name and picture in the server, its command list included; camelBot's own banner and About me where it has none of
  * its own; and camelBot in DMs. As checked in Discord (desktop) in October 2026.
  */
-
-/** What camelBots adds after every bot's About me in Discord, on Camel's app and own apps (PR #173's line). */
-const MADE_WITH = "Made with camelBots · bots.camelai.com";
 
 /** How the bot looks: its picture, or its emoji until it has one (on a round tile of `color`, as it's drawn for Discord). */
 export interface Look {
@@ -294,7 +292,7 @@ function Chatting(props: SceneProps) {
  * 3. Profile: clicking its name opens its profile in this server. On Camel's app: its picture and name, camelBot's tag
  * (camelBot#8972) with the commands badge in small print, and camelBot's banner, which a look without one of its own
  * shows; no status of its own. On its own app, its own profile everywhere. Either way its About me, then the greyed
- * line camelBots adds after every bot's (MADE_WITH). Mutual servers and roles are left out.
+ * line camelBots adds after every bot's (AboutMeText, @made-with). Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
   const { own, kind, camel } = props;
@@ -339,8 +337,8 @@ function Profile(props: SceneProps) {
                 </span>
               </div>
             )}
-            <div className="line-clamp-2 text-[13px] text-foreground">{kind.profile.about}</div>
-            <div className="truncate text-[11px] text-foreground opacity-60">{MADE_WITH}</div>
+            {/* Its About me, then the greyed made-with line (just the line without one), as Discord shows it. */}
+            <AboutMeText text={kind.profile.about} app={own ? "ownApp" : "camelApp"} className="text-[13px] text-foreground" />
             <div className="mt-1 truncate rounded-md bg-[#1e1f22] px-2 py-1 text-[12px] text-dc-faint">Message @{who.name}</div>
           </div>
         </div>

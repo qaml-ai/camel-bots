@@ -8,6 +8,7 @@ import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, 
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
+import { AboutMeNotes, aboutMeTooLongHere } from "@/components/discord/made-with";
 import { TokenField } from "@/components/discord/token-field";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -19,12 +20,13 @@ import { newNameRefusal } from "@known-names";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { emojiPicture, imageDataUri } from "@/lib/image";
-import { LOOK_LIMITS, profileImage } from "@/lib/look";
+import { profileImage } from "@/lib/look";
 import { slugName } from "@/lib/naming";
 import { pictureColor, usedPictures, type EmojiPicture } from "@/lib/create-flow";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
+import { ABOUT_ME_MAX } from "@made-with";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
@@ -546,6 +548,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const [about, setAbout] = useState(app.description);
   const [presence, setPresence] = useState(() => presenceForm(app));
   const aboutId = useId();
+  const aboutNotesId = useId();
   const statusId = useId();
   const typeId = useId();
   const textId = useId();
@@ -553,6 +556,8 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const presenceChange = presencePatch(app, presence);
   const problem = presenceChange ? presenceProblem(presence) : null;
   const changed = about !== app.description || presenceChange !== null;
+  // An About me that loaded longer than it takes (written in Discord's developer portal): Save shows, off, until it fits.
+  const aboutTooLong = aboutMeTooLongHere(about, "ownApp");
   const field = "h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
   const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong";
   const line = presenceLine(presence);
@@ -563,18 +568,22 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
         <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 grid gap-3">
-        <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
-          About me
-          <textarea
-            id={aboutId}
-            rows={3}
-            maxLength={LOOK_LIMITS.appAbout}
-            value={about}
-            placeholder="What it does, in a line or two."
-            onChange={(event) => setAbout(event.target.value)}
-            className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
-          />
-        </label>
+        <div className="grid gap-1">
+          <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
+            About me
+            <textarea
+              id={aboutId}
+              rows={3}
+              maxLength={ABOUT_ME_MAX.ownApp}
+              value={about}
+              placeholder="What it does, in a line or two."
+              aria-describedby={aboutNotesId}
+              onChange={(event) => setAbout(event.target.value)}
+              className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
+            />
+          </label>
+          <AboutMeNotes id={aboutNotesId} text={about} app="ownApp" />
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1 text-[13px] text-muted-foreground">
             <label htmlFor={statusId}>Status</label>
@@ -636,12 +645,12 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
             {discordSays(update.error)}
           </p>
         ) : null}
-        {changed ? (
+        {changed || aboutTooLong ? (
           <div>
             <Button
               variant="blurple"
               className={small}
-              disabled={update.isPending || problem !== null}
+              disabled={update.isPending || problem !== null || aboutTooLong}
               onClick={() =>
                 update.mutate(
                   { ...(about !== app.description ? { description: about } : {}), ...presenceChange },

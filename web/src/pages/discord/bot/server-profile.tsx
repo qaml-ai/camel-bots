@@ -8,6 +8,7 @@ import { errorText, keys, storeBot, useCamelBot, useServerProfile } from "@/api/
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { AboutMeLines, AboutMeNotes, aboutMeTooLongHere } from "@/components/discord/made-with";
 import { ProfileCard } from "@/components/discord/profile-card";
 import { Button } from "@/components/ui/button";
 import { pictureColor } from "@/lib/create-flow";
@@ -15,12 +16,13 @@ import { emojiPicture } from "@/lib/image";
 import { LOOK_LIMITS, profileImage } from "@/lib/look";
 import { lookInstead, sharesAServer } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
+import { ABOUT_ME_MAX } from "@made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
-/** Discord's limits for a member's nick and bio. */
+/** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@made-with). */
 const NAME_MAX = LOOK_LIMITS.name;
-const BIO_MAX = LOOK_LIMITS.bio;
+const BIO_MAX = ABOUT_ME_MAX.camelApp;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
 
 function useSaveProfile(botId: string) {
@@ -99,7 +101,12 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const nameHintId = useId();
   const nameProblemId = useId();
   const bioId = useId();
-  const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
+  const bioNotesId = useId();
+  const nameChanged = name.trim() !== (saved?.displayName ?? "");
+  const bioChanged = bio.trim() !== (saved?.bio ?? "");
+  const textChanged = nameChanged || bioChanged;
+  // One that loaded longer than it takes (saved before the line, until a node start cuts it): Save shows, off.
+  const bioTooLong = aboutMeTooLongHere(bio, "camelApp");
   // A new display name that's a known one (a popular bot's, Discord's or camel's own): said under it, with Save off.
   const nameRefused = newNameRefusal(name.trim(), saved?.displayName)?.text ?? null;
   const send = (patch: ProfilePatch | null, done: string, then?: () => void) => {
@@ -142,7 +149,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
       : `${bot.name}'s look is removed: it shows as camelBot in all its servers`;
   return (
     <div className="grid gap-3">
-      {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own. */}
+      {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own,
+          but its About me always ends with the made-with line (the line alone without one), as it's typed. */}
       <ProfileCard
         role="group"
         aria-label="Preview"
@@ -153,7 +161,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         name={saved ? shownName : camel.name}
         tag={<AppTag />}
         username={camel.tag}
-        bio={saved?.bio ?? camel.bio}
+        bio={saved ? <AboutMeLines text={bio} app="camelApp" /> : camel.bio}
       />
       <div className="flex flex-wrap items-center gap-2">
         <input ref={avatarFile} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={picked("avatar")} />
@@ -185,7 +193,10 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         className="grid gap-3 sm:max-w-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if (textChanged && !nameRefused) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
+          // Only what changed: a new name alone never fails on the About me it has.
+          if (textChanged && !bioTooLong && !nameRefused) {
+            send({ ...(nameChanged ? { displayName: name.trim() || null } : {}), ...(bioChanged ? { bio: bio.trim() || null } : {}) }, `${bot.name}'s look is saved`);
+          }
         }}
       >
         <div className="grid gap-1 text-[13px] text-muted-foreground">
@@ -212,26 +223,30 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             Leave blank to use {bot.name}.
           </span>
         </div>
-        <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
-          About me
-          <textarea
-            id={bioId}
-            rows={3}
-            maxLength={BIO_MAX}
-            value={bio}
-            placeholder="What it does, in a line or two."
-            onChange={(event) => setBio(event.target.value)}
-            className={cn(field, "resize-none py-2")}
-          />
-        </label>
+        <div className="grid gap-1">
+          <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
+            About me
+            <textarea
+              id={bioId}
+              rows={3}
+              maxLength={BIO_MAX}
+              value={bio}
+              placeholder="What it does, in a line or two."
+              aria-describedby={bioNotesId}
+              onChange={(event) => setBio(event.target.value)}
+              className={cn(field, "resize-none py-2")}
+            />
+          </label>
+          <AboutMeNotes id={bioNotesId} text={bio} app="camelApp" />
+        </div>
         {problem ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
             {problem}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {textChanged ? (
-            <Button type="submit" variant="blurple" className={small} disabled={save.isPending || !!nameRefused}>
+          {textChanged || bioTooLong ? (
+            <Button type="submit" variant="blurple" className={small} disabled={save.isPending || bioTooLong || !!nameRefused}>
               Save
             </Button>
           ) : null}

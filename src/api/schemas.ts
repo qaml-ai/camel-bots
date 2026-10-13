@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../discord/made-with.ts";
 import { HANDLERS } from "../types.ts";
 
 /**
@@ -287,7 +288,7 @@ const ActivityType = z.enum(["custom", "playing", "streaming", "listening", "wat
 export const DiscordApp = z.object({
   id: snowflake.describe("The application id"), botUserId: snowflake,
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
-  description: z.string().describe("The application's description (its About me)"),
+  description: z.string().describe(`The application's description (its About me), as its owner wrote it: Camel adds "${MADE_WITH_LINE}" at its end in Discord`),
   activity: z.string().nullable().describe("Its activity's text on Discord: a custom status, or what activityType says it is doing"),
   presenceStatus: PresenceStatus,
   activityType: ActivityType,
@@ -335,14 +336,19 @@ export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).des
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
-  banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
+  banner: image.optional(),
+  // Loose here (zod counts UTF-16 units: an emoji is two); apps.ts checks it by character (made-with.ts).
+  description: z.string().max(2 * DISCORD_ABOUT_ME_MAX.ownApp).optional()
+    .describe(`Its About me: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
+  activity: z.string().max(128).nullable().optional(),
   presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
   activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
 }).meta({ id: "UpdateApp" });
 // A bot's per-server profile on the camel app (src/discord/server-profiles.ts).
 export const UpdateBotProfile = z.object({
   displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
-  bio: z.string().max(400).nullable().optional().describe("Its About me in its servers: 190 characters at most"),
+  bio: z.string().max(400).nullable().optional()
+    .describe(`Its About me in its servers: it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
   avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });

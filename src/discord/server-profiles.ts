@@ -20,6 +20,9 @@
  * When a bot was added to a server (discord_bindings.created_at) isn't known (added_known false) for servers it was
  * added to before those times were kept and recorded nowhere else (migrations/073): those sort first, and no date is
  * said. created_at itself is never null, so code from before that migration reads it as it did.
+ *
+ * The bio Discord gets ends with the made-with line (made-with.ts), added when it is sent: a profile keeps the bio as
+ * its owner wrote it. A server whose look was set before the line is queued once when a node starts (`backfill`).
  */
 
 import { createHash } from "node:crypto";
@@ -27,13 +30,14 @@ import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { newNameRefusal } from "./known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
   /** Discord's nick: 1-32 characters. */
   name: 32,
-  /** A member bio, as a user's "About me" in a server: 190 characters. */
-  bio: 190,
+  /** A member bio, as a user's "About me" in a server: Discord's 190 characters, less the made-with line. */
+  bio: ABOUT_ME_MAX.camelApp,
   /** Each image, decoded: a data URI of it stays under the server's 1 MB body limit (as own apps' images do). */
   imageBytes: 700 * 1024,
 });
@@ -107,15 +111,16 @@ export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; 
 
 /**
  * A display name or bio, trimmed (empty: none), within its limit. A display name can't newly be a known one (a popular
- * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays however it's written. A picture that copies
- * camel's mark or another bot's isn't detected: profiles record who set them, for review.
+ * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays however it's written. A
+ * bio is the person's own text, without the made-with line when they typed it (Camel adds it when it's sent). A picture
+ * that copies camel's mark or another bot's isn't detected: profiles record who set them, for review.
  */
 export function cleanText(value: string | null, field: "displayName" | "bio", current?: string | null): string | null {
-  // A name is one line; a bio keeps its line breaks.
-  const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
+  // A name is one line; a bio keeps its line breaks, without the made-with line when the person typed it (Camel adds it).
+  const text = (field === "bio" ? ownAboutMe(value)?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
-  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, `The ${field === "bio" ? "bio" : "display name"} must be at most ${limit} characters`);
+  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, field === "bio" ? aboutMeTooLong("camelApp", text) : `The display name must be at most ${limit} characters`);
   const known = field === "displayName" ? newNameRefusal(text, current) : null;
   if (known) throw new ProfileError("known_name", 400, known.text);
   return text;
@@ -148,12 +153,18 @@ export function identityOf(bots: ServerBot[]): ServerBot | null {
   return [...bots].filter(entry => entry.hasProfile).sort(byAdded)[0] ?? null;
 }
 
-/** Mark servers due: what they show is worked out again shortly (a server already due keeps its time). */
+/**
+ * Mark servers due: what they show is worked out again shortly. A server already due keeps its time when it waits for
+ * Discord (a backoff, a rate limit: it has an error) or a worker holds it (attempts); one only waiting (the backfill's
+ * later time) is due now as any change is.
+ */
 export async function queueGuilds(sql: Sql | Db, guilds: Snowflake[]): Promise<void> {
   if (!guilds.length) return;
   await sql.query(`
     insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + interval '${DEBOUNCE}' from unnest($1::text[]) as g (guild)
-    on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}')`,
+    on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = case
+      when guild_bot_profiles.error is null and guild_bot_profiles.attempts = 0 then least(coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}'), now() + interval '${DEBOUNCE}')
+      else coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}') end`,
     [[...new Set(guilds)]]);
 }
 
@@ -276,6 +287,9 @@ export class ServerProfiles {
   }
 
   start(): void {
+    if (!this.#timer) {
+      void this.backfill().catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
+    }
     this.#timer ??= setInterval(() => {
       void this.runDue().catch(error => console.error(JSON.stringify({ type: "server_profiles_failed", error: (error as Error).message })));
     }, this.#tickMs);
@@ -294,7 +308,7 @@ export class ServerProfiles {
     const row = rows[0];
     if (!row) return null;
     return {
-      displayName: row.display_name, bio: row.bio, avatarUrl: pictureUrl(bot, row.avatar_hash), bannerUrl: pictureUrl(bot, row.banner_hash),
+      displayName: row.display_name, bio: row.bio === null ? null : ownAboutMe(row.bio) || null, avatarUrl: pictureUrl(bot, row.avatar_hash), bannerUrl: pictureUrl(bot, row.banner_hash),
       updatedAt: new Date(row.updated_at).toISOString(),
     };
   }
@@ -360,14 +374,17 @@ export class ServerProfiles {
     })).sort(byAdded);
   }
 
-  /** What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one). */
+  /**
+   * What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one).
+   * Its bio ends with the made-with line, the line alone when it has none.
+   */
   async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
     const bots = await this.#serverBots(this.#db, guild);
     const identity = identityOf(bots);
     const found = identity && bots.find(entry => entry.bot === identity.bot)!;
     if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
     const profile = found.profile;
-    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: profile.bio } };
+    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp") } };
   }
 
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
@@ -383,10 +400,13 @@ export class ServerProfiles {
       const shown = identity && bots.find(entry => entry.bot === identity.bot)!;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
-      const done = FIELDS.every(field => applied[field] === member[field]);
+      // With or without the made-with line, the bio is the same: one applied by a release before the line (or after
+      // a rollback to one) isn't left showing as on its way.
+      const same = (field: typeof FIELDS[number]) => field === "bio" ? (ownAboutMe(applied.bio) || null) === (ownAboutMe(member.bio) || null) : applied[field] === member[field];
+      const done = FIELDS.every(same);
       // Discord refused the name, everything else is as it should be, nothing more is on its way, and nothing failed
       // since (a later error shows as itself).
-      const partial = !done && row.nick_refused && !row.due_at && !row.error && FIELDS.every(field => field === "nick" || applied[field] === member[field]);
+      const partial = !done && row.nick_refused && !row.due_at && !row.error && FIELDS.every(field => field === "nick" || same(field));
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
       const addedAt = shown?.boundAt ? new Date(shown.boundAt).toISOString() : null;
       // Every camel bot's permissions there, this one's with them: granting one bot's alone would take the others' away.
@@ -410,6 +430,42 @@ export class ServerProfiles {
       });
     }
     return out;
+  }
+
+  /**
+   * Queue the servers whose look Discord shows without the made-with line: those camel is in with a bot's look whose
+   * bio, as applied, doesn't end with it (set before the line, or never applied) and that differ from what they should
+   * show now. Not one already due or held, nor one that refused (tried again at its next change). Run when a node
+   * starts, so they're all sent once after the deploy that brought the line; after that it finds none. Due in `delayMs`
+   * (5 minutes): by then a node still running the code before this one has stopped (a deploy starts the new task
+   * first), so this code applies them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
+   *
+   * First, a bio saved before the line that no longer fits (up to 190 characters then) is cut to fit, ending in "…",
+   * and kept so: the profile shows what Discord shows, and saving it never fails on the bio it has.
+   */
+  async backfill({ delayMs = 5 * 60_000 }: { delayMs?: number } = {}): Promise<number> {
+    const { rows: long } = await this.#db.query<{ bot: string; bio: string }>("select bot, bio from bot_profiles where char_length(bio) > $1", [ABOUT_ME_MAX.camelApp]);
+    for (const row of long) await this.#db.query("update bot_profiles set bio = $2 where bot = $1 and bio = $3", [row.bot, fitAboutMe(row.bio, "camelApp"), row.bio]);
+    if (long.length) console.log(JSON.stringify({ type: "server_profiles_bios_fitted", bios: long.length }));
+    const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null }>(`
+      select g.guild, (array_agg(q.applied))[1] as applied
+      from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
+        left join guild_bot_profiles q on q.guild = g.guild
+      where d.app is null and q.due_at is null and q.error is null and right(coalesce(q.applied->>'bio', ''), $1) is distinct from $2
+      group by g.guild`, [MADE_WITH_LINE.length, MADE_WITH_LINE]);
+    const due: Snowflake[] = [];
+    for (const row of rows) {
+      const { member } = await this.desired(row.guild);
+      const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
+      if (FIELDS.some(field => applied[field] !== member[field])) due.push(row.guild);
+    }
+    if (!due.length) return 0;
+    await this.#db.query(`
+      insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + make_interval(secs => $2) from unnest($1::text[]) as g (guild)
+      on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, excluded.due_at)`,
+      [due, delayMs / 1000]);
+    console.log(JSON.stringify({ type: "server_profiles_backfill", servers: due.length, dueInMs: delayMs }));
+    return due.length;
   }
 
   // The worker.

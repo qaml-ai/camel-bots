@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -394,6 +394,73 @@ test("remove: only an app that serves no bot; its commands and endpoint are clea
   assert.equal(await d.find(app.id), null);
   assert.deepEqual(app.commands, []);
   assert.equal(app.endpoint, null);
+});
+
+test("an own app's About me: Discord gets it with the made-with line, it's read back without it, and one too long for it is never cut", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA, description: "A cat" });
+  assert.equal((await d.connect(ANA, app.token)).description, "A cat");
+  assert.equal(app.description, "A cat", "connecting alone changes nothing on Discord");
+  const descriptions = (of: typeof app) =>
+    rest.requests.filter(req => req.method === "PATCH" && req.path === "/applications/@me" && req.body.description !== undefined && req.headers.authorization === `Bot ${of.token}`).length;
+
+  // Saved: Discord gets the text and the line; read back, the text alone, so saving it again never doubles it.
+  let saved = await d.updateProfile(ANA, app.id, { description: "  Purrs on command.  " });
+  assert.equal(app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
+  assert.equal(saved.description, "Purrs on command.");
+  saved = await d.updateProfile(ANA, app.id, { description: saved.description });
+  assert.equal(app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
+  // Read from Discord again (Update from Discord, a new token): still the text alone.
+  assert.equal((await d.refresh(ANA, app.id)).description, "Purrs on command.");
+  assert.equal((await d.connect(ANA, app.token, app.id)).description, "Purrs on command.");
+  // No text: the line alone.
+  await d.updateProfile(ANA, app.id, { description: "" });
+  assert.equal(app.description, MADE_WITH_LINE);
+  assert.equal((await d.refresh(ANA, app.id)).description, "");
+  // 360 characters, so the line fits in Discord's 400.
+  await d.updateProfile(ANA, app.id, { description: "x".repeat(360) });
+  assert.equal([...app.description].length, 400);
+  await assert.rejects(d.updateProfile(ANA, app.id, { description: "x".repeat(361) }),
+    (error: AppError) => error.status === 400 && error.message === `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361: cut 1.`);
+
+  // Connected before the line: a change to its name or picture adds it (once), the owner's text kept. Its presence
+  // alone goes by the gateway, with no call to Discord.
+  const before = fakes.add({ owner: ANA, description: "Old text" });
+  await d.connect(ANA, before.token);
+  await d.updateProfile(ANA, before.id, { activity: "Napping" });
+  assert.equal(before.description, "Old text");
+  await d.updateProfile(ANA, before.id, { name: "napper" });
+  assert.equal(before.description, `Old text\n\n${MADE_WITH_LINE}`);
+  await d.updateProfile(ANA, before.id, { name: "napper-two" });
+  assert.equal(descriptions(before), 1, "nothing to send once it's there");
+  assert.equal((await d.owned(ANA, before.id)).description, "Old text");
+  // Removed from camel: the line goes, the owner's text stays.
+  assert.deepEqual(await d.remove(ANA, before.id), { madeWith: "removed" });
+  assert.equal(before.description, "Old text");
+
+  // Too long for the line (379 characters, from Discord's developer portal): it's the owner's, so never cut. A bot
+  // made under the app, or a new name, leaves it as it is, without the line; it comes once they save one that fits.
+  const long = "x ".repeat(190).trim();
+  const old = fakes.add({ owner: ANA, description: long });
+  assert.equal((await d.connect(ANA, old.token)).description, long);
+  assert.equal(await d.addMadeWith(old.id), false);
+  await d.updateProfile(ANA, old.id, { name: "olden" });
+  assert.deepEqual([old.description, (await d.owned(ANA, old.id)).description, descriptions(old)], [long, long, 0]);
+  await assert.rejects(d.updateProfile(ANA, old.id, { description: long }), /fits 360 characters, plus the line Camel adds at the end/);
+  await d.updateProfile(ANA, old.id, { description: long.slice(0, 360) });
+  assert.equal(old.description, `${long.slice(0, 360).trim()}\n\n${MADE_WITH_LINE}`);
+  // The line typed by the owner is taken off first: it doesn't count, nor show twice.
+  await d.updateProfile(ANA, old.id, { description: `  ${"y".repeat(360)}\n\n${MADE_WITH_LINE}` });
+  assert.deepEqual([old.description, (await d.owned(ANA, old.id)).description], [`${"y".repeat(360)}\n\n${MADE_WITH_LINE}`, "y".repeat(360)]);
+  // Changed in the developer portal: Discord's is taken, without the line.
+  old.description = `New from the portal\n\n${MADE_WITH_LINE}`;
+  assert.equal((await d.refresh(ANA, old.id)).description, "New from the portal");
+  // Removed while Discord doesn't take its token: the line can't be taken off, and the answer says so (its owner is told).
+  await d.updateProfile(ANA, old.id, { description: "Short now" });
+  await pg!.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [old.id]);
+  assert.deepEqual(await d.remove(ANA, old.id), { madeWith: "unreachable" });
+  assert.equal(old.description, `Short now\n\n${MADE_WITH_LINE}`);
+  assert.equal(await d.find(old.id), null, "removed all the same");
 });
 
 test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {

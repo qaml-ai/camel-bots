@@ -10,6 +10,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@made-with";
 import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -545,14 +546,16 @@ export const mockApi: Api = {
       // A new one can't be a known name; the one it has stays.
       const known = name ? newNameRefusal(name, entry.profile?.displayName) : null;
       if (known) throw new ApiError(400, "known_name", known.text);
-      if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
+      if (patch.bio && !aboutMeFits(patch.bio, "camelApp")) {
+        throw new ApiError(400, "invalid_request", aboutMeTooLong("camelApp", patch.bio));
+      }
       for (const image of [patch.avatar, patch.banner]) {
         if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");
       }
       const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
       entry.profile = {
         displayName: patch.displayName === undefined ? before.displayName : name || null,
-        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        bio: patch.bio === undefined ? before.bio : ownAboutMe(patch.bio).trim() || null,
         avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
         bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
         updatedAt: new Date().toISOString(),
