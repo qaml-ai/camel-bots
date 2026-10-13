@@ -175,7 +175,10 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
     case "set_bot_profile": return `🖼 ${given.clear === true ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} look`;
-    case "set_app_pictures": return "🖼 changing its picture";
+    case "set_app_pictures": {
+      const { what, removes } = pictureWords(given);
+      return `🖼 ${removes ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} ${what}`;
+    }
     case "draw_picture": return "🎨 drawing an image";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
@@ -410,19 +413,21 @@ export class BuilderDm {
   }
 
   /**
-   * set_app_pictures' status line, once the person said yes: whose look, by the bot's name (else its app's), and what of
-   * it ("🖼 changing juniper's picture"). Its plain line when the name can't be read.
+   * set_app_pictures' status line, once the person said yes: whose look, by the bot's name as every status line names a
+   * bot (@juniper), else its app's, and what of it ("🖼 changing @juniper's picture", "…banner", "…picture and banner").
+   * Its plain line when the name can't be read.
    */
   private async picturesLine(owner: string, args: unknown): Promise<string> {
     const given = (args ?? {}) as { bot?: unknown; app?: unknown; avatar?: unknown; banner?: unknown };
     const { what, removes } = pictureWords(given);
     try {
       const { db } = this.options;
-      const whose = typeof given.bot === "string"
-        ? (await db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [given.bot, owner])).rows[0]?.name as string | undefined
+      const found = typeof given.bot === "string"
+        ? (await db.query("select d.name as bot from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [given.bot, owner])).rows[0] as { bot?: string } | undefined
         : typeof given.app === "string"
-          ? (await db.query("select coalesce(d.name, a.name) as name from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [given.app, owner])).rows[0]?.name as string | undefined
+          ? (await db.query("select d.name as bot, a.name as app from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [given.app, owner])).rows[0] as { bot?: string | null; app?: string } | undefined
           : undefined;
+      const whose = found?.bot ? `@${found.bot}` : (found as { app?: string } | undefined)?.app;
       return `🖼 ${removes ? "removing" : "changing"} ${whose ? `${whose}'s` : "its"} ${what}`;
     } catch {
       return builderToolStatus("set_app_pictures", args);

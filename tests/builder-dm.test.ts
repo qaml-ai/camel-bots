@@ -236,7 +236,9 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }, "dice"), "🖼 changing @dice's look");
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }), "🖼 removing its look");
   assert.equal(builderToolStatus("generate_image", { prompt: "a pebble" }), "🎨 drawing an image");
-  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef" }), "🖼 changing its picture");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", avatar: "/workspace/a.png" }), "🖼 changing its picture");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", banner: "/workspace/b.png" }, "pebble"), "🖼 changing @pebble's banner");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", avatar: "none", banner: "none" }), "🖼 removing its picture and banner");
   // What an own app's picture card names: the picture, the banner or both, and whether it only removes them.
   assert.deepEqual(pictureWords({ avatar: "/workspace/a.png" }), { what: "picture", removes: false });
   assert.deepEqual(pictureWords({ banner: "/workspace/b.png" }), { what: "banner", removes: false });
@@ -335,7 +337,7 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   const resumed = camelRun.resumeOf(prompt.requestId);
   await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
-  await until(() => lines().includes("-# 🖼 changing pebble's picture"), 8000);
+  await until(() => lines().includes("-# 🖼 changing @pebble's picture"), 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
   camelRun.end(agent.id, resumed, { reply: "Done: pebble has its new picture." });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);

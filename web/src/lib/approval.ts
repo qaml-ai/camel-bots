@@ -1,6 +1,8 @@
 import type { Bot, BotProfile } from "@/api/types";
 import type { InputOutcome } from "./inputs";
-import { toolName } from "./steps";
+import { pictureWords, toolName } from "./steps";
+
+export { pictureWords };
 
 /**
  * An approval card's words (docs/discord-ui.md), written from the call itself, its tool and arguments (camelRun's
@@ -297,14 +299,6 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
   }
 }
 
-/**
- * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
- * removes them (each "none"). As the Discord DM's card says it (src/app/builder-dm.ts).
- */
-export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
-  const given = ([["picture", args.avatar], ["banner", args.banner]] as Array<[string, unknown]>).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
-}
 
 /** A card's call that closed without an answer, in plain words; null when it was answered (or still waits). */
 export function closedWords(outcome: InputOutcome): string | null {

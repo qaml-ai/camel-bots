@@ -94,6 +94,10 @@ it("says when camel-builder draws an image and shows it, and sums the drawing up
   expect(stepLabel(tool("present_file", { path: "/workspace/notes.md" }), { plain: true })).toBe("Showed you a file");
   expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }, "input_required"))).toBe("Waiting for you to change its picture");
   expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }))).toBe("Changed its picture");
+  // What changes, as its card says: the banner, both, or only removing them.
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", banner: "/workspace/b.png" }, "input_required"))).toBe("Waiting for you to change its banner");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }))).toBe("Changed its picture and banner");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", banner: "none" }))).toBe("Removed its banner");
   expect(stepsSummary([tool("bot__draw_picture", { prompt: "a die", kind: "picture" }), tool("present_file", { path: "/workspace/a.png" })], { plain: true })).toBe("Drew an image");
 });
 

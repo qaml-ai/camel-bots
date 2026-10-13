@@ -44,7 +44,12 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
     const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
     return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;
   }
-  if (name === "set_app_pictures") return part.state === "input_required" ? "Waiting for you to change its picture" : failed ? "Didn't change its picture" : done ? "Changed its picture" : "Changing its picture";
+  if (name === "set_app_pictures") {
+    // Its own app's picture, banner or both, as its card says (approval.ts, pictureWords); "none" removes.
+    const { what, removes } = pictureWords(args);
+    const [verb, doing, did] = removes ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
+    return part.state === "input_required" ? `Waiting for you to ${verb} its ${what}` : failed ? `Didn't ${verb} its ${what}` : done ? `${did} its ${what}` : `${doing} its ${what}`;
+  }
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
   if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
   if (name === "preview_data") return done ? "Looked at its test data" : "Looking at its test data";
@@ -132,4 +137,13 @@ export function workLine(parts: ToolPart[], words: StepWords & { bot?: string | 
   const ran = finished.some((part) => /check|test|lint|typecheck/.test(toolName(part.name)));
   const tail = problems ? `${problems} ${problems === 1 ? "problem" : "problems"}` : ran ? "checks passed" : null;
   return `${built ? "Built" : "Updated"} ${words.bot}${tail ? ` · ${tail}` : ""}`;
+}
+
+/**
+ * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
+ * removes them (each "none"). As its cards (approval.ts) and the Discord DM's card say it (src/app/builder-dm.ts).
+ */
+export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
+  const given = ([["picture", args.avatar], ["banner", args.banner]] as Array<[string, unknown]>).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
 }
