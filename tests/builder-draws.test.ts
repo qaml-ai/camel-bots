@@ -161,10 +161,10 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   // Over 700 KB: refused before Discord is asked, in words that say what to do (never "use a PNG").
   workspace.put("/uploads/r1/huge.png", Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(LIMIT + 10)]));
   const huge = "/workspace/uploads/r1/huge.png";
-  assert.equal((await call("set_bot_profile", { bot: dice, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.");
+  assert.equal((await call("set_bot_profile", { bot: dice, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture instead: it's shrunk to fit there.");
   assert.equal((await call("set_bot_profile", { bot: dice, banner: huge }, ok)).value, "Error: That banner is over 700 KB. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.");
-  assert.equal((await call("set_app_pictures", { bot: pebble, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture instead: it's shrunk to fit there.");
-  assert.equal((await call("set_app_pictures", { bot: pebble, banner: huge }, ok)).value, "Error: That banner is over 700 KB, the most Discord takes here. Send a smaller one.");
+  assert.equal((await call("set_app_pictures", { bot: pebble, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
+  assert.equal((await call("set_app_pictures", { bot: pebble, banner: huge }, ok)).value, "Error: That banner is over 700 KB. Upload it in Settings → Picture and banner instead: it's shrunk to fit there.");
   // A drawing over it: drawn again at low; one drawn at low already (a banner), simpler, never "low" again.
   workspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
   assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, ok)).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");

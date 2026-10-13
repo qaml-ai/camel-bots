@@ -526,10 +526,10 @@ export class Builder {
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
       if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(agent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
       const what = kind === "picture" ? "That picture" : "That banner";
-      // Settings: Look in Discord on the camel app (both); under its own app, Picture (no banner there).
-      if (!options.own) throw new Error(`${what} is over ${limit}. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.`);
-      if (kind === "picture") throw new Error(`${what} is over ${limit}. Upload it in Settings → Picture instead: it's shrunk to fit there.`);
-      throw new Error(`${what} is over ${limit}, the most Discord takes here. Send a smaller one.`);
+      // Settings, which shrink it to fit: on Camel's app, Picture (the one place for its picture) or Look in Discord (its
+      // banner); under its own app, Picture and banner.
+      const where = options.own ? "Picture and banner" : kind === "picture" ? "Picture" : "Look in Discord";
+      throw new Error(`${what} is over ${limit}. Upload it in Settings → ${where} instead: it's shrunk to fit there.`);
     }
     const type = imageType(read) ?? (options.own && isWebp(read) ? "image/webp" : null);
     if (!type) throw new Error(`${path}: a PNG, JPEG${options.own ? ", GIF or WebP" : " or GIF"} image (convert it first)`);
@@ -1823,7 +1823,7 @@ export class Builder {
           // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
           // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
           if (!app && emojiChanges && await bots.profiles.get(found.id)) {
-            throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings, under Picture (that changes both), or to send a picture for set_bot_profile.`);
+            throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings → Picture (that changes both), or to send a picture for set_bot_profile.`);
           }
           if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
           if (Object.values(patch).some(value => value !== undefined)) {
@@ -1871,7 +1871,7 @@ export class Builder {
             if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
             // No picture would leave camelBot's in Discord and its emoji in Camel: its emoji there is the web app's to draw.
             if (args.avatar === "none") {
-              throw new Error(`Its picture is one, in Camel and in Discord, and camel-builder can't draw its emoji as its picture there. To go back to its emoji, the person uses "Use ${found.name}'s ${(await bots.get(caller.owner, found.id)).avatarEmoji} picture" under Look in Discord in its Settings; to change it, send a picture.`);
+              throw new Error(`Its picture is one, in Camel and in Discord, and camel-builder can't draw its emoji as its picture there. To go back to its emoji, the person picks it in ${found.name}'s Settings → Picture (that changes both); to change it, send a picture.`);
             }
             const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, PROFILE_LIMITS.imageBytes);
             const input = {
