@@ -197,9 +197,12 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   assert.match((await tool("update_bot", { bot: "dicey", name: "pebble" })).value, /already have a bot called pebble/);
   assert.match((await tool("update_bot", { bot: "dicey" })).value, /Nothing to change/);
 
+  pebbleApp.description = "A pebble";
   const own = (await tool("update_bot", { bot: "pebble", name: "Pebble Rock" })).value;
   assert.deepEqual([own.bot, own.renamedFrom, own.app], [{ id: pebble, name: "pebble-rock" }, "pebble", { id: pebbleApp.id, name: "Pebble Rock" }]);
   assert.equal(pebbleApp.username, "Pebble Rock");
+  // A rename saves the app's profile: its About me gets the made-with line, if it hadn't it.
+  assert.equal(pebbleApp.description, `A pebble\n\n${MADE_WITH_LINE}`);
   // Discord limiting renames comes back plainly, and nothing changed.
   trouble.limitRenames = true;
   try { assert.match((await tool("update_bot", { bot: "pebble-rock", name: "Pebble Stone" })).value, /limiting changes to this bot's profile .*Try again in 20 minutes/); }
@@ -236,6 +239,8 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   // Back on the camel app it keeps its name; camel is in that server.
   const back = (await tool("switch_app", { bot: "dicey-bot", app: null })).value;
   assert.deepEqual(back, { bot: { id: dice, name: "dicey-bot" }, app: null, needsAdding: [] });
+  // No camel bot runs under the app now: its made-with line goes, the owner's text stays.
+  assert.equal(diceyApp.description, "Rolls dice.");
   // Discord refusing its commands under the app: the move stands, and the answer says so (moving it there again retries).
   trouble.refuseCommands = true;
   let partly: { error: boolean; value: any };
@@ -421,6 +426,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.equal(removed.error, false, removed.value);
   assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" });
   assert.deepEqual([removed.value.bot.id, removed.value.bot.app, removed.value.max], [bot, null, 5]);
+  assert.equal(removed.value.aboutMe, undefined, "a deleted app has no About me left to change");
   // Called again with the same key: the same answer, not "no such app".
   assert.deepEqual((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna })).value.removed, removed.value.removed);
   assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-2", approvedBy: byAna })).value, /No Discord app/);
@@ -429,4 +435,11 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   const after = (await api(ana, "GET", `/api/bots/${bot}`)).body;
   assert.deepEqual([after.app, after.bindings], [null, []]);
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/files`)).body, files);
+
+  // Removed while Discord doesn't take its token: the line Camel added can't be taken off, and camel-builder is told so.
+  const stale = apps.add({ username: "Stale App", owner: USERS.ana.id, description: `Old\n\n${MADE_WITH_LINE}` });
+  assert.equal((await api(ana, "POST", "/api/apps", { token: stale.token })).status, 200);
+  await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [stale.id]);
+  const unreachable = (await tool("remove_app", { app: stale.id }, { key: "rm-3", approvedBy: byAna })).value;
+  assert.match(unreachable.aboutMe, /^Camel couldn't reach Stale App to take "Made with camelBots · bots\.camelai\.com" off its About me\. Tell the person/);
 });

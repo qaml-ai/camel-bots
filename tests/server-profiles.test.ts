@@ -36,6 +36,9 @@ test("images, names and bios are checked as Discord takes them", () => {
   refused(() => cleanText("x".repeat(191), "bio"), "invalid_request");
   // Room for the made-with line Camel adds at the end: 150 characters, an emoji one.
   assert.equal(cleanText("🎲".repeat(150), "bio"), "🎲".repeat(150));
+  // The line typed (or pasted) by the person is taken off first: it neither counts nor shows twice.
+  assert.equal(cleanText(`${"x".repeat(150)}\n\n${MADE_WITH_LINE}\n${MADE_WITH_LINE}`, "bio"), "x".repeat(150));
+  assert.equal(cleanText(MADE_WITH_LINE, "bio"), null);
   assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.` });
   for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde"]) refused(() => cleanText(name, "displayName"), "reserved");
   assert.equal(cleanText("camelot", "displayName"), "camelot");
@@ -222,7 +225,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
   }
 });
 
-test("the made-with line: servers whose look was set before it get it once after the deploy, a few at a time; a bio too long for it is kept", { timeout: 60_000 }, async () => {
+test("the made-with line: servers whose look was set before it get it once after the deploy, a few at a time; a bio too long for it is cut to fit once", { timeout: 60_000 }, async () => {
   const discord = await new FakeRest().start();
   const { pool } = await testDatabase();
   const db = pool();
@@ -232,8 +235,10 @@ test("the made-with line: servers whose look was set before it get it once after
   const profiles = new ServerProfiles({ db, rest, batch: 1 });
   discord.handler = req => req.method === "PATCH" && /^\/guilds\/\d+\/members\/@me$/.test(req.path) ? { body: { user: { id: "999" } } } : undefined;
   const patches = (guild: string) => discord.find("PATCH", `/guilds/${guild}/members/@me`).map(req => req.body);
-  const G3 = "100000000000000013";
+  const [G3, G4, G5, G6, G7] = ["100000000000000013", "100000000000000014", "100000000000000015", "100000000000000016", "100000000000000017"];
   const dueNow = () => db.query("update guild_bot_profiles set due_at = now() where due_at is not null");
+  const waits = async () => Object.fromEntries((await db.query("select guild, extract(epoch from due_at - now()) as wait from guild_bot_profiles where due_at is not null")).rows
+    .map(entry => [entry.guild, Number(entry.wait)]));
   try {
     for (const [id, name] of [[ANA, "Ana"], [BO, "Bo"]]) await db.query("insert into users (id, name) values ($1, $2)", [id, name]);
     const bot = async (id: string, owner: string, name: string) => {
@@ -244,53 +249,75 @@ test("the made-with line: servers whose look was set before it get it once after
     const pebble = await bot("b0000000000000001", ANA, "pebble");
     const mochi = await bot("b0000000000000002", BO, "mochi");
     const kit = await bot("b0000000000000003", BO, "kit");
-    await directory.bind(pebble, G1, ["200000000000000001"]);
-    await directory.bind(mochi, G2, ["200000000000000002"]);
-    await directory.bind(kit, G3, ["200000000000000003"]);
+    // Each in a server of its own: wolf's camel was removed from, fox's refused, owl's is due already, cub's is being applied.
+    const others = { [G4]: "wolf", [G5]: "fox", [G6]: "owl", [G7]: "cub" };
+    const ids: Record<string, string> = {};
+    for (const [index, [guild, name]] of Object.entries(others).entries()) ids[guild] = await bot(`b000000000000001${index}`, BO, name);
+    for (const [guild, botId, channel] of [[G1, pebble, "1"], [G2, mochi, "2"], [G3, kit, "3"], ...Object.entries(ids).map(([guild, id], i) => [guild, id, `${4 + i}`])]) {
+      await directory.guildInstalled(guild, `Server ${guild.slice(-2)}`);
+      await directory.bind(botId, guild, [`20000000000000000${channel}`]);
+    }
     await profiles.save(pebble, ANA, { displayName: "Pebble", bio: "I keep score." });
     await profiles.save(mochi, BO, { displayName: "Mochi" });
-    // As the release before the line applied them: the bio as written, none for mochi. kit has no look (camel's own).
-    await db.query("update guild_bot_profiles set due_at = null");
-    await db.query(`update guild_bot_profiles set due_at = null, seq = 1, applied_at = now(), applied_bot = case guild when $1 then $3 else $4 end,
-      applied = case guild when $1 then '{"nick":"Pebble","avatar":null,"banner":null,"bio":"I keep score."}'::jsonb else '{"nick":"Mochi","avatar":null,"banner":null,"bio":null}'::jsonb end
-      where guild in ($1, $2)`, [G1, G2, pebble, mochi]);
+    for (const [guild, name] of Object.entries(others)) await profiles.save(ids[guild]!, BO, { displayName: name });
+    // As the release before the line applied them: the bio as written, none for the others. kit has no look (camel's own).
+    await db.query(`update guild_bot_profiles set due_at = null, seq = 1, attempts = 0, error = null, applied_at = now(), applied_bot = null,
+      applied = jsonb_build_object('nick', case guild when $1 then 'Pebble' when $2 then 'Mochi' else null end, 'avatar', null, 'banner', null, 'bio', case guild when $1 then 'I keep score.' else null end)`,
+      [G1, G2]);
+    for (const [guild, name] of Object.entries(others)) await db.query("update guild_bot_profiles set applied = jsonb_set(applied, '{nick}', to_jsonb($2::text)) where guild = $1", [guild, name]);
+    await directory.guildRemoved(G4);
+    await db.query("update guild_bot_profiles set error = 'Discord didn''t take the profile (Invalid Form Body)' where guild = $1", [G5]);
+    await db.query("update guild_bot_profiles set due_at = now() + interval '30 seconds' where guild = $1", [G6]);
+    await db.query("update guild_bot_profiles set due_at = now() + interval '2 minutes', attempts = 1 where guild = $1", [G7]);
+    // Applied without the line, a server isn't shown as on its way.
+    assert.deepEqual((await profiles.servers(pebble, ANA)).map(server => server.state), ["applied"]);
 
-    // At start: the two with a look are queued, due later (the old release's nodes have stopped by then); camel's own isn't.
+    // At start: only the two with a look that camel is in, that didn't refuse and aren't due or held, are queued, due
+    // later (the old release's nodes have stopped by then). Camel's own, and those others, aren't touched.
     assert.equal(await profiles.backfill({ delayMs: 60_000 }), 2);
-    const due = (await db.query("select guild, extract(epoch from due_at - now()) as wait from guild_bot_profiles where due_at is not null order by guild")).rows;
-    assert.deepEqual(due.map(entry => entry.guild), [G1, G2]);
-    for (const entry of due) assert.ok(Number(entry.wait) > 50 && Number(entry.wait) <= 60);
+    let due = await waits();
+    assert.deepEqual(Object.keys(due).sort(), [G1, G2, G6, G7]);
+    for (const guild of [G1, G2]) assert.ok(due[guild]! > 50 && due[guild]! <= 60);
+    assert.ok(due[G6]! <= 30 && due[G7]! > 100, "their own times stay");
     assert.equal(await profiles.runDue(), 0, "not before then");
+    // A change meanwhile isn't held back by that later time.
+    await profiles.save(mochi, BO, { displayName: "Mochi!" });
+    due = await waits();
+    assert.ok(due[G2]! <= 2, `${due[G2]}`);
 
-    // Then a batch at a time, each server only the bio: its text and the line, or the line alone.
-    await dueNow();
+    // Then a batch at a time, each server only what differs: the bio with the line, or the line alone.
+    await db.query("update guild_bot_profiles set due_at = now() where guild in ($1, $2)", [G1, G2]);
     assert.equal(await profiles.runDue(), 1);
     assert.equal(await profiles.runDue(), 1);
     assert.equal(await profiles.runDue(), 0);
     assert.deepEqual(patches(G1), [{ bio: about("I keep score.") }]);
-    assert.deepEqual(patches(G2), [{ bio: MADE_WITH_LINE }]);
-    assert.deepEqual(patches(G3), []);
+    assert.deepEqual(patches(G2), [{ nick: "Mochi!", bio: MADE_WITH_LINE }]);
+    for (const guild of [G3, G4, G5, G6, G7]) assert.deepEqual(patches(guild), [], guild);
     assert.deepEqual((await profiles.servers(pebble, ANA)).map(server => server.state), ["applied"]);
-    // Once only: the next start finds nothing to send.
+    // Once only: the next start finds nothing to send (nor the dead or refusing servers, at every start).
     assert.equal(await profiles.backfill(), 0);
 
     // Read back, it's the bio as written: the line is never part of it, so editing it never doubles it.
     assert.equal((await profiles.get(pebble))!.bio, "I keep score.");
     assert.equal((await profiles.get(mochi))!.bio, null);
 
-    // A bio saved before the line that no longer fits: kept whole, saved again as it is (with the rest of the form),
-    // and shortened with … in what Discord gets. Changed, it has to fit.
+    // A bio saved before the line that no longer fits (up to 190 then): the next start cuts it to fit, ending in …,
+    // and keeps it so: the profile shows what Discord shows. A new name alone then saves; a longer bio never does.
     const long = `${"I keep score for every game we play, ".repeat(4)}and more`;
     assert.ok([...long].length > 150 && [...long].length <= 190);
     await db.query("update bot_profiles set bio = $2 where bot = $1", [pebble, long]);
-    assert.equal((await profiles.save(pebble, ANA, { displayName: "Pebble!", bio: long }))!.bio, long);
-    await assert.rejects(profiles.save(pebble, ANA, { bio: `${long}!` }), (error: unknown) => error instanceof ProfileError && /fits 150 characters, plus the line Camel adds at the end/.test(error.message));
+    await profiles.backfill({ delayMs: 0 });
+    const fitted = (await profiles.get(pebble))!.bio!;
+    assert.ok(fitted.endsWith("…") && [...fitted].length <= 150 && long.startsWith(fitted.slice(0, -1)));
+    assert.equal((await profiles.save(pebble, ANA, { displayName: "Pebble!" }))!.bio, fitted);
+    await assert.rejects(profiles.save(pebble, ANA, { bio: long }), (error: unknown) => error instanceof ProfileError && error.message ===
+      `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${[...long].length}.`);
     await dueNow();
     while (await profiles.runDue()) await dueNow();
-    const sent = patches(G1).at(-1)!;
-    assert.equal(sent.nick, "Pebble!");
-    assert.ok(sent.bio.endsWith(`…\n\n${MADE_WITH_LINE}`) && [...sent.bio].length <= 190 && long.startsWith(sent.bio.split("…")[0]));
-    assert.equal((await profiles.get(pebble))!.bio, long);
+    assert.deepEqual(patches(G1).at(-1), { nick: "Pebble!", bio: about(fitted) });
+    // Once: the next start changes nothing.
+    await profiles.backfill({ delayMs: 0 });
+    assert.equal((await profiles.get(pebble))!.bio, fitted);
   } finally {
     await discord.stop();
   }

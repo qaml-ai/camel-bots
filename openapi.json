@@ -4743,7 +4743,7 @@
             "maxLength": 1000000
           },
           "description": {
-            "description": "Its About me: it fits 360 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened)",
+            "description": "Its About me: it fits 360 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
             "type": "string",
             "maxLength": 800
           },
@@ -4792,7 +4792,7 @@
             "maxLength": 64
           },
           "bio": {
-            "description": "Its About me in its servers: it fits 150 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened)",
+            "description": "Its About me in its servers: it fits 150 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
             "nullable": true,
             "type": "string",
             "maxLength": 400

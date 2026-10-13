@@ -1,12 +1,14 @@
-import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeLength, aboutMeShortened, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@made-with";
+import { ABOUT_ME_MAX, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@made-with";
 import { cn } from "@/lib/utils";
 
 /** The line as a preview shows it: never broken at the "·" (non-breaking spaces around it). */
-const PREVIEW_LINE = MADE_WITH_LINE.replace(" · ", " · ");
+const PREVIEW_LINE = MADE_WITH_LINE.replace(" · ", "\u00a0·\u00a0");
+/** How close to the limit the counter shows. */
+const NEAR = 20;
 
 /**
- * An About me as a Discord profile card shows it (src/discord/made-with.ts): the person's text (shortened with "…"
- * when it doesn't fit), a blank line, and the made-with line, greyed. Just the line when there's no text.
+ * An About me as a Discord profile card shows it (src/discord/made-with.ts): the person's text, a blank line, and the
+ * made-with line, greyed. Just the line when there's no text.
  */
 export function AboutMeText({ text, app, className }: { text: string | null | undefined; app: AboutMeApp; className?: string }) {
   const own = ownAboutMe(aboutMeForDiscord(text, app));
@@ -19,17 +21,29 @@ export function AboutMeText({ text, app, className }: { text: string | null | un
 }
 
 /**
- * Under an About me field, one line: that Camel adds the made-with line, or, when the text is longer than fits before
- * it (one saved before the line), that Discord will show it cut off, with its length. `id` goes on the field's
- * aria-describedby.
+ * Under an About me field (whose maxlength is ABOUT_ME_MAX[app]: a hard stop): that Camel adds the made-with line, and
+ * near the limit a quiet count. One that loads longer (an own app's, written in Discord's developer portal) can only
+ * get shorter, and has no line until it fits: it says so. `id` goes on the field's aria-describedby.
  */
 export function AboutMeNotes({ id, text, app }: { id: string; text: string; app: AboutMeApp }) {
-  const long = aboutMeShortened(text, app);
+  // As the field's maxlength counts (an emoji is two), so the count stops where typing does.
+  const length = text.length;
+  const max = ABOUT_ME_MAX[app];
+  if (length > max) {
+    return (
+      <p id={id} className="text-xs text-warning">
+        Camel adds “{MADE_WITH_LINE}” at the end once this is {max} characters or less (now {length}).
+      </p>
+    );
+  }
   return (
-    <p id={id} className={cn("text-xs", long ? "text-warning" : "text-muted-foreground")}>
-      {long
-        ? `Too long: Discord will show it cut off with “…”. Keep it to ${ABOUT_ME_MAX[app]} characters (now ${aboutMeLength(text.trim())}).`
-        : `Camel adds “${MADE_WITH_LINE}” at the end of every bot's About me.`}
-    </p>
+    <div id={id} className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
+      <span>Camel adds “{MADE_WITH_LINE}” at the end of every bot's About me.</span>
+      {length >= max - NEAR ? (
+        <span className="shrink-0 tabular-nums">
+          {length}/{max}
+        </span>
+      ) : null}
+    </div>
   );
 }

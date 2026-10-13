@@ -80,7 +80,9 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const nameId = useId();
   const bioId = useId();
   const bioNotesId = useId();
-  const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
+  const nameChanged = name.trim() !== (saved?.displayName ?? "");
+  const bioChanged = bio.trim() !== (saved?.bio ?? "");
+  const textChanged = nameChanged || bioChanged;
   const send = (patch: ProfilePatch | null, done: string) => {
     setProblem(null);
     save.mutate(patch, { onSuccess: () => toast.success(done), onError: (error) => setProblem(errorText(error)) });
@@ -149,7 +151,10 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         className="grid gap-3 sm:max-w-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if (textChanged) send({ displayName: name.trim() || null, bio: bio.trim() || null }, `${bot.name}'s look is saved`);
+          // Only what changed: a new name alone never fails on the About me it has.
+          if (textChanged) {
+            send({ ...(nameChanged ? { displayName: name.trim() || null } : {}), ...(bioChanged ? { bio: bio.trim() || null } : {}) }, `${bot.name}'s look is saved`);
+          }
         }}
       >
         <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">

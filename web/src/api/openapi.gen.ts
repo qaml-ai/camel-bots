@@ -1473,7 +1473,7 @@ export interface components {
             /** @description A data: URI (PNG, JPEG, GIF or WebP), or null */
             avatar?: string | null;
             banner?: string | null;
-            /** @description Its About me: it fits 360 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened) */
+            /** @description Its About me: it fits 360 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end */
             description?: string;
             activity?: string | null;
             /**
@@ -1493,7 +1493,7 @@ export interface components {
         UpdateBotProfile: {
             /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
             displayName?: string | null;
-            /** @description Its About me in its servers: it fits 150 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened) */
+            /** @description Its About me in its servers: it fits 150 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end */
             bio?: string | null;
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
             avatar?: string | null;

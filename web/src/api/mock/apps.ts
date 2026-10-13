@@ -1,5 +1,5 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
-import { ABOUT_ME_MAX, aboutMeLength, aboutMeTooLong } from "@made-with";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@made-with";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
 import { appPicture, botView, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
@@ -180,8 +180,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       }
       if (patch.banner !== undefined) entry.app.bannerUrl = patch.banner;
       if (patch.description !== undefined) {
-        const description = patch.description.trim();
-        if (aboutMeLength(description) > ABOUT_ME_MAX.ownApp && description !== entry.app.description) {
+        const description = ownAboutMe(patch.description).trim();
+        if (!aboutMeFits(description, "ownApp")) {
           throw new ApiError(400, "discord", aboutMeTooLong("ownApp", description));
         }
         entry.app.description = description;

@@ -2,9 +2,16 @@
 // what's left to type, and the person's own text read back without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
-  ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE, MADE_WITH_SEPARATOR, aboutMeForDiscord, aboutMeLength, aboutMeMax, aboutMeShortened, aboutMeTooLong, ownAboutMe,
+  ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE, MADE_WITH_SEPARATOR, aboutMeForDiscord, aboutMeLength, aboutMeFits, aboutMeMax, aboutMeTooLong, fitAboutMe, ownAboutMe,
 } from "../src/discord/index.ts";
+
+test("the module has no imports: the web app builds it too (web/vite.config.ts, the Dockerfile's web stage)", () => {
+  const source = readFileSync(new URL("../src/discord/made-with.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^\s*(import|export\s+\*|export\s+\{[^}]*\}\s+from)\b/m);
+  assert.doesNotMatch(source, /\brequire\(|\bimport\(/);
+});
 
 test("the line, after a blank line, and the room it leaves: 150 on Camel's app, 360 on an own app", () => {
   assert.equal(MADE_WITH_LINE, "Made with camelBots · bots.camelai.com");
@@ -31,21 +38,22 @@ test("composed when sent: the person's text, a blank line and the line; the line
     const full = "x".repeat(ABOUT_ME_MAX[app]);
     assert.equal(aboutMeForDiscord(full, app), `${full}\n\n${MADE_WITH_LINE}`);
     assert.equal(aboutMeLength(aboutMeForDiscord(full, app)), DISCORD_ABOUT_ME_MAX[app]);
-    assert.equal(aboutMeShortened(full, app), false);
+    assert.equal(fitAboutMe(full, app), full);
   }
 });
 
-test("a text from before the line that no longer fits is shortened with … when sent, and kept whole", () => {
+test("a text from before the line that no longer fits is cut to fit, ending in …, as kept and as sent", () => {
   const long = `${"Rolls dice for the table and keeps everyone's score ".repeat(3)}end`;
   assert.ok(aboutMeLength(long) > 150 && aboutMeLength(long) <= 190);
-  assert.equal(aboutMeShortened(long, "camelApp"), true);
-  const sent = aboutMeForDiscord(long, "camelApp");
-  assert.ok(aboutMeLength(sent) <= 190, "within Discord's limit");
-  assert.ok(sent.endsWith(`…\n\n${MADE_WITH_LINE}`));
+  const fitted = fitAboutMe(long, "camelApp");
+  assert.ok(aboutMeLength(fitted) <= 150 && aboutMeLength(fitted) >= 140);
   // The cut doesn't leave a space before the …, and what's kept is the start of the text.
-  const shown = ownAboutMe(sent);
-  assert.ok(!/\s…$/.test(shown));
-  assert.ok(long.startsWith(shown.slice(0, -1)));
+  assert.ok(fitted.endsWith("…") && !/\s…$/.test(fitted));
+  assert.ok(long.startsWith(fitted.slice(0, -1)));
+  // Once fitted it stays as it is; Discord gets it with the line, within its limit.
+  assert.equal(fitAboutMe(fitted, "camelApp"), fitted);
+  assert.equal(aboutMeForDiscord(long, "camelApp"), `${fitted}\n\n${MADE_WITH_LINE}`);
+  assert.ok(aboutMeLength(aboutMeForDiscord(long, "camelApp")) <= 190, "within Discord's limit");
   // By character (code point): an emoji is one.
   const emoji = "🎲".repeat(151);
   assert.equal(aboutMeLength(aboutMeForDiscord(emoji, "camelApp")), 190);
@@ -64,7 +72,25 @@ test("read back, the line is taken off: editing never doubles it", () => {
   assert.equal(ownAboutMe(`Rolls dice.\n${MADE_WITH_LINE}  `), "Rolls dice.");
   assert.equal(ownAboutMe(`Not ${MADE_WITH_LINE}`), `Not ${MADE_WITH_LINE}`);
   assert.equal(ownAboutMe(`x${MADE_WITH_LINE}`), `x${MADE_WITH_LINE}`);
-  // Never twice, even for a text saved with the line already (as a release before this one read it from Discord).
+  // Never twice, even for a text saved with the line already (as a release before this one read it from Discord), or
+  // typed by the person, as often as they typed it.
   assert.equal(aboutMeForDiscord(`Rolls dice.\n\n${MADE_WITH_LINE}`, "ownApp"), `Rolls dice.\n\n${MADE_WITH_LINE}`);
   assert.equal(aboutMeForDiscord(MADE_WITH_LINE, "camelApp"), MADE_WITH_LINE);
+  assert.equal(ownAboutMe(`Rolls dice.\n\n${MADE_WITH_LINE}\n${MADE_WITH_LINE}\n\n${MADE_WITH_LINE}`), "Rolls dice.");
+  // So a typed line doesn't count toward the limit.
+  assert.equal(aboutMeFits(`${"x".repeat(150)}\n\n${MADE_WITH_LINE}`, "camelApp"), true);
+  assert.equal(aboutMeFits("x".repeat(151), "camelApp"), false);
+});
+
+test("a cut never splits an emoji or an accented letter", () => {
+  // A family emoji is 5 code points, a flag 2, an é written as e and an accent 2: none of them is cut in two.
+  const family = "👨‍👩‍👧";
+  const text = `${"x".repeat(146)}${family}${"y".repeat(10)}`;
+  const fitted = fitAboutMe(text, "camelApp");
+  assert.equal(fitted, `${"x".repeat(146)}…`, "the emoji doesn't fit whole: it goes whole");
+  const flags = "🇫🇷".repeat(80);
+  assert.equal(fitAboutMe(flags, "camelApp"), `${"🇫🇷".repeat(74)}…`);
+  const accents = "e\u0301".repeat(80);
+  assert.equal(fitAboutMe(accents, "camelApp"), `${"e\u0301".repeat(74)}…`);
+  for (const cut of [fitted, fitAboutMe(flags, "camelApp"), fitAboutMe(accents, "camelApp")]) assert.ok(aboutMeLength(cut) <= 150);
 });

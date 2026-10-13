@@ -332,6 +332,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // Camel adds the made-with line at the end of the About me: the preview shows it, and a hint under the field says so. 150
   // characters leave it room.
   await expect(look.getByLabel("Preview")).toContainText("Made with camelBots · bots.camelai.com");
+  // Never broken at its "·": non-breaking spaces around it.
+  expect(await look.getByLabel("Preview").getByText(/^Made with camelBots/).textContent()).toBe("Made with camelBots\u00a0·\u00a0bots.camelai.com");
   await expect(look.getByLabel("About me")).toHaveAttribute("maxlength", "150");
   await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
   await expect(look.getByLabel("About me")).toHaveValue("Rolls dice for the table.");
@@ -350,35 +352,40 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
 });
 
-test("Look in Discord: an About me from before the made-with line that no longer fits is kept, and shown shortened", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+test("About me stops at its limit, with a quiet count near it; an own app's written longer in Discord gets the line once it fits", async ({ page }) => {
+  const panel = await open(page, "bot_mochi", "seeded", "Settings");
+  const look = panel.getByRole("region", { name: "Look in Discord" });
+  const about = look.getByLabel("About me");
+  // No count until its last 20 characters.
+  await about.fill("x".repeat(100));
+  await expect(look.getByText("100/150")).toHaveCount(0);
+  await about.fill("x".repeat(140));
+  await expect(look.getByText("140/150")).toBeVisible();
+  // Typing stops at 150, as in Discord's own fields.
+  await about.fill("x".repeat(150));
+  await about.press("End");
+  await about.pressSequentially("yz");
+  await expect(about).toHaveValue("x".repeat(150));
+  await expect(look.getByText("150/150")).toBeVisible();
+
+  // Its own app, with an About me written longer in Discord's developer portal: it can only get shorter here, and
+  // Camel adds the line once it fits (nothing is cut on the owner's app).
+  await page.goto("/bots/bot_juniper?mock=apps&fast");
   await expect(page.getByRole("tab", { name: "Settings" })).toBeVisible();
-  const long = `${"Rolls dice for the table, ".repeat(6)}and keeps score.`;
-  await page.evaluate((bio) => {
+  const long = `${"Says hi to new members, ".repeat(16)}and more.`;
+  await page.evaluate((description) => {
     const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
-    state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi").profile = { displayName: "Mochi", bio, avatarUrl: null, bannerUrl: null, updatedAt: new Date().toISOString() };
+    state.apps.find((entry: { app: { id: string } }) => entry.app.id === "1300000000000000099").app.description = description;
     sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
   }, long);
-  await page.goto("/bots/bot_mochi");
+  await page.goto("/bots/bot_juniper");
   await page.getByRole("tab", { name: "Settings" }).click();
-  const look = page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" });
-  await expect(look.getByLabel("About me")).toHaveValue(long);
-  // One line under the field, with its length, in place of the hint.
-  await expect(look.getByLabel("About me")).toHaveAccessibleDescription(`Too long: Discord will show it cut off with “…”. Keep it to 150 characters (now ${long.length}).`);
-  // The preview as Discord shows it: the start of it, …, then the line.
-  await expect(look.getByLabel("Preview")).toContainText(`${long.slice(0, 140)}`);
-  // The line never breaks at its "·": non-breaking spaces around it.
-  await expect(look.getByLabel("Preview")).toContainText(/…\s+Made with camelBots\s·\sbots\.camelai\.com$/);
-  expect(await look.getByLabel("Preview").getByText(/^Made with camelBots/).textContent()).toBe("Made with camelBots\u00a0·\u00a0bots.camelai.com");
-  await expect(look.getByLabel("Preview")).not.toContainText("and keeps score.");
-  // Saved again as it is, with a new name: kept.
-  await look.getByLabel("Display name").fill("Mochi the Goblin");
-  await look.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("mochi's look is saved")).toBeVisible();
-  await expect(look.getByLabel("About me")).toHaveValue(long);
-  // Shortened, the notice goes.
-  await look.getByLabel("About me").fill("Rolls dice.");
-  await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  const own = page.getByRole("tabpanel");
+  await own.getByRole("button", { name: "More profile options" }).click();
+  await expect(own.getByLabel("About me")).toHaveValue(long);
+  await expect(own.getByLabel("About me")).toHaveAccessibleDescription(`Camel adds “Made with camelBots · bots.camelai.com” at the end once this is 360 characters or less (now ${long.length}).`);
+  await own.getByLabel("About me").fill("Says hi to new members.");
+  await expect(own.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {

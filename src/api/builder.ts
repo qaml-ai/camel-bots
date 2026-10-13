@@ -1888,9 +1888,11 @@ export class Builder {
           return this.once(context, caller, "remove_app", async () => {
             const app = /^\d{15,21}$/.test(args.app) ? await this.appsOn().get(caller.owner, args.app) : null;
             if (!app) throw new Error(`No Discord app ${args.app.slice(0, 40)} among this person's apps (list_apps lists them)`);
-            const { bot } = await bots.removeApp(caller.owner, app.applicationId);
+            const { bot, madeWith } = await bots.removeApp(caller.owner, app.applicationId);
             return {
               removed: { id: app.applicationId, name: app.name, status: app.status },
+              // Its token didn't work, so the line Camel added may still be on the app: the person can take it off.
+              ...(madeWith === "unreachable" ? { aboutMe: `Camel couldn't reach ${app.name} to take "${MADE_WITH_LINE}" off its About me. Tell the person: if it's still there, they can delete it in Discord's developer portal, on the app's General Information page.` } : {}),
               ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on the camel app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
             };
           }, async kept => ({ ...kept, counted: await this.appsOn().counted(caller.owner), max: MAX_APPS_PER_OWNER }));

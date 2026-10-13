@@ -23,7 +23,7 @@ import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
-import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeLength, aboutMeTooLong, ownAboutMe } from "./made-with.ts";
+import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, ownAboutMe } from "./made-with.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -380,25 +380,20 @@ export function checkImage(dataUri: string, field: string): string {
 }
 
 /**
- * An About me as its owner writes it (made-with.ts): trimmed, and within ABOUT_ME_MAX.ownApp so the made-with line
- * fits after it. `kept`, the one the app has, stays even when longer (from before the line: Discord gets it shortened).
+ * An About me as its owner writes it (made-with.ts): the line taken off when they typed it, trimmed, and within
+ * ABOUT_ME_MAX.ownApp so the made-with line fits after it, a hard stop.
  */
-export function checkDescription(description: string, kept?: string): string {
-  const text = description.trim();
-  if (aboutMeLength(text) > ABOUT_ME_MAX.ownApp && text !== kept) {
-    throw new AppError("discord", 400, aboutMeTooLong("ownApp", text));
-  }
+export function checkDescription(description: string): string {
+  const text = ownAboutMe(description).trim();
+  if (!aboutMeFits(text, "ownApp")) throw new AppError("discord", 400, aboutMeTooLong("ownApp", text));
   return text;
 }
 
 /**
- * The owner's About me once Discord's was read (`shown`, its made-with line taken off): the one kept when Discord's is
- * what camel sends for it (so one shortened there stays whole here), else Discord's (changed in the developer portal).
+ * How taking the made-with line off an app's About me went: `removed`, `none` (it hadn't it), or `unreachable`
+ * (its token doesn't work now, or Discord didn't answer): it may still be there.
  */
-export function ownDescription(kept: string | null | undefined, shown: string): string {
-  const own = kept == null ? null : ownAboutMe(kept);
-  return own !== null && ownAboutMe(aboutMeForDiscord(own, "ownApp")) === shown ? own : shown;
-}
+export type MadeWithRemoval = "removed" | "none" | "unreachable";
 
 /** A presence change's own checks (its status and type known, its link https); the stream rule needs the saved type. */
 export function checkPresence(status: unknown, type: unknown, url: string | null | undefined): void {
@@ -493,7 +488,7 @@ export class DiscordApps {
       // One connect per owner at a time, so two can't both pass the limit.
       await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-apps:' || $1))", [owner]);
       const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
-      const existing = (await sql.query("select owner, description from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
+      const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
       if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) {
         throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications. Remove one you don't use first (an app deleted on Discord doesn't count).`);
       }
@@ -505,7 +500,7 @@ export class DiscordApps {
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
            token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
            gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, gone_checked_at = null, updated_at = now()`,
-        [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, ownDescription(existing?.description, found.description), found.publicKey, found.flags, sealed],
+        [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
       return !existing;
     });
@@ -743,7 +738,6 @@ export class DiscordApps {
   /** Read the app's profile and flags from Discord again (after changes in the developer portal). */
   async refresh(owner: string, applicationId: Snowflake): Promise<AppRecord> {
     const { rest } = await this.#ownedClient(owner, applicationId);
-    const kept = (await this.owned(owner, applicationId)).description;
     let user: RawBotUser, app: RawApplication;
     try {
       [user, app] = await Promise.all([rest.get<RawBotUser>("/users/@me"), rest.get<RawApplication>("/applications/@me")]);
@@ -752,7 +746,7 @@ export class DiscordApps {
     }
     await this.#options.db.query(
       "update discord_apps set name = $2, avatar = $3, banner = $4, description = $5, flags = $6, public_key = $7, updated_at = now() where application_id = $1",
-      [applicationId, user.username, user.avatar ?? null, user.banner ?? null, ownDescription(kept, ownAboutMe(app.description)), app.flags ?? 0, app.verify_key],
+      [applicationId, user.username, user.avatar ?? null, user.banner ?? null, ownAboutMe(app.description), app.flags ?? 0, app.verify_key],
     );
     return this.owned(owner, applicationId);
   }
@@ -778,7 +772,7 @@ export class DiscordApps {
     if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The activity text must be at most ${MAX_ACTIVITY} characters`);
     checkPresence(input.presenceStatus, input.activityType, url);
     const current = await this.owned(owner, applicationId);
-    const description = input.description === undefined ? undefined : checkDescription(input.description, current.description);
+    const description = input.description === undefined ? undefined : checkDescription(input.description);
     const type = input.activityType ?? current.activityType;
     // A link belongs to a stream: another type drops the one saved, and a stream needs one.
     const activityUrl = url !== undefined ? url : type === "streaming" ? current.activityUrl : null;
@@ -825,16 +819,45 @@ export class DiscordApps {
     return this.#addMadeWith((await this.client(applicationId)).rest, app);
   }
 
-  /** Read the app's description from Discord, and send it again with the made-with line when it hasn't it. */
+  /**
+   * Read the app's description from Discord, and send it again with the made-with line when it hasn't it. One too long
+   * for the line (from before it, or written in the developer portal) is never cut: it's the owner's. It stays as it
+   * is, without the line, until they save one that fits (Settings says so).
+   */
   async #addMadeWith(rest: DiscordRest, app: AppRecord): Promise<boolean> {
     const shown = (await rest.get<RawApplication>("/applications/@me")).description ?? "";
-    const own = ownDescription(app.description, ownAboutMe(shown));
+    const own = ownAboutMe(shown).trim();
+    if (!aboutMeFits(own, "ownApp")) {
+      if (own !== app.description) await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
+      return false;
+    }
     const sent = aboutMeForDiscord(own, "ownApp");
     if (shown !== sent) await rest.patch<RawApplication>("/applications/@me", { body: { description: sent }, retries: 0 });
     if (shown !== sent || own !== app.description) {
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
     }
     return shown !== sent;
+  }
+
+  /**
+   * Take the made-with line off the app's About me, once no camel bot runs under it (its bot moved back to Camel's
+   * app, or the app is being removed). The owner's text stays.
+   */
+  async removeMadeWith(applicationId: Snowflake): Promise<MadeWithRemoval> {
+    const app = await this.find(applicationId);
+    if (!app || app.status === "deleted") return "none";
+    if (app.status !== "ready") return "unreachable";
+    try {
+      const { rest } = await this.client(applicationId);
+      const shown = (await rest.get<RawApplication>("/applications/@me")).description ?? "";
+      const own = ownAboutMe(shown);
+      if (own === shown) return "none";
+      await rest.patch("/applications/@me", { body: { description: own }, retries: 0 });
+      return "removed";
+    } catch (error) {
+      console.error(JSON.stringify({ type: "app_made_with_removal_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));
+      return "unreachable";
+    }
   }
 
   /**
@@ -941,10 +964,11 @@ export class DiscordApps {
 
   /**
    * Forget an app the owner no longer wants (deleted on Discord, or not). It must serve no bot (Bots.removeApp moves
-   * its bot off first). Its interactions endpoint, global commands and made-with line are removed when its token still
-   * works; the sealed token goes with the row, and its gateway goes at the next reconcile.
+   * its bot off first). Its interactions endpoint and global commands are removed when its token still works, and its
+   * made-with line apart (removeMadeWith: `unreachable` when it couldn't be, so its owner is told); the sealed token goes
+   * with the row, and its gateway goes at the next reconcile.
    */
-  async remove(owner: string, applicationId: Snowflake): Promise<void> {
+  async remove(owner: string, applicationId: Snowflake): Promise<{ madeWith: MadeWithRemoval }> {
     const app = await this.get(owner, applicationId);
     if (!app) throw new AppError("not_found", 404, "No such Discord application");
     if (app.bot) throw new AppError("attached", 409, "A bot runs under this application: move it back to the camel app first.");
@@ -955,16 +979,15 @@ export class DiscordApps {
         const commands = (await rest.get<Array<{ type?: number }>>(`/applications/${applicationId}/commands`)) ?? [];
         await rest.put(`/applications/${applicationId}/commands`, { body: commands.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT) });
         await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
-        // The made-with line goes with camel: its About me goes back to the owner's own text.
-        const shown = (await rest.get<RawApplication>("/applications/@me")).description ?? "";
-        const own = ownDescription(app.description, ownAboutMe(shown));
-        if (own !== shown) await rest.patch("/applications/@me", { body: { description: own } });
       } catch (error) {
         console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));
       }
     }
+    // The made-with line goes with camel, in a try of its own: its About me goes back to the owner's own text.
+    const madeWith = await this.removeMadeWith(applicationId);
     await this.#options.db.query("delete from discord_apps where application_id = $1 and owner = $2 and not exists (select 1 from discord_bots where app = $1)", [applicationId, owner]);
     this.#clients.delete(applicationId);
+    return { madeWith };
   }
 
   #rest(token: string, onUnauthorized?: () => void): DiscordRest {

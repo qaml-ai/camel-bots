@@ -9,7 +9,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { ABOUT_ME_MAX, aboutMeLength, aboutMeTooLong } from "@made-with";
+import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@made-with";
 import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -499,8 +499,7 @@ export const mockApi: Api = {
       const name = patch.displayName?.trim();
       if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
       if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
-      // As the server: a bio it has already may be longer (from before the made-with line).
-      if (patch.bio && aboutMeLength(patch.bio.trim()) > ABOUT_ME_MAX.camelApp && patch.bio.trim() !== entry.profile?.bio) {
+      if (patch.bio && !aboutMeFits(patch.bio, "camelApp")) {
         throw new ApiError(400, "invalid_request", aboutMeTooLong("camelApp", patch.bio));
       }
       for (const image of [patch.avatar, patch.banner]) {
@@ -509,7 +508,7 @@ export const mockApi: Api = {
       const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
       entry.profile = {
         displayName: patch.displayName === undefined ? before.displayName : name || null,
-        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        bio: patch.bio === undefined ? before.bio : ownAboutMe(patch.bio).trim() || null,
         avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
         bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
         updatedAt: new Date().toISOString(),

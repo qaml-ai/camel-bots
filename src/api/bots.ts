@@ -6,7 +6,7 @@ import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEv
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
-  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
+  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
@@ -514,6 +514,7 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
+    const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
@@ -534,6 +535,8 @@ export class Bots {
     // Renamed once it is under the app, where no guild's other bots constrain its name.
     if (app) await this.nameAfterApp(user, bot, app, { keep: false });
     if (app) await this.madeWith(app);
+    // The app it left runs no camel bot now: its made-with line goes (when its token doesn't work, with the next one).
+    if (left && left !== app) await this.apps().removeMadeWith(left);
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
   }
@@ -613,6 +616,8 @@ export class Bots {
     await apps.owned(user, app);
     const record = await apps.connect(user, token, app);
     if (record.bot) await this.resyncCommands(record.bot);
+    // No camel bot runs under it: a made-with line its old token couldn't take off goes now.
+    else await apps.removeMadeWith(app);
     return this.appNamed(user, record);
   }
 
@@ -638,7 +643,7 @@ export class Bots {
    * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
-  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null }> {
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null; madeWith: MadeWithRemoval }> {
     const apps = this.apps();
     const record = await apps.owned(user, app);
     let bot: { id: string; name: string } | null = null;
@@ -648,9 +653,9 @@ export class Bots {
       await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
       bot = { id: record.bot, name: profile?.name ?? record.bot };
     }
-    await apps.remove(user, app);
-    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null }));
-    return { bot };
+    const { madeWith } = await apps.remove(user, app);
+    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
+    return { bot, madeWith };
   }
 
   /** Read the app's profile and intents from Discord again. */

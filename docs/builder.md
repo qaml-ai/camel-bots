@@ -87,9 +87,9 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   banner from a PNG, JPEG or GIF the person attached. All camel bots in a server share one look: the first added there
   with a profile shows (no choosing). For a new bot, offer one once.
 - Camel adds "Made with camelBots · bots.camelai.com" at the end of every bot's About me, on either app: never write
-  it yourself. So `bio` fits 150 characters and `description` 360 (only one saved before the line is longer). Too
-  long: shorten it yourself, and show the person the shorter version. If asked, Camel adds the line to every bot's
-  About me, and it can't be turned off.
+  it yourself. So `bio` fits 150 characters and `description` 360. Too long: shorten it yourself, and show the
+  person the shorter version. An own app's About me written longer in Discord's developer portal gets the line once
+  it's 360 or less. If asked, Camel adds the line to every bot's About me, and it can't be turned off.
 - `list_apps` and `switch_app`: their own Discord apps, and moving a bot onto one (its commands become the app's own,
   `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
 - A bot under its own app hears messages only while the app is connected: `list_bots`, `open_bot` and `list_apps` show

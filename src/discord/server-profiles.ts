@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -109,8 +109,8 @@ export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; 
 
 /** A display name or bio, trimmed (empty: none), within its limit and not camel's or Discord's own name. */
 export function cleanText(value: string | null, field: "displayName" | "bio"): string | null {
-  // A name is one line; a bio keeps its line breaks.
-  const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
+  // A name is one line; a bio keeps its line breaks, without the made-with line when the person typed it (Camel adds it).
+  const text = (field === "bio" ? ownAboutMe(value)?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
   if ([...text].length > limit) throw new ProfileError("invalid_request", 400, field === "bio" ? aboutMeTooLong("camelApp", text) : `The display name must be at most ${limit} characters`);
@@ -136,12 +136,18 @@ export function identityOf(bots: ServerBot[]): ServerBot | null {
   return [...bots].filter(entry => entry.hasProfile).sort((a, b) => a.boundAt.getTime() - b.boundAt.getTime() || a.bot.localeCompare(b.bot))[0] ?? null;
 }
 
-/** Mark servers due: what they show is worked out again shortly (a server already due keeps its time). */
+/**
+ * Mark servers due: what they show is worked out again shortly. A server already due keeps its time when it waits for
+ * Discord (a backoff, a rate limit: it has an error) or a worker holds it (attempts); one only waiting (the backfill's
+ * later time) is due now as any change is.
+ */
 export async function queueGuilds(sql: Sql | Db, guilds: Snowflake[]): Promise<void> {
   if (!guilds.length) return;
   await sql.query(`
     insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + interval '${DEBOUNCE}' from unnest($1::text[]) as g (guild)
-    on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}')`,
+    on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = case
+      when guild_bot_profiles.error is null and guild_bot_profiles.attempts = 0 then least(coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}'), now() + interval '${DEBOUNCE}')
+      else coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}') end`,
     [[...new Set(guilds)]]);
 }
 
@@ -238,10 +244,7 @@ export class ServerProfiles {
    */
   async save(bot: string, by: string, input: ProfileInput): Promise<BotProfileView | null> {
     const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName");
-    // A bio from before the made-with line that no longer fits stays when it's sent again as it is (with the rest of
-    // the form): Discord gets it shortened, ending in "…".
-    const kept = input.bio === undefined ? null : (await this.#db.query<{ bio: string | null }>("select bio from bot_profiles where bot = $1", [bot])).rows[0]?.bio ?? null;
-    const bio = input.bio === undefined ? undefined : kept !== null && input.bio?.trim() === kept ? kept : cleanText(input.bio, "bio");
+    const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
     const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
     const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");
     const set = (value: unknown) => value === undefined ? 0 : 1;
@@ -319,7 +322,10 @@ export class ServerProfiles {
       const shown = identity && bots.find(entry => entry.bot === identity.bot)!;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
-      const done = FIELDS.every(field => applied[field] === member[field]);
+      // With or without the made-with line, the bio is the same: one applied by a release before the line (or after
+      // a rollback to one) isn't left showing as on its way.
+      const same = (field: typeof FIELDS[number]) => field === "bio" ? (ownAboutMe(applied.bio) || null) === (ownAboutMe(member.bio) || null) : applied[field] === member[field];
+      const done = FIELDS.every(same);
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
       const addedAt = shown ? new Date(shown.boundAt).toISOString() : null;
       out.push({
@@ -341,18 +347,25 @@ export class ServerProfiles {
   }
 
   /**
-   * Queue the servers whose look Discord shows without the made-with line: those with a bot's look whose bio, as
-   * applied, doesn't end with it (set before the line, or never applied) and that differ from what they should show
-   * now. Run when a node starts, so they're all sent once after the deploy that brought the line; after that it finds
-   * none but a server that refused it, once per start. Due in `delayMs` (5 minutes): by then a node still running the
-   * code before this one has stopped (a deploy starts the new task first), so this code applies them. Returns how
-   * many it queued.
+   * Queue the servers whose look Discord shows without the made-with line: those camel is in with a bot's look whose
+   * bio, as applied, doesn't end with it (set before the line, or never applied) and that differ from what they should
+   * show now. Not one already due or held, nor one that refused (tried again at its next change). Run when a node
+   * starts, so they're all sent once after the deploy that brought the line; after that it finds none. Due in `delayMs`
+   * (5 minutes): by then a node still running the code before this one has stopped (a deploy starts the new task
+   * first), so this code applies them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
+   *
+   * First, a bio saved before the line that no longer fits (up to 190 characters then) is cut to fit, ending in "…",
+   * and kept so: the profile shows what Discord shows, and saving it never fails on the bio it has.
    */
   async backfill({ delayMs = 5 * 60_000 }: { delayMs?: number } = {}): Promise<number> {
+    const { rows: long } = await this.#db.query<{ bot: string; bio: string }>("select bot, bio from bot_profiles where char_length(bio) > $1", [ABOUT_ME_MAX.camelApp]);
+    for (const row of long) await this.#db.query("update bot_profiles set bio = $2 where bot = $1 and bio = $3", [row.bot, fitAboutMe(row.bio, "camelApp"), row.bio]);
+    if (long.length) console.log(JSON.stringify({ type: "server_profiles_bios_fitted", bios: long.length }));
     const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null }>(`
       select g.guild, (array_agg(q.applied))[1] as applied
-      from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) left join guild_bot_profiles q on q.guild = g.guild
-      where d.app is null and q.due_at is null and right(coalesce(q.applied->>'bio', ''), $1) is distinct from $2
+      from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
+        left join guild_bot_profiles q on q.guild = g.guild
+      where d.app is null and q.due_at is null and q.error is null and right(coalesce(q.applied->>'bio', ''), $1) is distinct from $2
       group by g.guild`, [MADE_WITH_LINE.length, MADE_WITH_LINE]);
     const due: Snowflake[] = [];
     for (const row of rows) {

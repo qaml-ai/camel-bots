@@ -320,7 +320,7 @@ export const UpdateApp = z.object({
   banner: image.optional(),
   // Loose here (zod counts UTF-16 units: an emoji is two); apps.ts checks it by character (made-with.ts).
   description: z.string().max(2 * DISCORD_ABOUT_ME_MAX.ownApp).optional()
-    .describe(`Its About me: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened)`),
+    .describe(`Its About me: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
   activity: z.string().max(128).nullable().optional(),
   presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
   activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
@@ -329,7 +329,7 @@ export const UpdateApp = z.object({
 export const UpdateBotProfile = z.object({
   displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
   bio: z.string().max(400).nullable().optional()
-    .describe(`Its About me in its servers: it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end (only one saved before the line may be longer, sent again as it is: Discord gets it shortened)`),
+    .describe(`Its About me in its servers: it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end`),
   avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });

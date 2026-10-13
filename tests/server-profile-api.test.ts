@@ -182,7 +182,14 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
   assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
     .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.`));
-  const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
+  // A bio saved before the line, too long for it now (until the next start cuts it): a new name alone still saves.
+  const old = `${"Rolls every die you can name, ".repeat(6)}twice`;
+  await db.query("update bot_profiles set bio = $2 where bot = $1", [dice, old]);
+  const renamed = (await call("set_bot_profile", { bot: dice, displayName: "Dice Goblin" }, { key: "p-2c", approvedBy: { via: "api", from: USERS.ana.id } })).value;
+  assert.deepEqual([renamed.profile?.displayName, renamed.profile?.bio], ["Dice Goblin", old]);
+  // The web's form sends only what changed: the same with the API.
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice Goblin" })).status, 200);
+  const set =(await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.bannerUrl}`)).arrayBuffer()), banner);
