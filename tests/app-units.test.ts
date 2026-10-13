@@ -3,8 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi, previewSpent } from "../src/app/ai.ts";
+import { CamelRunAi, maskModel, previewSpent } from "../src/app/ai.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
+import { modelWarnings } from "../src/api/bots.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
@@ -333,6 +334,12 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
+    // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
+    await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, undefined);
+    const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
+    await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, "bots/the-model");
     // A bot whose owner we gave their own budget (users.ai_daily_usd) has that a day, and is told it once it's used.
     await db.query("insert into users (id, name, ai_daily_usd) values ('xan', 'Xan', 2)");
     await db.query("insert into app_bots (bot, owner) values ('d', 'xan')");
@@ -388,6 +395,117 @@ test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (t
     // Refused outright (402: the tenant at its cap): the service's.
     replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit of $1000.00" } } });
     await assert.rejects(ai.run("t", { prompt: "hi" }), /AI service's spending limit/);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: the bots' model is never named to a bot: camelRun's words without it, the real ones logged", async () => {
+  assert.equal(maskModel("No azure deployment is configured for azure/gpt-6-luna", "azure/gpt-6-luna"), "No azure deployment is configured for the model");
+  // Any provider/model id, and BOT_MODEL said bare; not a URL's path, a file's or a media type.
+  assert.equal(maskModel("openai/gpt-5 is overloaded (luna-x)", "luna-x"), "the model is overloaded (the model)");
+  for (const kept of ["Fetch https://cdn.example.com/a/b failed: image/png in src/bot.ts", "src/app/agents.ts:12"]) assert.equal(maskModel(kept), kept);
+  assert.equal(maskModel("Unknown model openai/gpt-5.1-mini."), "Unknown model the model.");
+
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const failed = (code: string, message: string, cost = 0) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code, message }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const server = await serve(async (req, res) => {
+    for await (const _ of req);
+    const reply = replies.shift()!;
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  const logged: string[] = [];
+  console.error = (line: string) => { logged.push(line); };
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "azure/gpt-6-luna" });
+    replies.push(failed("model_key_missing", "No azure deployment is configured for azure/gpt-6-luna"));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => e.message === "The AI run failed: No azure deployment is configured for the model");
+    replies.push(failed("model_error", "anthropic/claude-sonnet-5-5: invalid x-api-key"));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => !/claude|anthropic|luna|azure/.test(e.message));
+    assert.ok(logged.some(line => line.includes("azure/gpt-6-luna") && JSON.parse(line).type === "ai_run_failed"));
+    // A bot asking for a model: logged once per bot (and place), never said to it.
+    const logs = console.log;
+    const ignored: string[] = [];
+    console.log = (line: string) => { ignored.push(line); };
+    try {
+      for (const bot of ["b", "b", "c"]) {
+        replies.push({ status: 200, body: { id: "run_x", status: "completed", text: "ok", error: null, usage: { costUsd: 0 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+        assert.deepEqual(await ai.run(bot, { prompt: "hi", model: "openai/gpt-5" }), { text: "ok" });
+      }
+    } finally { console.log = logs; }
+    assert.deepEqual(ignored.map(line => JSON.parse(line)), [{ type: "ai_model_ignored", bot: "b", place: "ctx.ai" }, { type: "ai_model_ignored", bot: "c", place: "ctx.ai" }]);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credit, rate or a 5xx, once", async () => {
+  // Each create answers the next scripted reply, and records the model it was asked for.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const models: Array<string | undefined> = [];
+  const limits: number[] = [];
+  const done = (cost: number) => ({ status: 200, body: { id: "run_x", status: "completed", text: "ok", output: null, error: null, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const failed = (message: string, cost: number) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code: "model_error", message }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    models.push(body.model);
+    limits.push(body.spendLimit.usd);
+    const reply = replies.shift()!;
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  const logged: any[] = [];
+  console.error = (line: string) => { logged.push(JSON.parse(line)); };
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spend = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const url = `http://127.0.0.1:${server.port}`;
+    const ai = new CamelRunAi({ db, url, apiKey: "k", dailyUsd: 1, model: "azure/luna", fallbackModel: "anthropic/sonnet" });
+
+    // A run that failed for credit: billed what it used, and the fallback gets what is left, once.
+    replies.push(failed("402 Insufficient credit on the deployment", 0.1), done(0.2));
+    assert.deepEqual(await ai.run("a", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models, ["azure/luna", "anthropic/sonnet"]);
+    assert.deepEqual(limits, [1, 0.9]);
+    assert.ok(Math.abs(await spend("a") - 0.3) < 1e-9);
+    assert.equal(logged.filter(line => line.type === "ai_model_fallback").length, 1);
+    // Rate limited (429) and a provider's 500 as camelRun words a run's; a 5xx from camelRun itself.
+    replies.push(failed("429 Too Many Requests", 0), done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    replies.push(failed("500 Internal Server Error", 0), done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models.slice(2), ["azure/luna", "anthropic/sonnet", "azure/luna", "anthropic/sonnet"]);
+    // camelRun's own 5xx: the SDK tries the create 4 times (same idempotency key), then the fallback takes it.
+    models.length = 0;
+    const unavailable = { status: 503, body: { error: { code: "unavailable", message: "busy" } } };
+    replies.push(unavailable, unavailable, unavailable, unavailable, done(0));
+    assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
+    assert.deepEqual(models, ["azure/luna", "azure/luna", "azure/luna", "azure/luna", "anthropic/sonnet"]);
+    // Only once: the fallback failing too fails the call, and nothing else is tried.
+    models.length = 0;
+    replies.push(failed("429 Too Many Requests", 0), failed("503 Service Unavailable on anthropic/sonnet", 0));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), (e: Error) => /The AI run failed/.test(e.message) && !/sonnet|luna/.test(e.message));
+    assert.equal(models.length, 2);
+    // Other failures aren't retried.
+    models.length = 0;
+    replies.push(failed("context length exceeded", 0));
+    await assert.rejects(ai.run("b", { prompt: "hi" }), /The AI run failed/);
+    assert.equal(models.length, 1);
+
+    // Without BOT_MODEL_FALLBACK, as before: the failed run fails the call.
+    const plain = new CamelRunAi({ db, url, apiKey: "k", dailyUsd: 1, model: "azure/luna" });
+    models.length = 0;
+    replies.push(failed("429 Too Many Requests", 0));
+    await assert.rejects(plain.run("c", { prompt: "hi" }), /The AI run failed/);
+    replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit" } } });
+    await assert.rejects(plain.run("c", { prompt: "hi" }), /AI service's spending limit/);
+    assert.deepEqual(models, ["azure/luna", "azure/luna"]);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -582,4 +700,18 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);
+});
+
+test("model warnings: a model named for ctx.ai or a manifest agent is ignored, said without failing", () => {
+  const warned = modelWarnings({ agents: { help: { instructions: "Help", model: "x/y" }, other: { instructions: "Other" } } }, {
+    "bot.ts": "await ctx.ai({\n  prompt,\n  model: 'x',\n});",
+    "lib/short.ts": "const model = 'x'; ctx.ai({ prompt, model })",
+    "lib/plain.ts": "ctx.ai({ prompt: 'the model is fine' }); const model = 1;",
+  });
+  assert.deepEqual(warned, [
+    "ctx.ai's model option (in bot.ts) is ignored: camel chooses the model every bot's AI runs on",
+    "ctx.ai's model option (in lib/short.ts) is ignored: camel chooses the model every bot's AI runs on",
+    "Agent \"help\"'s model is ignored: camel chooses the model every bot's AI runs on",
+  ]);
+  assert.deepEqual(modelWarnings(undefined, { "bot.ts": "ctx.ai({ prompt })" }), []);
 });

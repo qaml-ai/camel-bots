@@ -126,6 +126,7 @@ variable "app_env" {
   default = {
     CAMELRUN_URL = "https://run.camelai.com"
     AI_DAILY_USD = "1"
+    BOT_MODEL    = "azure/gpt-6-luna"
   }
 }
 
