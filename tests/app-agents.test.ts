@@ -475,7 +475,12 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
 
   // BOT_MODEL changed (a deploy): the bot's next send makes its definition again on the new model and applies it to its
   // live agents, once; no release of the bot.
-  const send = (agents: BotAgents, text: string) => agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
+  // Each send waits for its turn to be delivered: sent back to back, they could reach the bot's 4 running turns.
+  let turns = 1;
+  const send = async (agents: BotAgents, text: string) => {
+    await agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
+    await env.delivered(++turns);
+  };
   const moved = new BotAgents({ ...a.agents.options, model: "bots/model-b" });
   await send(moved, "again");
   assert.equal(live().body.model, "bots/model-b");
