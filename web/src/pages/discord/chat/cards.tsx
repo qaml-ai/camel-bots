@@ -16,6 +16,7 @@ import { toolName } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
 import { focusComposer } from "./chat-store";
+import { useFileUrl } from "./use-file-url";
 
 /**
  * Cards in camel-builder's messages, for the calls that wait on the person (camelRun inputs): which bot ("Which bot?"),
@@ -197,6 +198,33 @@ function Arguments({ input, args }: { input?: ChatInput; args: Record<string, un
   );
 }
 
+/** One picture a card would set, by its file's path: as Discord shows it (a round picture, a 5:2 banner). */
+function NewPicture({ path, kind, chat }: { path: string; kind: "picture" | "banner"; chat: BuilderChat }) {
+  const { url, gone, retry } = useFileUrl(chat, path === "none" ? null : path);
+  const shape = kind === "picture" ? "size-20 rounded-full" : "aspect-[5/2] w-60 rounded-md";
+  if (path === "none") return <p className="text-[13px] text-muted-foreground">No {kind}</p>;
+  // A file the chat can't show (one in the bot's code, say): the card's words say what changes.
+  if (gone) return null;
+  return url ? (
+    <img src={url} alt={`New ${kind}`} onError={retry} className={cn(shape, "border border-input bg-dc-embed object-cover")} />
+  ) : (
+    <div role="img" aria-label={`New ${kind}`} className={cn(shape, "border border-input bg-dc-embed")} />
+  );
+}
+
+/** The picture and banner set_app_pictures would set. */
+function NewPictures({ args, chat }: { args: Record<string, unknown>; chat: BuilderChat }) {
+  const avatar = typeof args.avatar === "string" ? args.avatar : null;
+  const banner = typeof args.banner === "string" ? args.banner : null;
+  if (!avatar && !banner) return null;
+  return (
+    <div className="flex flex-wrap items-end gap-3 pt-1">
+      {avatar ? <NewPicture path={avatar} kind="picture" chat={chat} /> : null}
+      {banner ? <NewPicture path={banner} kind="banner" chat={chat} /> : null}
+    </div>
+  );
+}
+
 /**
  * The person's one check before what can't be undone: publishing (a new version, or an earlier one again), rolling
  * back, deleting, or any other call that asks first. It runs only once they say so. Only for a bot they have: one
@@ -238,7 +266,8 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
 
   // Done: green, except a bot deleted, which is nothing to celebrate.
   const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
-  const generic = !["publish_bot", "rollback_bot", "delete_bot"].includes(toolName(tool));
+  const pictures = toolName(tool) === "set_app_pictures";
+  const generic = !["publish_bot", "rollback_bot", "delete_bot", "set_app_pictures"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.
@@ -287,6 +316,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
         <p className="text-sm">{words.detail}</p>
         {/* A call it has no words for: what it would run with, as it is. */}
         {generic ? <Arguments input={input} args={args} /> : null}
+        {pictures ? <NewPictures args={args} chat={chat} /> : null}
         {summary ? (
           <p className="text-[13px] text-muted-foreground">
             camel-builder's note: <q className="italic">{summary}</q>

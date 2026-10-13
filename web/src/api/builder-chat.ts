@@ -68,6 +68,7 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
     decline: (input) => chat.decline(input),
     retry: (messageId) => chat.retry(messageId),
     loadOlder: () => chat.loadOlder(),
+    fileUrl: (path) => chat.fileUrl(path),
     stop: () => chat.stop(),
     destroy() {
       listeners.clear();

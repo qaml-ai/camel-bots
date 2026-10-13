@@ -83,6 +83,17 @@ it("says a call that was closed or failed didn't happen, and names the Discord a
   expect(stepLabel(tool("bot__list_apps", {}, "running"))).toBe("Looking at your Discord apps");
 });
 
+it("says when camel-builder draws an image and shows it, and sums the drawing up without the showing", () => {
+  expect(stepLabel(tool("generate_image", { prompt: "a die" }, "running"), { plain: true })).toBe("Drawing an image");
+  expect(stepLabel(tool("generate_image", { prompt: "a die" }), { plain: true })).toBe("Drew an image");
+  expect(stepLabel(tool("generate_image", { prompt: "a die" }, "error"), { plain: true })).toBe("Didn't draw an image");
+  expect(stepLabel(tool("present_file", { path: "/workspace/tool-outputs/generate_image/c1/mochi.png" }, "running"), { plain: true })).toBe("Showing you the image");
+  expect(stepLabel(tool("present_file", { path: "/workspace/notes.md" }), { plain: true })).toBe("Showed you a file");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }, "input_required"))).toBe("Waiting for you to change its picture");
+  expect(stepLabel(tool("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png" }))).toBe("Changed its picture");
+  expect(stepsSummary([tool("generate_image", { prompt: "a die" }), tool("present_file", { path: "/workspace/a.png" })], { plain: true })).toBe("Drew an image");
+});
+
 it("folds a run of steps into one line: built or updated, and how its checks went", () => {
   const words = { plain: true, command: (name: string) => `/mochi ${name}`, bot: "mochi" };
   const check = (problems: number) => tool("bot__check", { bot: "mochi" }, "done", JSON.stringify({ bot: { id: "b1", name: "mochi" }, checks: 3, problems: Array(problems).fill({ message: "x" }) }));

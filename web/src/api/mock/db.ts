@@ -34,7 +34,8 @@ export interface MockTurn {
   at: number;
   /** The bot open in the app when it was sent (the message's metadata). */
   viewing?: string;
-  parts: Array<{ name: string; args: Record<string, unknown>; result: string; error?: boolean }>;
+  /** Its tool calls; `file`: what a present_file call showed (an image it drew), shown in its message. */
+  parts: Array<{ name: string; args: Record<string, unknown>; result: string; error?: boolean; file?: { path: string; name: string; contentType: string; url: string } }>;
   reply: string;
 }
 export interface MockState {

@@ -162,8 +162,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const volumes = new Map<string, FakeVolume>();
   /** Requests to refuse instead of answering (tests of failures): each refuses the first request it matches. */
   const faults: Array<{ method: string; path: RegExp; status: number }> = [];
-  /** The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made). */
-  const workspaces = new Set<string>();
+  /**
+   * The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made): read by id like any
+   * volume, and their files (an attachment, an image it drew) set by tests (`workspace`).
+   */
+  const workspaces = new Map<string, FakeVolume>();
   /** How long each request waits before it is answered (none by default): to widen races, or to be slow. */
   let delayOf: (method: string, path: string, body: any) => number = () => 0;
   /** How long each answer waits once the request has taken effect (none by default): to reorder what callers see. */
@@ -255,6 +258,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const path = req.url!.split("?")[0];
     const query = new URLSearchParams(req.url!.split("?")[1] ?? "");
     const method = req.method!;
+    // A signed link (a presented file's, `file_presented`'s url): its file, with no key, as a browser would read it.
+    const signed = /^\/signed\/(vol_[0-9a-f]{24})(\/.+)$/.exec(path);
+    if (signed && method === "GET") {
+      const found = (volumes.get(signed[1]!) ?? workspaces.get(signed[1]!))?.files.get(decodeURIComponent(signed[2]!));
+      if (!found) return refuse(404, "not_found", "No such file");
+      return { ...found, contentType: signed[2]!.endsWith(".png") ? "image/png" : "application/octet-stream" };
+    }
     // Every call camel-bots makes is an operator's, with the API key.
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
@@ -328,7 +338,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const id = `client_${sha1(generation ? `${key}#${generation}` : key)}`;
       let mounts: FakeMount[];
       if (body.mounts === undefined) {
-        workspaces.add(workspaceOf(id));
+        if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
       const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}) };
@@ -460,7 +470,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       return [201, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
     }
     const [, id, rest, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/(snapshots(?:\/[^/]+)?|restore)|\/files(\/.*)?)?$/.exec(path) ?? [];
-    const volume = id ? volumes.get(id) : undefined;
+    const volume = id ? volumes.get(id) ?? workspaces.get(id) : undefined;
     if (!volume) return refuse(404, "not_found", `fake camelRun has no ${method} ${path}`);
     const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
     const snapshotView = (snapshot: string, value: FakeSnapshot) => ({
@@ -599,6 +609,20 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     recorded,
     /** An agent by its id or the key it was made with (for tests; camelRun's own routes take ids). */
     agent: (ref: string) => agents.get(ref) ?? agentById(ref),
+    /**
+     * An agent's own workspace: `put` a file at a path in it (`/tool-outputs/generate_image/c1/x.png`: the agent sees
+     * it under /workspace), and the signed link a `file_presented` event gives for it.
+     */
+    workspace(agentId: string) {
+      const id = workspaceOf(agentId);
+      const volume = workspaces.get(id);
+      if (!volume) throw new Error(`fake camelRun has no workspace for ${agentId}`);
+      return {
+        id, volume,
+        put: (path: string, content: Buffer) => { volume.files.set(path, { content, version: ++volume.seq }); },
+        link: (path: string) => `${url}/signed/${id}${path.split("/").map(encodeURIComponent).join("/")}`,
+      };
+    },
     /**
      * What a tool's `requireUrl` or `ask`, or ask_user, leaves waiting: a pending input on the agent, as camelRun
      * records it. It is for the person whose latest message started the turn (its actor, or sender), unless

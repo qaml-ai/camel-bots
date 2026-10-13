@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approvalWords, closedWords } from "./approval";
+import { approvalWords, closedWords, pictureWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
 
@@ -89,4 +89,22 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
     tone: "blurple",
   });
   expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
+});
+
+it("words changing a bot's own app's picture or banner, from the call's files, by the bot's name or else its app's", () => {
+  const juniper = { ...mochi, name: "juniper", app: { id: "1300", name: "Juniper", avatarUrl: null, status: "ready" as const } };
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/tool-outputs/generate_image/c1/juniper.png" }, juniper)).toMatchObject({
+    title: "Change juniper's picture in Discord?",
+    detail: "Everyone sees the change on Discord, in every server juniper is in.",
+    confirm: "Change it",
+    tone: "blurple",
+    done: "You changed juniper's picture",
+    declined: "Left juniper's picture as it was",
+    failed: "Didn't change juniper's picture",
+  });
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper).title).toBe("Change juniper's picture and banner in Discord?");
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", banner: "none" }, juniper)).toMatchObject({ title: "Remove juniper's banner in Discord?", confirm: "Remove it", done: "You removed juniper's banner" });
+  // An app that runs no bot: by its name, the result's once it ran.
+  expect(approvalWords("bot__set_app_pictures", { app: "1300", avatar: "/workspace/a.png" }, null, { app: { name: "Juniper" } }).title).toBe("Change Juniper's picture in Discord?");
+  expect(pictureWords({})).toEqual({ what: "picture", removes: false });
 });

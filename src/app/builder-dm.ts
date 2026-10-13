@@ -69,7 +69,17 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
+  set_app_pictures: { verb: "Change", yes: "Change it", no: "Not now" },
 };
+
+/**
+ * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
+ * removes them (each "none").
+ */
+export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
+  const given = [["picture", args.avatar], ["banner", args.banner]].filter(([, value]) => typeof value === "string") as Array<[string, string]>;
+  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
+}
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
 const shortPath = (path: unknown) => typeof path === "string" ? path.replace(/^\/bot\//, "").replace(/^\/workspace\//, "") : "";
@@ -94,6 +104,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
+    case "set_app_pictures": return "🖼 changing its picture";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -316,12 +327,18 @@ export class BuilderDm {
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
-      // remove_app names an app: its name, and the bot it runs.
-      const app = tool === "remove_app" && typeof args.app === "string"
+      // remove_app names an app (set_app_pictures may): its name, and the bot it runs.
+      const app = (tool === "remove_app" || tool === "set_app_pictures") && typeof args.app === "string"
         ? (await this.options.db.query("select a.name, d.name as bot from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [args.app, owner])).rows[0] as { name: string; bot: string | null } | undefined
         : undefined;
+      // set_app_pictures: whose look (the bot's, else its app's), and what of it.
+      const pictures = tool === "set_app_pictures" ? pictureWords(args as { avatar?: unknown; banner?: unknown }) : null;
+      const whose = name ? `@${name}` : app ? (app.bot ? `@${app.bot}` : app.name) : "this bot";
       const lines = [
-        tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**` : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**`
+          : pictures ? `**${pictures.removes ? "Remove" : "Change"} ${whose}'s ${pictures.what} in Discord?**`
+          : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        ...(pictures ? [`-# Everyone sees the change on Discord, in every server ${whose} is in.`] : []),
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
@@ -331,7 +348,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(pictures?.removes ? "Remove it" : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };
@@ -556,6 +573,8 @@ export class BuilderDm {
       bot: BUILDER, rest: this.options.rest, directory: this.options.directory, state,
       // Only while this node holds the turn: a write still in flight as another took it over keeps nothing.
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
+      // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
+      download: (image, maxBytes) => this.options.camelRun.download(turn.agent, image, maxBytes),
     });
   }
 
@@ -615,6 +634,8 @@ export class BuilderDm {
               .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_follow_failed", turn: turn.id, error: (error as Error).message })));
             continue;
           }
+          // A file it presented (an image it drew, say), as bots' turns take them (turns.ts).
+          if (event.type === "file_presented" && turn.state === "running" && (data.requestId === turn.request || !data.requestId)) { await stream!.present(event.file, event.url); continue; }
           if (data.requestId !== turn.request || turn.state !== "running") continue;
           folded.take(event);
           if (event.type === "tool_execution_start") {
@@ -783,7 +804,8 @@ export class BuilderDm {
       : failed && providerRefusal(result?.error) ? { text, note: REFUSAL_MESSAGE }
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
-    await stream.finish(shown.text || (shown.note ? "" : "(no answer)"), shown.note);
+    // An answer may be the image it presented alone.
+    await stream.finish(shown.text || (shown.note || stream.hasImages ? "" : "(no answer)"), shown.note);
     turn.state = "ended";
     await this.save(turn);
     await this.offerAdd(turn, published);

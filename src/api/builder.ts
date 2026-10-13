@@ -4,7 +4,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -16,6 +16,7 @@ import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, typ
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
+import { shrinkPng } from "./pictures.ts";
 import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
@@ -177,7 +178,11 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+/** The largest file read for a look's picture: a drawn one is a PNG of a few MB at most, made smaller to fit (lookPicture). */
+const LOOK_FILE_BYTES = 16 * 1024 * 1024;
+/** A WebP file, by its bytes ("RIFF", its length, "WEBP"): own apps' pictures may be one. */
+const isWebp = (bytes: Uint8Array) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -336,8 +341,10 @@ export class Builder {
       systemPrompt: BUILDER_INSTRUCTIONS,
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
-      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked.
-      builtins: ["ask_user"],
+      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
+      // draws a bot's picture or banner with generate_image (into its workspace, where set_bot_profile and
+      // set_app_pictures read it), billed to its spend limit, so to the person's day, like its model calls.
+      builtins: ["ask_user", "generate_image"],
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
@@ -479,6 +486,26 @@ export class Builder {
     const data = new Uint8Array(await response.arrayBuffer());
     if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
     return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
+  }
+
+  /**
+   * One of the agent's files as a look's picture or banner (set_bot_profile, set_app_pictures): a data URI of a PNG,
+   * JPEG or GIF (or WebP, with `webp`: own apps take it) of at most `maxBytes`, its type read from its bytes. A PNG
+   * over that, as a drawn one is (generate_image: about 1.3 MB), is made smaller to fit (shrinkPng). "none" is null,
+   * which removes it; undefined leaves it as it is.
+   */
+  private async lookPicture(agent: string, path: string | undefined, maxBytes: number, options: { webp?: boolean } = {}): Promise<string | null | undefined> {
+    if (path === undefined) return undefined;
+    if (path === "none") return null;
+    const { data: read } = await this.agentFile(agent, path, LOOK_FILE_BYTES);
+    const type = imageType(read) ?? (options.webp && isWebp(read) ? "image/webp" : null);
+    if (!type) throw new Error(`${path}: a PNG, JPEG${options.webp ? ", GIF or WebP" : " or GIF"} image (convert it first)`);
+    const data = type === "image/png" ? shrinkPng(read, maxBytes) : read.byteLength <= maxBytes ? read : null;
+    if (!data) {
+      const size = read.byteLength >= 1024 * 1024 ? `${(read.byteLength / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(read.byteLength / 1024)} KB`;
+      throw new Error(`${path} is ${size}, over the ${Math.floor(maxBytes / 1024)} KB a picture can be, and couldn't be made smaller: use a PNG (generate_image draws one) or a smaller file`);
+    }
+    return `data:${type};base64,${Buffer.from(data).toString("base64")}`;
   }
 
   /**
@@ -1575,7 +1602,7 @@ export class Builder {
         },
       }),
       set_bot_profile: tool({
-        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
+        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with generate_image) or /bot, 700 KB at most (a larger PNG is made smaller to fit); \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.",
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),
@@ -1590,14 +1617,7 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "set_bot_profile", async () => {
             if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
-            const picture = async (path: string | undefined) => {
-              if (path === undefined) return undefined;
-              if (path === "none") return null;
-              const { data } = await this.agentFile(caller.agent, path, PROFILE_LIMITS.imageBytes);
-              const type = imageType(data);
-              if (!type) throw new Error(`${path}: a PNG, JPEG or GIF image (convert it first)`);
-              return `data:${type};base64,${Buffer.from(data).toString("base64")}`;
-            };
+            const picture = (path: string | undefined) => this.lookPicture(caller.agent, path, PROFILE_LIMITS.imageBytes);
             const input = {
               ...(args.displayName !== undefined ? { displayName: args.displayName || null } : {}),
               ...(args.bio !== undefined ? { bio: args.bio || null } : {}),
@@ -1772,7 +1792,7 @@ export class Builder {
         },
       }),
       update_app_profile: tool({
-        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its presence: `status` (online, idle, dnd, invisible), `activity` (its text, 128 at most, empty to clear), `activityType` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and `url` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot.",
+        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its presence: `status` (online, idle, dnd, invisible), `activity` (its text, 128 at most, empty to clear), `activityType` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and `url` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.",
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
@@ -1795,6 +1815,33 @@ export class Builder {
             ...(target.bot ? { bot: target.bot } : {}),
             app: { ...this.appBrief(app), description: app.description, activity: app.activity, status: app.presenceStatus, activityType: app.activityType, url: app.activityUrl },
           };
+        },
+      }),
+      set_app_pictures: tool({
+        description: "Set the picture (`avatar`) and `banner` of a bot's own Discord app (`bot`: its id, list_bots; or `app`: one of the person's apps, list_apps): Discord shows them for the app everywhere. Each from a file: a PNG, JPEG, GIF or WebP under /workspace (the person's attachments, or one you drew with generate_image) or /bot, 700 KB at most (a larger PNG is made smaller to fit); \"none\" removes it. The person approves it in a card that shows this call; don't call it again after a decline. A bot on the camel app: set_bot_profile.",
+        input: schema.Object({
+          bot: schema.Optional(botId),
+          app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
+          avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…; square), or \"none\"" })),
+          banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide: Discord shows about 5:2), or \"none\"" })),
+        }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          if (args.avatar === undefined && args.banner === undefined) throw new Error("Nothing to change: pass avatar or banner");
+          return this.once(context, caller, "set_app_pictures", async () => {
+            // A bot by its id only, as the approved tools take it.
+            const bot = args.bot === undefined ? undefined : (await this.botById(caller.owner, args.bot)).id;
+            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on the camel app, whose picture is camel's own: set_bot_profile gives it a look in its servers`);
+            const picture = (path: string | undefined) => this.lookPicture(caller.agent, path, MAX_IMAGE_BYTES, { webp: true });
+            const [avatar, banner] = [await picture(args.avatar), await picture(args.banner)];
+            const app = await bots.updateApp(caller.owner, target.app.applicationId, { ...(avatar !== undefined ? { avatar } : {}), ...(banner !== undefined ? { banner } : {}) });
+            const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
+            return {
+              ...(target.bot ? { bot: target.bot } : {}), changed: [...(avatar !== undefined ? ["avatar"] : []), ...(banner !== undefined ? ["banner"] : [])],
+              app: { ...this.appBrief(app), avatarUrl: view.avatarUrl, bannerUrl: view.bannerUrl },
+            };
+          }, async kept => kept);
         },
       }),
 

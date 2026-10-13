@@ -1,4 +1,4 @@
-import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
+import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
 import { CARDS } from "./cards";
 import { ReleaseCard } from "./release-card";
+import { useFileUrl } from "./use-file-url";
 
 const initial = "text-[0.42em] font-bold text-white";
 
@@ -300,6 +301,24 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
   );
 }
 
+/** An image camel-builder showed you (one it drew, say), as Discord shows one: it opens full size in a new tab. */
+function PresentedImage({ part, chat }: { part: FilePart; chat: BuilderChat }) {
+  const { url, gone, retry } = useFileUrl(chat, part.path, part.url);
+  if (gone) return <p className="mt-1 text-sm text-muted-foreground">This image isn't available any more.</p>;
+  const alt = part.caption || "Image from camel-builder";
+  return (
+    <div className="mt-1">
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" className="inline-block max-w-[min(100%,400px)] rounded-lg align-top focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <img src={url} alt={alt} onError={retry} className="block h-auto max-h-[320px] w-auto max-w-full rounded-lg object-contain" />
+        </a>
+      ) : (
+        <div role="img" aria-label={alt} className="size-[200px] rounded-lg bg-dc-embed" />
+      )}
+    </div>
+  );
+}
+
 function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block; chat: BuilderChat; bots: readonly Bot[]; mentions: ReturnType<typeof withMentions>; onMention: (bot: Bot) => void }) {
   if (block.kind === "text")
     return (
@@ -307,6 +326,7 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
         <Markdown blocks text={block.streaming ? settle(block.text) : block.text} plain={mentions} />
       </div>
     );
+  if (block.kind === "image") return <PresentedImage part={block.part} chat={chat} />;
   const Card = CARDS[block.card];
   return <Card part={block.part as ToolPart} chat={chat} bots={bots} onMention={onMention} />;
 }

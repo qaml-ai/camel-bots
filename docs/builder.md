@@ -110,6 +110,15 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   only once the app has its client secret (`request_client_secret`, `app`) and camel bots' redirect on its OAuth2
   page; it says what to tell the person when either is missing.
 
+## Drawing a bot's picture or banner
+
+- `generate_image` draws one: a square picture (`1024x1024`) or a wide banner (`1536x1024`). Show it with
+  `present_file`, then set it by its path: `set_bot_profile` on the camel app, `set_app_pictures` under its own app.
+  The person sees the change on the approval card. Keep the PNG it makes: a large one is made smaller to fit.
+- Discord shows a banner at about 5:2 (960×384): keep what matters in the middle.
+- Offer it once, in a line, when it fits (a new bot with only an emoji); never push it. Each costs 1-5¢ of their daily budget.
+- Never draw other bots' logos, real people, brands or Discord's marks: Discord's rules forbid impersonation.
+
 ## Releases wait for the person's click
 
 `publish_bot` (the saved code as a new version, or an earlier `version` again; unsaved changes are left out: save

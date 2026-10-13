@@ -124,8 +124,24 @@ function tool(id: string, part: Pick<Part, "name" | "args"> & Partial<Part>, sta
     ...(input ? { input } : {}),
   };
 }
+/** A finished call as the chat shows it: the file a present_file call showed, else the call. */
+function shown(id: string, part: Part): AssistantPart {
+  if (part.file) return { type: "file", id, toolCallId: id, ...part.file };
+  return tool(id, part, part.error ? "error" : "done");
+}
+/**
+ * A picture camel-builder "drew" for a bot (an SVG standing in for generate_image's PNG): its emoji on a soft gradient,
+ * square, or a wide banner.
+ */
+function drawing(emoji: string, banner: boolean): string {
+  const [w, h] = banner ? [1536, 1024] : [1024, 1024];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><radialGradient id="g" cx="35%" cy="30%" r="85%"><stop offset="0" stop-color="#ffd6a5"/><stop offset=".55" stop-color="#f4978e"/><stop offset="1" stop-color="#7b5ea7"/></radialGradient></defs>`
+    + `<rect width="${w}" height="${h}" fill="url(#g)"/><circle cx="${w / 2}" cy="${h / 2}" r="${h * 0.3}" fill="#fff" opacity=".22"/>`
+    + `<text x="50%" y="54%" font-size="${h * 0.42}" text-anchor="middle" dominant-baseline="middle">${emoji}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 function assistant(turn: MockTurn, streaming = false): AssistantChatMessage {
-  const parts: AssistantPart[] = turn.parts.map((part, index) => tool(`${turn.id}-p${index}`, part, part.error ? "error" : "done"));
+  const parts: AssistantPart[] = turn.parts.map((part, index) => shown(`${turn.id}-p${index}`, part));
   if (turn.reply) parts.push({ type: "text", id: `${turn.id}-text`, text: turn.reply, streaming: false });
   return { id: `${turn.id}-a`, role: "assistant", parts, createdAt: turn.at + 1, streaming, stopReason: "stop" };
 }
@@ -142,6 +158,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   state.tokenRequests ??= [];
   save(state);
   const turns = state.chat;
+  /** What it showed (present_file), by path: what `fileUrl` links. */
+  const shownFiles = new Map(turns.flatMap((entry) => entry.parts.flatMap((part) => (part.file ? [[part.file.path, part.file.url] as const] : []))));
   const listeners = new Set<() => void>();
   let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
@@ -183,7 +201,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     const record: MockTurn = { id, user: sent, at, viewing, parts: [], reply: "" };
     const live: AssistantChatMessage = { id: `${id}-a`, role: "assistant", parts: [], createdAt: Date.now(), streaming: true };
     const show = (extra: ToolPart[] = []) => {
-      const done = record.parts.map((part, index) => tool(`${id}-p${index}`, part, part.error ? "error" : "done"));
+      const done = record.parts.map((part, index) => shown(`${id}-p${index}`, part));
       const message = { ...live, parts: [...done, ...extra] };
       set({ status: "streaming", messages: [...snapshot.messages.filter((entry) => entry.id !== live.id), message] });
     };
@@ -254,7 +272,9 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
             ? await publish(target, version)
             : /\btoken\b|\bown (discord )?app\b/i.test(text)
               ? await token(target)
-              : await build(target, text);
+              : /\bdraw\b/i.test(text)
+                ? await draw(target, /\bbanner\b/i.test(text))
+                : await build(target, text);
       // Closed by a new message or stop: nothing more for this turn.
       if (outcome === null) break;
       replies.push(outcome);
@@ -358,6 +378,42 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           return { deleted: { id: bot, name } };
         },
         { done: () => `Deleted ${name}.`, declined: `OK, @${name} stays.`, failed: `I couldn't delete @${name}` },
+      );
+    }
+
+    /**
+     * "draw": a picture (or a banner) drawn (generate_image, into its workspace) and shown (present_file), then set behind
+     * an approval: on its own app with set_app_pictures, on Camel's app with set_bot_profile.
+     */
+    async function draw(target: MockBot, banner: boolean) {
+      const name = target.bot.name;
+      const what = banner ? "banner" : "picture";
+      const path = `/workspace/tool-outputs/generate_image/${id}-p${record.parts.length}/${name}-${what}.png`;
+      const url = drawing(target.bot.avatarEmoji, banner);
+      await step({ name: "generate_image", args: { prompt: `A friendly ${what} for ${name}`, size: banner ? "1536x1024" : "1024x1024" }, result: JSON.stringify({ path, contentType: "image/png", costUsd: 0.0132 }) }, 2400);
+      if (stopped) return null;
+      record.parts.push({ name: "present_file", args: { path }, result: JSON.stringify({ path }), file: { path, name: path.split("/").pop()!, contentType: "image/png", url } });
+      shownFiles.set(path, url);
+      show();
+      await wait(300 * speed());
+      const own = target.bot.app;
+      const field = banner ? "banner" : "avatar";
+      return approved(
+        own ? "bot__set_app_pictures" : "bot__set_bot_profile",
+        { bot: target.bot.id, [field]: path },
+        async () => {
+          if (own) {
+            const app = state.apps.find((entry) => entry.app.id === own.id);
+            if (app) app.app = { ...app.app, [`${field}Url`]: url };
+            if (!banner) target.bot.app = { ...own, avatarUrl: url };
+          } else {
+            const now = new Date().toISOString();
+            target.profile = { displayName: target.profile?.displayName ?? null, bio: target.profile?.bio ?? null, avatarUrl: target.profile?.avatarUrl ?? null, bannerUrl: target.profile?.bannerUrl ?? null, [`${field}Url`]: url, updatedAt: now };
+          }
+          save(state);
+          return JSON.parse(about(target, { changed: [field] })) as Record<string, unknown>;
+        },
+        { done: () => `Done: @${name} has its new ${what} in Discord.`, declined: `OK, @${name} keeps its ${what}.`, failed: `I couldn't change @${name}'s ${what}` },
       );
     }
 
@@ -472,6 +528,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
+    // The files it showed (what it drew), by their paths, as camelRun signs links to them.
+    async fileUrl(path) {
+      const url = shownFiles.get(path);
+      if (!url) throw new Error("Only files camel-builder showed can be linked");
+      return url;
+    },
     async stop() {
       stopped = true;
       if (waiting) settle({ closed: ABORTED });
