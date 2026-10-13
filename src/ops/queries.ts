@@ -629,27 +629,37 @@ export async function cohorts(db: Db, team: string[], weeks: number) {
   }));
 }
 
-/** How much of a failing bot's most common error `blockers` answers: its latest example's first line, cut to this. */
+/**
+ * A bot failing a lot (`blockers`' bots): at least `failed` failures in the window, on at least `share` of all its events
+ * (every time its code ran: used, quiet, heard and AI work), so a few of a builder's own tries, or one bad message in
+ * thousands, don't count. The watcher's own check is 30% in 15 minutes; over days, 1 in 10 is a broken bot. At most
+ * `most` of them, the most failed first. The dashboard says the same numbers (web/src/lib/ops.ts FAILING).
+ */
+export const FAILING_BOTS = { failed: 5, share: 0.1, most: 50 } as const;
+/** How much of a failing bot's latest error `blockers` answers: its first line, cut to this. */
 const BLOCKER_ERROR_CHARS = 120;
-/** Ids folded out of an error's line once its secrets are gone (a Discord user's, a hash): "N", "X". */
-const folded = (line: string) => line.replace(/\d{6,}/g, "N").replace(/\b[0-9a-f]{12,}\b/gi, "X");
+/**
+ * A quoted span in an error's line, to the line's end when it isn't closed: a bot's end users' words can be in one (V8's
+ * JSON.parse quotes its input: `Unexpected token 'm', "meet me at"... is not valid JSON`). An apostrophe inside a word
+ * ("can't") opens none.
+ */
+const QUOTED = /"[^"]*(?:"|$)|`[^`]*(?:`|$)|(?<![\p{L}\p{N}])'[^']*(?:'|$)/gu;
+/** An error's first line for the team: secrets removed and cut short (`text`), quoted spans emptied, ids folded ("N", "X"). */
+const errorLine = (error: string, text: (value: unknown, chars: number) => string) =>
+  text(error.split("\n")[0], BLOCKER_ERROR_CHARS).replace(QUOTED, "\"…\"").replace(/\d{6,}/g, "N").replace(/\b[0-9a-f]{12,}\b/gi, "X");
 type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "reports";
 
 /**
- * What stopped outside people building, the last `days` UTC days (today's so far the last), the team's accounts left
- * out: per person, how often camel-builder turned them away at their daily budget (builder_budget), its tool calls and
- * replies failed for them (builder_tool_error, builder_turn_error; the provider's refusals told apart as the watcher
- * tells them, src/app/refusal.ts), and the issue reports camel-builder sent for them; their own Discord apps that need
- * a fix now, whenever that began; each day's counts; and the outside bots whose events failed, with their most common
- * failure. Counts, names and times: a turn's error is read only to tell a refusal, never answered, and a failing bot's
- * is its latest example's first line, through `text` (the team's tools pass `scrub`), then long numbers folded. Events
- * without a person (a tool error outside a chat), or whose person is gone, count nowhere. ops_events are kept 14 days:
- * `days` is 14 at most.
+ * Per outside person and UTC day, the last `days` UTC days (today's so far the last), the team's accounts left out: how
+ * often camel-builder turned them away at their daily budget (builder_budget), its tool calls and replies failed for
+ * them (builder_tool_error, builder_turn_error; the provider's refusals told apart as the watcher tells them,
+ * src/app/refusal.ts), and the issue reports camel-builder sent for them. A turn's error is read only to tell a refusal,
+ * never answered. Events without a person (a tool error outside a chat), or whose person is gone, count nowhere.
  */
-export async function blockers(db: Db, team: string[], days: number, text: (value: unknown, chars: number) => string = clip) {
+async function blockerEvents(db: Db, team: string[], days: number) {
   const since = `((${UTC_TODAY} - ($2::int - 1))::timestamp at time zone 'utc')`;
   const args = [team, days];
-  const [span, counted, turns, apps, bots] = await Promise.all([
+  const [span, counted, turns] = await Promise.all([
     db.query(`select to_char(d, 'YYYY-MM-DD') as day from generate_series(${UTC_TODAY} - ($1::int - 1), ${UTC_TODAY}, interval '1 day') d`, [days]),
     db.query(`
       with events as (
@@ -663,25 +673,6 @@ export async function blockers(db: Db, team: string[], days: number, text: (valu
       select e.subject as person, u.name, to_char(e.at at time zone 'utc', 'YYYY-MM-DD') as day, e.at, e.detail->>'refusal' = 'true' as refusal, e.detail->>'error' as error
       from ops_events e join users u on u.id = e.subject
       where e.kind = 'builder_turn_error' and e.at >= ${since} and not ${TEAM_SQL("e.subject")}`, args),
-    db.query(`
-      select a.owner as person, u.name, a.status, a.token_refused_at from discord_apps a join users u on u.id = a.owner
-      where a.status in ('needs_token', 'disabled') and not ${TEAM_SQL("a.owner")}`, [team]),
-    db.query(`
-      with failing as (
-        select e.bot, count(*)::int as n, count(*) filter (where not e.ok)::int as failed, max(e.at) filter (where not e.ok) as last_failed
-        from bot_events e where e.at >= ${since} group by e.bot having count(*) filter (where not e.ok) > 0
-      ),
-      top as (
-        select distinct on (g.bot) g.bot, g.reason, g.example, g.n from (
-          select e.bot, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind, count(*)::int as n, max(e.id) as latest,
-            (array_agg(e.error order by e.id desc))[1] as example
-          from bot_events e where not e.ok and e.at >= ${since} group by 1, 2, 3
-        ) g order by g.bot, g.n desc, g.latest desc
-      )
-      select f.bot, d.name, b.owner, u.name as owner_name, f.n, f.failed, f.last_failed, t.reason, t.example, t.n as reason_failed
-      from failing f join app_bots b using (bot) left join discord_bots d using (bot) left join users u on u.id = b.owner left join top t using (bot)
-      where not ${TEAM_SQL("b.owner")}
-      order by f.failed desc, f.bot limit 50`, args),
   ]);
 
   const people = new Map<string, {
@@ -695,7 +686,6 @@ export async function blockers(db: Db, team: string[], days: number, text: (valu
     people.set(id, found);
     return found;
   };
-  const later = (a: string | null, b: string | null) => (a && b ? (a > b ? a : b) : a ?? b);
   const byDay = new Map(span.rows.map(row => [row.day as string, { day: row.day as string, who: new Set<string>(), budget: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0 }]));
   const add = (row: { person: string; name: string; day: string }, kind: BlockerKind, n: number, at: string | null) => {
     const entry = person(row.person, row.name);
@@ -708,21 +698,75 @@ export async function blockers(db: Db, team: string[], days: number, text: (valu
   const KINDS: Record<string, BlockerKind> = { budget: "budget", tool_error: "tool_errors", report: "reports" };
   for (const row of counted.rows) add(row, KINDS[row.kind], row.n, iso(row.last_at));
   for (const row of turns.rows) add(row, row.refusal === true || providerRefusal(row.error) ? "refusals" : "turn_errors", 1, iso(row.at));
+  return {
+    person,
+    people: () => [...people.values()],
+    days: () => [...byDay.values()].map(({ who, ...day }) => ({
+      day: day.day, people: who.size, budget: day.budget, tool_errors: day.tool_errors, turn_errors: day.turn_errors, refusals: day.refusals, reports: day.reports,
+    })),
+  };
+}
+const later = (a: string | null, b: string | null) => (a && b ? (a > b ? a : b) : a ?? b);
+
+/** What blocked outside builders each UTC day, the last `days` (`blockers` with `parts: days`): no people, no bots. */
+export async function blockerDays(db: Db, team: string[], days: number) {
+  return { days: (await blockerEvents(db, team, days)).days() };
+}
+
+/**
+ * What stopped outside people building, the last `days` UTC days (today's so far the last), the team's accounts left
+ * out: per person, the events `blockerEvents` counts and their own Discord apps that need a fix now, whenever that
+ * began; each day's counts; and the outside bots failing a lot (FAILING_BOTS), with how many others failed too
+ * (`bots_below`), and each one's most common reason for failing and its latest example of it: the line `errorLine`
+ * keeps, through `text` (the team's tools pass `scrub`). ops_events are kept 14 days: `days` is 14 at most.
+ */
+export async function blockers(db: Db, team: string[], days: number, text: (value: unknown, chars: number) => string = clip) {
+  const since = `((${UTC_TODAY} - ($2::int - 1))::timestamp at time zone 'utc')`;
+  const [events, apps, bots] = await Promise.all([
+    blockerEvents(db, team, days),
+    db.query(`
+      select a.owner as person, u.name, a.status, a.token_refused_at from discord_apps a join users u on u.id = a.owner
+      where a.status in ('needs_token', 'disabled') and not ${TEAM_SQL("a.owner")}`, [team]),
+    // The threshold before the cap, so a small broken bot isn't crowded out by busy ones failing now and then.
+    db.query(`
+      with failing as (
+        select e.bot, count(*)::int as n, count(*) filter (where not e.ok)::int as failed, max(e.at) filter (where not e.ok) as last_failed
+        from bot_events e join app_bots b using (bot)
+        where e.at >= ${since} and not ${TEAM_SQL("b.owner")}
+        group by e.bot having count(*) filter (where not e.ok) > 0
+      ),
+      broken as (select * from failing where failed >= $3 and failed::float / n >= $4::float),
+      reasons as (
+        select distinct on (g.bot) g.bot, g.reason, g.n, g.latest from (
+          select e.bot, coalesce(e.reason, 'error') as reason, count(*)::int as n, max(e.id) as latest
+          from bot_events e join broken using (bot) where not e.ok and e.at >= ${since} group by 1, 2
+        ) g order by g.bot, g.n desc, g.latest desc
+      ),
+      counts as (select (select count(*)::int from failing) - (select count(*)::int from broken) as below)
+      select c.below, r.* from counts c left join lateral (
+        select k.bot, d.name, a.owner, u.name as owner_name, k.n, k.failed, k.last_failed, t.reason, t.n as reason_failed, x.error as example
+        from broken k join app_bots a using (bot) left join discord_bots d using (bot) left join users u on u.id = a.owner
+          left join reasons t using (bot) left join bot_events x on x.id = t.latest
+        order by k.failed desc, k.failed::float / k.n desc, k.bot limit $5
+      ) r on true
+      order by r.failed desc nulls last, r.failed::float / r.n desc, r.bot`, [team, days, FAILING_BOTS.failed, FAILING_BOTS.share, FAILING_BOTS.most]),
+  ]);
   for (const row of apps.rows) {
-    const entry = person(row.person, row.name);
+    const entry = events.person(row.person, row.name);
     if (row.status === "needs_token") entry.apps_need_token++;
     else entry.apps_turned_off++;
     entry.app_refused_at = later(entry.app_refused_at, iso(row.token_refused_at));
   }
   return {
     // Latest first; people with only an app to fix after, by when its token was refused.
-    rows: [...people.values()].sort((a, b) =>
+    rows: events.people().sort((a, b) =>
       (b.last_at ?? "").localeCompare(a.last_at ?? "") || (b.app_refused_at ?? "").localeCompare(a.app_refused_at ?? "") || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    days: [...byDay.values()].map(({ who, ...day }) => ({ day: day.day, people: who.size, budget: day.budget, tool_errors: day.tool_errors, turn_errors: day.turn_errors, refusals: day.refusals, reports: day.reports })),
-    bots: bots.rows.map(row => ({
+    days: events.days(),
+    bots: bots.rows.filter(row => row.bot).map(row => ({
       id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string,
       events: row.n as number, failed: row.failed as number, last_failed_at: iso(row.last_failed),
-      reason: row.reason as string | null, reason_failed: row.reason_failed as number | null, error: row.example ? folded(text(String(row.example).split("\n")[0], BLOCKER_ERROR_CHARS)) || null : null,
+      reason: row.reason as string | null, reason_failed: row.reason_failed as number | null, error: row.example ? errorLine(String(row.example), text) || null : null,
     })),
+    bots_below: (bots.rows[0]?.below ?? 0) as number,
   };
 }

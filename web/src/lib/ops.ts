@@ -846,8 +846,8 @@ export const filterFlagged = (rows: FlaggedRow[], query: string) =>
 /** What got a person stuck, in plain words, in this order: the table's chips. */
 export const STUCK_KINDS = [
   { key: "budget", label: "hit their budget", definition: "camel-builder turned them away: they had used up the day's AI budget" },
-  { key: "errors", label: "camel-builder hit an error", definition: "One of camel-builder's tools, or a whole reply, failed for them" },
-  { key: "refusals", label: "camel-builder refused", definition: "The AI provider's safety filter refused a reply to them" },
+  { key: "errors", label: "camel-builder hit an error", definition: "One of camel-builder's tools, or a whole reply, failed for them (a tool it called wrongly and tried again counts too)" },
+  { key: "refusals", label: "the AI refused", definition: "The AI provider's safety filter refused a reply to them" },
   { key: "reports", label: "reported a problem", definition: "camel-builder sent us an issue report for them" },
   { key: "token", label: "their app needs a new token", definition: "One of their own Discord apps stopped working: Discord refused its token" },
   { key: "off", label: "their app is turned off", definition: "One of their own Discord apps is turned off" },
@@ -881,30 +881,40 @@ export function stuckPeople(rows: OpsBlocker[]): StuckRow[] {
 export const filterStuck = (rows: StuckRow[], query: string) => rows.filter((row) => !query.trim() || hasWords(`${row.name} ${row.happened}`, query));
 
 /**
- * A bot failing a lot: at least `failed` failures in the window, and at least `share` of all its events (used, quiet,
- * heard and AI work alike: every time its code ran), so a handful from a builder's own tries or one bad message in
- * thousands doesn't count. The watcher's own check is 30% in 15 minutes; over a week, 1 in 10 is a broken bot.
+ * A bot failing a lot, as `blockers` picks them (src/ops/queries.ts FAILING_BOTS, before its cap): at least `failed`
+ * failures in the window, on at least `share` of all its events (used, quiet, heard and AI work alike: every time its
+ * code ran), so a few of a builder's own tries, or one bad message in thousands, don't count. Here for the words only.
  */
 export const FAILING = { failed: 5, share: 0.1 } as const;
-/** A failing bot as its table shows it: the share failed, and its most common failure in words. */
-export type FailingRow = OpsFailingBot & { share: number; problem: string };
+/** A failing bot as its table shows it: the share of its events that failed, of its failures its most common reason's, and that in words. */
+export type FailingRow = OpsFailingBot & { share: number; reason_share: number | null; problem: string };
 const FAILURE_REASONS: Record<string, string> = {
   code: "Its code threw an error", cpu: "Used too much CPU", memory: "Used too much memory", wall: "Took too long", host: "Our runtime failed", agent: "Its AI agent failed",
 };
 export const failureReason = (reason: string | null) => (reason ? FAILURE_REASONS[reason] ?? "Failed" : "Failed");
-/** Outside bots failing a lot (FAILING), the most failures first. `below`: how many others failed now and then. */
-export function failingBots(bots: OpsFailingBot[], rule: { failed: number; share: number } = FAILING): { rows: FailingRow[]; below: number } {
-  const all = bots.map((bot): FailingRow => ({ ...bot, share: bot.failed / Math.max(bot.events, bot.failed, 1), problem: `${failureReason(bot.reason)}${bot.error ? `: ${bot.error}` : ""}` }));
-  const rows = all.filter((bot) => bot.failed >= rule.failed && bot.share >= rule.share).sort((a, b) => b.failed - a.failed || b.share - a.share || a.id.localeCompare(b.id));
-  return { rows, below: all.length - rows.length };
+/** The bots `blockers` says fail a lot, the most failures first, as the table shows them. */
+export function failingBots(bots: OpsFailingBot[]): FailingRow[] {
+  return bots
+    .map((bot): FailingRow => ({
+      ...bot, share: bot.failed / Math.max(bot.events, bot.failed, 1), reason_share: bot.reason_failed !== null && bot.failed ? bot.reason_failed / bot.failed : null,
+      problem: `${failureReason(bot.reason)}${bot.error ? `: ${bot.error}` : ""}`,
+    }))
+    .sort((a, b) => b.failed - a.failed || b.share - a.share || a.id.localeCompare(b.id));
 }
 /** A share as a whole percent ("12%"); a little over nothing, "under 1%". */
 export const percent = (share: number) => (share > 0 && share < 0.005 ? "under 1%" : `${Math.round(share * 100)}%`);
 
-/** The issue reports of outside people, newest first: a team account's are left out (one whose sender is gone stays). */
-export function outsideReports(reports: OpsReport[], users: OpsUser[]): OpsReport[] {
+/** The first UTC day of the last `days`, today's included, as `blockers` counts them: its midnight, ISO. */
+export const windowStart = (days: number, now = Date.now()) => new Date((Math.floor(now / DAY) - (days - 1)) * DAY).toISOString();
+/**
+ * The issue reports `blockers` counts, newest first: from `since` (its window's first UTC midnight), of outside people
+ * who are still here (the team's left out, and one whose sender is gone too, as the figures leave them out).
+ */
+export function outsideReports(reports: OpsReport[], users: OpsUser[], since: string): OpsReport[] {
   const team = new Set(users.filter((user) => user.team).map((user) => user.id));
-  return reports.filter((report) => !report.user_id || !team.has(report.user_id)).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  return reports
+    .filter((report) => report.user_id && !team.has(report.user_id) && report.at !== null && report.at >= since)
+    .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
 }
 export const reportKind = (kind: string) => (kind === "bug" ? "Bug" : kind === "feedback" ? "Feedback" : kind);
 
@@ -918,7 +928,7 @@ export interface BlockerTile {
 const people = (n: number) => `${count(n)} ${n === 1 ? "person" : "people"}`;
 const times = (n: number) => `${count(n)} ${n === 1 ? "time" : "times"}`;
 /** The Support tab's six figures, outside people only: blockers' window (apps: right now) and the failing bots. */
-export function blockerTiles(blockers: OpsBlockers, failing: FailingRow[]): BlockerTile[] {
+export function blockerTiles(blockers: OpsBlockers): BlockerTile[] {
   const { rows } = blockers;
   const sum = (value: (row: OpsBlocker) => number) => total(rows, value);
   const who = (value: (row: OpsBlocker) => number) => rows.filter((row) => value(row) > 0).length;
@@ -930,8 +940,8 @@ export function blockerTiles(blockers: OpsBlockers, failing: FailingRow[]): Bloc
       definition: "People camel-builder turned away because they had used up the day's AI budget. Each message it turned away is one time.",
     },
     {
-      key: "errors", label: "camel-builder errors", value: sum(errors), sub: `for ${people(who(errors))} · ${count(sum((row) => row.tool_errors))} in tools, ${count(sum((row) => row.turn_errors))} replies`,
-      definition: "Times one of camel-builder's tools failed for someone, or a whole reply failed. Refusals are counted apart.",
+      key: "errors", label: "camel-builder errors", value: sum(errors), sub: `for ${people(who(errors))} · ${count(sum((row) => row.tool_errors))} in tools, ${count(sum((row) => row.turn_errors))} failed replies`,
+      definition: "Times one of camel-builder's tools failed for someone, or a whole reply failed. Refusals are counted apart. A tool camel-builder called with wrong details and then called again counts too: those can't be told apart yet, so this reads a little high.",
     },
     {
       key: "refusals", label: "Refused by the AI", value: sum((row) => row.refusals), sub: `for ${people(who((row) => row.refusals))}`,
@@ -946,7 +956,7 @@ export function blockerTiles(blockers: OpsBlockers, failing: FailingRow[]): Bloc
       definition: "People's own Discord apps that don't work right now: Discord refused the token, or the app is turned off. However long ago it started.",
     },
     {
-      key: "failing", label: "Bots failing a lot", value: failing.length, sub: `at least ${FAILING.failed} failures, ${percent(FAILING.share)} of their events`,
+      key: "failing", label: "Bots failing a lot", value: blockers.bots.length, sub: `at least ${FAILING.failed} failures, ${percent(FAILING.share)} of their events`,
       definition: `Outside bots whose code failed at least ${FAILING.failed} times and on at least ${percent(FAILING.share)} of everything they ran on.`,
     },
   ];

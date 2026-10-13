@@ -304,7 +304,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
 | `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used, quiet or AI event), and how far back each part is known |
-| `blockers` | `days` (1 to 14 UTC days, today's included, default 7: `ops_events` are kept 14 days) | outside person with something in their way, latest first ([What blocks builders](#what-blocks-builders-blockers)): `id, name, budget` (times camel-builder turned them away at their daily budget) and `budget_days`, `tool_errors, turn_errors` (refusals not counted), `refusals, reports, apps_need_token, apps_turned_off` (now, whenever it began), `last_at` (null: only an app), `app_refused_at`; `days` (one per UTC day, oldest first: `day, people, budget, tool_errors, turn_errors, refusals, reports`); `bots` (outside bots with a failed event, most failed first, at most 50: `id, name, owner, owner_id, events, failed, last_failed_at, reason, reason_failed, error`) |
+| `blockers` | `days` (1 to 14 UTC days, today's included, default 7: `ops_events` are kept 14 days); `parts` (`all`, the default, or `days`: the days alone, for a chart) | outside person with something in their way, latest first ([What blocks builders](#what-blocks-builders-blockers)): `id, name, budget` (times camel-builder turned them away at their daily budget) and `budget_days`, `tool_errors, turn_errors` (refusals not counted), `refusals, reports, apps_need_token, apps_turned_off` (now, whenever it began), `last_at` (null: only an app), `app_refused_at`; `days` (one per UTC day, oldest first: `day, people, budget, tool_errors, turn_errors, refusals, reports`); `bots` (outside bots failing a lot, most failed first, at most 50: `id, name, owner, owner_id, events, failed, last_failed_at, reason, reason_failed, error`) and `bots_below` (how many other outside bots failed) |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
@@ -366,21 +366,31 @@ event's `refusal` flag or, for an older one, its error's words, src/app/refusal.
 (`reports`). A tool error from no one's chat, and an event of an account since deleted, count nowhere. Their own
 Discord apps that need a new token or are turned off are counted as they are now, however long ago that began
 (`app_refused_at`: when Discord last refused one's token, `discord_apps.token_refused_at`). `days` counts the same
-events per UTC day, `people` those with any. `bots` are outside bots whose events failed in the window, with all their
-events (every time their code ran: used, quiet, heard and AI work), their failures, and their most common failure:
-its `reason` (`code`, `cpu`, `memory`, `wall`, `host`, `agent`, or `error` when none was given), how many failures it
-was, and its latest example's first line, scrubbed and cut to 120 characters, numbers of 6 digits or more and long hex
-folded (`N`, `X`) so no end user's id shows. A turn's error is read only to tell a refusal: it is never answered, and
-neither is a tool error's text, a report's summary or anything anyone wrote. Per named person, so an
-`OPS_READ_TOKEN` doesn't open it ([below](#the-read-only-ops-token-ops_read_token)).
+events per UTC day, `people` those with any; `parts=days` answers them alone, without reading the people's apps or
+`bot_events`, for the 14-day chart. `tool_errors` include a tool camel-builder called with wrong details and then
+called again: `builder_tool_error` doesn't tell those apart yet, so the count reads a little high.
+
+`bots` are the outside bots failing a lot in the window (`FAILING_BOTS` in src/ops/queries.ts): at least 5 failures, on
+at least 10% of all their events (every time their code ran: used, quiet, heard and AI work), picked in SQL before the
+cap of 50, so busy bots failing now and then never crowd a small broken one out; `bots_below` counts the other outside
+bots that failed. Each has its events and failures, why most of its failures failed (`reason`: `code`, `cpu`,
+`memory`, `wall`, `host`, `agent`, or `error` when none was given; `reason_failed`: how many of them), and that
+reason's latest failure (the row of its highest id): its error's first line, secrets removed (`scrub`) and cut to 120
+characters, then every quoted span (in double, single or back quotes, to the line's end when not closed) emptied to
+`"…"`, since an error can quote what a bot's user wrote (V8's `JSON.parse` does: `Unexpected token 'm', "meet me
+at"... is not valid JSON`), and numbers of 6 digits or more and long hex folded (`N`, `X`) so no end user's id shows. A
+turn's error is read only to tell a refusal: it is never answered, and neither is a tool error's text, a report's
+summary or anything anyone wrote. Per named person, so an `OPS_READ_TOKEN` doesn't open it
+([below](#the-read-only-ops-token-ops_read_token)). Its days are UTC days, today's so far included, where `bots`' and
+`users`' `failed_7d` count the last 7 × 24 hours: the Support tab says so by its failing bots.
 
 ### What the tools never answer
 
 The tools answer counts, names and times (`spend`: money in USD by day, person and bot, with names and ids as the other
 tools show them); error text and report summaries cut short with secrets removed (`scrub` in
 src/ops/events.ts: Discord tokens, emails, bearer and API keys, JWTs, credentials in URLs, `token=`/`password=`-style
-values; `blockers`: a failing bot's error, its first line, ids folded); and one more kind of text: `bot_insights`'
-AI-written one-line summary of each published bot (approved by the founder 2026-10-12;
+values; `blockers`: a failing bot's error, its first line, quoted words emptied, ids folded); and one more kind of
+text: `bot_insights`' AI-written one-line summary of each published bot (approved by the founder 2026-10-12;
 [below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
 instructions call data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
 owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
@@ -478,10 +488,11 @@ needed. It has four tabs, each in the address so it can be linked: Growth (bare 
   hit their daily camel-builder budget, camel-builder's errors (tools and replies), its refusals, issue reports, own
   apps to fix right now, and bots failing a lot (at least 5 failures, on at least 10% of everything the bot ran on).
   People who got stuck (each with what happened as chips, how many times and the last time; search, sort, the first
-  10 then Show all; a name opens their row in Usage), the last 14 days' blockers stacked by kind, the bots failing a
-  lot (share, count, the most common failure in words and its first line; a name opens it in Usage) and the latest
-  issue reports (`reports`: its kind, whose, camel-builder's one line, emailed, the team's replies; the team's own left
-  out). Then Needs a look (`bot_insights` with `bots` for owners): a compact table, the most serious reason first
+  10 then Show all; a name opens their row in Usage), the last 14 days' blockers stacked by kind (`blockers` with
+  `parts=days`), the bots failing a lot (share failed, count, why most of its failures failed and that reason's share
+  of them, its latest line; a name opens it in Usage) and the issue reports the figure counts (`reports` over 8 days,
+  kept to the figures' UTC days and outside people still here: its kind, whose, camel-builder's one line, emailed, the
+  team's replies). Then Needs a look (`bot_insights` with `bots` for owners): a compact table, the most serious reason first
   (stealing logins, raid tools, scams, then fake accounts, spam, harassment, sexual content, text aimed at the
   reviewer), then the latest looked at; the reasons as short words, what it does cut to a line that opens, the live
   version, when it was looked at; 10, then Show all. Bots flagged only because the AI reviewer wouldn't read them are

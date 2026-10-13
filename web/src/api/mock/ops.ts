@@ -399,7 +399,8 @@ function blockersOf(from: OpsData, days: number, now: number): OpsBlockers {
   list.forEach((day, index) => (day.people = who[index].size));
   const rows = [...people.values()].sort((a, b) =>
     (b.last_at ?? "").localeCompare(a.last_at ?? "") || (b.app_refused_at ?? "").localeCompare(a.app_refused_at ?? "") || a.name.localeCompare(b.name));
-  return { rows, days: list, bots: failingOf(from.bots, now) };
+  const failing = failingOf(from.bots, now);
+  return { rows, days: list, bots: failing.bots, bots_below: failing.below };
 }
 
 /** Each failing bot's most common failure, in turn: why it failed, and its error's first line. */
@@ -407,9 +408,13 @@ const FAILURES: Array<[reason: string, error: string]> = [
   ["code", "TypeError: Cannot read properties of undefined (reading 'roles')"], ["wall", "Time limit exceeded: the event took over 10000 ms"],
   ["code", "DiscordAPIError[50013]: Missing Permissions"], ["memory", "Memory limit exceeded: the handler used over 128 MB of heap"],
 ];
-/** Outside bots with a failed event this week, most failed first: all their events (used, failed and, but for the first, what they only heard), and their most common failure. */
-function failingOf(bots: OpsBot[], now: number): OpsFailingBot[] {
-  return bots
+/**
+ * Outside bots with a failed event this week, most failed first: all their events (used, failed and, but for the first,
+ * what they only heard), and their most common failure. Those failing a lot (5 failures, a tenth of their events), and
+ * how many others failed.
+ */
+function failingOf(bots: OpsBot[], now: number): { bots: OpsFailingBot[]; below: number } {
+  const all = bots
     .filter((bot) => !bot.team && bot.failed_7d > 0)
     .sort((a, b) => b.failed_7d - a.failed_7d || a.id.localeCompare(b.id))
     .map((bot, index) => {
@@ -419,6 +424,8 @@ function failingOf(bots: OpsBot[], now: number): OpsFailingBot[] {
         last_failed_at: iso(now - (index * 5 + 1) * HOUR), reason, reason_failed: Math.max(1, Math.ceil(bot.failed_7d * 0.8)), error,
       };
     });
+  const broken = all.filter((bot) => bot.failed >= 5 && bot.failed / bot.events >= 0.1);
+  return { bots: broken.slice(0, 50), below: all.length - broken.length };
 }
 
 /** camel-builder's issue reports, newest first, as the tool answers them: who, what kind, its one line, whether emailed, the team's replies. */
@@ -653,6 +660,10 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     blockers: (days) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No blockers");
       return blockersOf(from, Math.min(14, days), Date.now());
+    }),
+    blockerDays: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No blockers");
+      return blockersOf(from, Math.min(14, days), Date.now()).days;
     }),
     botInsights: (filter = {}) => answer((from) => {
       const rows = fresh

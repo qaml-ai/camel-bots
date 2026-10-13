@@ -62,9 +62,14 @@ it("answers blockers and reports as the tools do: outside people only, each wind
     // Own apps to fix are the users' own, whatever the window.
     const apps = users.filter((user) => !user.team).flatMap((user) => user.own_apps).filter((app) => app.status === "needs_token").length;
     expect(blockers.rows.reduce((sum, row) => sum + row.apps_need_token, 0)).toBe(apps);
-    expect(blockers.bots.every((bot) => bot.failed > 0 && bot.events >= bot.failed)).toBe(true);
+    expect(blockers.bots.every((bot) => bot.events >= bot.failed)).toBe(true);
   }
   expect((await ops.blockers(14)).rows.length).toBeGreaterThan((await ops.blockers(7)).rows.length);
+  // The chart's days alone are the same days; the bots past the line, the others counted.
+  expect(await ops.blockerDays(14)).toEqual((await ops.blockers(14)).days);
+  const { bots, bots_below } = await ops.blockers(7);
+  expect(bots.every((bot) => bot.failed >= 5 && bot.failed / bot.events >= 0.1)).toBe(true);
+  expect([bots.length, bots_below > 0]).toEqual([1, true]);
   // The reports tool answers the team's too (the page leaves them out); a week, or more.
   const reports = (await ops.reports(7)).map((report) => opsReportSchema.parse(report));
   expect(reports.some((report) => team.has(report.user_id ?? ""))).toBe(true);

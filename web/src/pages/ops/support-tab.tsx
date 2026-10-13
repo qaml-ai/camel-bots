@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   FAILING, STUCK_KINDS, blockerTiles, count, failingBots, failureReason, filterStuck, flaggedBots, insightRollup, outsideReports, percent, reportKind, riskLabel, riskShort, shortAgo,
-  stuckPeople, when, type BlockerTile, type FailingRow, type FlaggedRow, type Sort, type StuckRow,
+  stuckPeople, when, windowStart, type BlockerTile, type FailingRow, type FlaggedRow, type Sort, type StuckRow,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { BlockersChart, Stat } from "./charts";
@@ -19,8 +19,10 @@ import { Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Table, fail
  * in Usage's Top builders; a bot, Usage's bots table.
  */
 
-/** The window of the figures and tables, and of the chart. ops_events are kept 14 days. */
+/** The window of the figures and tables, and of the chart: UTC days, today's included. ops_events are kept 14 days. */
 const BLOCKER_DAYS = 7;
+/** Reports are read over rolling days: one more covers the figures' first UTC day, whatever the hour. */
+const REPORT_DAYS = BLOCKER_DAYS + 1;
 const CHART_DAYS = 14;
 /** Rows shown before "Show all". */
 const FIRST = 10;
@@ -79,17 +81,19 @@ export function SupportTab({ users, bots, view, setView, onPerson, onBot }: {
 }) {
   const insights = useQuery({ queryKey: opsKey("bot_insights"), queryFn: () => api.ops.botInsights(), ...OPS_OPTIONS });
   const blockers = useQuery({ queryKey: opsKey("blockers", BLOCKER_DAYS), queryFn: () => api.ops.blockers(BLOCKER_DAYS), ...OPS_OPTIONS });
-  const fortnight = useQuery({ queryKey: opsKey("blockers", CHART_DAYS), queryFn: () => api.ops.blockers(CHART_DAYS), ...OPS_OPTIONS });
-  const reports = useQuery({ queryKey: opsKey("reports", BLOCKER_DAYS), queryFn: () => api.ops.reports(BLOCKER_DAYS), ...OPS_OPTIONS });
+  // The chart's days alone: no people, no bots (bot_events) read for it.
+  const fortnight = useQuery({ queryKey: opsKey("blocker_days", CHART_DAYS), queryFn: () => api.ops.blockerDays(CHART_DAYS), ...OPS_OPTIONS });
+  const reports = useQuery({ queryKey: opsKey("reports", REPORT_DAYS), queryFn: () => api.ops.reports(REPORT_DAYS), ...OPS_OPTIONS });
   const update = (patch: Partial<SupportView>) => setView((prev) => ({ ...prev, ...patch }));
 
   const failing = blockers.data ? failingBots(blockers.data.bots) : null;
-  const tiles = blockers.data && failing ? blockerTiles(blockers.data, failing.rows) : null;
+  const tiles = blockers.data ? blockerTiles(blockers.data) : null;
   const stuck = blockers.data ? stuckPeople(blockers.data.rows) : [];
-  const recent = reports.data && users.data ? outsideReports(reports.data, users.data) : [];
+  // The same reports the figure counts: the same UTC days, outside people still here.
+  const recent = reports.data && users.data ? outsideReports(reports.data, users.data, windowStart(BLOCKER_DAYS)) : [];
   const flagged = insights.data && bots.data ? flaggedBots(insights.data.rows, bots.data) : null;
   const profiled = insights.data ? insightRollup(insights.data.rows).profiled : 0;
-  const chartTotal = fortnight.data?.days.reduce((sum, day) => sum + day.budget + day.tool_errors + day.turn_errors + day.refusals + day.reports, 0) ?? 0;
+  const chartTotal = fortnight.data?.reduce((sum, day) => sum + day.budget + day.tool_errors + day.turn_errors + day.refusals + day.reports, 0) ?? 0;
 
   const PEOPLE: ColumnDef<StuckRow>[] = [
     { key: "name", label: "Person", hint: "Click to see their row in Usage", cell: (row) => <Link onClick={() => onPerson(row.id, false)}>{row.name}</Link> },
@@ -120,15 +124,15 @@ export function SupportTab({ users, bots, view, setView, onPerson, onBot }: {
   const FAILING_COLUMNS: ColumnDef<FailingRow>[] = [
     { key: "name", label: "Bot", hint: "Click to see it in Usage", cell: (row) => <Link onClick={() => onBot({ id: row.id, name: row.name, team: false })}>{row.name ?? "(unnamed)"}</Link> },
     { key: "owner", label: "Owner", hint: "Click to see their row in Usage", cell: (row) => <Link onClick={() => onPerson(row.owner_id, false)}>{row.owner ?? "?"}</Link> },
-    { key: "share", label: "Failed share", numeric: true, hint: "Of everything its code ran on in the last 7 days", cell: (row) => <span title={`${count(row.failed)} of ${count(row.events)} events`}>{percent(row.share)}</span> },
-    { key: "failed", label: "Failed", numeric: true, hint: "Times its code failed in the last 7 days", cell: (row) => failedCell(row.failed) },
+    { key: "share", label: "Share failed", numeric: true, hint: "Of everything its code ran on in these UTC days", cell: (row) => <span title={`${count(row.failed)} of ${count(row.events)} events`}>{percent(row.share)}</span> },
+    { key: "failed", label: "Failed", numeric: true, hint: "Times its code failed in these UTC days", cell: (row) => failedCell(row.failed) },
     {
-      key: "problem", label: "Most common problem", wrap: true, hint: "What most of its failures were, and the latest one's first line (secrets removed)",
+      key: "problem", label: "Most common problem", wrap: true, hint: "Why most of its failures failed, how many of them that was, and the latest one's first line (secrets and quoted words removed)",
       cell: (row) => (
         <span className="grid gap-0.5">
           <span>
             {failureReason(row.reason)}
-            {row.reason_failed !== null ? <span className="text-dc-faint"> · {count(row.reason_failed)} of {count(row.failed)}</span> : null}
+            {row.reason_share !== null ? <span className="text-dc-faint"> · {percent(row.reason_share)} of its failures</span> : null}
           </span>
           {row.error ? <span className="font-mono text-[11px] break-words text-muted-foreground">{row.error}</span> : null}
         </span>
@@ -202,37 +206,38 @@ export function SupportTab({ users, bots, view, setView, onPerson, onBot }: {
           query={fortnight}
           figure={fortnight.data ? <Figure value={count(chartTotal)}>in {CHART_DAYS} days</Figure> : null}
         >
-          {fortnight.data ? chartTotal ? <BlockersChart days={fortnight.data.days} /> : <Empty>Nothing blocked anyone in the last {CHART_DAYS} days.</Empty> : null}
+          {fortnight.data ? chartTotal ? <BlockersChart days={fortnight.data} /> : <Empty>Nothing blocked anyone in the last {CHART_DAYS} days.</Empty> : null}
         </Card>
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card
           title="Bots failing a lot"
-          note={`Outside bots whose code failed at least ${FAILING.failed} times, and on at least ${percent(FAILING.share)} of everything it ran on, in the last 7 days. Click a bot or its owner to see them in Usage.`}
+          note={`Outside bots whose code failed at least ${FAILING.failed} times, and on at least ${percent(FAILING.share)} of everything it ran on, in the same UTC days as the figures. Usage's "Failed, last 7 days" counts the last 7 × 24 hours, so a count can differ a little. Click a bot or its owner to see them in Usage.`}
           query={blockers}
-          figure={failing ? <Figure value={count(failing.rows.length)}>failing a lot</Figure> : null}
+          figure={failing ? <Figure value={count(failing.length)}>failing a lot</Figure> : null}
         >
-          {failing ? (
-            failing.rows.length ? (
+          {failing && blockers.data ? (
+            failing.length ? (
               <>
-                <Table label="Bots failing a lot" rows={failing.rows} columns={FAILING_COLUMNS} initial={{ key: "failed", dir: -1 }} more={FIRST} />
-                {failing.below ? <Hint>{count(failing.below)} more {failing.below === 1 ? "bot" : "bots"} failed now and then, too little to count here.</Hint> : null}
+                <Table label="Bots failing a lot" rows={failing} columns={FAILING_COLUMNS} initial={{ key: "failed", dir: -1 }} more={FIRST} />
+                {blockers.data.bots_below ? <Hint>{count(blockers.data.bots_below)} more {blockers.data.bots_below === 1 ? "bot" : "bots"} failed now and then, too little to count here.</Hint> : null}
               </>
             ) : (
               <Empty>
-                No outside bot failed a lot in the last 7 days.{failing.below ? ` ${count(failing.below)} ${failing.below === 1 ? "bot" : "bots"} failed now and then.` : ""}
+                No outside bot failed a lot in these days.
+                {blockers.data.bots_below ? ` ${count(blockers.data.bots_below)} ${blockers.data.bots_below === 1 ? "bot" : "bots"} failed now and then.` : ""}
               </Empty>
             )
           ) : null}
         </Card>
         <Card
           title="Recent issue reports"
-          note="What camel-builder reported for people in the last 7 days, in its own one line. The report's details and the chat stay private."
+          note="What camel-builder reported for people in the same UTC days as the figures, in its own one line. The report's details and the chat stay private."
           query={[reports, users]}
           figure={reports.data ? <Figure value={count(recent.length)}>{recent.length === 1 ? "report" : "reports"}</Figure> : null}
         >
-          {recent.length ? <Reports reports={recent} onPerson={onPerson} /> : <Empty>No issue reports from outside users in the last 7 days.</Empty>}
+          {recent.length ? <Reports reports={recent} onPerson={onPerson} /> : <Empty>No issue reports from outside users in these days.</Empty>}
         </Card>
       </div>
 

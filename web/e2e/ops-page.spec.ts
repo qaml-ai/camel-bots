@@ -242,6 +242,8 @@ test("Support: the week's blockers, who got stuck and how, each day, the bots fa
   await expect(people.getByRole("row", { name: /juno/ })).toContainText("hit their budget");
   await expect(people.getByRole("row", { name: /tamsin/ }).getByText("their app needs a new token")).toHaveClass(/text-dc-red-text/);
   await expect(people.getByRole("row", { name: /tamsin/ })).toContainText("reported a problem");
+  await expect(people.getByRole("row", { name: /marlowe/ })).toContainText("the AI refused");
+  await expect(figures.getByText(/ failed replies$/)).toBeVisible();
   await expect(people).not.toContainText("Rowan");
   // Sortable, and searched by what happened.
   await people.getByRole("columnheader", { name: "Times" }).getByRole("button").click();
@@ -265,6 +267,8 @@ test("Support: the week's blockers, who got stuck and how, each day, the bots fa
   await expect(failing.getByRole("row")).toHaveCount(2);
   await expect(failing.getByRole("row").nth(1)).toContainText("sable");
   await expect(failing.getByRole("row").nth(1)).toContainText("Its code threw an error");
+  await expect(failing.getByRole("row").nth(1)).toContainText(/\d+% of its failures/);
+  await expect(failing.getByRole("columnheader", { name: "Share failed" })).toBeVisible();
   await expect(failing.getByRole("row").nth(1).getByRole("cell").nth(2)).toHaveText(/^\d+%$/);
   await expect(card(page, "Bots failing a lot").getByText(/^\d+ more bots failed now and then, too little to count here\.$/)).toBeVisible();
 

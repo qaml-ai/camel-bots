@@ -8,7 +8,7 @@ import {
   ACTIVITY_RANGES, FAILING, activity, appStatus, blockerTiles, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
   filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, outsideReports, percent,
   runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople, takeaway, tokensLine, uniqueServers, untracked7d,
-  usedIn, userRows, weekChange,
+  usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -437,7 +437,7 @@ describe("Support: what blocks builders", () => {
       ["c", ["token:2", "off:1"], 0, "2026-10-01T00:00:00.000Z"],
       ["d", ["token:1"], 0, null],
     ]);
-    expect(stuck[1].happened).toBe("camel-builder hit an error, camel-builder refused, reported a problem");
+    expect(stuck[1].happened).toBe("camel-builder hit an error, the AI refused, reported a problem");
     expect(filterStuck(stuck, "budget").map((row) => row.id)).toEqual(["a"]);
     expect(filterStuck(stuck, "new token").map((row) => row.id)).toEqual(["c", "d"]);
     expect(filterStuck(stuck, "bo").map((row) => row.id)).toEqual(["b"]);
@@ -448,37 +448,40 @@ describe("Support: what blocks builders", () => {
   const failing = (patch: Partial<OpsFailingBot>): OpsFailingBot => ({
     id: "f", name: "f", owner: "ana", owner_id: "a", events: 100, failed: 0, last_failed_at: null, reason: "code", reason_failed: null, error: null, ...patch,
   });
+  // What blockers answers: the bots past its line (5 failures on a tenth of their events), and how many others failed.
   const bots = [
-    failing({ id: "broken", events: 40, failed: 30, reason: "code", reason_failed: 25, error: "TypeError: x is undefined" }),
-    // Right at the line: 5 failures, 10% of its events.
     failing({ id: "edge", events: 50, failed: 5, reason: "wall" }),
-    // Most of a few tries failed, but too few to tell.
-    failing({ id: "tries", events: 6, failed: 4 }),
-    // Many failures, but a sliver of a busy bot's events.
-    failing({ id: "busy", events: 3_000, failed: 120 }),
-    failing({ id: "rare", events: 400, failed: 1, reason: null }),
+    failing({ id: "broken", events: 40, failed: 30, reason: "code", reason_failed: 24, error: "TypeError: x is undefined" }),
+    failing({ id: "tiny", events: 5, failed: 5, reason: null }),
   ];
-  it("counts a bot failing a lot from 5 failures that are a tenth of its events, the most failed first", () => {
+  it("shows each bot failing a lot with the share failed and its most common reason's share, the most failed first, then the larger share", () => {
     expect(FAILING).toEqual({ failed: 5, share: 0.1 });
-    const { rows, below } = failingBots(bots);
-    expect(rows.map((row) => [row.id, row.share])).toEqual([["broken", 0.75], ["edge", 0.1]]);
-    expect(below).toBe(3);
-    expect(rows[0].problem).toBe("Its code threw an error: TypeError: x is undefined");
-    expect(rows[1].problem).toBe("Took too long");
-    expect(failingBots(bots, { failed: 1, share: 0 }).rows.map((row) => row.id)).toEqual(["busy", "broken", "edge", "tries", "rare"]);
+    const rows = failingBots(bots);
+    expect(rows.map((row) => [row.id, row.share, row.reason_share])).toEqual([["broken", 0.75, 0.8], ["tiny", 1, null], ["edge", 0.1, null]]);
+    expect(rows.map((row) => row.problem)).toEqual(["Its code threw an error: TypeError: x is undefined", "Failed", "Took too long"]);
     expect([percent(0.75), percent(0.004), percent(0)]).toEqual(["75%", "under 1%", "0%"]);
   });
   it("sums the six figures: people at their budget, errors, refusals, reports, apps to fix now, bots failing a lot", () => {
-    const tiles = blockerTiles({ rows: people, days: [], bots }, failingBots(bots).rows);
-    expect(tiles.map((tile) => [tile.key, tile.value])).toEqual([["budget", 1], ["errors", 3], ["refusals", 3], ["reports", 1], ["apps", 4], ["failing", 2]]);
+    const tiles = blockerTiles({ rows: people, days: [], bots, bots_below: 12 });
+    expect(tiles.map((tile) => [tile.key, tile.value])).toEqual([["budget", 1], ["errors", 3], ["refusals", 3], ["reports", 1], ["apps", 4], ["failing", 3]]);
     expect(tiles.map((tile) => tile.sub)).toEqual([
-      "turned away 12 times", "for 2 people · 1 in tools, 2 replies", "for 1 person", "from 1 person", "right now · 3 need a new token, 1 turned off", "at least 5 failures, 10% of their events",
+      "turned away 12 times", "for 2 people · 1 in tools, 2 failed replies", "for 1 person", "from 1 person", "right now · 3 need a new token, 1 turned off",
+      "at least 5 failures, 10% of their events",
     ]);
+    // Stuck people's chips say it as the figures do.
+    expect(stuckPeople(people)[1].happened).toContain("the AI refused");
   });
-  it("leaves the team's issue reports out, newest first; one whose sender has left stays", () => {
+  it("lists the reports the figure counts: its UTC days, outside people still here, newest first", () => {
     const report = (id: string, user: string | null, at: string) => ({ id, at, kind: "bug", user_id: user, user_name: user, summary: "It broke", emailed: true, replies: 0 });
     const users = [user({ id: "a" }), user({ id: "t", team: true })];
-    expect(outsideReports([report("1", "a", "2026-10-10T00:00:00Z"), report("2", "t", "2026-10-12T00:00:00Z"), report("3", null, "2026-10-11T00:00:00Z")], users).map((row) => row.id)).toEqual(["3", "1"]);
+    const since = windowStart(7, Date.parse("2026-10-13T09:00:00Z"));
+    expect(since).toBe("2026-10-07T00:00:00.000Z");
+    const reports = [
+      report("1", "a", "2026-10-10T00:00:00Z"), report("2", "t", "2026-10-12T00:00:00Z"), report("3", null, "2026-10-11T00:00:00Z"),
+      // Within 7 × 24 hours, but before the first UTC day the figures count.
+      report("4", "a", "2026-10-06T20:00:00Z"), report("5", "a", "2026-10-07T00:00:00Z"),
+    ];
+    expect(outsideReports(reports, users, since).map((row) => row.id)).toEqual(["1", "5"]);
   });
 });
 

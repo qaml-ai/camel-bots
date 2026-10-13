@@ -188,7 +188,7 @@ export type OpsReport = z.infer<typeof opsReportSchema>;
  * What blocks builders (`blockers`, src/ops/queries.ts), outside people only, the last UTC days: per person, the times
  * camel-builder turned them away at their daily budget (and on how many days), its tool calls and replies that failed
  * for them, the replies the AI provider refused, the issue reports camel-builder sent for them, and their own apps that
- * need a fix now; each day's counts; the outside bots whose events failed, with their most common failure. Required:
+ * need a fix now; each day's counts; the outside bots failing a lot, with their most common failure. Required:
  * an API from before the tool has no /api/ops/blockers (404).
  */
 export const opsBlockerSchema = z.object({
@@ -205,8 +205,11 @@ export const opsFailingBotSchema = z.object({
   reason: z.string().nullable(), reason_failed: z.number().nullable(), error: z.string().nullable(),
 });
 export type OpsFailingBot = z.infer<typeof opsFailingBotSchema>;
-export const opsBlockersSchema = z.object({ rows: z.array(opsBlockerSchema), days: z.array(opsBlockerDaySchema), bots: z.array(opsFailingBotSchema) });
+/** `bots`: the outside bots failing a lot (at most 50); `bots_below`: how many others failed in the window. */
+export const opsBlockersSchema = z.object({ rows: z.array(opsBlockerSchema), days: z.array(opsBlockerDaySchema), bots: z.array(opsFailingBotSchema), bots_below: z.number() });
 export type OpsBlockers = z.infer<typeof opsBlockersSchema>;
+/** `blockers` with `parts=days`: the days alone, for the chart. */
+export const opsBlockerDaysSchema = z.object({ days: z.array(opsBlockerDaySchema) });
 
 export const guildSchema = z.object({
   id: z.string(),
