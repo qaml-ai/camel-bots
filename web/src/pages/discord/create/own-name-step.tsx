@@ -100,8 +100,9 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
         about={shownAbout}
         onAbout={onAbout}
         app="ownApp"
-        // camel-builder changes its name (update_bot) and About me (update_app_profile), not its picture or banner.
-        later="You can change these anytime in Settings, or ask camel-builder to change the name or About me."
+        // camel-builder changes its name (update_bot), About me (update_app_profile), and picture and banner
+        // (set_app_pictures), and draws them (draw_picture).
+        later="You can change these anytime in Settings, or ask camel-builder: it can draw a picture or banner too."
       />
       {tooSoon ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/35 bg-warning/10 px-4 py-3 text-sm text-foreground">

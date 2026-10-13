@@ -132,7 +132,8 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
               about={about}
               onAbout={onAbout}
               app="camelApp"
-              later="You can change these anytime in Settings, or ask camel-builder."
+              // camel-builder changes all of it (set_bot_profile), and draws a picture or banner (draw_picture).
+              later="You can change these anytime in Settings, or ask camel-builder: it can draw a picture or banner too."
               fieldClassName="bg-[#0b0b0d]"
             />
           </div>

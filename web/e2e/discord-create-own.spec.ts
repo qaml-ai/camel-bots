@@ -280,8 +280,8 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   await expect(profile).toContainText("Marble");
   await expect(profile).toContainText("Made with camelBots · bots.camelai.com");
   await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
-  // camel-builder changes its name and About me, not its picture or banner: the line says only that.
-  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder to change the name or About me.")).toBeVisible();
+  // camel-builder changes all of these on its own app too, and can draw a picture or banner.
+  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder: it can draw a picture or banner too.")).toBeVisible();
 
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
   await about.fill("Rolls marbles for you.");

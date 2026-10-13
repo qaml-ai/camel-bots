@@ -378,7 +378,7 @@ test("its look in Discord can have a banner and an About me: shown only while it
   // The About me's limit is a hard stop: what fits before the line Camel adds, said under it.
   await expect(about).toHaveAttribute("maxlength", "150");
   await expect(about).toHaveAccessibleDescription(`Camel adds “${MADE_WITH}” at the end of every bot's About me.`);
-  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder.")).toBeVisible();
+  await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder: it can draw a picture or banner too.")).toBeVisible();
   // Its profile, as Discord shows it: its name and picture, camelBot's username, camelBot's banner where the look has
   // none, and an About me that's the made-with line alone while it has none (not camelBot's).
   const banner = profile.locator("div").first();
