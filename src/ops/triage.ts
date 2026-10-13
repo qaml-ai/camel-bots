@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { schema, tool, type Tool, type ToolContext, type Tools } from "@camelai/run";
-import { serveTools, type RuntimeIdentity } from "@camelai/run/server";
+import { bearerToken, serveTools, verifyRuntimeToken, type RuntimeIdentity } from "@camelai/run/server";
 import { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
@@ -10,7 +10,7 @@ import { opsTools, type OpsTool } from "./mcp.ts";
 import { CHECK_CLASS } from "./watcher.ts";
 import type { Alarm, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue } from "./triage-github.ts";
-import { TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_USD, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
+import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
 
 /**
  * The alert-triage agent's tool server, at /ops/triage/mcp (docs/operations/triage-agent.md). The agent runs on
@@ -151,6 +151,8 @@ export interface TriageConfig {
   opsTools?: OpsTool<any>[];
   /** How often the agent's spend limit is looked at (hourly); tests call resetSpend themselves. */
   spendIntervalMs?: number;
+  /** How long the GitHub token exchange may take before it answers 503 (4 s: camelRun gives an attempt 5); tests shorten it. */
+  exchangeDeadlineMs?: number;
   /**
    * AWS alarms as occurrences: on each tick, CloudWatch's alarms whose names start with one of `prefixes` are read
    * (`list`: DescribeAlarms, src/ops/triage-alarms.ts) and kept in triage_occurrences. `region` is part of their
@@ -161,6 +163,16 @@ export interface TriageConfig {
 
 /** A write the rules refuse: the model is told why, and it is recorded. */
 class Refused extends Error {}
+
+/** New GitHub read tokens the exchange makes in an hour: one lasts an hour, so more than a few means something is asking in a loop. */
+const EXCHANGE_PER_HOUR = 12;
+/** After GitHub fails a read token, how long it is left alone: camelRun's three tries in eight seconds are then one or two requests to GitHub, not three. */
+const EXCHANGE_FAILURE_PAUSE_MS = 3_000;
+/** A JWT's claims, unverified: only ever to turn a request away sooner, never to let one in. */
+function claimsOf(token: string | undefined): Record<string, unknown> | undefined {
+  try { return JSON.parse(Buffer.from(token!.split(".")[1]!, "base64url").toString()) as Record<string, unknown>; } catch { return undefined; }
+}
+const unauthorized = (why: string) => new Response(JSON.stringify({ error: why }), { status: 401, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 const CODE_LINE = /^\s*(?:import\s.+\sfrom\s|import\s*[{("']|export\s+(?:default|const|function|class|interface|type|async)\b|(?:const|let|var)\s+[\w${},\s[\]]+=|(?:async\s+)?function\s*\*?\s*\w*\s*\(|(?:public|private|protected|static|readonly)\s+\w|class\s+\w+.*\{|interface\s+\w+.*\{|type\s+\w+\s*=|return\b.*;|(?:if|for|while|switch|catch)\s*\(.*\)\s*\{|\}\s*(?:else|catch|finally)\b|await\s+\w|def\s+\w+\s*\(|from\s+\S+\s+import\s|#include\s|package\s+\w|fn\s+\w+\s*\(|(?:create|alter)\s+table\s|[)\]}]+;?\s*$|\w[\w.]*\(.*\)\s*;\s*$|.*=>\s*\{\s*$|.*[{;]\s*$)/;
 
@@ -225,6 +237,14 @@ export class Triage {
   /** The triage agent's id in camelRun, as last looked up by its key, and when. */
   private agent?: { id: string | null; at: number };
   private labelled?: Promise<void>;
+  private tenantId?: string;
+  /** For the exchange: the triage agent's id and its definition's, as last asked of camelRun, and when. */
+  private exchanger?: { agent: string; definition: string; at: number };
+  /** The read token last made for the exchange, in memory only, and when each of the last hour's was made. */
+  private readToken?: { token: string; expiresAt: Date };
+  private minted: number[] = [];
+  private minting?: Promise<{ token: string; expiresAt: Date }>;
+  private mintFailedUntil = 0;
   private polled = false;
   private timer?: NodeJS.Timeout;
 
@@ -239,6 +259,8 @@ export class Triage {
 
   /** /ops/triage/mcp: the tools over MCP, each request's identity token checked first (a 401 without a good one). */
   async handler(request: Request): Promise<Response> {
+    // A token camelRun made to fetch a credential (its `exchange` claim) is for that endpoint alone: never a tool call's.
+    if (claimsOf(bearerToken(request))?.exchange !== undefined) return unauthorized("This token is for a credential exchange, not for these tools");
     let serve: (request: Request) => Promise<Response>;
     try {
       serve = await (this.server ??= (async () => {
@@ -254,6 +276,97 @@ export class Triage {
       return new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     return serve(request);
+  }
+
+  /**
+   * POST /ops/triage/github-token: camelRun's credential exchange for GitHub's MCP server (`auth.type: "exchange"` in
+   * the agent's definition, githubSource). camelRun asks with an identity token of its own; the answer is a GitHub
+   * token to read the one repository with (GitHubApp.readToken), good for an hour, which camelRun keeps in memory and
+   * sends GitHub's server. Checked, in this order, and refused with a 401 or 403 saying why:
+   * - the token: signed by camelRun, not expired, for this endpoint's own audience, from our tenant (anyone can make a
+   *   tenant and point an exchange here: this is the check that matters);
+   * - that it is an exchange token (its `exchange` claim: a tool call's token has none, so one can't be replayed here)
+   *   for GitHub's server as we name it, at GitHub's URL: what camelRun signed, not what the body says;
+   * - who asks: the triage agent itself (its context, its id under the agent's key, its definition), or camelRun
+   *   saving the triage agent's own definition (no agent in the token: the definition is its subject), and nobody else.
+   * The token is the same for both, and as narrow. One is kept here while it has over a quarter of an hour left, so
+   * asking again costs GitHub nothing, and requests that arrive together share one request to GitHub. Past
+   * EXCHANGE_PER_HOUR new ones an hour it is refused for good (a 403: camelRun retries a 429, and this is not
+   * something a retry changes); only tokens GitHub gave count, and after a failure GitHub is left alone a few seconds.
+   * The whole answer takes at most `exchangeDeadlineMs`: camelRun gives an attempt five seconds and then asks again,
+   * so past the deadline it is a 503 at once, while a token still on its way is kept for that next attempt.
+   * Each answer is logged, without the token.
+   */
+  async exchange(request: Request): Promise<Response> {
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    if (request.method !== "POST") return json(405, { error: "POST" });
+    const refuse = (status: number, why: string, extra: Record<string, unknown> = {}) => {
+      console.error(JSON.stringify({ type: "triage_github_token", outcome: "refused", status, why, ...extra }));
+      return json(status, { error: why });
+    };
+    const { camelRun, runtime, publicUrl, github } = this.config;
+    const deadline = AbortSignal.timeout(this.config.exchangeDeadlineMs ?? 4_000);
+    const unavailable = (error: unknown) => { console.error(JSON.stringify({ type: "triage_github_token", outcome: "unavailable", error: scrub(error, 200) })); return json(503, { error: "unavailable: try again" }); };
+    let tenant: string;
+    try { tenant = this.tenantId ??= await camelRun.tenant(deadline); }
+    catch (error) { return unavailable(error); }
+    const bearer = bearerToken(request);
+    if (!bearer) return refuse(401, "no token");
+    let verified: Awaited<ReturnType<typeof verifyRuntimeToken>>;
+    try { verified = await verifyRuntimeToken(bearer, { runtime: runtime.url, tenant, audience: githubTokenAudience(tenant, publicUrl), ...(runtime.fetch ? { fetch: runtime.fetch } : {}) }); }
+    catch { return refuse(401, "the token is not camelRun's for this endpoint"); }
+    const claims = verified.claims as { exchange?: { server?: unknown; url?: unknown }; agent?: unknown; definition?: unknown; sub?: unknown };
+    if (!claims.exchange || typeof claims.exchange !== "object") return refuse(401, "not an exchange token");
+    if (claims.exchange.server !== GITHUB_MCP_SOURCE || claims.exchange.url !== GITHUB_MCP_URL) return refuse(403, "this endpoint gives a token for GitHub's read-only MCP server only");
+    // The triage agent, as camelRun has it under its key, and the definition it was made from: asked again after a
+    // minute, and at once while there is none (the setup script may have made it a moment ago).
+    let known = this.exchanger && Date.now() - this.exchanger.at < 60_000 ? this.exchanger : undefined;
+    if (!known) {
+      try {
+        const agent = await camelRun.agentId(triageKey(publicUrl), deadline);
+        const definition = agent ? await camelRun.agentDefinition(agent, deadline) : null;
+        if (agent && definition) known = this.exchanger = { agent, definition, at: Date.now() };
+      } catch (error) { return unavailable(error); }
+    }
+    if (!known || claims.definition !== known.definition) return refuse(403, "not the triage agent's definition", { definition: String(claims.definition ?? "").slice(0, 60) });
+    const { agent, definition } = known;
+    const saving = claims.agent === definition && claims.sub === definition;
+    const itself = verified.agent === agent && verified.context?.triage === TRIAGE_CONTEXT.triage && !verified.parentAgentId && !verified.rootAgentId;
+    if (!saving && !itself) return refuse(403, "not the triage agent", { agent: String(claims.agent ?? "").slice(0, 60) });
+    const caller = saving ? "definition save" : "agent";
+    const give = (token: { token: string; expiresAt: Date }, minted: boolean) => {
+      console.log(JSON.stringify({ type: "triage_github_token", outcome: "given", caller, minted, ...(minted ? { repo: github.repository } : {}), expiresAt: token.expiresAt.toISOString() }));
+      return json(200, { token: token.token, expiresAt: token.expiresAt.toISOString() });
+    };
+
+    if (this.readToken && this.readToken.expiresAt.getTime() - Date.now() > 15 * 60_000) return give(this.readToken, false);
+    let joined = true;
+    if (!this.minting) {
+      joined = false;
+      const hour = Date.now() - 3_600_000;
+      this.minted = this.minted.filter(at => at > hour);
+      // Final, not "try again": nothing changes within camelRun's retries, and a definition save should say why.
+      if (this.minted.length >= EXCHANGE_PER_HOUR) return refuse(403, `${EXCHANGE_PER_HOUR} GitHub tokens were made this hour, the most in one: none until the oldest is an hour old`);
+      if (Date.now() < this.mintFailedUntil) return unavailable("GitHub failed a moment ago");
+      // One request to GitHub however many ask at once (camelRun's retries, its nodes); only a token given counts.
+      this.minting = github.readToken().then(token => {
+        this.readToken = token;
+        this.minted.push(Date.now());
+        return token;
+      }, error => { this.mintFailedUntil = Date.now() + EXCHANGE_FAILURE_PAUSE_MS; throw error; }).finally(() => { this.minting = undefined; });
+      this.minting.catch(() => {});
+    }
+    try {
+      const token = await Promise.race([this.minting, new Promise<never>((_, reject) => {
+        if (deadline.aborted) reject(new Error("the deadline passed"));
+        deadline.addEventListener("abort", () => reject(new Error("the deadline passed")), { once: true });
+      })]);
+      return give(token, !joined);
+    } catch (error) {
+      // GitHub refusing (the App lacks the permission, was removed) is told as it is; GitHub down or slow is a 503, for camelRun to try again.
+      if (error instanceof GitHubError && error.status >= 400 && error.status < 500) return refuse(403, scrub(error, 200));
+      return unavailable(error);
+    }
   }
 
   /** The agent's spend limit is looked at now and every hour: set afresh on each new UTC day (resetSpend). */
