@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { picksHere } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
-import { type Anchor, dismiss, dismissed as readDismissed, releaseCard } from "@/lib/release-cards";
+import { type Anchor, dismiss, dismissed as readDismissed, publishSummary, releaseCard } from "@/lib/release-cards";
 import { BLURPLE, Embed, GREEN } from "./cards";
 
 /** How long a card that sent the person to Discord's screen looks for the bot in a channel (it checks every few seconds). */
@@ -52,7 +52,13 @@ const CAPABILITY = {
   edits: "see messages edited and deleted in its channels",
 } as const;
 
-/** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */
+/** While the changes load: what's live, and nothing more. */
+const NO_CHANGES = { files: [], commands: { added: [], removed: [] } };
+
+/**
+ * Publish vN: what the saved code changes since live for people using the bot (its files behind Details), and one
+ * click to release it (the click is the approval).
+ */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const client = useQueryClient();
   const changes = useQuery({
@@ -66,10 +72,11 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     },
   });
+  const [details, setDetails] = useState(false);
+  const detailsId = useId();
   const next = changes.data?.nextVersion;
   const files = changes.data?.files ?? [];
   const capabilities = changes.data?.capabilities ?? [];
-  const shown = files.slice(0, 5);
   return (
     <section aria-label={`Publish @${bot.name}`} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={GREEN}>
@@ -78,20 +85,25 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           {next ? ` as version ${next}` : ""}?
         </p>
         <p className="text-[13px] text-muted-foreground">
-          {bot.releasedVersion === null ? "It isn't live yet." : `Live is version ${bot.releasedVersion}.`}{" "}
+          {publishSummary(bot, changes.data ?? NO_CHANGES)}
           {files.length ? (
             <>
-              Changed:{" "}
-              {shown.map((file, index) => (
-                <span key={file.path}>
-                  {index ? ", " : ""}
-                  <code className="font-mono text-[12px] text-dc-text">{file.path}</code> {CHANGE[file.change]}
-                </span>
-              ))}
-              {files.length > shown.length ? `, and ${files.length - shown.length} more` : ""}.
+              {" "}
+              <button type="button" aria-expanded={details} aria-controls={details ? detailsId : undefined} onClick={() => setDetails(!details)} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                Details
+              </button>
             </>
           ) : null}
         </p>
+        {details && files.length ? (
+          <ul id={detailsId} className="rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {files.map((file) => (
+              <li key={file.path}>
+                {file.path} {CHANGE[file.change]}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {capabilities.length ? (
           <p className="text-[13px] text-muted-foreground">
             It asks Discord to let it{" "}

@@ -1972,7 +1972,7 @@
     },
     "/api/bots/{id}/changes": {
       "get": {
-        "summary": "What publishing now would release: the next version and the code files changed since the live one",
+        "summary": "What publishing now would release: the next version, and the code files and commands changed since the live one",
         "operationId": "getApiBotsBy_idChanges",
         "parameters": [
           {
@@ -4884,13 +4884,36 @@
               ]
             },
             "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels)"
+          },
+          "commands": {
+            "type": "object",
+            "properties": {
+              "added": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "removed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "added",
+              "removed"
+            ],
+            "description": "Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"
           }
         },
         "required": [
           "live",
           "nextVersion",
           "files",
-          "capabilities"
+          "capabilities",
+          "commands"
         ]
       },
       "BotReach": {

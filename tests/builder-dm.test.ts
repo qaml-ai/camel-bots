@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, publishSummary } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -234,6 +234,25 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
 });
 
+test("a Publish card says what it changes for people using the bot, as the web chat's does", () => {
+  const changes = (added: string[], removed: string[] = [], files = [{}]) => ({ nextVersion: 3, files, commands: { added, removed } });
+  const penny = { name: "penny", app: null, releasedVersion: null, bindings: [] };
+  const mochi = { name: "mochi", app: null, releasedVersion: 2, bindings: [{}] };
+  assert.equal(publishSummary(penny, changes(["welcome", "Rules"])), "It isn't live yet. People will be able to use /penny welcome and /penny rules once you publish it and add it to a server.");
+  // Already in a channel though never published: publishing is all it takes.
+  assert.equal(publishSummary({ ...penny, bindings: [{}] }, changes(["welcome"])), "It isn't live yet. People will be able to use /penny welcome once you publish it.");
+  assert.equal(publishSummary(penny, changes([])), "It isn't live yet.");
+  assert.equal(publishSummary(mochi, changes(["help"], ["ping"])), "Version 2 is live right now. Version 3 adds /mochi help and removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes(["help"])), "Version 2 is live right now. Version 3 adds /mochi help.");
+  assert.equal(publishSummary(mochi, changes([], ["ping"])), "Version 2 is live right now. Version 3 removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes([])), "Version 2 is live right now. Version 3 updates its code.");
+  assert.equal(publishSummary(mochi, changes([], [], [])), "Version 2 is live right now.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b and /mochi c.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
+  // On its own app, its commands are top-level.
+  assert.equal(publishSummary({ ...mochi, app: { id: "1" } }, changes(["Roll"])), "Version 2 is live right now. Version 3 adds /roll.");
+});
+
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {
   const ana = await signIn("ana");
   const created = await call(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" });
@@ -328,7 +347,7 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   const isCard = (request: { body: { content?: string } }) => request.body.content?.startsWith("**Publish @tally as version 1?**");
   await until(() => posts("ana").some(isCard), 8000);
   const card = posts("ana").find(isCard)!;
-  assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# Changed: `bot.ts` added");
+  assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# It isn't live yet. People will be able to use /tally hello once you publish it and add it to a server.\n-# Details: ||`bot.ts` added||");
   assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Publish v1", style: 3, custom_id: `cb:p:${bot.id}` }]);
 
   // Not someone else's to publish.
