@@ -240,6 +240,76 @@ test("Health: the figures, findings and nodes, camelRun's spend and the profiler
   await expect(profiler.getByRole("meter", { name: "Bot profiler spend of this month's cap" })).toHaveAttribute("aria-valuenow", "2");
 });
 
+test("Health's spend: the month at its pace, per builder and per bot, each day by what it went to, who and which bots; the team kept apart unless counted in", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=health`);
+  const figures = page.getByRole("region", { name: "Spend figures" });
+  // The month against camelRun's cap, at the last 7 days' pace; and what the days cost per builder and per bot used.
+  await expect(figures.getByText("This month, at this pace")).toBeVisible();
+  await expect(figures.getByText(/^\$521 so far of the \$1,000 cap · \$[\d.,]+ a day, the last 7 days$/)).toBeVisible();
+  await expect(figures.getByRole("meter", { name: "This month's spend at this pace, of camelRun's cap" })).toBeVisible();
+  await expect(figures.getByText(/^camel-builder and test runs, \d+ people messaged it, team accounts left out$/)).toBeVisible();
+  await expect(figures.getByText(/^bots' own AI, \d+ bots in use, team accounts left out$/)).toBeVisible();
+
+  const perDay = card(page, "Spend per day");
+  await expect(perDay.getByRole("img", { name: /^AI spend per day: \$[\d,]+\.\d\d in 30 days$/ })).toBeVisible();
+  const legend = perDay.getByRole("list", { name: "Legend" });
+  for (const part of ["camel-builder", "Test runs", "Bots' own AI", "Team accounts", "Not matched to anyone"]) await expect(legend.getByText(part, { exact: true })).toBeVisible();
+  // What the days can't say, plainly.
+  await expect(perDay.getByText(/^Before \w+ \d+, camel-builder's spend is rebuilt from its chat history/)).toBeVisible();
+  await expect(perDay.getByText(/we counted \$[\d.]+ more than camelRun did/)).toBeVisible();
+  // The table view: each day's parts and camelRun's total, in dollars.
+  await perDay.getByText("Table view").click();
+  await expect(perDay.getByRole("columnheader", { name: "camelRun's total" })).toBeVisible();
+  await expect(perDay.getByRole("cell", { name: /^\$[\d,]+\.\d\d$/ }).first()).toBeVisible();
+
+  const spenders = page.getByRole("table", { name: "Top spenders" });
+  await expect(spenders.getByRole("row").nth(1)).toBeVisible();
+  await expect(spenders.getByText("team", { exact: true })).toHaveCount(0);
+  const bots = page.getByRole("table", { name: "Most expensive bots" });
+  await expect(bots.getByText("team-test")).toHaveCount(0);
+  // Counted in: the team's spend joins everyone's, and its accounts and bots are listed.
+  await page.getByText("Count team accounts").click();
+  await expect(legend.getByText("Team accounts", { exact: true })).toHaveCount(0);
+  await expect(bots.getByText("team-test")).toBeVisible();
+  await expect(figures.getByText(/team accounts left out/)).toHaveCount(0);
+  await page.getByRole("group", { name: "Spend days shown" }).getByRole("button", { name: "7 days" }).click();
+  await expect(perDay.getByRole("img", { name: /in 7 days$/ })).toBeVisible();
+  await expect(figures.getByText("In these 7 days")).toBeVisible();
+
+  // A spender opens their row in Usage's Top builders.
+  const first = spenders.getByRole("row").nth(1).getByRole("button");
+  const name = (await first.textContent())!;
+  await first.click();
+  await expect(page).toHaveURL(/tab=usage/);
+  const opened = page.getByRole("table", { name: "Top builders" }).getByRole("button", { name, expanded: true });
+  await expect(opened).toBeVisible();
+  await expect(opened).toBeFocused();
+  // And a bot, Usage's bots table, searched for it.
+  await page.getByRole("tab", { name: "Health" }).click();
+  const bot = page.getByRole("table", { name: "Most expensive bots" }).getByRole("row").nth(1).getByRole("button").first();
+  const botName = (await bot.textContent())!;
+  await bot.click();
+  await expect(page.getByRole("searchbox", { name: "Search bots, owners or what they do" })).toHaveValue(botName);
+  await expect(page.getByRole("table", { name: "Bots", exact: true }).getByRole("row").nth(1)).toContainText(botName);
+});
+
+test("Health's spend just after the release, and on a server without it: calm, true notes; never a failure", async ({ page }) => {
+  await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=health");
+  const perDay = card(page, "Spend per day");
+  await expect(perDay.getByRole("img", { name: "AI spend per day: camelRun's total not known for these 30 days" })).toBeVisible();
+  await expect(perDay.getByText(/^camelRun's daily total hasn't been read yet \(it is read every 5 minutes\)/)).toBeVisible();
+  await expect(perDay.getByText(/^Before \w+ \d+, camel-builder's spend will be rebuilt from its chat history: it shows here once that's done\.$/)).toBeVisible();
+  await expect(perDay.getByRole("list", { name: "Legend" }).getByText("Not matched to anyone")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Spend figures" }).getByText("camelRun's daily total isn't read yet")).toBeVisible();
+
+  await page.goto("/ops?mock=seeded&fast&mockOps=old&tab=health");
+  for (const name of ["Spend per day", "Top spenders", "Most expensive bots"]) {
+    await expect(card(page, name).getByText(/^Shows once the server is updated/)).toBeVisible();
+    await expect(card(page, name).getByRole("alert")).toHaveCount(0);
+  }
+  await expect(page.getByRole("region", { name: "Spend figures" }).getByText("Shows once the server is updated")).toHaveCount(4);
+});
+
 test("the team reaches it from the account menu; nobody else sees it there", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockOps=team");
   const icons = () => page.locator('link[rel="icon"]').evaluateAll((links) => links.map((link) => link.getAttribute("href")));

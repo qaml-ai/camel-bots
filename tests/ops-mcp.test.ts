@@ -103,6 +103,11 @@ await db.query("insert into bot_releases (bot, version) values ('b00000000000000
 // Its profile (src/ops/profiler.ts): what the team may see, and an error it may not.
 await db.query(`insert into bot_insights (bot, version, input_hash, prompt_version, status, category, tags, summary, features, risk, model, cost_usd, error)
   values ('b00000000000000e1', 1, 'h', 1, 'done', 'games', '{}', 'Rolls dice for the server', '{slash_commands,ai_agents,tools}', 'none', 'openai/gpt-6-luna', 0.003, $1)`, [SECRETS.profileError]);
+// What she and her bot cost (src/ops/spend.ts): money by day, person and bot, never what anyone wrote.
+await db.query("insert into builder_spend_daily (owner, day, agent, usd, source) values ($1, (now() at time zone 'utc')::date - 1, 'agent-eve', 0.42, 'limit')", [EVE.id]);
+await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date - 1, 0.05)", [EVE.id]);
+await db.query("insert into bot_ai_spend (bot, day, usd) values ('b00000000000000e1', (now() at time zone 'utc')::date - 1, 0.3), ('b00000000000000a1', (now() at time zone 'utc')::date - 1, 0.1)");
+await db.query("insert into camelrun_usage_daily (day, model, kind, cost) values ((now() at time zone 'utc')::date - 1, 'anthropic/claude-sonnet-5', 'turn', 1)");
 await db.query("insert into discord_bindings (guild, bot, channels) values ('100000000000000001', 'b00000000000000e1', '{200000000000000001}')");
 // Her app's bot is in her own server; the camel app is in someone else's community, with no bot of ours bound there.
 await db.query("insert into app_guilds (app, guild, name, installed, member_count, locale, owner_id) values ('600000000000000001', '100000000000000001', 'Eve''s place', true, 12, 'en-GB', $1)", [EVE.id]);
@@ -443,6 +448,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }],
+    ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
@@ -454,7 +460,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   }
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
-    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0"]) {
+    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1"]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
     assert.equal((await response.json()).error.code, "invalid_request");
