@@ -3,7 +3,7 @@ import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, CAMEL_PROFILE, camelProfileSchema, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, CAMEL_PROFILE, camelProfileSchema, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema,
   opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
@@ -53,6 +53,7 @@ export const realApi: Api = {
     await request("POST", "/auth/logout");
   },
   guilds: () => json(guildSchema.array(), "GET", "/api/guilds"),
+  camelBot: () => json(camelBotSchema, "GET", "/api/camel-bot"),
   channels: (guildId, botId) => json(channelSchema.array(), "GET", `/api/guilds/${enc(guildId)}/channels${botId ? `?bot=${enc(botId)}` : ""}`),
 
   bots: () => json(bots, "GET", "/api/bots"),

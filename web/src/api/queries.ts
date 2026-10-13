@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import { ApiError, CAMEL_PROFILE, type Bot, type BotPatch, type CamelProfile, type DiscordApp, type Guild } from "./types";
+import { ApiError, CAMEL_BOT, CAMEL_PROFILE, type Bot, type BotPatch, type CamelBotProfile, type CamelProfile, type DiscordApp, type Guild } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -28,6 +28,14 @@ export const keys = {
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
+/**
+ * camelBot, Camel's app's own Discord user (`GET /api/camel-bot`): its stand-in (`CAMEL_BOT`: no pictures) until it's
+ * known, and when Discord can't say.
+ */
+export function useCamelBot(): CamelBotProfile {
+  const query = useQuery({ queryKey: ["camel-bot"], queryFn: () => api.camelBot(), staleTime: 60 * 60_000, retry: false });
+  return query.data ?? CAMEL_BOT;
+}
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
 const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
 /**

@@ -98,6 +98,34 @@
         }
       }
     },
+    "/api/camel-bot": {
+      "get": {
+        "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
+        "operationId": "getApiCamelbot",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CamelBot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ops/{tool}": {
       "get": {
         "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend and blockers): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone)",
@@ -2698,6 +2726,39 @@
             "type": "boolean"
           }
         }
+      },
+      "CamelBot": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name as Discord shows it: camelBot"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Its username as profiles show it in small print: camelBot#8972"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bannerUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bio": {
+            "nullable": true,
+            "description": "Its About me",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tag",
+          "avatarUrl",
+          "bannerUrl",
+          "bio"
+        ]
       },
       "Guild": {
         "type": "object",

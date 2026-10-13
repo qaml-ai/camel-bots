@@ -16,6 +16,7 @@ import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
 import { appHealth, avatarUrl, bannerUrl } from "./apps.ts";
+import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
@@ -328,11 +329,14 @@ export class Bots {
   readonly schedules: PreviewSchedules;
   /** Their per-server profiles on the shared app. */
   readonly profiles: ServerProfiles;
+  /** The shared app's own Discord user, camelBot (src/api/camel-bot.ts). */
+  readonly camelBot: CamelBot;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
+    this.camelBot = new CamelBot(deps.rest);
   }
 
   #camel: { at: number; profile: Promise<CamelProfile> } | null = null;
