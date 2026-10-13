@@ -8,7 +8,7 @@ import type { Mailer } from "../api/issue-reports.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { opsTools, type OpsTool } from "./mcp.ts";
 import { CHECK_CLASS } from "./watcher.ts";
-import type { Alarm, AlarmLister } from "./triage-alarms.ts";
+import type { Alarm, AlarmChange, AlarmHistory, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue } from "./triage-github.ts";
 import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
 
@@ -64,13 +64,20 @@ export interface TriageLimits {
   userFaultHours: number;
   /** A problem back within this many days of its issue closing reopens that issue; later, it is a new one. Also how far back resolved occurrences are shown. */
   recurDays: number;
+  /**
+   * An alarm that fired and cleared by itself gets an issue only when it has fired this many times in 24 hours
+   * (TRIAGE_ALARM_BLIP_TIMES), or stayed in ALARM this many minutes (TRIAGE_ALARM_BLIP_MINUTES). One still in ALARM
+   * gets its issue at once, as before.
+   */
+  alarmBlipTimes: number;
+  alarmBlipMinutes: number;
   /** GitHub failures in a row that open the breaker, and for how long (a 403 or 429 opens it at once). */
   githubFailures: number;
   breakerMinutes: number;
 }
 export const TRIAGE_LIMITS: Readonly<TriageLimits> = {
   issuesPerRun: 5, issuesPerDay: 20, writesPerRun: 20, writesPerDay: 60, closesPerRun: 5, commentHours: 6, reopensPerDay: 2, resolveGraceMinutes: 60,
-  promptsPerDay: 40, digestsPerDay: 1, userFaultBots: 3, userFaultHours: 24, recurDays: 14, githubFailures: 3, breakerMinutes: 30,
+  promptsPerDay: 40, digestsPerDay: 1, userFaultBots: 3, userFaultHours: 24, recurDays: 14, alarmBlipTimes: 3, alarmBlipMinutes: 10, githubFailures: 3, breakerMinutes: 30,
 };
 
 /** Every label the tools may put on an issue; `triage` is on each one. */
@@ -97,6 +104,13 @@ const TODAY = "(now() at time zone 'utc')::date";
 /** The most alarms one tick reads from CloudWatch: past it the poll is cut short, says so, and resolves nothing it did not see. */
 const MAX_ALARMS = 300;
 const ALARM_PREFIX = /^[A-Za-z0-9_.-]{3,100}$/;
+/** How far back the first poll ever reads the alarms' history. */
+const FIRST_LOOKBACK_MS = 30 * 60_000;
+/** The next poll reads from this long before the last one began: a change CloudWatch showed late is not lost, and one read twice changes nothing. */
+const MARK_OVERLAP_MS = 2 * 60_000;
+/** Alarms whose history one tick reads (each a request of its own), and pages of a hundred changes for one alarm. */
+const MAX_MOVED = 40;
+const HISTORY_PAGES = 3;
 /** An AWS alarm's name as part of a key: what a key may hold, the rest replaced. */
 const alarmSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/-{2,}/g, "-").slice(0, 120) || "_";
 /** The problem an AWS alarm is: its own, by its name (each alarm watches one thing). */
@@ -158,7 +172,7 @@ export interface TriageConfig {
    * (`list`: DescribeAlarms, src/ops/triage-alarms.ts) and kept in triage_occurrences. `region` is part of their
    * keys. Off without it.
    */
-  alarms?: { prefixes: string[]; region: string; list: AlarmLister };
+  alarms?: { prefixes: string[]; region: string; list: AlarmLister; history: AlarmHistory };
 }
 
 /** A write the rules refuse: the model is told why, and it is recorded. */
@@ -223,6 +237,8 @@ interface Problem {
   key: string; class: string; check: string; open: number; affected: number; total: number; critical: boolean; oldest_open: Date | null;
   /** Every occurrence resolved, and for the grace period. */
   settled: boolean; aged: boolean; undrafted: number;
+  /** For an alarm: when it went to ALARM in the last 24 hours, and how long its last firing lasted and when it began (if it is over). */
+  alarm_times: Date[]; lasted_minutes: number | null; last_opened: Date | null;
 }
 interface Call { agent: string; run: string; idempotencyKey: string }
 /** What one write did, from inside its transaction: the tool's answer and what to record. */
@@ -245,7 +261,6 @@ export class Triage {
   private minted: number[] = [];
   private minting?: Promise<{ token: string; expiresAt: Date }>;
   private mintFailedUntil = 0;
-  private polled = false;
   private timer?: NodeJS.Timeout;
 
   constructor(config: TriageConfig) {
@@ -543,8 +558,12 @@ export class Triage {
         min(opened_at) filter (where resolved_at is null) as oldest_open,
         coalesce(bool_and(resolved_at < now() - make_interval(mins => $2)), false) as settled,
         coalesce(min(opened_at) filter (where resolved_at is null) < now() - make_interval(hours => $3), false) as aged,
-        count(*) filter (where resolved_at is null and draft is null)::int as undrafted
-      from triage_occurrences where (resolved_at is null or resolved_at > now() - make_interval(days => $4)) and ($1::text is null or problem = $1)
+        count(*) filter (where resolved_at is null and draft is null)::int as undrafted,
+        (select coalesce(array_agg(e.at order by e.at), '{}') from triage_alarm_events e join triage_occurrences a using (finding)
+          where a.problem = o.problem and e.state = 'ALARM' and e.at > now() - interval '24 hours') as alarm_times,
+        max(extract(epoch from resolved_at - opened_at) / 60) filter (where source = 'alarm' and resolved_at > now() - interval '24 hours')::float as lasted_minutes,
+        max(opened_at) filter (where source = 'alarm') as last_opened
+      from triage_occurrences o where (resolved_at is null or resolved_at > now() - make_interval(days => $4)) and ($1::text is null or problem = $1)
       group by problem order by problem`, [key ?? null, this.limits.resolveGraceMinutes, this.limits.userFaultHours, this.limits.recurDays]);
     return rows as Problem[];
   }
@@ -553,9 +572,17 @@ export class Triage {
    * Whether a problem gets an issue now. Ours (a platform fault), a product signal or a quiet one: with its first open
    * occurrence. A user's fault: only once enough bots have it, or one has had it long enough; below that its
    * occurrences are recorded, each with a draft reply for its owner (draft_reply), and no issue.
+   * An alarm that is over (it fired and cleared, often between two ticks): only when that is a pattern or was an
+   * outage: it fired `alarmBlipTimes` times in 24 hours, or its last firing lasted `alarmBlipMinutes`. A single
+   * short blip is recorded and wakes nobody. `since`: when its issue was last closed; what came before was dealt with.
    */
-  private eligible(problem: Problem): boolean {
-    if (!problem.open) return false;
+  private eligible(problem: Problem, since?: Date | null): boolean {
+    if (!problem.open) {
+      if (!problem.key.startsWith("alarm:")) return false;
+      const after = since?.getTime() ?? 0;
+      return problem.alarm_times.filter(at => at.getTime() > after).length >= this.limits.alarmBlipTimes
+        || (problem.lasted_minutes !== null && problem.lasted_minutes >= this.limits.alarmBlipMinutes && (problem.last_opened?.getTime() ?? 0) > after);
+    }
     return problem.class !== "user_fault" || problem.affected >= this.limits.userFaultBots || problem.aged;
   }
 
@@ -697,7 +724,7 @@ export class Triage {
     }
 
     if (!row) {
-      if (problem && !problem.open) throw new Refused(`Every occurrence of ${key} is resolved: there is nothing to open an issue for`);
+      if (problem && !problem.open && !this.eligible(problem)) throw new Refused(`Every occurrence of ${key} is resolved: there is nothing to open an issue for`);
       if (problem && !this.eligible(problem)) {
         throw new Refused(`${key} is a user's fault with ${problem.affected} ${problem.affected === 1 ? "bot" : "bots"} affected, for under ${this.limits.userFaultHours} hours: below the line for an issue (${this.limits.userFaultBots} bots, or one for ${this.limits.userFaultHours} hours). Its occurrences are recorded. Write each owner a draft with draft_reply instead.`);
       }
@@ -724,7 +751,7 @@ export class Triage {
     const requesters = [...new Set([...row.requesters, ...asked])].slice(0, MAX_REQUESTERS);
     const merged = [...new Set([...row.labels, ...labels])];
     if (row.state === "closed") {
-      if (problem && !problem.open) throw new Refused(`Every occurrence of ${key} is resolved: its issue stays closed`);
+      if (problem && !problem.open && !this.eligible(problem, row.closed_at)) throw new Refused(`Every occurrence of ${key} is resolved: its issue stays closed`);
       if (live?.state_reason === "not_planned") throw new Refused(`Issue #${row.number} for ${key} was closed as not planned by a person: it stays closed. Mention it in your summary instead.`);
       if (row.reopens_today >= this.limits.reopensPerDay) throw new Refused(`The issue for ${key} was reopened ${row.reopens_today} times today already: it is flapping. Leave it closed until tomorrow and say so in your summary.`);
       await this.cap(sql, call.run);
@@ -931,10 +958,12 @@ export class Triage {
     const rows = problems.map(problem => {
       const issue = issueOf.get(problem.key);
       issueOf.delete(problem.key);
-      const eligible = this.eligible(problem);
+      const eligible = this.eligible(problem, issue?.state === "closed" ? issue.closed_at : null);
+      const brief = !problem.open && problem.key.startsWith("alarm:") && !eligible && !issue;
       const next = issue?.state === "open"
         ? !problem.open && problem.settled ? "close_issue: every occurrence is resolved" : problem.critical && issue.severity !== "critical" || problem.affected >= 2 * Math.max(issue.noted, 1) ? "comment_issue: it materially changed" : "nothing: its list keeps itself up to date"
-        : issue && problem.open ? "upsert_issue: it is back, and reopens its issue" : eligible ? "upsert_issue: it has no issue yet"
+        : issue && (problem.open || eligible) ? "upsert_issue: it is back, and reopens its issue" : eligible ? "upsert_issue: it has no issue yet"
+        : brief ? `nothing: a brief alarm, over by itself (${problem.alarm_times.length} in 24 hours); recorded`
         : problem.open ? (problem.undrafted ? "draft_reply for each occurrence without one: below the line for an issue" : "nothing: below the line for an issue, drafts written") : "nothing: resolved";
       return {
         key: problem.key, class: problem.class, check: problem.check, severity: problem.critical ? "critical" : "warn", open: problem.open, affected: problem.affected, occurrences: problem.total,
@@ -1084,80 +1113,156 @@ export class Triage {
   }
 
   /**
-   * CloudWatch's alarms now, for the tick: every alarm whose name starts with one of the configured prefixes, page by
-   * page, MAX_ALARMS at most. Null when alarms are off, or when AWS could not be read: then nothing about any alarm
-   * is changed (a failure is not "all clear"), and the tick goes on.
+   * CloudWatch's alarms, for the tick. Null when alarms are off, or when their state could not be read: then nothing
+   * about any alarm is changed (a failure is not "all clear"), and the tick goes on.
+   * - Their state now: every alarm whose name starts with one of the configured prefixes (DescribeAlarms), page by
+   *   page, MAX_ALARMS at most.
+   * - What changed since the last poll: for each alarm whose state changed after the mark (its StateUpdatedTimestamp
+   *   says so, at no extra cost) and whose latest change is not applied yet, its history since then
+   *   (DescribeAlarmHistory, which takes one alarm or the whole account, not a prefix). On a quiet tick that is no
+   *   call at all, and never another product's alarms; a storm is MAX_MOVED alarms a tick, the rest at the next. So an alarm that went to ALARM and back between two ticks is seen.
+   * The mark (triage_state.alarms_polled_at) is every node's and outlives a redeploy; the first poll looks back
+   * FIRST_LOOKBACK_MS. `changes` is null when the history could not be read: the states are still brought in step,
+   * as before there was a history, and the mark stays where it was, so the next poll reads the same stretch again.
+   * `mark` is the new one: a little before this poll began, so a change CloudWatch was slow to show is read next time
+   * (reading one twice changes nothing).
    */
-  private async pollAlarms(): Promise<{ alarms: Alarm[]; complete: boolean } | null> {
+  private async pollAlarms(): Promise<{ alarms: Alarm[]; complete: boolean; changes: AlarmChange[] | null; mark: Date | null } | null> {
     const config = this.config.alarms;
     if (!config) return null;
     const prefixes = config.prefixes.filter(prefix => ALARM_PREFIX.test(prefix));
+    const started = Date.now();
+    let alarms: Alarm[];
+    let complete = true;
+    let since: Date;
     try {
-      const alarms = new Map<string, Alarm>();
-      let complete = true;
+      const { rows: [state] } = await this.config.db.query("select alarms_polled_at from triage_state");
+      const first = !state.alarms_polled_at;
+      since = state.alarms_polled_at ?? new Date(started - FIRST_LOOKBACK_MS);
+      const found = new Map<string, Alarm>();
       pages: for (const prefix of prefixes) {
         for (let next: string | undefined, page = 0; ; page++) {
           const answer = await config.list(prefix, next);
           // Only what was asked for: a name outside the prefixes is not ours to follow, whatever answered it.
-          for (const alarm of answer.alarms) if (typeof alarm.name === "string" && alarm.name.startsWith(prefix) && alarm.name.length <= 255) alarms.set(alarm.name, alarm);
+          for (const alarm of answer.alarms) if (typeof alarm.name === "string" && alarm.name.startsWith(prefix) && alarm.name.length <= 255) found.set(alarm.name, alarm);
           next = answer.next;
-          if (alarms.size >= MAX_ALARMS || page >= 20) { complete = !next && prefix === prefixes.at(-1); break pages; }
+          if (found.size >= MAX_ALARMS || page >= 20) { complete = !next && prefix === prefixes.at(-1); break pages; }
           if (!next) break;
         }
       }
-      if (!complete) console.error(JSON.stringify({ type: "triage_alarm_poll_cut", alarms: alarms.size, max: MAX_ALARMS }));
-      // Once per process, that it works at all: after that only changes and failures are logged.
-      if (!this.polled) { this.polled = true; console.log(JSON.stringify({ type: "triage_alarm_poll", first: true, prefixes, alarms: alarms.size })); }
-      return { alarms: [...alarms.values()].slice(0, MAX_ALARMS), complete };
+      alarms = [...found.values()].slice(0, MAX_ALARMS);
+      if (!complete) console.error(JSON.stringify({ type: "triage_alarm_poll_cut", alarms: found.size, max: MAX_ALARMS }));
+      // Once ever (not once a process): that it works at all. After that only changes and failures are logged.
+      if (first) console.log(JSON.stringify({ type: "triage_alarm_poll", first: true, prefixes, alarms: alarms.length }));
     } catch (error) {
       console.error(JSON.stringify({ type: "triage_alarm_poll_failed", error: scrub(error, 200) }));
       return null;
     }
+    try {
+      // Those whose state changed since the mark, less the ones whose latest change is applied already (read at an
+      // earlier tick that could not move the mark, or in the stretch each poll reads twice): oldest change first.
+      const recent = alarms.filter(alarm => alarm.updatedAt.getTime() > since.getTime());
+      const { rows: applied } = await this.config.db.query("select finding, max(at) as at from triage_alarm_events where finding = any($1) group by finding", [recent.map(alarm => `alarm:${config.region}:${alarmSlug(alarm.name)}`)]);
+      const latest = new Map(applied.map(row => [row.finding as string, (row.at as Date).getTime()]));
+      const moved = recent.filter(alarm => (latest.get(`alarm:${config.region}:${alarmSlug(alarm.name)}`) ?? 0) < Math.min(alarm.updatedAt.getTime(), started))
+        .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
+      const changes: AlarmChange[] = [];
+      for (const alarm of moved.slice(0, MAX_MOVED)) {
+        for (let next: string | undefined, page = 0; page < HISTORY_PAGES; page++) {
+          const answer = await config.history(alarm.name, since, next);
+          for (const change of answer.changes) if (change.name === alarm.name && change.at instanceof Date && !Number.isNaN(change.at.getTime())) changes.push(change);
+          next = answer.next;
+          if (!next) break;
+          if (page === HISTORY_PAGES - 1) console.error(JSON.stringify({ type: "triage_alarm_history_cut", alarm: scrub(alarm.name, 100), pages: HISTORY_PAGES }));
+        }
+      }
+      // More alarms changed than one tick reads: what was read is kept, and the mark stays for the rest.
+      const all = moved.length <= MAX_MOVED;
+      if (!all) console.error(JSON.stringify({ type: "triage_alarm_history_cut", moved: moved.length, max: MAX_MOVED }));
+      return { alarms, complete, changes, mark: all ? new Date(started - MARK_OVERLAP_MS) : null };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "triage_alarm_history_failed", error: scrub(error, 200) }));
+      return { alarms, complete, changes: null, mark: null };
+    }
   }
 
   /**
-   * The alarms' occurrences, brought in step with what CloudWatch said: one row per alarm (`alarm:<region>:<name>`),
-   * under its own problem `alarm:<name>`, ours to fix. ALARM opens it, or opens it again; OK resolves it, at the time
-   * the alarm itself went back to OK (so the hour before its issue may close counts from then); INSUFFICIENT_DATA
-   * changes nothing. Times are the alarm's own StateUpdatedTimestamp: a later one on an alarm still (or again) in
-   * ALARM is a flap in between, counted on the same occurrence. An alarm CloudWatch no longer has is resolved, when the
-   * poll saw everything. The name, AWS's reason and our description are kept as data, cleaned and cut.
+   * One change of an alarm's state, applied to its occurrence (`alarm:<region>:<name>`, under its own problem
+   * `alarm:<name>`, ours to fix), once: the same change again (triage_alarm_events has it) does nothing. To ALARM opens
+   * the occurrence, or opens it again, as of the change's own time; to OK resolves it as of then, so an alarm that
+   * fired and cleared between two ticks is an occurrence that arrives resolved. A change to anything else
+   * (INSUFFICIENT_DATA) is none. One that arrives after a later one was applied only counts. Returns what it did.
    */
-  private async syncAlarms(sql: Sql, polled: { alarms: Alarm[]; complete: boolean }) {
+  private async applyChange(sql: Sql, alarm: { name: string; reason?: string; description?: string }, change: { at: Date; to: string; reason?: string }): Promise<string | null> {
+    if (change.to !== "ALARM" && change.to !== "OK") return null;
     const { region } = this.config.alarms!;
-    const changes: string[] = [];
+    const finding = `alarm:${region}:${alarmSlug(alarm.name)}`;
+    const at = new Date(Math.min(change.at.getTime(), Date.now()));
+    const { rowCount } = await sql.query("insert into triage_alarm_events (finding, at, state) values ($1, $2, $3) on conflict do nothing", [finding, at, change.to]);
+    if (!rowCount) return null;
+    const { rows: [row] } = await sql.query("select resolved_at, event_at >= $2 as late from triage_occurrences where finding = $1", [finding, at]);
+    if (change.to === "OK") {
+      if (!row || row.late || row.resolved_at) return null;
+      await sql.query("update triage_occurrences set resolved_at = $2, last_seen = $2, event_at = $2 where finding = $1", [finding, at]);
+      return `${finding} resolved`;
+    }
+    const reason = scrub(change.reason ?? alarm.reason ?? "", 300);
+    const summary = scrub(`AWS alarm ${alarm.name} (${region}) went to ALARM${reason ? `: ${reason}` : ""}`, 300);
+    const detail = JSON.stringify({ region, alarm: scrub(alarm.name, 255), reason, description: scrub(alarm.description ?? "", 300) });
+    if (!row) {
+      await sql.query(`
+        insert into triage_occurrences (finding, problem, "check", class, severity, summary, first_seen, opened_at, last_seen, count, source, detail, event_at)
+        values ($1, $2, 'aws_alarm', 'platform_fault', 'warn', $3, $4, $4, $4, 1, 'alarm', $5, $4)`, [finding, alarmProblem(alarm.name), summary, at, detail]);
+      return `${finding} opened`;
+    }
+    if (row.late) {
+      await sql.query("update triage_occurrences set count = count + 1 where finding = $1", [finding]);
+      return `${finding} counted (an earlier change, read late)`;
+    }
+    if (!row.resolved_at) {
+      // In ALARM already as far as we knew (its data went missing and came back, say): the same opening.
+      await sql.query("update triage_occurrences set last_seen = $2, event_at = $2 where finding = $1", [finding, at]);
+      return null;
+    }
+    await sql.query("update triage_occurrences set summary = $2, detail = $3, opened_at = $4, last_seen = $4, event_at = $4, resolved_at = null, count = count + 1 where finding = $1", [finding, summary, detail, at]);
+    return `${finding} opened again`;
+  }
+
+  /**
+   * The alarms' occurrences, brought in step with what CloudWatch said. First every change of state since the last
+   * poll, oldest first (applyChange): each firing is counted, whatever the alarm's state is now. Then the state each
+   * alarm is in now, for what the history did not say (an alarm in ALARM since before the first poll, a history that
+   * could not be read): in ALARM with no open occurrence opens one, OK with one open resolves it, both as of the
+   * alarm's StateUpdatedTimestamp; INSUFFICIENT_DATA changes nothing. An alarm CloudWatch no longer has is resolved,
+   * when the poll saw everything. Then the mark moves, if the history was read whole. The name, AWS's reason and our
+   * description are kept as data, cleaned and cut.
+   */
+  private async syncAlarms(sql: Sql, polled: { alarms: Alarm[]; complete: boolean; changes: AlarmChange[] | null; mark: Date | null }) {
+    const { region } = this.config.alarms!;
+    const done: string[] = [];
+    const byName = new Map(polled.alarms.map(alarm => [alarm.name, alarm]));
+    for (const change of [...polled.changes ?? []].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+      const alarm = byName.get(change.name);
+      const did = alarm && await this.applyChange(sql, alarm, change);
+      if (did) done.push(did);
+    }
     const seen: string[] = [];
     for (const alarm of polled.alarms) {
       const finding = `alarm:${region}:${alarmSlug(alarm.name)}`;
       seen.push(finding);
-      const at = new Date(Math.min(alarm.updatedAt.getTime(), Date.now()));
-      if (Number.isNaN(at.getTime()) || (alarm.state !== "ALARM" && alarm.state !== "OK")) continue;
-      const { rows: [row] } = await sql.query("select resolved_at, event_at, event_at >= $2 as same from triage_occurrences where finding = $1", [finding, at]);
-      const reason = scrub(alarm.reason ?? "", 300);
-      const summary = scrub(`AWS alarm ${alarm.name} (${region}) is in ALARM${reason ? `: ${reason}` : ""}`, 300);
-      const detail = JSON.stringify({ region, alarm: scrub(alarm.name, 255), reason, description: scrub(alarm.description ?? "", 300) });
-      if (alarm.state === "ALARM" && !row) {
-        await sql.query(`
-          insert into triage_occurrences (finding, problem, "check", class, severity, summary, first_seen, opened_at, last_seen, count, source, detail, event_at)
-          values ($1, $2, 'aws_alarm', 'platform_fault', 'warn', $3, $4, $4, $4, 1, 'alarm', $5, $4)`, [finding, alarmProblem(alarm.name), summary, at, detail]);
-        changes.push(`${finding} opened`);
-      } else if (alarm.state === "ALARM" && !row.same) {
-        // A change since the last read: back in ALARM after an OK we saw (opened again), or after one we did not (a flap).
-        await sql.query(`
-          update triage_occurrences set summary = $2, detail = $3, last_seen = $4, event_at = $4, count = count + 1,
-            opened_at = case when resolved_at is null then opened_at else $4 end, resolved_at = null
-          where finding = $1`, [finding, summary, detail, at]);
-        changes.push(`${finding} ${row.resolved_at ? "opened again" : "flapped"}`);
-      } else if (alarm.state === "OK" && row && !row.resolved_at) {
-        await sql.query("update triage_occurrences set resolved_at = $2, last_seen = $2, event_at = $2 where finding = $1", [finding, at]);
-        changes.push(`${finding} resolved`);
-      }
+      if (Number.isNaN(alarm.updatedAt.getTime()) || (alarm.state !== "ALARM" && alarm.state !== "OK")) continue;
+      const { rows: [row] } = await sql.query("select resolved_at from triage_occurrences where finding = $1", [finding]);
+      if (alarm.state === "ALARM" ? row && !row.resolved_at : !row || row.resolved_at) continue;
+      const did = await this.applyChange(sql, alarm, { at: alarm.updatedAt, to: alarm.state });
+      if (did) done.push(did);
     }
     if (polled.complete) {
       const { rows } = await sql.query("update triage_occurrences set resolved_at = now(), last_seen = now() where source = 'alarm' and resolved_at is null and not (finding = any($1)) returning finding", [seen]);
-      for (const row of rows) changes.push(`${row.finding} resolved: CloudWatch has no such alarm any more`);
+      for (const row of rows) done.push(`${row.finding} resolved: CloudWatch has no such alarm any more`);
     }
-    if (changes.length) console.log(JSON.stringify({ type: "triage_alarm_poll", alarms: polled.alarms.length, changes: changes.slice(0, 20) }));
+    // Never backwards: another node's later poll may have moved it already.
+    if (polled.mark) await sql.query("update triage_state set alarms_polled_at = greatest(coalesce(alarms_polled_at, $1), $1)", [polled.mark]);
+    if (done.length) console.log(JSON.stringify({ type: "triage_alarm_poll", alarms: polled.alarms.length, changes: done.slice(0, 20) }));
   }
 
   /**
