@@ -66,6 +66,8 @@ export interface FakeAgent {
   history?: unknown[];
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
   spendLimit?: { usd: number; spent: number };
+  /** Its wake-ups (GET, POST and DELETE /v1/agents/:id/schedules), oldest first. */
+  schedules?: Array<{ id: string; agent: string; text?: string; code?: string; history?: "none"; dueAt: number; everySeconds?: number; createdAt: number }>;
   /** Its runs' records, by request id. */
   requests: Map<string, FakeRequest>;
   /** Its event stream, oldest first: frames as GET /v1/agents/:id/events?poll=1 answers them. */
@@ -329,7 +331,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         workspaces.add(workspaceOf(id));
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
-      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [] };
+      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}) };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }
@@ -397,6 +399,29 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         agent.prompts.push(body);
         agent.requests.set(body.requestId, { id: body.requestId, state: "running" });
         return [202, { id: body.requestId, state: "running" }];
+      }
+      // Schedules, as camelRun validates them (camelai-run src/api-schemas.ts ScheduleInput): exactly one of text or
+      // code, history only on a text one, repeats at least a minute apart.
+      if (rest === "schedules" && method === "GET") return [200, agent.schedules ?? []];
+      if (rest === "schedules" && method === "POST") {
+        if ((typeof body?.text === "string") === (typeof body?.code === "string")) refuse(400, "invalid_request", "Give exactly one of text or code");
+        if (body.history !== undefined && (body.code !== undefined || !["full", "none"].includes(body.history))) refuse(400, "invalid_request", "history is full or none, on a text schedule");
+        if (body.everySeconds !== undefined && !(Number.isInteger(body.everySeconds) && body.everySeconds >= 60)) refuse(400, "invalid_request", "everySeconds is at least 60");
+        const dueAt = body.at !== undefined ? new Date(body.at).getTime() : Date.now() + (body.inSeconds ?? body.everySeconds ?? 0) * 1000;
+        if (!Number.isFinite(dueAt)) refuse(400, "invalid_request", "at is an ISO time or epoch milliseconds");
+        const schedule = {
+          id: `sch_${randomBytes(6).toString("hex")}`, agent: agent.id, ...(body.text !== undefined ? { text: body.text } : { code: body.code }),
+          ...(body.history === "none" ? { history: "none" as const } : {}), dueAt, ...(body.everySeconds ? { everySeconds: body.everySeconds } : {}), createdAt: Date.now(),
+        };
+        (agent.schedules ??= []).push(schedule);
+        return [201, schedule];
+      }
+      const scheduled = rest && /^schedules\/([^/]+)$/.exec(rest);
+      if (scheduled && method === "DELETE") {
+        const at = (agent.schedules ?? []).findIndex(entry => entry.id === decodeURIComponent(scheduled[1]!));
+        if (at < 0) return refuse(404, "not_found", "Unknown schedule");
+        agent.schedules!.splice(at, 1);
+        return [200, { deleted: true }];
       }
       if (rest === "inputs" && method === "GET") {
         const state = query.get("state");

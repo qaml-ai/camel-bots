@@ -86,9 +86,26 @@ export class CamelRun {
   prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
-  }) {
+    /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
+    history?: "none";
+  }, signal?: AbortSignal) {
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
-    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) } }) as Promise<RequestRecord>;
+    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
+  }
+
+  /** The tenant the API key is (GET /v1/me): what tool servers accept identity tokens of. */
+  async tenant(signal?: AbortSignal): Promise<string> {
+    return (await this.call<{ tenant: string }>("GET", "/v1/me", { ...(signal ? { signal } : {}) }))!.tenant;
+  }
+
+  /** The id of the agent made with `key`, or null when there is none. */
+  async agentId(key: string, signal?: AbortSignal): Promise<string | null> {
+    return (await this.call<{ id: string }>("GET", `/v1/agents/${encodeURIComponent(key)}/credentials`, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
+  }
+
+  /** Set the agent's spend limit afresh: it counts from zero from now on. */
+  async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
+    await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

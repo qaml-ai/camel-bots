@@ -1,0 +1,100 @@
+{
+  "_": "Synthetic watcher findings for the triage tools' tests (tests/triage.test.ts), as src/ops/watcher.ts writes them to ops_findings: made-up bots and numbers.",
+  "critical": {
+    "key": "gateway:missing",
+    "check": "gateway_missing",
+    "severity": "critical",
+    "class": "platform_fault",
+    "summary": "Shared gateway: no node holds shard 0 for 12 min",
+    "detail": {
+      "shard": 0,
+      "minutes": 12,
+      "nodes": [
+        "node-a",
+        "node-b"
+      ]
+    }
+  },
+  "flapping": {
+    "key": "bot_failures:b0f1a9e8d7c6b5a40",
+    "check": "bot_failures",
+    "severity": "warn",
+    "class": "user_fault",
+    "summary": "@quizmaster: 9 of 11 commands failed in 30 min (TypeError: cannot read properties of undefined)",
+    "detail": {
+      "bot": "b0f1a9e8d7c6b5a40",
+      "failed": 9,
+      "total": 11,
+      "example": "TypeError: Cannot read properties of undefined (reading 'options')"
+    }
+  },
+  "resolving": {
+    "key": "inbox:retries",
+    "check": "inbox_retries",
+    "severity": "warn",
+    "class": "platform_fault",
+    "summary": "Event inbox: 14 events retried 3 times or more",
+    "detail": {
+      "retrying": 14
+    }
+  },
+  "reopening": {
+    "key": "http_5xx",
+    "check": "http_5xx",
+    "severity": "warn",
+    "class": "platform_fault",
+    "summary": "API: 23 5xx responses in 15 min (top: /api/bots/:id/release)",
+    "detail": {
+      "total": 23,
+      "routes": [
+        {
+          "route": "/api/bots/:id/release",
+          "count": 19
+        }
+      ]
+    }
+  },
+  "worsening": {
+    "key": "gateway:shared",
+    "check": "gateway",
+    "severity": "warn",
+    "class": "platform_fault",
+    "summary": "Shared gateway: 6 closes in 24 h",
+    "detail": {
+      "closed": 6,
+      "fatal": 0
+    }
+  },
+  "funnel": {
+    "key": "funnel:2026-10-12",
+    "check": "funnel_drop",
+    "severity": "warn",
+    "class": "product_signal",
+    "summary": "Funnel: 14 signups, 2 first messages to camel-builder yesterday",
+    "detail": {
+      "signups": 14,
+      "builder": 2
+    }
+  },
+  "quiet": {
+    "key": "signups_quiet:2026-10-11",
+    "check": "signups_quiet",
+    "severity": "warn",
+    "class": "quiet",
+    "summary": "No signups for 26 hours",
+    "detail": {
+      "hours": 26
+    }
+  },
+  "userWithSecrets": {
+    "key": "app_status:500000000000000777",
+    "check": "app_status",
+    "severity": "warn",
+    "class": "user_fault",
+    "summary": "Own app Trivia Night: token rejected (401) for owner eve.secret@example.com",
+    "detail": {
+      "application": "500000000000000777",
+      "error": "401: Unauthorized, Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl.abcdefghijklmnopqrstuvwxyz0123456789AB"
+    }
+  }
+}

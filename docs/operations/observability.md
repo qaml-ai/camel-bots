@@ -1,6 +1,7 @@
 # Observability: the operator CLI and the watcher's alerts
 
-For operators, and for agents debugging production from a Claude Code chat. Six parts:
+For operators, and for agents debugging production from a Claude Code chat. Six parts (a seventh, the alert-triage
+agent that files GitHub issues from the findings below, has its own page: [triage-agent.md](triage-agent.md)):
 
 - **`scripts/ops.ts`**: a read-only view of production, but for `reply` and `budget <user> <usd>`. It calls
   bots.camelai.com's `/ops/` API with the operator token and prints compact tables. Allow agents exactly this one

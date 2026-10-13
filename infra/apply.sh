@@ -5,7 +5,7 @@
 #   2. plans against them and lists every resource change;
 #   3. refuses a plan that deletes or replaces anything, unless ALLOW_DESTROY names every such address (space
 #      separated), refuses to start tasks (node_count or gateway_count above 0) while a secret has no value, and
-#      refuses to wire an optional secret into the tasks (inject_ops_read_token) before it has one;
+#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app) before it has one;
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
 #      uploads the changed prod.tfvars.
 # Usage: infra/apply.sh                                 plan and apply main's configuration as it is
@@ -63,6 +63,14 @@ fi
 # Each optional secret is wired into the tasks only once it has a value (infra/terraform/secrets.tf).
 if [[ "$(jq -r '.variables.inject_ops_read_token.value' "$plan.json")" == true ]]; then
   "$here/secrets.sh" status OPS_READ_TOKEN >/dev/null || { echo "!! inject_ops_read_token=true while OPS_READ_TOKEN has no value (infra/secrets.sh set OPS_READ_TOKEN first). Not applying." >&2; exit 1; }
+fi
+if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; then
+  for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
+if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.variables.inject_github_app.value' "$plan.json")" != true ]]; then
+  echo "!! triage=true without inject_github_app=true: the triage tool server would stay off. Not applying." >&2; exit 1
 fi
 
 if [[ ! -s "$plan.changes" ]] && diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "Nothing to do."; exit 0; fi
