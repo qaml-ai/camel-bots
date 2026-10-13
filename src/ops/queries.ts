@@ -628,3 +628,101 @@ export async function cohorts(db: Db, team: string[], weeks: number) {
     complete: row.complete as boolean,
   }));
 }
+
+/** How much of a failing bot's most common error `blockers` answers: its latest example's first line, cut to this. */
+const BLOCKER_ERROR_CHARS = 120;
+/** Ids folded out of an error's line once its secrets are gone (a Discord user's, a hash): "N", "X". */
+const folded = (line: string) => line.replace(/\d{6,}/g, "N").replace(/\b[0-9a-f]{12,}\b/gi, "X");
+type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "reports";
+
+/**
+ * What stopped outside people building, the last `days` UTC days (today's so far the last), the team's accounts left
+ * out: per person, how often camel-builder turned them away at their daily budget (builder_budget), its tool calls and
+ * replies failed for them (builder_tool_error, builder_turn_error; the provider's refusals told apart as the watcher
+ * tells them, src/app/refusal.ts), and the issue reports camel-builder sent for them; their own Discord apps that need
+ * a fix now, whenever that began; each day's counts; and the outside bots whose events failed, with their most common
+ * failure. Counts, names and times: a turn's error is read only to tell a refusal, never answered, and a failing bot's
+ * is its latest example's first line, through `text` (the team's tools pass `scrub`), then long numbers folded. Events
+ * without a person (a tool error outside a chat), or whose person is gone, count nowhere. ops_events are kept 14 days:
+ * `days` is 14 at most.
+ */
+export async function blockers(db: Db, team: string[], days: number, text: (value: unknown, chars: number) => string = clip) {
+  const since = `((${UTC_TODAY} - ($2::int - 1))::timestamp at time zone 'utc')`;
+  const args = [team, days];
+  const [span, counted, turns, apps, bots] = await Promise.all([
+    db.query(`select to_char(d, 'YYYY-MM-DD') as day from generate_series(${UTC_TODAY} - ($1::int - 1), ${UTC_TODAY}, interval '1 day') d`, [days]),
+    db.query(`
+      with events as (
+        select subject as person, 'budget' as kind, at from ops_events where kind = 'builder_budget' and at >= ${since}
+        union all select detail->>'owner', 'tool_error', at from ops_events where kind = 'builder_tool_error' and at >= ${since}
+        union all select owner, 'report', created_at from issue_reports where created_at >= ${since}
+      )
+      select e.person, u.name, e.kind, to_char(e.at at time zone 'utc', 'YYYY-MM-DD') as day, count(*)::int as n, max(e.at) as last_at
+      from events e join users u on u.id = e.person where not ${TEAM_SQL("e.person")} group by 1, 2, 3, 4`, args),
+    db.query(`
+      select e.subject as person, u.name, to_char(e.at at time zone 'utc', 'YYYY-MM-DD') as day, e.at, e.detail->>'refusal' = 'true' as refusal, e.detail->>'error' as error
+      from ops_events e join users u on u.id = e.subject
+      where e.kind = 'builder_turn_error' and e.at >= ${since} and not ${TEAM_SQL("e.subject")}`, args),
+    db.query(`
+      select a.owner as person, u.name, a.status, a.token_refused_at from discord_apps a join users u on u.id = a.owner
+      where a.status in ('needs_token', 'disabled') and not ${TEAM_SQL("a.owner")}`, [team]),
+    db.query(`
+      with failing as (
+        select e.bot, count(*)::int as n, count(*) filter (where not e.ok)::int as failed, max(e.at) filter (where not e.ok) as last_failed
+        from bot_events e where e.at >= ${since} group by e.bot having count(*) filter (where not e.ok) > 0
+      ),
+      top as (
+        select distinct on (g.bot) g.bot, g.reason, g.example, g.n from (
+          select e.bot, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind, count(*)::int as n, max(e.id) as latest,
+            (array_agg(e.error order by e.id desc))[1] as example
+          from bot_events e where not e.ok and e.at >= ${since} group by 1, 2, 3
+        ) g order by g.bot, g.n desc, g.latest desc
+      )
+      select f.bot, d.name, b.owner, u.name as owner_name, f.n, f.failed, f.last_failed, t.reason, t.example, t.n as reason_failed
+      from failing f join app_bots b using (bot) left join discord_bots d using (bot) left join users u on u.id = b.owner left join top t using (bot)
+      where not ${TEAM_SQL("b.owner")}
+      order by f.failed desc, f.bot limit 50`, args),
+  ]);
+
+  const people = new Map<string, {
+    id: string; name: string; budget: number; budget_days: number; tool_errors: number; turn_errors: number; refusals: number; reports: number;
+    apps_need_token: number; apps_turned_off: number; last_at: string | null; app_refused_at: string | null;
+  }>();
+  const person = (id: string, name: string) => {
+    const found = people.get(id) ?? {
+      id, name, budget: 0, budget_days: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0, apps_need_token: 0, apps_turned_off: 0, last_at: null, app_refused_at: null,
+    };
+    people.set(id, found);
+    return found;
+  };
+  const later = (a: string | null, b: string | null) => (a && b ? (a > b ? a : b) : a ?? b);
+  const byDay = new Map(span.rows.map(row => [row.day as string, { day: row.day as string, who: new Set<string>(), budget: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0 }]));
+  const add = (row: { person: string; name: string; day: string }, kind: BlockerKind, n: number, at: string | null) => {
+    const entry = person(row.person, row.name);
+    entry[kind] += n;
+    if (kind === "budget") entry.budget_days++;
+    entry.last_at = later(entry.last_at, at);
+    const day = byDay.get(row.day);
+    if (day) { day[kind] += n; day.who.add(row.person); }
+  };
+  const KINDS: Record<string, BlockerKind> = { budget: "budget", tool_error: "tool_errors", report: "reports" };
+  for (const row of counted.rows) add(row, KINDS[row.kind], row.n, iso(row.last_at));
+  for (const row of turns.rows) add(row, row.refusal === true || providerRefusal(row.error) ? "refusals" : "turn_errors", 1, iso(row.at));
+  for (const row of apps.rows) {
+    const entry = person(row.person, row.name);
+    if (row.status === "needs_token") entry.apps_need_token++;
+    else entry.apps_turned_off++;
+    entry.app_refused_at = later(entry.app_refused_at, iso(row.token_refused_at));
+  }
+  return {
+    // Latest first; people with only an app to fix after, by when its token was refused.
+    rows: [...people.values()].sort((a, b) =>
+      (b.last_at ?? "").localeCompare(a.last_at ?? "") || (b.app_refused_at ?? "").localeCompare(a.app_refused_at ?? "") || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    days: [...byDay.values()].map(({ who, ...day }) => ({ day: day.day, people: who.size, budget: day.budget, tool_errors: day.tool_errors, turn_errors: day.turn_errors, refusals: day.refusals, reports: day.reports })),
+    bots: bots.rows.map(row => ({
+      id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string,
+      events: row.n as number, failed: row.failed as number, last_failed_at: iso(row.last_failed),
+      reason: row.reason as string | null, reason_failed: row.reason_failed as number | null, error: row.example ? folded(text(String(row.example).split("\n")[0], BLOCKER_ERROR_CHARS)) || null : null,
+    })),
+  };
+}
