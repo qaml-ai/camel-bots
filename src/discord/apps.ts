@@ -783,20 +783,23 @@ export class DiscordApps {
     if (activityUrl && type !== "streaming") throw new AppError("discord", 400, "Only a streaming activity has a link");
     if (type === "streaming" && !activityUrl) throw new AppError("discord", 400, "A streaming activity needs its stream's link (https; Discord shows twitch.tv and youtube.com streams)");
     const { rest } = await this.#ownedClient(owner, applicationId);
-    const fail = (error: unknown): never => {
+    // What a refusal names: the change it was for (a name has Discord's own limit of about two renames an hour).
+    const pictures = [...(input.avatar !== undefined ? ["picture"] : []), ...(input.banner !== undefined ? ["banner"] : [])].join(" and ");
+    const fail = (what: string) => (error: unknown): never => {
       if (error instanceof RateLimitedError) {
         const minutes = Math.ceil(error.retryAfterMs / 60_000);
-        throw new AppError("rate_limited", 429, `Discord is limiting changes to this bot's profile (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+        const limit = what === "name" ? `this bot's name (names can change about twice an hour)` : `this bot's ${what}`;
+        throw new AppError("rate_limited", 429, `Discord is limiting changes to ${limit}. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
       }
       throw new AppError("discord", error instanceof DiscordApiError && error.status < 500 ? 400 : 502, discordMessage(error, { what: "Discord didn't change the bot's profile", app: applicationId }));
     };
     if (Object.keys(user).length) {
-      const updated = await rest.patch<RawBotUser>("/users/@me", { body: user, retries: 0 }).catch(fail);
+      const updated = await rest.patch<RawBotUser>("/users/@me", { body: user, retries: 0 }).catch(fail(input.name !== undefined ? "name" : pictures || "profile"));
       await this.#options.db.query("update discord_apps set name = $2, avatar = $3, banner = $4, updated_at = now() where application_id = $1",
         [applicationId, updated.username, updated.avatar ?? null, updated.banner ?? null]);
     }
     if (description !== undefined) {
-      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp") }, retries: 0 }).catch(fail);
+      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp") }, retries: 0 }).catch(fail("About me"));
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [applicationId, description]);
     } else if (Object.keys(user).length) {
       // Its name, picture or banner saved (the presence alone goes by the gateway: no call for it).

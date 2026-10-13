@@ -1,6 +1,6 @@
-import type { AssistantChatMessage, ChatInput, ToolPart, UserChatMessage } from "@camelai/run/chat";
+import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { cardKind, chatRows, installRequestBot, secretRequestId, tokenRequestId } from "./chat-rows";
+import { cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -103,6 +103,33 @@ describe("the chat's rows", () => {
     expect(work).toMatchObject({ bot: "mochi", live: false, parts: [{ id: "p1" }, { id: "p2" }] });
     // After its steps, the builder's message starts again with its header.
     expect(card).toMatchObject({ grouped: false, blocks: [{ kind: "card", card: "approval" }, { kind: "text", text: "Say the word." }] });
+  });
+
+  it("show an image the builder drew in its message, after the step that drew it, and its own app's picture as an approval", () => {
+    const file = (id: string, path: string, contentType?: string): FilePart => ({ type: "file", id, path, name: path.split("/").pop()!, toolCallId: id, ...(contentType ? { contentType } : {}), url: `https://run.example/signed${path}` });
+    const rows = chatRows(
+      [
+        user("u1", "@mochi draw it a picture", at),
+        builder(
+          "a1",
+          [
+            tool("p1", "bot__draw_picture", { prompt: "a die", kind: "picture" }),
+            file("f1", "/workspace/drawings/p1-picture.jpg", "image/jpeg"),
+            // Not an image: not shown (as before).
+            file("f2", "/workspace/notes.pdf", "application/pdf"),
+            tool("p2", "bot__set_app_pictures", { bot: "b1", avatar: "/workspace/drawings/p1-picture.jpg" }),
+          ],
+          at + min,
+        ),
+      ],
+      bots,
+    );
+    expect(rows.map((row) => row.kind)).toEqual(["day", "user", "work", "builder"]);
+    expect(rows[3]).toMatchObject({ blocks: [{ kind: "image", part: { id: "f1" } }, { kind: "card", card: "approval" }] });
+    expect(cardKind(tool("p3", "bot__set_app_pictures", { app: "1300" }))).toBe("approval");
+    // By its name when it has no type.
+    expect(isImage(file("f3", "/workspace/out/banner.webp"))).toBe(true);
+    expect(isImage(file("f4", "/workspace/out/notes.txt"))).toBe(false);
   });
 
   it("name the bot steps are about from the builder's own calls, and keep the newest run live while it works", () => {

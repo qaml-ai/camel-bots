@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approvalWords, closedWords } from "./approval";
+import { approvalWords, closedWords, pictureWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
 
@@ -135,4 +135,30 @@ it("names the servers where another bot's look shows, only when there are some",
   expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { elsewhere: "Dice Goblins, where goblin-gm's look shows" }).detail).toBe(
     "Name in Discord: “Mochi”. It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.",
   );
+});
+
+it("words changing a bot's own app's picture or banner, from the call's files, by the bot's name or else its app's", () => {
+  const juniper = { ...mochi, name: "juniper", app: { id: "1300", name: "Juniper", avatarUrl: null, status: "ready" as const } };
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/drawings/c1-picture.jpg" }, juniper)).toMatchObject({
+    title: "Change juniper's picture in Discord?",
+    detail: "Everyone sees the change on Discord, in every server juniper is in.",
+    confirm: "Change it",
+    cancel: "Not now",
+    tone: "blurple",
+    done: "You changed juniper's picture",
+    declined: "Left juniper's picture as it was",
+    failed: "Didn't change juniper's picture",
+    // The card shows what it would set (as set_bot_profile's does).
+    images: [{ label: "Picture", path: "/workspace/drawings/c1-picture.jpg" }],
+  });
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper)).toMatchObject({
+    title: "Change juniper's picture and banner in Discord?",
+    images: [{ label: "Picture", path: "/workspace/a.png" }, { label: "Banner", path: "/workspace/b.png" }],
+  });
+  const off = approvalWords("bot__set_app_pictures", { bot: "b1", banner: "none" }, juniper);
+  expect(off).toMatchObject({ title: "Remove juniper's banner in Discord?", confirm: "Remove it", cancel: "Keep it", done: "You removed juniper's banner" });
+  expect(off.images).toBeUndefined();
+  // An app that runs no bot: by its name, the result's once it ran.
+  expect(approvalWords("bot__set_app_pictures", { app: "1300", avatar: "/workspace/a.png" }, null, { app: { name: "Juniper" } }).title).toBe("Change Juniper's picture in Discord?");
+  expect(pictureWords({})).toEqual({ what: "picture", removes: false });
 });

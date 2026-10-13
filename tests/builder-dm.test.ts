@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookContext } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookContext, pictureWords } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -23,10 +23,11 @@ const USERS = {
   di: { id: "300000000000000004", username: "di", global_name: "Di", avatar: null },
   ed: { id: "300000000000000005", username: "ed", global_name: "Ed", avatar: null },
   fy: { id: "300000000000000006", username: "fy", global_name: "Fy", avatar: null },
+  gu: { id: "300000000000000007", username: "gu", global_name: "Gu", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006" };
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007" };
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -234,6 +235,13 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }, "dice"), "🖼 changing @dice's look");
   assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }), "🖼 removing its look");
+  assert.equal(builderToolStatus("generate_image", { prompt: "a pebble" }), "🎨 drawing an image");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef" }), "🖼 changing its picture");
+  // What an own app's picture card names: the picture, the banner or both, and whether it only removes them.
+  assert.deepEqual(pictureWords({ avatar: "/workspace/a.png" }), { what: "picture", removes: false });
+  assert.deepEqual(pictureWords({ banner: "/workspace/b.png" }), { what: "banner", removes: false });
+  assert.deepEqual(pictureWords({ avatar: "none", banner: "/workspace/b.png" }), { what: "picture and banner", removes: false });
+  assert.deepEqual(pictureWords({ avatar: "none", banner: "none" }), { what: "picture and banner", removes: true });
 });
 
 test("a call that asks first shows its status line only once its card was answered yes", () => {
@@ -275,6 +283,90 @@ test("set_bot_profile's card says what its look becomes, the person's words on o
   const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
   assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", look)).lines, ["-# Name in Discord: back to dice", "-# It shows in its servers. DMs still show camelBot."]);
   assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", null)).lines, ["-# It shows in its servers. DMs still show camelBot."]);
+});
+
+test("a picture camel-builder draws in a DM is attached to its answer, before the card that sets it; what it cost is the person's day", async () => {
+  dm("gu", "draw pebble a picture");
+  const prompt = await prompted("gu", "draw pebble a picture");
+  const agent = agentOf("gu")!;
+  await db.query("insert into app_bots (bot, owner) values ('b00000000000000a7', $1)", [USERS.gu.id]);
+  await db.query("insert into discord_bots (bot, name) values ('b00000000000000a7', 'pebble')");
+  // What draw_picture drew, in its workspace; present_file shows it, by a signed link that has run out by the time
+  // the answer is written: the operator's own link is asked for instead.
+  const drawn = "/drawings/0a1b2c3d4e5f-picture.jpg";
+  const png = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(300)]);
+  camelRun.workspace(agent.id).put(drawn, png);
+  const before = rest.requests.length;
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "g1", toolName: "bot__draw_picture", args: { prompt: "a round grey pebble with a smile", kind: "picture" } });
+  await until(() => posts("gu").some(request => request.body.content === "-# 🎨 drawing an image"), 8000);
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_end", toolCallId: "g1", toolName: "bot__draw_picture", result: {}, isError: false });
+  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: `/workspace${drawn}`, size: png.length, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/workspace${drawn}`, expiresAt: Date.now() - 1000 });
+  await camelRun.say(agent.id, prompt.requestId, "Here's a picture for pebble. Want it as its picture in Discord?");
+  // The call that sets it asks first: no line says it's changing anything while the card waits.
+  const asks = { bot: "b00000000000000a7", avatar: `/workspace${drawn}` };
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__set_app_pictures to run?", detail: { tool: "bot__set_app_pictures", source: "bot", arguments: asks } }]);
+  await until(() => posts("gu").some(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")), 8000);
+  const card = posts("gu").find(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**"))!;
+  assert.equal(card.body.content, "**Change @pebble's picture in Discord?**\n-# Everyone sees the change on Discord, in every server @pebble is in.");
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Change it", `cb:a:${input.id}:y`], ["Not now", `cb:a:${input.id}:n`]]);
+  // The answer has the picture, attached before the card was posted.
+  const answer = posts("gu").find(request => request.at >= rest.requests[before]!.at)!;
+  const texts = [answer, ...edits("gu").filter(edit => edit.path.endsWith(`/${idOf(answer)}`) && !edit.files)];
+  assert.equal(texts.at(-1)!.body.content, "Here's a picture for pebble. Want it as its picture in Discord?");
+  const attached = rest.requests.findIndex(request => request.method === "PATCH" && request.path === `/channels/${DMS.gu}/messages/${idOf(answer)}` && request.files);
+  assert.ok(attached >= 0 && attached < rest.requests.indexOf(card), "attached before the card");
+  assert.deepEqual(rest.requests[attached]!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["0a1b2c3d4e5f-picture.jpg", "image/jpeg", true]]);
+  // It was shown here already: the card doesn't show it again.
+  assert.equal(card.files, undefined);
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "waiting");
+  const lines = () => [...posts("gu"), ...edits("gu")].map(request => String(request.body.content ?? ""));
+  assert.ok(!lines().some(line => line.includes("🖼")), JSON.stringify(lines()));
+
+  // Once they said yes, the run that resumes it sets it: then its line says so, naming the bot.
+  await carded(prompt.requestId, input.id);
+  await interact("gu", `cb:a:${input.id}:y`);
+  await until(() => input.state === "answered");
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  await until(() => lines().includes("-# 🖼 changing pebble's picture"), 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
+  camelRun.end(agent.id, resumed, { reply: "Done: pebble has its new picture." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+
+  // A picture not shown in this turn (one they sent earlier): the card shows it, so they see what they approve.
+  camelRun.workspace(agent.id).put("/uploads/r0/me.jpg", png);
+  dm("gu", "use the photo I sent as its picture");
+  const upload = await prompted("gu", "use the photo I sent as its picture");
+  camelRun.suspend(agent.id, upload.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "/workspace/uploads/r0/me.jpg" } } }]);
+  const latestCard = () => posts("gu").filter(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")).at(-1);
+  await until(() => latestCard() !== card, 8000);
+  assert.deepEqual(latestCard()!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["new-picture.jpg", "image/jpeg", true]]);
+  assert.deepEqual(latestCard()!.body.attachments, [{ id: 0, filename: "new-picture.jpg" }]);
+
+  // An answer that was only an image, which couldn't be fetched at all: it says so.
+  dm("gu", "show me the old one");
+  const lost = await prompted("gu", "show me the old one");
+  camelRun.emit(agent.id, lost.requestId, { type: "file_presented", file: { type: "file", path: "/workspace/drawings/gone.jpg", size: 10, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/gone.jpg` });
+  camelRun.end(agent.id, lost.requestId, { reply: "" });
+  await until(() => posts("gu").some(request => request.body.content === "-# The image couldn't be shown."), 8000);
+  await eventually(async () => (await turnOf(lost.requestId)).state === "ended", 8000);
+
+  // Taking them off asks as plainly, with the other pair of buttons.
+  dm("gu", "take its picture and banner off");
+  const removal = await prompted("gu", "take its picture and banner off");
+  const [off] = camelRun.suspend(agent.id, removal.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "none", banner: "none" } } }]);
+  await until(() => posts("gu").some(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**")), 8000);
+  const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
+  assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
+
+  // What the drawing cost, camelRun counts on the agent's spend limit with its model calls: the person's day.
+  agent.spendLimit!.spent = 0.0062 + 0.0132;
+  const gu = await signIn("gu");
+  assert.equal((await call(gu, "GET", "/api/builder/budget")).body.spentUsd, 0.0194);
+  dm("gu", "never mind");
+  await prompted("gu", "never mind");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {

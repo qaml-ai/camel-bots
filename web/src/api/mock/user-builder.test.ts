@@ -207,6 +207,29 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "error", result: { text: declinedCall(note) } });
   });
 
+  it("draws a picture and shows it, then asks before setting it: set_bot_profile on Camel's app, set_app_pictures on the bot's own", async () => {
+    const { chat, last, settle } = setup();
+    await chat.send("@mochi draw it a banner");
+    await settle();
+    const file = last().parts.find((part) => part.type === "file");
+    expect(file).toMatchObject({ type: "file", path: expect.stringMatching(/^\/workspace\/drawings\/.+-banner\.jpg$/), contentType: "image/jpeg", url: expect.stringMatching(/^data:image\/svg\+xml,/) });
+    expect(last().parts.find((part) => part.type === "tool" && part.name === "bot__draw_picture")).toMatchObject({ state: "done", args: { kind: "banner" } });
+    expect(chat.getSnapshot().inputs[0]).toMatchObject({ kind: "approval", detail: { tool: "bot__set_bot_profile", arguments: { bot: "bot_mochi", banner: (file as { path: string }).path } } });
+    // Its link, as camelRun signs one for a file it showed; nothing else.
+    expect(await chat.fileUrl((file as { path: string }).path)).toBe((file as { url: string }).url);
+    await expect(chat.fileUrl("/workspace/secret.txt")).rejects.toThrow();
+
+    const own = seedState("apps");
+    const ownChat = mockUserBuilder(own, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), preview: vi.fn(), news: () => null, team: () => null } as never);
+    await ownChat.send("@juniper draw it a picture");
+    await settle();
+    const [input] = ownChat.getSnapshot().inputs;
+    expect(input).toMatchObject({ kind: "approval", detail: { tool: "bot__set_app_pictures", arguments: { bot: "bot_juniper", avatar: expect.stringMatching(/-picture\.jpg$/) } } });
+    await act(ownChat.answer(input, true));
+    await settle();
+    expect(own.bots.find((entry) => entry.bot.id === "bot_juniper")!.bot.app!.avatarUrl).toMatch(/^data:image\/svg\+xml,/);
+  });
+
   it("stops for all bots once a call is closed, and stopping cancels what it waits on", async () => {
     const { chat, state, allTools, settle } = setup();
     state.openBot = "bot_mochi";

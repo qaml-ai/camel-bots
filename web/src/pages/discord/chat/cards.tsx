@@ -289,7 +289,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   // Done: green, except a bot deleted, which is nothing to celebrate.
   const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
   // set_bot_profile's words name every change (its name and About me in full), so no arguments box either.
-  const generic = !["publish_bot", "rollback_bot", "delete_bot", "set_bot_profile"].includes(toolName(tool));
+  const generic = !["publish_bot", "rollback_bot", "delete_bot", "set_bot_profile", "set_app_pictures"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.

@@ -165,7 +165,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
         const recent = entry.nameChanges.filter((at) => at > Date.now() - 3_600_000);
         if (recent.length >= 2) {
           const minutes = Math.ceil((recent[0] + 3_600_000 - Date.now()) / 60_000);
-          throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's profile (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+          throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's name (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
         }
         if (patch.name.trim().length < 2) throw new ApiError(400, "discord", "Must be between 2 and 32 in length.");
         const known = newNameRefusal(patch.name, entry.app.name);
@@ -177,7 +177,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
         const recent = (entry.pictureChanges ?? []).filter((at) => at > Date.now() - 3_600_000);
         if (recent.length >= 2) {
           const minutes = Math.ceil((recent[0] + 3_600_000 - Date.now()) / 60_000);
-          throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's profile (pictures can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+          throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's picture. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
         }
         entry.pictureChanges = [...recent, Date.now()];
         entry.app.avatarUrl = patch.avatar;

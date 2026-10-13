@@ -38,6 +38,13 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
     const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
     return part.state === "input_required" ? `Waiting for you to ${verb} its look` : failed ? `Didn't ${verb} its look` : done ? `${did} its look in Discord` : `${doing} its look in Discord`;
   }
+  // Its drawing tool (and camelRun's image builtin), and how it shows what it drew (the image then shows in its message).
+  if (name === "draw_picture" || name === "generate_image") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
+  if (name === "present_file") {
+    const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
+    return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;
+  }
+  if (name === "set_app_pictures") return part.state === "input_required" ? "Waiting for you to change its picture" : failed ? "Didn't change its picture" : done ? "Changed its picture" : "Changing its picture";
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
   if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
   if (name === "preview_data") return done ? "Looked at its test data" : "Looking at its test data";
@@ -96,7 +103,7 @@ function safeJson(text?: string): unknown {
 }
 
 /** Steps that only look (read, list, search, open): left out of a summary when there's anything else. */
-const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$/i;
+const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$|^present_file$/i;
 
 /** The steps that changed or tried something, in a line: "Wrote bot.ts · Ran 3 checks · Tried /roll". */
 export function stepsSummary(parts: ToolPart[], words: StepWords = {}): string {

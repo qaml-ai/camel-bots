@@ -212,7 +212,7 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   assert.equal(pebbleApp.description, `A pebble\n\n${MADE_WITH_LINE}`);
   // Discord limiting renames comes back plainly, and nothing changed.
   trouble.limitRenames = true;
-  try { assert.match((await tool("update_bot", { bot: "pebble-rock", name: "Pebble Stone" })).value, /limiting changes to this bot's profile .*Try again in 20 minutes/); }
+  try { assert.match((await tool("update_bot", { bot: "pebble-rock", name: "Pebble Stone" })).value, /limiting changes to this bot's name \(names can change about twice an hour\)\. Try again in 20 minutes/); }
   finally { trouble.limitRenames = false; }
   assert.equal((await named(pebble)).name, "pebble-rock");
   // bo's agent reaches none of ana's bots.

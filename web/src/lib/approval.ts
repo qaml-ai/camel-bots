@@ -237,6 +237,27 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         ...(images.length ? { images } : {}),
       };
     }
+    case "set_app_pictures": {
+      // Its own app's look, everywhere on Discord: the picture, the banner or both (each a file, or "none").
+      const { what, removes } = pictureWords(args);
+      const app = bot?.app?.name ?? (result?.app as { name?: unknown } | undefined)?.name;
+      const whose = bot || resultName(result) ? name : typeof app === "string" ? app : name;
+      // The pictures it sets, which the card shows (as set_bot_profile's card does); "none" is in the words.
+      const images = ([["Picture", args.avatar], ["Banner", args.banner]] as const).flatMap(([label, path]) => (typeof path === "string" && path !== "none" ? [{ label, path }] : []));
+      // The same buttons as the Discord DM card's (src/app/builder-dm.ts).
+      return {
+        title: `${removes ? "Remove" : "Change"} ${whose}'s ${what} in Discord?`,
+        detail: `Everyone sees the change on Discord, in every server ${whose} is in.`,
+        confirm: removes ? "Remove it" : "Change it",
+        cancel: removes ? "Keep it" : "Not now",
+        tone: "blurple",
+        busy: removes ? "Removing…" : "Changing…",
+        done: `You ${removes ? "removed" : "changed"} ${whose}'s ${what}`,
+        declined: `Left ${whose}'s ${what} as it was`,
+        failed: `Didn't change ${whose}'s ${what}`,
+        ...(images.length ? { images } : {}),
+      };
+    }
     case "delete_bot":
       return {
         title: `Delete ${name}?`,
@@ -263,6 +284,15 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       };
     }
   }
+}
+
+/**
+ * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
+ * removes them (each "none"). As the Discord DM's card says it (src/app/builder-dm.ts).
+ */
+export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
+  const given = ([["picture", args.avatar], ["banner", args.banner]] as Array<[string, unknown]>).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
 }
 
 /** A card's call that closed without an answer, in plain words; null when it was answered (or still waits). */

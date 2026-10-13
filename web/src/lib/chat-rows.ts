@@ -1,4 +1,4 @@
-import type { ChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
+import type { ChatMessage, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
 import { REFUSAL_MESSAGE, providerRefusal } from "./refusal";
 import { toolName } from "./steps";
@@ -14,7 +14,7 @@ import { isWorkerCall, workerAgent } from "./workers";
 export type CardKind = "question" | "approval" | "token" | "install" | "secret";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
-const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app"]);
+const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_app_pictures"]);
 /** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
 export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
 
@@ -62,7 +62,15 @@ export function cardKind(part: ToolPart): CardKind | null {
   return null;
 }
 
-export type Block = { kind: "text"; key: string; text: string; streaming: boolean } | { kind: "card"; key: string; card: CardKind; part: ToolPart };
+export type Block =
+  | { kind: "text"; key: string; text: string; streaming: boolean }
+  | { kind: "card"; key: string; card: CardKind; part: ToolPart }
+  /** An image camel-builder showed (present_file): one it drew, say. */
+  | { kind: "image"; key: string; part: FilePart };
+
+/** The images the chat shows inline, as Discord does: by their type, else their name. */
+const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
+export const isImage = (part: FilePart) => (part.contentType ? IMAGE.test(part.contentType.split(";")[0]!.trim()) : /\.(png|jpe?g|gif|webp)$/i.test(part.name || part.path));
 
 export type Row =
   | { kind: "day"; key: string; at: number }
@@ -123,6 +131,10 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     for (const part of message.parts) {
       if (part.type === "text") {
         if (part.text.trim()) builder().blocks.push({ kind: "text", key: part.id, text: part.text, streaming: part.streaming });
+        continue;
+      }
+      if (part.type === "file") {
+        if (isImage(part)) builder().blocks.push({ kind: "image", key: part.id, part });
         continue;
       }
       if (part.type !== "tool") continue;
