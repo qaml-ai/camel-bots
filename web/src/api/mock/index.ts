@@ -99,17 +99,22 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
   const { bots, shown } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
   const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
-  const added = shown ? addedAt(shown) : null;
+  const look = state.looks?.[guildId];
+  const added = shown && !look?.addedUnknown ? addedAt(shown) : null;
+  const partial = !!(shown && look?.nameRefused);
   return {
     guildId, guildName: guild?.name ?? null,
     reason: shown ? "first" : "none", identityAddedAt: added,
-    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    why: shown ? `the first bot added here with a look${added ? ` (added ${added.slice(0, 10)})` : ""}` : "camel's own look: no bot here has one yet",
     notShown: shown && shown.id !== botId
       ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
       : null,
     identity: shown ? strip(shown) : null,
     others: bots.filter((bot) => bot !== shown).map(strip),
-    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+    state: partial ? "partial" : "applied",
+    error: partial ? "Everything but the name is updated here: camel needs the Change Nickname permission in this server to change its name" : null,
+    appliedAt: new Date().toISOString(), retryAt: null,
+    grantUrl: partial ? `https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands&permissions=274945100864&integration_type=0&guild_id=${guildId}&disable_guild_select=true` : null,
   };
 }
 function serverProfileOf(entry: MockBot): ServerProfile {

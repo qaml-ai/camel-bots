@@ -100,6 +100,12 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
   /**
+   * The shared app's roles in a server, or a role's permissions there, may have changed (from the gateway: a role that
+   * now has Change Nickname, its own member's roles, or GUILD_CREATE: `change` null): a name Discord refused there is
+   * tried again (server-profiles.ts, retryRefusedName).
+   */
+  rolesChanged?(guild: Snowflake, change: { role: Snowflake } | { roles: Snowflake[] } | null): Promise<void>;
+  /**
    * Which channels an app's gateway sent obfuscated (it can't view them) and which in full (visibility.ts), for the
    * channels bots are added to: `app` null for the shared app.
    */

@@ -1264,7 +1264,7 @@ export class Builder {
     return listed.map(entry => {
       type Server = {
         id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
-        look?: { shows: string; why: string; notShown?: string; state: string; error?: string };
+        look?: { shows: string; why: string; notShown?: string; state: string; error?: string; grantUrl?: string };
       };
       const servers = new Map<string, Server>();
       const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
@@ -1280,7 +1280,7 @@ export class Builder {
       for (const look of looks.get(entry.id) ?? []) {
         const server = servers.get(look.guildId);
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
-        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}) };
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });

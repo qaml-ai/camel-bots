@@ -344,6 +344,26 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
 });
 
+test("Look in Discord: no date when it isn't known when a bot was added, and a server where only the name didn't change", async ({ page }) => {
+  const look = (await open(page, "bot_mochi", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
+  const line = (name: string) => look.getByRole("listitem").filter({ hasText: name });
+  // Known: the date. Not known (added before such dates were kept): none, rather than a made-up one.
+  await expect(line("Dice Goblins")).toContainText("the first bot added here with a look (added Oct 1, 2026).");
+  await expect(line("Cozy Corner")).toContainText("Cozy Corner shows mochi's look: the first bot added here with a look.");
+  await expect(line("Cozy Corner")).not.toContainText("(added");
+  // No Change Nickname in Book Club: not a failure. What's missing, that it fixes itself, and the link that grants it.
+  const book = line("Book Club");
+  await expect(book).toContainText("Name not updated");
+  await expect(book).not.toContainText("Not updated");
+  await expect(book).toContainText(
+    "Everything but the name is updated. To change its name, camel needs the Change Nickname permission here. Once someone who manages this server grants it, the name updates on its own.",
+  );
+  const grant = book.getByRole("link", { name: "Grant permissions (opens in a new tab)" });
+  await expect(grant).toHaveAttribute("target", "_blank");
+  await expect(grant).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize\?.*guild_id=900000000000000005/);
+  await expect(line("Cozy Corner").getByRole("link")).toHaveCount(0);
+});
+
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Settings");
   await expect(panel).toContainText("Your app. Replies as Juniper, with /welcome.");

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ImagePlus, Loader2, Smile } from "lucide-react";
+import { AlertTriangle, ExternalLink, ImagePlus, Loader2, Smile } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
@@ -230,7 +230,23 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
           {listed(sharing)} share this server's camel identity: every camel bot in a server is the same Discord member, so they all reply with one name and picture.
         </p>
       ) : null}
-      {server.state === "failed" && server.error ? (
+      {server.state === "partial" ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
+          <p className="min-w-0 flex-1 basis-64">
+            Everything but the name is updated. To change its name, camel needs the Change Nickname permission here. Once someone who manages this server
+            grants it, the name updates on its own.
+          </p>
+          {server.grantUrl ? (
+            <Button asChild variant="grey" className={small}>
+              <a href={server.grantUrl} target="_blank" rel="noreferrer">
+                Grant permissions
+                <ExternalLink aria-hidden className="size-3.5" />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </Button>
+          ) : null}
+        </div>
+      ) : server.state === "failed" && server.error ? (
         <p className="flex items-start gap-1.5 text-[13px] text-dc-red-text">
           <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           {server.error}
@@ -244,7 +260,7 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
 
 /**
  * Why the server shows the look it shows (the first bot added there with one, else camel's), in words, with the date it
- * was added in the person's own format.
+ * was added in the person's own format (none when it isn't known: added before such dates were kept).
  */
 function whyText(server: ServerIdentity): string {
   if (server.reason === "none") return "no bot here has one yet";
@@ -254,9 +270,10 @@ function whyText(server: ServerIdentity): string {
 
 function StateChip({ server }: { server: ServerIdentity }) {
   if (server.state === "applied") return null;
+  const tone = server.state === "failed" ? "bg-destructive/15 text-dc-red-text" : server.state === "partial" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground";
   return (
-    <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", server.state === "failed" ? "bg-destructive/15 text-dc-red-text" : "bg-secondary text-muted-foreground")}>
-      {server.state === "failed" ? "Not updated" : "Updating in Discord…"}
+    <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", tone)}>
+      {server.state === "failed" ? "Not updated" : server.state === "partial" ? "Name not updated" : "Updating in Discord…"}
     </span>
   );
 }

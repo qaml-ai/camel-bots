@@ -227,7 +227,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });

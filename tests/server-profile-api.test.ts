@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { LocalTokenVault, NAME_REFUSED, PROFILE_LIMITS } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -38,6 +38,8 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     v8.close();
     await Promise.all([discord.stop(), camelRun.close()]);
   });
+  // camel without Change Nickname in the server: Discord refuses its name.
+  let noNickname = false;
   discord.handler = async req => {
     const app = await apps.handle(req);
     if (app) return app;
@@ -51,7 +53,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
-    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) return { body: { nick: req.body.nick ?? null } };
+    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) {
+      if (noNickname && "nick" in req.body) return { status: 403, body: { message: "Missing Permissions", code: 50013 } };
+      return { body: { nick: req.body.nick ?? null, roles: [] } };
+    }
     return undefined;
   };
   const { pool } = await testDatabase();
@@ -194,8 +199,25 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Dice" });
+  // Without Change Nickname there: all of it but the name goes. The page and list_installs say only the name is missing,
+  // with Discord's screen that grants it; once granted (its role updated), the name goes by itself.
+  noNickname = true;
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice!", bio: "Rolls." })).status, 200);
+  await apply();
+  assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: "Rolls." }, { bio: "Rolls." }]);
+  const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
+  assert.deepEqual([partial.state, partial.error], ["partial", NAME_REFUSED]);
+  const grant = new URL(partial.grantUrl);
+  assert.deepEqual([grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), (BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n], [APP, GUILD, true]);
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look,
+    { shows: "@dice", why: partial.why, state: "partial", error: NAME_REFUSED, grantUrl: partial.grantUrl });
+  noNickname = false;
+  await node!.directory.rolesChanged!(GUILD, { role: GUILD });
+  await apply();
+  assert.deepEqual(patches().at(-1), { nick: "Dice!" });
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0].state, "applied");
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
   await apply();
-  assert.deepEqual(patches().at(-1), { nick: "Quiz Master" });
+  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", bio: null });
   assert.equal((await db.query("select count(*)::int as n from bot_profiles where bot = $1", [dice])).rows[0].n, 0);
 });

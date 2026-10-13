@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BotEvent, Snowflake } from "../types.ts";
-import { API_VERSION, isSnowflake, type RawMessage } from "./api.ts";
+import { API_VERSION, Permissions, isSnowflake, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
@@ -504,6 +504,12 @@ export class Gateway extends EventEmitter {
   }
 }
 
+/** Whether a role's permissions (Discord's decimal string) let a member change its own name. */
+function letsChangeName(permissions: unknown): boolean {
+  if (typeof permissions !== "string" || !/^\d+$/.test(permissions)) return false;
+  return (BigInt(permissions) & (Permissions.CHANGE_NICKNAME | Permissions.ADMINISTRATOR)) !== 0n;
+}
+
 /** What names a dispatch: its shard session's id and its sequence number (gateway events have no id of their own). */
 export interface DispatchMeta { session: string | null; seq: number | null }
 
@@ -525,7 +531,9 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
- * (visibility.ts).
+ * (visibility.ts). A role update that could let the app change its name there (Change Nickname or Administrator), the
+ * app's own member update and GUILD_CREATE tell the directory its roles may have changed (`rolesChanged`: a name
+ * Discord refused is tried again).
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;
@@ -551,6 +559,8 @@ export function gatewayHandler(options: {
   let appUserId: Snowflake | null = null;
   let looking: Promise<Snowflake> | null = null;
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
+  const rolesChanged = (guild: Snowflake, change: Parameters<NonNullable<BotDirectory["rolesChanged"]>>[1]) =>
+    Promise.resolve(options.directory.rolesChanged?.(guild, change)).catch(onError);
   /** Bot events from a dispatch: into the inbox under `key`, or claimed and dispatched. */
   const deliver = async (key: string, events: BotEvent[]) => {
     // Only what some bot takes is written or claimed, so other traffic costs no write.
@@ -595,7 +605,8 @@ export function gatewayHandler(options: {
       }
       if (!guild) return Promise.resolve();
       const { id, name, details, visibility } = guild;
-      return installed(id, name, details).then(() => seen(visibility)).catch(onError);
+      // A new session's GUILD_CREATE: role changes made while it was away may never come.
+      return installed(id, name, details).then(() => seen(visibility)).catch(onError).then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined));
     }
     const run = async () => {
       switch (type) {
@@ -617,6 +628,17 @@ export function gatewayHandler(options: {
           const self = await me();
           if (!self) return;
           return deliver(dispatchKey(type, meta), await routeMember(options.directory, self, MEMBER_TYPES[type], data as RawMemberEvent));
+        }
+        case "GUILD_ROLE_UPDATE": {
+          const { guild_id: guild, role } = (data ?? {}) as { guild_id?: unknown; role?: { id?: unknown; permissions?: unknown } };
+          if (isSnowflake(guild) && isSnowflake(role?.id) && letsChangeName(role.permissions)) await rolesChanged(guild, { role: role.id });
+          return;
+        }
+        case "GUILD_MEMBER_UPDATE": {
+          const { guild_id: guild, user, roles } = (data ?? {}) as { guild_id?: unknown; user?: { id?: unknown }; roles?: unknown };
+          if (!options.directory.rolesChanged || !isSnowflake(guild) || !Array.isArray(roles) || !user?.id || user.id !== (await me())) return;
+          await rolesChanged(guild, { roles: roles.filter(isSnowflake) });
+          return;
         }
         case "READY":
           appUserId = (data as { user: { id: Snowflake } }).user.id;

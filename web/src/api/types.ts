@@ -335,14 +335,17 @@ export const serverIdentitySchema = z.object({
   others: z.array(serverBotSchema),
   /** Why: the first bot added there with a look (on `identityAddedAt`), or no bot there has one. */
   reason: z.enum(["first", "none"]),
+  /** null: not known (added before such times were kept), so no date is said. */
   identityAddedAt: z.string().nullable(),
   why: z.string(),
   /** When this bot isn't the one shown: why, and what would change it. */
   notShown: z.string().nullable(),
-  state: z.enum(["applied", "pending", "failed"]),
+  /** partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). */
+  state: z.enum(["applied", "pending", "failed", "partial"]),
   error: z.string().nullable(),
   appliedAt: z.string().nullable(),
   retryAt: z.string().nullable(),
+  grantUrl: z.string().nullable(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
