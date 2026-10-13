@@ -441,6 +441,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           } else {
             const now = new Date().toISOString();
             target.profile = { displayName: target.profile?.displayName ?? null, bio: target.profile?.bio ?? null, avatarUrl: target.profile?.avatarUrl ?? null, bannerUrl: target.profile?.bannerUrl ?? null, [`${field}Url`]: url, updatedAt: now };
+            // One picture (#161): set_bot_profile's picture is its picture in Camel too, as the server sets both.
+            if (!banner) target.bot.picture = url;
           }
           save(state);
           return JSON.parse(about(target, { changed: [field] })) as Record<string, unknown>;
