@@ -16,6 +16,8 @@ export interface ApprovalWords {
   /** The button that lets it run, and its colour. */
   confirm: string;
   tone: "green" | "blurple" | "danger";
+  /** The button that says no: Not now, or Keep it for what takes something away. The Discord DM card's are the same. */
+  cancel: string;
   /** While it runs. */
   busy: string;
   /** Once it ran. */
@@ -69,6 +71,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
                 : `v${asked} becomes its published version again.`,
           confirm: `Publish v${asked}`,
           tone: "green",
+          cancel: "Not now",
           busy: "Publishing…",
           done: `You put v${asked} live again`,
           declined: "Not published",
@@ -84,6 +87,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
               : "Makes its saved changes a new version, ready to add to Discord.",
         confirm: "Publish",
         tone: "green",
+        cancel: "Not now",
         busy: "Publishing…",
         done: made === null ? "You published it" : `You published v${made}`,
         declined: "Not published",
@@ -95,8 +99,9 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       return {
         title: asked === null ? `Go back to an earlier version of ${name}?` : `Go back to v${asked}?`,
         detail: `${name} uses ${asked === null ? "it" : `v${asked}`} in Discord right away. Saved data stays as it is; only the code goes back.`,
-        confirm: asked === null ? "Go back" : `Go back to v${asked}`,
+        confirm: "Roll back",
         tone: "blurple",
+        cancel: "Not now",
         busy: "Going back…",
         done: asked === null ? "You went back" : made === null ? `You went back to v${asked}` : `You went back to v${asked} (as v${made})`,
         declined: "Kept the current version",
@@ -114,6 +119,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         detail: `${name} stops reading and answering in ${from}. Its other channels, code and data stay; you can add it back any time.`,
         confirm: "Remove it",
         tone: "danger",
+        cancel: "Keep it",
         busy: "Removing…",
         done: `You removed ${name} from ${from}`,
         declined: `${name} stays in ${from}`,
@@ -129,6 +135,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         detail: `Turns on Discord's Server Members intent for ${which}, so ${name} hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.`,
         confirm: "Turn it on",
         tone: "blurple",
+        cancel: "Not now",
         busy: "Turning it on…",
         done: `You turned on Server Members for ${which}`,
         declined: "Left it off",
@@ -147,6 +154,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
           : `${app} stops counting toward your 5 apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
         confirm: "Remove it",
         tone: "danger",
+        cancel: "Keep it",
         busy: "Removing…",
         done: `You removed ${app}`,
         declined: `Kept ${app}`,
@@ -159,6 +167,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         detail: `This erases ${name} for good: its code, its versions and what it saved. It stops answering in Discord.`,
         confirm: `Delete ${name}`,
         tone: "danger",
+        cancel: "Keep it",
         busy: "Deleting…",
         done: `You deleted ${name}`,
         declined: `Kept ${name}`,
@@ -172,6 +181,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
         confirm: "Allow",
         tone: "blurple",
+        cancel: "Cancel",
         busy: "Running…",
         done: "You allowed it",
         declined: "Not allowed",

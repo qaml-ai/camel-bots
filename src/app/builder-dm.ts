@@ -61,11 +61,14 @@ export const DM_TOKEN_REFUSED = (publicUrl: string) =>
 /** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
 
-/** The approved tools, as their cards ask. */
-const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?: boolean }> = {
+/**
+ * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
+ * the bot's name.
+ */
+const APPROVALS: Record<string, { verb: string; yes: string | ((name: string) => string); no: string; danger?: boolean }> = {
   publish_bot: { verb: "Publish", yes: "Publish", no: "Not now" },
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
-  delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
+  delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
@@ -354,7 +357,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(typeof known?.yes === "function" ? known.yes(name ?? "this bot") : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };

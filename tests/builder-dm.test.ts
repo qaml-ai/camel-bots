@@ -304,13 +304,15 @@ test("publishing waits on the person's click in the DM: a card, approved as them
 });
 
 test("a decline goes through the same path; a card answered in the web chat says so here", async () => {
+  // Its buttons are the web card's: Delete <its name> / Keep it.
+  const dice = (await db.query("select b.bot from app_bots b join discord_bots d using (bot) where d.name = 'dice'")).rows[0].bot as string;
   dm("ana", "delete dice");
   const prompt = await prompted("ana", "delete dice");
   const agent = agentOf("ana")!;
-  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: "b0000000000000000" } } }]);
-  await until(() => posts("ana").some(request => request.body.content?.startsWith("**Delete this bot?**")), 8000);
-  const card = posts("ana").find(request => request.body.content?.startsWith("**Delete this bot?**"))!;
-  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.style]), [["Delete it", 4], ["Keep it", 2]]);
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: dice } } }]);
+  await until(() => posts("ana").some(request => request.body.content?.startsWith("**Delete @dice?**")), 8000);
+  const card = posts("ana").find(request => request.body.content?.startsWith("**Delete @dice?**"))!;
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.style]), [["Delete dice", 4], ["Keep it", 2]]);
   await carded(prompt.requestId, input.id);
   await interact("ana", `cb:a:${input.id}:n`);
   await until(() => input.state === "declined" && contentOf("ana", card).content.endsWith("❌ Declined by Ana"));
@@ -325,6 +327,7 @@ test("a decline goes through the same path; a card answered in the web chat says
   const [other] = camelRun.suspend(agent.id, again.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__rollback_bot", arguments: { bot: "b0000000000000000", version: 1 } } }]);
   await until(() => posts("ana").some(request => request.body.content === "**Roll back this bot to version 1?**"), 8000);
   const card2 = posts("ana").find(request => request.body.content === "**Roll back this bot to version 1?**")!;
+  assert.deepEqual(card2.body.components[0].components.map((button: any) => [button.label, button.style]), [["Roll back", 3], ["Not now", 2]]);
   const answered = await fetch(`${camelRun.url}/v1/agents/${agent.id}/inputs/${other.id}`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ action: "accept", from: { id: USERS.ana.id } }) });
   assert.equal(answered.status, 202);
   await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);

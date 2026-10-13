@@ -253,7 +253,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
           {words.confirm}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
-          {words.tone === "green" ? "Not now" : "Cancel"}
+          {words.cancel}
         </Button>
       </>
     );
