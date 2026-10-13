@@ -260,20 +260,23 @@ test("publishing an earlier version, rolling back and deleting each say what the
   let card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("Put v1 of mochi live again?");
   await expect(card).toContainText("mochi in #dice-tower goes back to v1.");
-  await card.getByRole("button", { name: "Publish v1" }).click();
+  await card.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(card).toContainText("You put v1 live again");
   // Answered: the message box has focus again.
   await expect(box(page)).toBeFocused();
 
   await ask(page, "@mochi go back to v1");
   card = page.getByRole("article", { name: "camel-builder" }).last();
-  await expect(card).toContainText("Go back to v1?");
-  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(card).toContainText("Roll back mochi to v1?");
+  // The same pair as the Discord DM card's.
+  await expect(card.getByRole("button", { name: "Roll back" })).toBeVisible();
+  await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toContainText("Kept the current version");
 
   await ask(page, "@penny delete it");
   card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("Delete penny?");
+  await expect(card.getByRole("button", { name: "Keep it" })).toBeVisible();
   await card.getByRole("button", { name: "Delete penny" }).click();
   await expect(card).toContainText("You deleted penny");
   await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^penny,/ })).toHaveCount(0);
