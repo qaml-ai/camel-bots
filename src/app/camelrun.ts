@@ -72,6 +72,11 @@ export const monthTotal = (days: UsageDay[], now = new Date()) => {
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
 
+/** An agent's file path as it may be asked for: under /workspace or /bot, with no empty, "." or ".." segment. */
+export const AGENT_FILE_PATH = /^\/(workspace|bot)(\/(?!\.\.?(\/|$))[^/\0]+)+$/;
+/** `path` when it is one (AGENT_FILE_PATH), else null. */
+export const agentFilePath = (path: unknown): string | null => typeof path === "string" && path.length <= 1024 && AGENT_FILE_PATH.test(path) ? path : null;
+
 export class CamelRun {
   private readonly config: CamelRunConfig;
   constructor(config: CamelRunConfig) { this.config = config; }
@@ -154,27 +159,29 @@ export class CamelRun {
   }
 
   /**
-   * A file the agent presented: through its signed link (`file_presented`'s url), else the agent's files with the
-   * node's key. At most `maxBytes`, or it throws.
+   * A file the agent presented (or a look's card sets): through its signed link (`file_presented`'s url), else (none, or
+   * refused: links last 15 minutes) a link signed for it now with the node's key (POST /v1/agents/:id/links), by the path
+   * the agent sees it at. That path is the model's to give: only one under /workspace or /bot, with no "." or ".."
+   * segment, is asked for (AGENT_FILE_PATH, as Builder.agentFile takes them). At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
     const doFetch = this.config.fetch ?? fetch;
     const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
-    const key = { authorization: `Bearer ${this.config.apiKey}` };
-    // Its signed link first; one refused (it ran out: links last 15 minutes), or none, then the operator's own ways to
-    // the agent's file: a link signed for it now (POST /v1/agents/:id/links), else its files by path.
+    const signFor = agentFilePath(file.path);
     const tries: Array<() => Promise<Response>> = [
       ...(file.url ? [() => doFetch(new URL(file.url!, this.config.url), { signal: AbortSignal.timeout(30_000) })] : []),
-      async () => {
+      ...(signFor ? [async () => {
         const signed = await doFetch(new URL(`${agent}/links`, this.config.url), {
-          method: "POST", headers: { ...key, "content-type": "application/json" }, body: JSON.stringify({ path: file.path }), signal: AbortSignal.timeout(15_000),
+          method: "POST", headers: { authorization: `Bearer ${this.config.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ path: signFor }),
+          redirect: "manual", signal: AbortSignal.timeout(15_000),
         });
         const link = signed.ok ? await signed.json().catch(() => null) as { url?: unknown } | null : null;
         if (typeof link?.url !== "string") return signed;
+        // Fetched without the key: a signed link needs none.
         return doFetch(new URL(link.url, this.config.url), { signal: AbortSignal.timeout(30_000) });
-      },
-      () => doFetch(new URL(`${agent}/files/${file.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`, this.config.url), { headers: key, signal: AbortSignal.timeout(30_000) }),
+      }] : []),
     ];
+    if (!tries.length) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
     let response: Response | null = null;
     for (const attempt of tries) {
       response = await attempt().catch(() => null);

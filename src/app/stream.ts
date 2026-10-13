@@ -60,6 +60,8 @@ export interface StreamState {
   /** Images presented so far, and whether they are attached (once, when the turn finishes). */
   images?: PresentedImage[];
   attached?: boolean;
+  /** The images it could fetch, and so showed (by path): one that couldn't be isn't shown. */
+  shown?: string[];
 }
 
 export interface TurnStreamOptions {
@@ -163,6 +165,7 @@ export class TurnStream {
     const { rest, bot } = this.options;
     const target = this.state.target;
     const files = [];
+    const paths: string[] = [];
     let total = 0;
     let skipped = 0;
     for (const image of images) {
@@ -172,6 +175,7 @@ export class TurnStream {
         if (total + data.byteLength > FILE_LIMITS.totalBytes) { skipped++; continue; }
         total += data.byteLength;
         files.push({ name: image.name, data, contentType: image.contentType });
+        paths.push(image.path);
       } catch (error) {
         skipped++;
         console.error(JSON.stringify({ type: "agent_image_download_failed", bot, error: (error as Error).message }));
@@ -211,6 +215,8 @@ export class TurnStream {
         this.state.messages.push({ id: sent.id, via: "channel" });
         await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
       } else skipped += files.length;
+      // Shown once Discord took them (a private answer whose token ran out shows none).
+      if (skipped < images.length) this.state.shown = paths;
     }
     console.log(JSON.stringify({ type: "agent_stream_images", bot, attached: files.length, skipped }));
     await this.options.save(this.state);
@@ -226,8 +232,8 @@ export class TurnStream {
   /** Whether the turn presented an image: its answer may then be the image alone. */
   get hasImages(): boolean { return !!this.state.images?.length; }
 
-  /** The paths of the images the turn presented (and its answer took). */
-  get presented(): string[] { return (this.state.images ?? []).map(image => image.path); }
+  /** The paths of the images the turn presented and its answer showed (those that couldn't be fetched aren't). */
+  get presented(): string[] { return this.state.shown ?? []; }
 
   /** The messages written, by id. */
   get messages(): Snowflake[] { return this.state.messages.map(message => message.id); }

@@ -1,7 +1,7 @@
 // camel-builder draws a bot's picture or banner (draw_picture: a JPEG from camelRun's POST /v1/images, into its own
 // workspace) and sets it: on the camel app with set_bot_profile, under the bot's own Discord app with set_app_pictures,
 // each behind the person's approval. A drawing costs the person's day (the agent's spend limit is set again to what is
-// left), at most DRAW_LIMITS.perRun in one run. A file over a look's 700 KB is refused in words the person can act on.
+// left), at most DRAW_LIMITS.perTurn in one turn. A file over a look's 700 KB is refused in words the person can act on.
 // A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { DRAW_LIMITS } from "../src/api/builder.ts";
+import { imageEstimate } from "../src/app/ai.ts";
+import { CamelRun, agentFilePath } from "../src/app/camelrun.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -111,7 +113,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
   assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, context: { builder: "user", agent: agentId } });
   assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{12}-picture\.jpg$/);
-  assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perRun]);
+  assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perTurn]);
   const file = camelRun.workspace(agentId).volume.files.get(drawn.path.slice("/workspace".length))!;
   assert.deepEqual([...file.content.subarray(0, 3)], [0xff, 0xd8, 0xff]);
   // Its cost is the person's day's: the limit counts on from what is left, and the day's spend says so.
@@ -161,26 +163,101 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/workspace/uploads/r1/banner.webp" }, ok)).value), /a PNG, JPEG or GIF image/);
   assert.equal(discord.find("PATCH", "/users/@me").length, 2);
 
-  // At most DRAW_LIMITS.perRun in one run: then it says it has drawn enough, and camelRun draws nothing more.
-  for (let n = 3; n <= DRAW_LIMITS.perRun; n++) await call("draw_picture", { prompt: `Try ${n}`, kind: "picture" });
-  const asked = camelRun.images.length;
-  assert.match(String((await call("draw_picture", { prompt: "One more", kind: "picture" })).value), /^Error: That's 4 pictures in this turn, enough for now/);
-  assert.equal(camelRun.images.length, asked);
-  // A new run draws again.
-  assert.equal(typeof (await call("draw_picture", { prompt: "Next turn", kind: "picture" }, { run: "run-2" })).value.path, "string");
-
-  // The day's budget used: nothing is drawn.
-  await db.query("update builder_agents set spend_before = 4.995 where owner = $1", [USERS.ana.id]);
-  agent.spendLimit = { usd: 0.005, spent: 0 };
-  const before = camelRun.images.length;
-  assert.match(String((await call("draw_picture", { prompt: "Too late", kind: "picture" }, { run: "run-3" })).value), /^Error: You've used today's camel-builder budget \(\$5\)\. It resets at midnight UTC\. No more pictures until then\./);
-  assert.equal(camelRun.images.length, before);
-
-  // camelRun's refusal names its categories, never the prompt.
-  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
-  camelRun.settings.imageReply = () => [400, { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED" }];
+  // A new turn: the person's next message (as admit records it).
+  const newTurn = async () => {
+    await db.query("insert into builder_sends (owner, at) values ($1, now())", [USERS.ana.id]);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  };
+  const micro = (usd: number) => Math.round(usd * 1e6) / 1e6;
+  const day = async () => micro(Number((await db.query("select spend_before from builder_agents where owner = $1", [USERS.ana.id])).rows[0].spend_before));
   const errors = console.error;
+
+  // At most DRAW_LIMITS.perTurn in one turn, asked for all at once (camelRun runs a step's calls together): each claims
+  // its slot first, so 6 asked for draw 4; the rest are told it has drawn enough. The turn's run resumed after a card is
+  // the same turn. Each drawing is charged once, none lost, though camelRun's counter was read and reset in between:
+  // the $1.00 spent before them stays.
+  await newTurn();
+  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
+  agent.spendLimit = { usd: 5, spent: 1 };
+  camelRun.delay((method, path) => /^\/v1\/agents\/[^/]+(\/configuration)?$/.test(path) ? 25 : 0);
+  let asked = camelRun.images.length;
+  const six = await Promise.all(Array.from({ length: 6 }, (_, n) => call("draw_picture", { prompt: `Option ${n + 1}`, kind: "picture" })));
+  camelRun.delay(() => 0);
+  // Every drawing charged, the day's $1.00 kept (without the lock, charges were lost, and once the day wiped).
+  const drawnNow = camelRun.images.length - asked;
+  assert.equal(await day(), micro(1 + drawnNow * 0.0132));
+  assert.equal(six.filter(answer => typeof answer.value?.path === "string").length, DRAW_LIMITS.perTurn, JSON.stringify(six));
+  assert.deepEqual(six.filter(answer => typeof answer.value === "string").map(answer => answer.value), Array(2).fill("Error: That's 4 pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more."));
+  assert.equal(camelRun.images.length - asked, DRAW_LIMITS.perTurn);
+  assert.equal(await day(), 1.0528);
+  assert.deepEqual(agent.spendLimit, { usd: 3.9472, spent: 0 });
+  asked = camelRun.images.length;
+  assert.match(String((await call("draw_picture", { prompt: "After the card", kind: "picture" }, { run: "resume_after-a-card" })).value), /^Error: That's 4 pictures in this turn/);
+  assert.equal(camelRun.images.length, asked);
+
+  // The same call again (camelRun's retry after a dropped connection): what it drew, never drawn or charged twice.
+  await newTurn();
+  const retried = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "draw_picture", arguments: { prompt: "Once", kind: "picture" }, _meta: { "agent-runtime/idempotencyKey": "same-call" } } };
+  const once = async () => {
+    const token = await camelRun.runtime.token(identity, tools, { claims: { req: "run-9" } });
+    const response = await fetch(`${base}/builder/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify(retried) });
+    return JSON.parse((await response.json()).result.content[0].text);
+  };
+  const charged = await day();
+  const [first, again] = await Promise.all([once(), once()]);
+  assert.deepEqual(again, first);
+  assert.deepEqual(await once(), first);
+  assert.equal(camelRun.images.length - asked, 1);
+  assert.equal(micro(await day() - charged), 0.0132);
+
+  // The day's budget: what's left, less the drawings under way, pays for each; asked for together, no more are drawn.
+  await newTurn();
+  const estimate = imageEstimate({ prompt: "Budget 1", quality: "medium" });
+  await db.query("update builder_agents set spend_before = $2 where owner = $1", [USERS.ana.id, 5 - 2.5 * estimate]);
+  agent.spendLimit = { usd: 2.5 * estimate, spent: 0 };
+  asked = camelRun.images.length;
+  const tight = await Promise.all(Array.from({ length: 4 }, (_, n) => call("draw_picture", { prompt: `Budget ${n + 1}`, kind: "picture" })));
+  assert.equal(camelRun.images.length - asked, 2, JSON.stringify(tight));
+  assert.match(String(tight.find(answer => typeof answer.value === "string")!.value), /^Error: You've used today's camel-builder budget \(\$5\)\. It resets at midnight UTC\. No more pictures until then\./);
+
+  // A charge whose limit can't be set again (camelRun down) still counts: over, never under.
+  await newTurn();
+  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
+  agent.spendLimit = { usd: 5, spent: 0.5 };
   console.error = () => {};
-  try { assert.match(String((await call("draw_picture", { prompt: "Something nasty", kind: "picture" }, { run: "run-4" })).value), /^Error: The picture was refused: .*violence.*Draw something else\./); }
-  finally { console.error = errors; camelRun.settings.imageReply = undefined; }
+  camelRun.fail("PATCH", /\/configuration$/, 503);
+  try { await call("draw_picture", { prompt: "While camelRun is down", kind: "picture" }); }
+  finally { console.error = errors; }
+  assert.equal(await day(), 0.5132);
+  // And one drawn after the day's limit was set (a turn running past midnight UTC): on today's row, which admit counts.
+  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [USERS.ana.id]);
+  const owed = async () => Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [USERS.ana.id])).rows[0]?.usd ?? 0);
+  const log = console.log;
+  console.log = () => {};
+  try { await call("draw_picture", { prompt: "Past midnight", kind: "picture" }); }
+  finally { console.log = log; }
+  assert.equal(await owed(), 0.0132);
+  await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date where owner = $1", [USERS.ana.id]);
+  await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
+
+  // camelRun's refusal names its categories, never the prompt; out of credit (402), drawing isn't available.
+  await newTurn();
+  console.error = () => {};
+  try {
+    camelRun.settings.imageReply = () => [400, { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED" }];
+    assert.match(String((await call("draw_picture", { prompt: "Something nasty", kind: "picture" })).value), /^Error: The picture was refused: .*violence.*Draw something else\./);
+    camelRun.settings.imageReply = () => [402, { error: "Your prepaid credit ran out", code: "credit" }];
+    assert.equal((await call("draw_picture", { prompt: "No credit", kind: "picture" })).value, "Error: Drawing pictures isn't available right now.");
+    // Neither took a slot of the turn.
+    camelRun.settings.imageReply = undefined;
+    for (let n = 0; n < DRAW_LIMITS.perTurn; n++) assert.equal(typeof (await call("draw_picture", { prompt: `Slot ${n}`, kind: "picture" })).value.path, "string");
+  } finally { console.error = errors; camelRun.settings.imageReply = undefined; }
+
+  // A file path from the model is asked for only under /workspace or /bot, with no "." or ".." segment.
+  for (const path of ["/workspace/../../v1/volumes/vol_x/files/a.png", "/workspace/./a.png", "/etc/passwd", "/workspace", "/workspace//a.png"]) assert.equal(agentFilePath(path), null, path);
+  assert.equal(agentFilePath("/workspace/drawings/a1-picture.jpg"), "/workspace/drawings/a1-picture.jpg");
+  const calls = camelRun.calls.length;
+  const runtime = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  await assert.rejects(runtime.download(agentId, { path: "/workspace/../../v1/volumes/vol_x/files/a.png" }, LIMIT), /not a file of the agent's/);
+  assert.equal(camelRun.calls.length, calls);
 });
