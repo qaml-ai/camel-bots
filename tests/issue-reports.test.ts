@@ -130,7 +130,7 @@ test("a bug report: stored with what the app attaches (never the arguments), onc
   assert.deepEqual(email.to, ["team@example.com", "oncall@example.com"]);
   assert.equal(email.from, "camel-bots@mail.example.com");
   assert.equal(email.subject, "[camel-bots bug] Save fails with a 500 every time");
-  for (const field of [`Bug report ${id}`, `User: Ana (Discord id ${USERS.ana.id})`, "Email: not known", `Bot: dice (${anaBot})`, `Agent: ${asAna.agent}`,
+  for (const field of [`Bug report ${id}`, `User: Ana (Discord id ${USERS.ana.id})`, "Email: none on file", `Bot: dice (${anaBot})`, `Agent: ${asAna.agent}`,
     "camel-bots: 0.0.0, 0123456789ab on reports-node", "Tried three times.", "- open_bot: ok", "- save: error: camelRun refused to snapshot (500)"]) {
     assert.ok(email.text.includes(field), `${field} in:\n${email.text}`);
   }

@@ -1,5 +1,6 @@
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import { escapeHtml } from "./http.ts";
 import type { Auth } from "./auth.ts";
 import { localPath } from "./auth.ts";
 
@@ -50,7 +51,6 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
 
 /** A rotated refresh token's successor, sealed with a key only that refresh token derives. */
 const sealKey = (refreshToken: string) => createHash("sha256").update(`mcp-successor:${refreshToken}`).digest();

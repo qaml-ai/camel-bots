@@ -162,7 +162,7 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "reports", title: "Issue reports",
-    description: "camel-builder's issue reports (its report_issue tool), newest first: rows of id, at, kind, user_id and user_name (whose camel-builder sent it; null once they're gone), summary (camel-builder's one line, emails and keys removed), emailed and replies (how many the team sent). Never the report's details, its context or the conversation.",
+    description: "camel-builder's issue reports (its report_issue tool) and help requests sent from the web app's Get help (kind help, id HR-XXXX), newest first: rows of id, at, kind (bug, feedback or help), user_id and user_name (who sent it; null once they're gone), summary (one line: camel-builder's, or the first line of the help request; emails and keys removed), emailed (a help request: the team's email went) and replies (how many the team sent). Never the report's details, its context or the conversation.",
     input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Reports from how many days back (1 to 30; 7 by default)") }),
     async run(args) {
       const rows = (await recentReports(db, args.days * 86_400, 200)).map(report => ({
