@@ -395,6 +395,30 @@ test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is fou
   await db.query("delete from discord_actions");
 });
 
+test("a bot whose moderation breaker is tripped is a finding while it is stopped: ours to look at when it acted as camel", async () => {
+  const BOT = "b0123456789abcdef";
+  const found = async () => (await detect(db)).find(finding => finding.key === `moderation_breaker:${BOT}`);
+  assert.equal(await found(), undefined);
+  await db.query("insert into moderation_breakers (bot, kind, count, max, guild, until) values ($1, 'members', 21, 20, $2, now() + interval '30 minutes')", [BOT, GUILD]);
+  // On its own app: its owner's.
+  const own = await found();
+  assert.equal(own?.severity, "warn");
+  assert.equal(classOf(own!), "user_fault");
+  assert.match(own!.summary, /^@mochi: stopped from destructive actions until \d\d:\d\d UTC \(21 members against a limit of 20\)$/);
+  assert.deepEqual({ ...own!.detail, until: null }, { bot: BOT, kind: "members", count: 21, max: 20, guild: GUILD, until: null, trips: 1 });
+  assert.equal(fixFor("moderation_breaker", own!.detail!), `scripts/ops.ts bot ${BOT}`);
+  // On the shared camel app: emailed as it opens.
+  const { rows: [{ app }] } = await db.query("update discord_bots d set app = null from discord_bots old where d.bot = $1 and old.bot = d.bot returning old.app", [BOT]);
+  const shared = await found();
+  assert.equal(classOf(shared!), "platform_fault");
+  assert.match(shared!.summary, /against a limit of 20; on the camel app\)$/);
+  await db.query("update discord_bots set app = $2 where bot = $1", [BOT, app]);
+  // Lifted, or over: no longer found.
+  await db.query("update moderation_breakers set until = now() where bot = $1", [BOT]);
+  assert.equal(await found(), undefined);
+  await db.query("delete from moderation_breakers");
+});
+
 test("a bot's sends refused for Missing Permissions are found: its role can't post, or see, a channel", async () => {
   const BOT = "b0123456789abcdef";
   const found = async () => (await detect(db)).filter(finding => finding.check === "missing_permissions");

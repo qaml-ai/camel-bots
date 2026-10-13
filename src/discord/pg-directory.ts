@@ -11,6 +11,7 @@ import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import type { BreakerTrip } from "./breaker.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 import { forgetApplied, queueBotGuilds, queueGuilds } from "./server-profiles.ts";
 import type { ChannelVisibility } from "./visibility.ts";
@@ -307,8 +308,8 @@ export class PgBotDirectory implements BotDirectory {
 
   async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null> {
     const { rowCount } = await this.#db.query(
-      "insert into discord_actions (bot, key, guild, action, target, reason) values ($1, $2, $3, $4, $5, $6) on conflict (bot, key) do nothing",
-      [bot, key, action.guild, action.action, action.target, action.reason],
+      "insert into discord_actions (bot, key, guild, action, target, reason, n) values ($1, $2, $3, $4, $5, $6, $7) on conflict (bot, key) do nothing",
+      [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1],
     );
     if (rowCount) return null;
     const { rows } = await this.#db.query<{ done: boolean }>("select done from discord_actions where bot = $1 and key = $2", [bot, key]);
@@ -321,6 +322,30 @@ export class PgBotDirectory implements BotDirectory {
 
   async abortAction(bot: string, key: string): Promise<void> {
     await this.#db.query("delete from discord_actions where bot = $1 and key = $2 and not done", [bot, key]);
+  }
+
+  async destroyed(bot: string, actions: string[], windowMs: number): Promise<number> {
+    const { rows } = await this.#db.query<{ n: number }>(`
+      select coalesce(sum(n), 0)::int as n from discord_actions
+      where bot = $1 and action = any($2) and at > now() - $3 * interval '1 millisecond'
+        and at > coalesce((select until from moderation_breakers where bot = $1 and until <= now()), '-infinity')`, [bot, actions, windowMs]);
+    return rows[0]?.n ?? 0;
+  }
+
+  async breaker(bot: string): Promise<BreakerTrip | null> {
+    const { rows } = await this.#db.query<BreakerTrip>("select kind, count, max, guild, until from moderation_breakers where bot = $1 and until > now()", [bot]);
+    return rows[0] ?? null;
+  }
+
+  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip> {
+    // A new trip, or the next one after an earlier one lifted: the owner is told again. One still on stays as it is.
+    const { rows } = await this.#db.query<BreakerTrip>(`
+      insert into moderation_breakers (bot, kind, count, max, guild, until) values ($1, $2, $3, $4, $5, now() + $6 * interval '1 millisecond')
+      on conflict (bot) do update set kind = excluded.kind, count = excluded.count, max = excluded.max, guild = excluded.guild, tripped_at = now(), until = excluded.until,
+        trips = moderation_breakers.trips + 1, notified_at = null, notice = null
+        where moderation_breakers.until <= now()
+      returning kind, count, max, guild, until`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs]);
+    return rows[0] ?? (await this.breaker(bot)) ?? { ...trip, until: new Date() };
   }
 
   /** Whether the app is in a guild, as the gateway last said. */
