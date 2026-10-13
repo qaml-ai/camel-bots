@@ -188,9 +188,10 @@ unset op
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
-- **The bots' model**: `BOT_MODEL` (`var.app_env`), a camelRun model id: what every bot's `ctx.ai` and agents run on,
-  live and in previews. Bots can't choose one, and camel-builder isn't told it. Unset, camelRun's default. Changing it
-  takes a deploy: `ctx.ai` uses it at once, and each bot's agents move to it at their next turn (docs/agents.md).
+- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `azure/gpt-6-luna`), a camelRun model id: what
+  every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
+  it. Unset, camelRun's default. Changing it takes a deploy: `ctx.ai` uses it at once, and each bot's agents move to
+  it at their next turn (docs/agents.md).
   `BOT_MODEL_FALLBACK` (`var.app_env`, optional), another camelRun model id: when `BOT_MODEL` fails a `ctx.ai` run for
   credit (402), rate (429) or the provider's 5xx, the run is tried once more on it (the failed run is billed what it
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
