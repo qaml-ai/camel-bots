@@ -1,4 +1,4 @@
-import { knownNameRefusal } from "@known-names";
+import { knownName, knownNameRefusal, newNameRefusal } from "@known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
 
@@ -165,25 +165,27 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
   if (name.length > 32) return "Use 32 characters or fewer.";
   if (!/^[a-z0-9_-]+$/.test(name)) return "Use letters, numbers, - or _.";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
-  // The fix is the button under it ("Use “mee6-1”"), so it isn't in the words too.
   const known = knownNameRefusal(name);
-  if (known) return known.problem;
+  if (known) return known.text;
   if (yourNames.includes(name)) return `You already have a bot called ${name}.`;
   return null;
 }
 
+/** Whether a name is refused as a known one (a popular bot's, Discord's or camel's own), so nothing shows it as the bot's. */
+export const isKnownName = (name: string) => knownName(name) !== null;
+
 /**
- * The one-click fix offered under a broken name, or null when there's nothing close that works: a known bot's name
- * gets a number ("mee6-1"); Discord's and camel's own get none, as a number after them still reads as theirs.
+ * The one-click fix offered under a broken name, or null when there's nothing close that works. For a known name (or
+ * a reserved one whose "-bot" is known: camel-bot), no copy of it, which is still that name: the name camel suggested
+ * for this bot (`suggested`), while it's fine and isn't the one typed.
  */
-export function nameFix(name: string, yourNames: readonly string[]): string | null {
+export function nameFix(name: string, yourNames: readonly string[], suggested?: string): string | null {
   if (looksLikeToken(name)) return null;
   let base = slugName(name);
   if (!base) return null;
   const taken = [...yourNames, ...RESERVED_NAMES];
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
-  const known = knownNameRefusal(base, { taken });
-  if (known) return known.fix;
+  if (isKnownName(base)) return suggested && suggested !== name && !nameProblem(suggested, yourNames) ? suggested : null;
   const fix = uniqueName(base, taken);
   return fix === name ? null : fix;
 }
@@ -193,17 +195,16 @@ const ASKED = /\b(?:called|named)\s+(?:["“]([^"”]{1,32})["”]|([A-Za-z0-9][
 
 /**
  * The name suggested for a new bot: one it was asked to have, else its kind's first free one. A name Camel keeps gets
- * "-bot" ("named help" is help-bot), a known bot's its fix ("named MEE6" is mee6-1), Discord's or camel's own none (the
- * kind's names instead), and a taken one a number, as the server makes names. It's never one the server refuses: an
- * idea's link makes its bot with it, without a name step.
+ * "-bot" ("named help" is help-bot), a known one (a popular bot's, Discord's or camel's own: "named MEE6") the kind's
+ * names instead, and a taken one a number, as the server makes names. It's never one the server refuses: an idea's
+ * link makes its bot with it, without a name step.
  */
 export function suggestName(words: string, yourNames: readonly string[]): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
   const match = ASKED.exec(words);
   let asked = slugName(match?.[1] ?? match?.[2] ?? "");
   if (RESERVED_NAMES.includes(asked)) asked = `${asked}-bot`;
-  const known = asked ? knownNameRefusal(asked, { taken }) : null;
-  if (known) asked = known.fix ?? "";
+  if (isKnownName(asked)) asked = "";
   const options = asked ? [asked] : KINDS[kindOf(words)].names;
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
@@ -231,15 +232,14 @@ export const PICTURE_COLORS: Record<string, string> = {
 
 /**
  * What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. A new one can't be a known
- * bot's or Discord's own, as the server says; `current`, the name the app has on Discord, stays.
+ * bot's or Discord's own, as the server says; `current`, the name the app has on Discord, stays however it's written.
  */
 export function appNameProblem(name: string, current?: string): string | null {
   const trimmed = name.trim();
   if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
   if (trimmed.length < 2) return "Use at least 2 characters.";
   if (trimmed.length > 32) return "Use 32 characters or fewer.";
-  if (trimmed !== current) return knownNameRefusal(trimmed)?.text ?? null;
-  return null;
+  return newNameRefusal(trimmed, current)?.text ?? null;
 }
 
 /**

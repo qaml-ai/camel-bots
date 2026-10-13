@@ -83,51 +83,40 @@ export function knownName(name: string): KnownName | null {
   return KNOWN.get(key) ?? (key.endsWith("bot") ? KNOWN.get(key.slice(0, -3)) : undefined) ?? null;
 }
 
-export interface KnownNameOptions {
-  /** The longest the fix may be (32: a bot's name, a nick, a Discord username). */
-  max?: number;
-  /** Names the fix may not be: the person's other bots'. */
-  taken?: Iterable<string>;
-}
-
-/**
- * For a known bot's name, a small tweak that is clearly another bot: a number after it ("mee6-1", "Dank Memer 1"),
- * cut to fit, the first that isn't taken or known. Null for any other name, and for Discord's and camel's own: a
- * number after those still reads as theirs.
- */
-export function knownNameFix(name: string, { max = 32, taken = [] }: KnownNameOptions = {}): string | null {
-  if (knownName(name)?.kind !== "bot") return null;
-  const base = name.trim().replace(/\s+/g, " ");
-  const space = base.includes(" ") ? " " : "-";
-  const used = new Set(taken);
-  for (let n = 1; n < 1000; n++) {
-    const suffix = `${space}${n}`;
-    const fix = `${base.slice(0, max - suffix.length).replace(/[\s_-]+$/, "")}${suffix}`;
-    if (!used.has(fix) && !knownName(fix)) return fix;
-  }
-  return null;
+/** Whether two names are the same once compared (`nameKey`): "automod" and "Automod" are; a name with no letters never is. */
+export function sameName(name: string, other: string | null | undefined): boolean {
+  const key = nameKey(name);
+  return key !== "" && other !== null && other !== undefined && key === nameKey(other);
 }
 
 export interface KnownNameRefusal {
   known: KnownName;
-  /** The name to offer instead (`knownNameFix`), when there is one. */
-  fix: string | null;
-  /** What to say, with the fix in it: "mee6 is a known bot. … Choose another name, like mee6-1." */
+  /** What to say: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one." */
   text: string;
-  /** The same without the fix, for a page that offers it as a button. */
-  problem: string;
-  /** Only why: "mee6 is a known bot. Discord doesn't allow pretending to be other bots or people." */
+  /** Only why, without asking for another: "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name." */
   why: string;
 }
 
-/** Why `name` (as the person typed it) can't be taken, in plain words, with a fix to offer, or null when it can. */
-export function knownNameRefusal(name: string, options: KnownNameOptions = {}): KnownNameRefusal | null {
+/**
+ * Why `name` (as the person typed it) can't be taken, in plain words, or null when it can. It asks for a different
+ * name and suggests none: a copy of a famous name with a number after it is still that name.
+ */
+export function knownNameRefusal(name: string): KnownNameRefusal | null {
   const known = knownName(name);
   if (!known) return null;
   const shown = name.trim().replace(/\s+/g, " ");
-  const fix = knownNameFix(name, options);
-  const why = known.kind === "bot" ? `${shown} is a known bot. Discord doesn't allow pretending to be other bots or people.`
-    : known.kind === "discord" ? `${shown} is one of Discord's own names. Discord doesn't allow pretending to be Discord or its staff.`
-    : `${shown} is camel's own name.`;
-  return { known, fix, text: `${why} Choose another name${fix ? `, like ${fix}` : ""}.`, problem: `${why} Choose another name.`, why };
+  if (known.kind === "bot") {
+    const why = `${shown} is already a well-known Discord bot. Discord's rules don't allow using another bot's name.`;
+    return { known, text: `${why} Pick a different one.`, why };
+  }
+  const why = `${shown} is a name ${known.kind === "discord" ? "Discord" : "camel"} uses for itself.`;
+  return { known, text: `${why} Pick another.`, why };
+}
+
+/**
+ * The refusal for `name` as a new name: a known one, unless it's the same name (`sameName`) as `current`, the one the
+ * bot, profile or app has already, which stays however it's written ("automod" for an app called Automod).
+ */
+export function newNameRefusal(name: string, current?: string | null): KnownNameRefusal | null {
+  return sameName(name, current) ? null : knownNameRefusal(name);
 }

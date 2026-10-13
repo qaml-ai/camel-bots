@@ -1,4 +1,4 @@
-import { knownNameRefusal } from "@known-names";
+import { knownNameRefusal, newNameRefusal } from "@known-names";
 import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
@@ -300,7 +300,7 @@ export const mockApi: Api = {
     const names = state.bots.map((entry) => entry.bot.name);
     const name = app ? uniqueName(nameFromApp(app.name), names) : picked ?? "";
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
-    const known = app ? null : knownNameRefusal(name, { taken: names });
+    const known = app ? null : knownNameRefusal(name);
     if (known) throw new ApiError(409, "known_name", known.text);
     if (names.includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}`);
     const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -335,7 +335,7 @@ export const mockApi: Api = {
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
     if (rest.name !== undefined && rest.name !== entry.bot.name) {
       if (entry.bot.app) throw new ApiError(409, "name_from_app", `${entry.bot.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-      const known = knownNameRefusal(rest.name, { taken: state.bots.filter((other) => other !== entry).map((other) => other.bot.name) });
+      const known = newNameRefusal(rest.name, entry.bot.name);
       if (known) throw new ApiError(409, "known_name", known.text);
       if (state.bots.some((other) => other !== entry && other.bot.name === rest.name)) throw new ApiError(409, "name_taken", `You already have a bot called ${rest.name}. Pick another name.`);
     }
@@ -503,7 +503,7 @@ export const mockApi: Api = {
       const name = patch.displayName?.trim();
       if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
       // A new one can't be a known name; the one it has stays.
-      const known = name && name !== entry.profile?.displayName ? knownNameRefusal(name) : null;
+      const known = name ? newNameRefusal(name, entry.profile?.displayName) : null;
       if (known) throw new ApiError(400, "known_name", known.text);
       if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
       for (const image of [patch.avatar, patch.banner]) {

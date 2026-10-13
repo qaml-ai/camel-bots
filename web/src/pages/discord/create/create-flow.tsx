@@ -3,6 +3,7 @@ import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router"
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { newNameRefusal } from "@known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
@@ -11,6 +12,7 @@ import {
   appName,
   appNameProblem,
   flowSteps,
+  isKnownName,
   KINDS,
   kindOf,
   nameFix,
@@ -76,8 +78,8 @@ export function CreateFlow({ me }: { me: Me }) {
   const suggested = useMemo(() => suggestName(draft.words, yourNames), [draft.words, yourNames]);
   const name = draft.name ?? suggested;
   const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
-  // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
-  const command = slugName(name) || suggested;
+  // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot"); a known one (a popular bot's) never shows.
+  const command = (isKnownName(name) ? "" : slugName(name)) || suggested;
   // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
   // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
   const ownName = draft.appName ?? appConnected?.name ?? appName(command);
@@ -99,7 +101,10 @@ export function CreateFlow({ me }: { me: Me }) {
   // The server's word on a name it turned down, while that's still the name.
   const refused = create.refused?.name === name ? create.refused : null;
   const problem = nameProblem(name, yourNames) ?? refused?.text ?? null;
-  const fix = problem ? nameFix(name, refused ? [...yourNames, name] : yourNames) : null;
+  // For a known name (a popular bot's), the one fix offered is the name camel suggested.
+  const fix = problem ? nameFix(name, refused ? [...yourNames, name] : yourNames, suggested) : null;
+  // A known name never shows as the bot's, not even on Create (the words under the field still quote it).
+  const ownRefused = !!appConnected && !!newNameRefusal(ownName, appConnected.name);
 
   // Just after a step changes, Back and Continue ignore clicks: the second click of a double-click (or a double tap)
   // would otherwise land on the next step's button, and skip it, or create the bot.
@@ -134,7 +139,7 @@ export function CreateFlow({ me }: { me: Me }) {
           <span className="truncate">Creating {ownName.trim()}…</span>
         </>
       ) : (
-        <span className="truncate">Create {ownName.trim() || ownApp.name}</span>
+        <span className="truncate">Create {ownRefused ? "your bot" : ownName.trim() || ownApp.name}</span>
       ),
       disabled: !!ownProblem || create.isPending,
       go: () =>
@@ -153,7 +158,7 @@ export function CreateFlow({ me }: { me: Me }) {
           <span className="truncate">Creating {name}…</span>
         </>
       ) : (
-        <span className="truncate">Create {name || "your bot"}</span>
+        <span className="truncate">Create {(isKnownName(name) ? "" : name) || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
       go: () => create.mutate({ name, emoji, words: draft.words.trim(), look: draft.discordLook ?? true }),

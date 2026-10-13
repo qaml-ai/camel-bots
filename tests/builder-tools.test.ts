@@ -160,7 +160,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   // The arguments, by the tool's names.
   assert.match((await tool("create_bot", { description: "x" })).value, /Give either name .* or app/);
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
-  assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is a known bot\. .*Choose another name, like carl-bot-1\./);
+  assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is already a well-known Discord bot\. .*Pick a different one\.$/);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
 
   // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
@@ -195,11 +195,11 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   assert.equal((await tool("update_bot", { bot: "dicey", paused: false })).value.status, "draft");
   assert.match((await tool("update_bot", { bot: "dicey", name: "pebble" })).value, /already have a bot called pebble/);
   assert.match((await tool("update_bot", { bot: "dicey" })).value, /Nothing to change/);
-  // A known bot's name is refused in the API's words, with one to offer instead: on the camel app, and under its own
-  // app before Discord is asked.
+  // A known bot's name is refused in the API's words, with no name suggested: on the camel app, and under its own app
+  // before Discord is asked.
   assert.match((await tool("update_bot", { bot: "dicey", name: "Dank Memer" })).value,
-    /dank-memer is a known bot\. Discord doesn't allow pretending to be other bots or people\. Choose another name, like dank-memer-1\./);
-  assert.match((await tool("update_bot", { bot: "pebble", name: "MEE6" })).value, /MEE6 is a known bot\. .*Choose another name, like MEE6-1\./);
+    /dank-memer is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\.$/);
+  assert.match((await tool("update_bot", { bot: "pebble", name: "MEE6" })).value, /MEE6 is already a well-known Discord bot\. .*Pick a different one\.$/);
   assert.equal(pebbleApp.username, "Pebble");
 
   const own = (await tool("update_bot", { bot: "pebble", name: "Pebble Rock" })).value;
@@ -429,4 +429,25 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   const after = (await api(ana, "GET", `/api/bots/${bot}`)).body;
   assert.deepEqual([after.app, after.bindings], [null, []]);
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/files`)).body, files);
+});
+
+test("a known name a bot has already (its app's, Automod): update_bot keeps it with the rest; remove_app renames it, and says so", async () => {
+  const automod = apps.add({ username: "Automod", owner: USERS.ana.id });
+  assert.equal((await api(ana, "POST", "/api/apps", { token: automod.token })).status, 200);
+  const made = await api(ana, "POST", "/api/bots", { description: "Keeps the peace", appId: automod.id });
+  assert.deepEqual([made.status, made.body.name], [201, "automod"]);
+  const bot = made.body.id as string;
+  // Its name sent again, as camel-builder writes it, with another change: the same name, so both go through.
+  const kept = await tool("update_bot", { bot, name: "automod", description: "Keeps the peace in voice chat" });
+  assert.equal(kept.error, false, kept.value);
+  assert.deepEqual([kept.value.bot.name, kept.value.description, kept.value.app.name], ["automod", "Keeps the peace in voice chat", "automod"]);
+  // Another known one is still refused, before Discord is asked.
+  assert.match((await tool("update_bot", { bot, name: "Wick" })).value, /Wick is already a well-known Discord bot\. .*Pick a different one\.$/);
+  assert.equal(automod.username, "automod");
+  // Removed, the bot is back on the camel app, where its name is its command: it's named after what it does, and the
+  // answer says what it was.
+  const removed = await tool("remove_app", { app: automod.id }, { key: "rm-automod", approvedBy: byAna });
+  assert.equal(removed.error, false, removed.value);
+  assert.deepEqual([removed.value.bot.id, removed.value.bot.name, removed.value.bot.renamedFrom, removed.value.bot.app], [bot, "keeps-peace", "automod", null]);
+  assert.equal((await named(bot)).name, "keeps-peace");
 });

@@ -203,26 +203,28 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
     ["Mochi", /You already have a bot called mochi\./, "mochi-2"],
     ["quizzy", /You already have a bot called quizzy\./, "quizzy-2"],
     ["help", /saved for Camel itself/, "help-bot"],
-    // A popular bot's name: Discord doesn't allow pretending to be it, and a number after it is one click away.
-    ["mee6", /mee6 is a known bot\. Discord doesn't allow pretending to be other bots or people\. Choose another name\./, "mee6-1"],
-    ["carl-bot", /carl-bot is a known bot\./, "carl-bot-1"],
+    // A popular bot's name, or Discord's or camel's own: no copy of it is offered (it's still that name), only the
+    // name camel suggested.
+    ["mee6", /^mee6 is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\./, "clatter"],
+    ["carl-bot", /^carl-bot is already a well-known Discord bot\./, "clatter"],
+    ["clyde", /^clyde is a name Discord uses for itself\. Pick another\./, "clatter"],
+    ["camel", /saved for Camel itself/, "clatter"],
   ];
   for (const [typed, problem, fix] of cases) {
     await name(page).fill(typed);
     await expect(page.getByText(problem)).toBeVisible();
     await expect(name(page)).toHaveAttribute("aria-invalid", "true");
     await expect(button(page, /^Create/)).toBeDisabled();
+    // A refused name never shows as the bot's: not in the previews, nor on Create.
+    // (camel shows there anyway, as the app that replies.)
+    if (fix === "clatter") await expect(button(page, "Create your bot")).toBeDisabled();
+    if (fix === "clatter" && typed !== "camel") {
+      for (const where of ["In Discord", "In Camel"]) await expect(page.getByRole("region", { name: where })).not.toContainText(typed);
+    }
     await page.getByRole("button", { name: `Use “${fix}”` }).click();
     await expect(name(page)).toHaveValue(fix);
     await expect(page.getByText(problem)).toHaveCount(0);
     await expect(button(page, `Create ${fix}`)).toBeEnabled();
-  }
-  // Camel's and Discord's own names get no fix: a number after them still reads as theirs.
-  for (const [typed, problem] of [["camel", /saved for Camel itself/], ["clyde", /clyde is one of Discord's own names/]] as const) {
-    await name(page).fill(typed);
-    await expect(page.getByText(problem)).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Use “/ })).toHaveCount(0);
-    await expect(button(page, /^Create/)).toBeDisabled();
   }
   await name(page).fill("");
   await expect(page.getByText("Give it a name.")).toBeVisible();

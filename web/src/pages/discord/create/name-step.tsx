@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { Me } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Input } from "@/components/ui/input";
-import { freePictures, PICTURE_COLORS, type KindInfo } from "@/lib/create-flow";
+import { freePictures, isKnownName, PICTURE_COLORS, type KindInfo } from "@/lib/create-flow";
 import { slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 import type { Refusal } from "./create-flow";
@@ -34,8 +34,8 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, usedP
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   useEffect(() => field.current?.focus(), [refused?.count]);
-  // In the previews, a broken name shows as its fix would be.
-  const shown = problem ? fix || slugName(name) || name : name;
+  // In the previews, a broken name shows as its fix would be; a known one (a popular bot's) never shows.
+  const shown = problem ? fix || (isKnownName(name) ? "" : slugName(name) || name) : name;
   return (
     <>
       <StepHead title="Name your bot">We suggested one. Change it if you like.</StepHead>

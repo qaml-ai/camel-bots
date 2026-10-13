@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { DiscordApp } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { newNameRefusal } from "@known-names";
 import { appNameProblem, freePictures, PICTURE_COLORS, type AppPicture, type KindInfo } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   const problemId = useId();
   useEffect(() => field.current?.focus(), []);
   const problem = appNameProblem(name, app.name);
-  const shown = name.trim() || app.name;
+  // A new name that's a known one never shows as the bot's: the previews keep the name it has.
+  const shown = (newNameRefusal(name, app.name) ? "" : name.trim()) || app.name;
   const look = { emoji: kind.emoji, avatarUrl: picture?.uri ?? app.avatarUrl };
   return (
     <>

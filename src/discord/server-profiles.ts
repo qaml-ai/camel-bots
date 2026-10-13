@@ -19,7 +19,7 @@
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { knownNameRefusal } from "./known-names.ts";
+import { newNameRefusal } from "./known-names.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -100,7 +100,7 @@ export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; 
 
 /**
  * A display name or bio, trimmed (empty: none), within its limit. A display name can't newly be a known one (a popular
- * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays. A picture that copies
+ * bot's, Discord's or camel's own: known-names.ts); `current`, the one the profile has, stays however it's written. A picture that copies
  * camel's mark or another bot's isn't detected: profiles record who set them, for review.
  */
 export function cleanText(value: string | null, field: "displayName" | "bio", current?: string | null): string | null {
@@ -109,7 +109,7 @@ export function cleanText(value: string | null, field: "displayName" | "bio", cu
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
   if ([...text].length > limit) throw new ProfileError("invalid_request", 400, `The ${field === "bio" ? "bio" : "display name"} must be at most ${limit} characters`);
-  const known = field === "displayName" && text !== current ? knownNameRefusal(text, { max: limit }) : null;
+  const known = field === "displayName" ? newNameRefusal(text, current) : null;
   if (known) throw new ProfileError("known_name", 400, known.text);
   return text;
 }

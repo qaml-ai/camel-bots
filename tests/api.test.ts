@@ -1137,21 +1137,20 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dicey" })).body.name, "dicey");
 });
 
-test("known names (a popular bot's, Discord's, camel's own): refused when new, with one to use instead; a bot that has one keeps it", { timeout: 60_000 }, async t => {
+test("known names (a popular bot's, Discord's, camel's own): refused when new; a bot that has one keeps it", { timeout: 60_000 }, async t => {
   const { apps, db, call, create, ana } = await appsNode(t);
   const refusal = async (answer: Promise<{ status: number; body: any }>) => { const { status, body } = await answer; return [status, body?.error?.code, body?.error?.message]; };
 
-  // Made or renamed on the camel app: refused in plain words, with a fix that's free among the owner's bots.
-  await create(ana, "mee6-1");
+  // Made or renamed on the camel app: refused in plain words, with no copy of it suggested.
   assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "MEE6", description: "x" })),
-    [409, "known_name", "mee6 is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like mee6-2."]);
+    [409, "known_name", "mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);
   const dice = await create(ana, "dice");
   for (const name of ["carl-bot", "Carl Bot", "carlbot", "dyno-bot", "poketwo", "midjourney", "ticket_tool"]) {
     assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${dice}`, { name })), [409, "known_name"], name);
   }
   assert.deepEqual(await refusal(call(ana, "PATCH", `/api/bots/${dice}`, { name: "clyde" })),
-    [409, "known_name", "clyde is one of Discord's own names. Discord doesn't allow pretending to be Discord or its staff. Choose another name."]);
-  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "camel-builder", description: "x" })), [409, "known_name", "camel-builder is camel's own name. Choose another name."]);
+    [409, "known_name", "clyde is a name Discord uses for itself. Pick another."]);
+  assert.deepEqual(await refusal(call(ana, "POST", "/api/bots", { name: "camel-builder", description: "x" })), [409, "known_name", "camel-builder is a name camel uses for itself. Pick another."]);
   assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "camel", description: "x" })), [409, "known_name"]);
   // Only the whole name: a name with one in it is fine.
   for (const name of ["dynamo", "mudae-fan", "craigslist-helper", "carl"]) assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name })).status, 200, name);
@@ -1161,24 +1160,44 @@ test("known names (a popular bot's, Discord's, camel's own): refused when new, w
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dyno", description: "Still dyno" })).status, 200);
   assert.equal((await call(ana, "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
   assert.deepEqual([(await call(ana, "GET", `/api/bots/${dice}`)).body.name, (await call(ana, "GET", `/api/bots/${dice}`)).body.description], ["dyno", "Still dyno"]);
+  // Written another way, it's the same name: kept. Another known one isn't.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "Dyno_" })).body.name, "dyno_");
+  assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${dice}`, { name: "wick" })), [409, "known_name"]);
 
   // Its own app: connecting one keeps the name it has on Discord, and so does saving it; a new name that's known is
   // refused before Discord is asked.
   const arcane = apps.add({ username: "Arcane" });
   assert.equal((await call(ana, "POST", "/api/apps", { token: arcane.token })).status, 200);
   assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Arcane", description: "Levels" })).status, 200);
+  // The same name written another way stays too (camel-builder sends a bot's name lowercase).
+  assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "arcane", description: "Levels up" })).status, 200);
   assert.deepEqual(await refusal(call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Dank Memer" })),
-    [400, "known_name", "Dank Memer is a known bot. Discord doesn't allow pretending to be other bots or people. Choose another name, like Dank Memer 1."]);
-  assert.equal(arcane.username, "Arcane");
-  // A bot under it takes its name; back on the camel app that would be its command there, so it waits for a new one.
+    [400, "known_name", "Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);
+  assert.equal(arcane.username, "arcane");
+  // A bot under it takes its name; back on the camel app that would be its command there, so it waits for a new one,
+  // and says how to get one.
   const pebble = await create(ana, "pebble");
   assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: arcane.id })).body.name, "arcane");
   const back = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
   assert.deepEqual(code(back), [409, "known_name"]);
-  assert.equal(back.body.error.message, "arcane is a known bot. Discord doesn't allow pretending to be other bots or people. To move it back to the camel app, rename its Discord app first (its name follows the app's).");
+  assert.equal(back.body.error.message, "arcane is already a well-known Discord bot. Discord's rules don't allow using another bot's name. To move it back to the camel app, first give it another name in Settings (that renames its Discord app too).");
+  // Its app deleted on Discord, it can't be renamed: removing the app is the way.
+  await db.query("update discord_apps set status = 'deleted' where application_id = $1", [arcane.id]);
+  assert.match((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null })).body.error.message, /Its Discord app was deleted, so remove the app instead: the bot goes back to the camel app with a name made from what it does/);
+  await db.query("update discord_apps set status = 'ready' where application_id = $1", [arcane.id]);
   assert.equal((await call(ana, "PATCH", `/api/apps/${arcane.id}`, { name: "Arcana" })).status, 200);
   const moved = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
   assert.deepEqual([moved.status, moved.body.name, moved.body.app], [200, "arcana", null]);
+
+  // Removing an app whose name is a known one (connecting isn't checked: Discord has the name already): its bot goes
+  // back to the camel app named after what it does, never as the known bot.
+  const mee6 = apps.add({ username: "MEE6" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: mee6.token })).status, 200);
+  const levels = await call(ana, "POST", "/api/bots", { appId: mee6.id, description: "Levels up chatty members" });
+  assert.deepEqual([levels.status, levels.body.name], [201, "mee6"]);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${mee6.id}`)).status, 204);
+  const after = (await call(ana, "GET", `/api/bots/${levels.body.id}`)).body;
+  assert.deepEqual([after.name, after.app], ["levels-chatty", null]);
 });
 
 test("a bot created under its own app: named after it, there from the start, never on the camel app", { timeout: 60_000 }, async t => {

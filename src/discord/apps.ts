@@ -23,7 +23,7 @@ import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
-import { knownNameRefusal } from "./known-names.ts";
+import { newNameRefusal } from "./known-names.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -746,8 +746,8 @@ export class DiscordApps {
     if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The activity text must be at most ${MAX_ACTIVITY} characters`);
     checkPresence(input.presenceStatus, input.activityType, url);
     const current = await this.owned(owner, applicationId);
-    // Not a new name that's a popular bot's or Discord's own (known-names.ts); the name the app has stays.
-    const known = typeof user.username === "string" && user.username !== current.name ? knownNameRefusal(user.username) : null;
+    // Not a new name that's a popular bot's or Discord's own (known-names.ts); the name the app has stays, however it's written.
+    const known = typeof user.username === "string" ? newNameRefusal(user.username, current.name) : null;
     if (known) throw new AppError("known_name", 400, known.text);
     const type = input.activityType ?? current.activityType;
     // A link belongs to a stream: another type drops the one saved, and a stream needs one.

@@ -191,7 +191,13 @@ function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: s
       client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== appId));
       onRemoved();
       await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true })]);
-      toast.success(`${app} is removed. ${bot.name} is on Camel's app now, in no server yet: add it to Discord to use it again.`);
+      // A name from its app that's a well-known bot's gives way to another on Camel's app, where it's the command: say so.
+      const now = client.getQueryData<Bot>(keys.bot(bot.id))?.name ?? bot.name;
+      toast.success(
+        now === bot.name
+          ? `${app} is removed. ${bot.name} is on Camel's app now, in no server yet: add it to Discord to use it again.`
+          : `${app} is removed. ${bot.name} is already a well-known Discord bot, so on Camel's app it's called ${now} now (you can change that in Settings). Add it to Discord to use it again.`,
+      );
     },
   });
   return (

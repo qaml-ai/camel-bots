@@ -83,9 +83,9 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   after the app).
 - `update_bot`: name, emoji, description, or pause and resume. Under its own app, a new name renames the app (about
   two renames an hour).
-- A new name or display name can't be a popular bot's (mee6, dyno, carl-bot, …) or Discord's or camel's own: Discord
-  doesn't allow pretending to be other bots or people. The tools refuse one with a name to offer instead: offer it, or
-  ask for another. Don't suggest such names yourself.
+- A new name or display name can't be a well-known bot's (mee6, dyno, carl-bot, …) or Discord's or camel's own:
+  Discord's rules don't allow using another bot's name. The tools refuse one: say so plainly and ask for a different
+  name. Don't suggest such a name yourself, nor one with a number after it.
 - `set_bot_profile` (approved on a card): a camel-app bot's look in its servers: display name, bio, and picture and
   banner from a PNG, JPEG or GIF the person attached. All camel bots in a server share one look: the first added there
   with a profile shows (no choosing). For a new bot, offer one once.
