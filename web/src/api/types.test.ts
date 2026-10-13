@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, versionSchema } from "./types";
+import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -33,6 +33,19 @@ it("shows preview messages it can't draw as a note instead of failing", () => {
   expect(result.actions?.[2].message).toBeUndefined();
   // Still running: no outcome or actions yet.
   expect(previewRunSchema.parse({ seq: 2, rev: 3, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: { kind: "command", command: "roll" }, outcome: null, actions: null, costUsd: 0 }).outcome).toBeNull();
+});
+
+it("reads a server's look from an API older or newer than the page (a deploy runs both for a while)", () => {
+  const server = {
+    guildId: "900000000000000001", guildName: "Cozy Corner", identity: null, others: [], reason: "none", identityAddedAt: null,
+    why: "camel's own look: no bot here has one yet", notShown: null, state: "partial", error: "About me updated here, name not yet.", appliedAt: null, retryAt: null,
+    grantUrl: "https://discord.com/oauth2/authorize?client_id=1",
+  };
+  expect(serverIdentitySchema.parse(server).state).toBe("partial");
+  // An older API: no grantUrl. A newer one: a state this page doesn't know reads as pending, with the API's words.
+  const { grantUrl: _, ...older } = server;
+  expect(serverIdentitySchema.parse({ ...older, state: "applied" }).grantUrl).toBeUndefined();
+  expect(serverIdentitySchema.parse({ ...server, state: "something_new" })).toMatchObject({ state: "pending", error: "About me updated here, name not yet." });
 });
 
 it("reads versions, events and logs", () => {

@@ -375,12 +375,16 @@ export const serverIdentitySchema = z.object({
   why: z.string(),
   /** When this bot isn't the one shown: why, and what would change it. */
   notShown: z.string().nullable(),
-  /** partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). */
-  state: z.enum(["applied", "pending", "failed", "partial"]),
+  /**
+   * partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). A state this page
+   * doesn't know (from a newer API) reads as pending, whose line shows the API's own words (`error`).
+   */
+  state: z.enum(["applied", "pending", "failed", "partial"]).catch("pending"),
   error: z.string().nullable(),
   appliedAt: z.string().nullable(),
   retryAt: z.string().nullable(),
-  grantUrl: z.string().nullable(),
+  /** Optional: an API from before it (a half-done deploy) doesn't send it. */
+  grantUrl: z.string().nullable().optional(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });

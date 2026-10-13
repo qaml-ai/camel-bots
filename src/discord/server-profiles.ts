@@ -17,8 +17,9 @@
  * Change Nickname, everything but the name is applied (`partial`), and the name is tried again when camel's roles or
  * their permissions there change (retryRefusedName, from the gateway), as when someone grants it.
  *
- * When a bot was added to a server (discord_bindings.created_at) is unknown (null) for servers it was added to before
- * those times were kept and recorded nowhere else (migrations/071): those sort first, and no date is said.
+ * When a bot was added to a server (discord_bindings.created_at) isn't known (added_known false) for servers it was
+ * added to before those times were kept and recorded nowhere else (migrations/071): those sort first, and no date is
+ * said. created_at itself is never null, so code from before that migration reads it as it did.
  */
 
 import { createHash } from "node:crypto";
@@ -128,7 +129,7 @@ export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 export interface ServerBot {
   bot: string;
   name: string;
-  /** When it was first added there; null: before such times were kept (migrations/071), so before any known one. */
+  /** When it was first added there; null: not known, before such times were kept (migrations/071), so before any known one. */
   boundAt: Date | null;
   /** When the bot was made: which of two added at unknown times counts as first (the older bot). */
   madeAt?: Date;
@@ -174,6 +175,20 @@ export async function retryRefusedName(sql: Sql | Db, guild: Snowflake, change: 
     [guild, role, roles]);
 }
 
+/**
+ * What the shared app's role in a server should allow: what every camel bot there on the shared app asks for (and
+ * `also`'s), each as its newest version does (botPermissions, Change Nickname with it). A link that grants permissions
+ * asks for all of them, since Discord sets the role to exactly what is ticked: one bot's alone would take away what
+ * the others need (a moderation bot's Kick Members, say).
+ */
+export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = []): Promise<bigint> {
+  const { rows } = await sql.query<{ manifest: Parameters<typeof botPermissions>[0] }>(`
+    select distinct on (bot) manifest from bot_versions
+    where bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[])
+    order by bot, version desc`, [guild, also]);
+  return rows.reduce((all, row) => all | botPermissions(row.manifest, { sharedApp: true }), botPermissions(null, { sharedApp: true }));
+}
+
 /** The servers a bot is in (on any app: one that just moved off the shared app leaves its servers' identity). */
 export async function queueBotGuilds(sql: Sql | Db, bot: string): Promise<void> {
   const { rows } = await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1", [bot]);
@@ -209,7 +224,7 @@ export interface ServerStatus {
   appliedAt: string | null;
   /** When Discord asked us to wait (a rate limit), when it is tried again. */
   retryAt: string | null;
-  /** partial: the link that grants camel this bot's permissions there, Change Nickname with them, for someone who manages it. */
+  /** partial: the link that grants camel what every camel bot there asks for, Change Nickname with it, for someone who manages it. */
   grantUrl: string | null;
 }
 
@@ -333,7 +348,7 @@ export class ServerProfiles {
   /** The shared app's camel bots in a server, oldest there first (byAdded). */
   async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; profile: Record<string, any> | null }>> {
     const { rows } = await sql.query(`
-      select g.bot, d.name, g.created_at, a.created_at as made_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
+      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
       from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
       where g.guild = $1 and d.app is null`, [guild]);
     return rows.map(row => ({
@@ -357,8 +372,7 @@ export class ServerProfiles {
     const { rows: guilds } = await this.#db.query(`
       select g.guild, gu.name as guild_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at, coalesce(p.nick_refused, false) as nick_refused
       from discord_bindings g join discord_bots d using (bot) left join discord_guilds gu on gu.guild = g.guild left join guild_bot_profiles p on p.guild = g.guild
-      where g.bot = $1 and d.app is null order by g.created_at nulls first, g.guild`, [bot]);
-    let grant: bigint | null = null;
+      where g.bot = $1 and d.app is null order by case when g.added_known then g.created_at end nulls first, g.guild`, [bot]);
     const out: ServerStatus[] = [];
     for (const row of guilds) {
       const bots = await this.#serverBots(this.#db, row.guild);
@@ -367,11 +381,13 @@ export class ServerProfiles {
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       const done = FIELDS.every(field => applied[field] === member[field]);
-      // Discord refused the name, everything else is as it should be, and nothing more is on its way.
-      const partial = !done && row.nick_refused && !row.due_at && FIELDS.every(field => field === "nick" || applied[field] === member[field]);
+      // Discord refused the name, everything else is as it should be, nothing more is on its way, and nothing failed
+      // since (a later error shows as itself).
+      const partial = !done && row.nick_refused && !row.due_at && !row.error && FIELDS.every(field => field === "nick" || applied[field] === member[field]);
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
       const addedAt = shown?.boundAt ? new Date(shown.boundAt).toISOString() : null;
-      if (partial && this.#appId && grant === null) grant = await this.#grantPermissions(bot);
+      // Every camel bot's permissions there, this one's with them: granting one bot's alone would take the others' away.
+      const grant = partial && this.#appId ? grantUrl(this.#appId, row.guild, await sharedAppPermissions(this.#db, row.guild, [bot])) : null;
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
         reason: shown ? "first" : "none", identityAddedAt: addedAt,
@@ -387,16 +403,10 @@ export class ServerProfiles {
         error: partial ? nameRefused(member) : row.error ?? null,
         appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
         retryAt: waiting ? new Date(row.due_at).toISOString() : null,
-        grantUrl: partial && this.#appId && grant !== null ? grantUrl(this.#appId, row.guild, grant) : null,
+        grantUrl: grant,
       });
     }
     return out;
-  }
-
-  /** What the bot asks its servers for on the shared app, Change Nickname with it: what /camel add's Grant permissions asks. */
-  async #grantPermissions(bot: string): Promise<bigint> {
-    const { rows } = await this.#db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
-    return botPermissions(rows[0]?.manifest, { sharedApp: true });
   }
 
   // The worker.

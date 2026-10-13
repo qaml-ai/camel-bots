@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { migrate } from "../src/db.ts";
-import { DiscordRest, PgBotDirectory, ProfileError, ServerProfiles, cleanText, identityOf, parseImage, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { DiscordRest, PgBotDirectory, ProfileError, ServerProfiles, botPermissions, cleanText, identityOf, parseImage, PROFILE_LIMITS, sharedAppPermissions } from "../src/discord/index.ts";
 import { FakeRest, type FakeResponse } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -136,15 +136,15 @@ test("profiles reach Discord through the queue: only what changed, the identity 
       "This bot shows as pebble here, because pebble was added first. To show this bot's look, remove pebble's look, or remove pebble from the server. Or switch this bot to its own app.");
     assert.equal((await profiles.servers(pebble, ANA))[0].notShown, null);
     // When pebble was added isn't known (before those times were kept): no date is said, and it still counts as first.
-    await db.query("update discord_bindings set created_at = null where guild = $1 and bot = $2", [G1, pebble]);
+    await db.query("update discord_bindings set added_known = false where guild = $1 and bot = $2", [G1, pebble]);
     const unknown = (await profiles.servers(mochi, BO))[0];
     assert.deepEqual([unknown.identity?.id, unknown.identityAddedAt, unknown.why, unknown.notShown], [pebble, null, "it was added here before any other bot with a look", notShown]);
     // Only mochi's not known: mochi counts as first. Neither known: the older bot, pebble.
-    await db.query("update discord_bindings set created_at = case when bot = $2 then null else now() end where guild = $1", [G1, mochi]);
+    await db.query("update discord_bindings set added_known = bot <> $2, created_at = case when bot = $2 then created_at else now() end where guild = $1", [G1, mochi]);
     assert.equal((await profiles.servers(pebble, ANA))[0].identity?.id, mochi);
-    await db.query("update discord_bindings set created_at = null where guild = $1", [G1]);
+    await db.query("update discord_bindings set added_known = false where guild = $1", [G1]);
     assert.equal((await profiles.servers(pebble, ANA))[0].identity?.id, pebble);
-    await db.query("update discord_bindings set created_at = case when bot = $2 then $3::timestamptz else now() end where guild = $1", [G1, pebble, addedAt]);
+    await db.query("update discord_bindings set added_known = true, created_at = case when bot = $2 then $3::timestamptz else now() end where guild = $1", [G1, pebble, addedAt]);
     // pebble's look cleared: mochi's shows (pebble's bio goes with it).
     await profiles.clear(pebble);
     await run();
@@ -179,24 +179,44 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     assert.deepEqual([status.state, status.error, patches(G2).length], ["applied", null, 2]);
 
     // No Change Nickname there: the rest goes all the same (partial, not a failure), and the page says only the name
-    // didn't, with the link that grants it (this bot's permissions there, Change Nickname with them).
+    // didn't, with the link that grants it. kit, a moderation bot (no look), is there too: the link asks for every camel
+    // bot's permissions there, since Discord sets camel's role to exactly what is ticked.
+    const kit = await bot("b0000000000000003", BO, "kit", "🛡️");
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', $2)", [kit, JSON.stringify({ moderation: true })]);
+    await directory.bind(kit, G2, ["200000000000000004"]);
     await profiles.save(pebble, ANA, { displayName: "Pebble", bio: "Scores." });
     const [R1, R2, R3, OTHER] = ["700000000000000001", "700000000000000002", "700000000000000003", "700000000000000009"];
     answers.set(G2, [{ status: 403, body: { message: "Missing Permissions", code: 50013 } }, { body: { user: { id: "999" }, nick: "pebble", roles: [R2, R1] } }]);
     await run();
     assert.deepEqual(patches(G2).slice(-2), [{ nick: "Pebble", bio: "Scores." }, { bio: "Scores." }]);
+    // G1 took both.
+    assert.deepEqual(patches(G1).at(-1), { nick: "Pebble", bio: "Scores." });
     const g2 = async () => (await profiles.servers(pebble, ANA)).find(entry => entry.guildId === G2)!;
     status = await g2();
     assert.deepEqual([status.state, status.error, status.retryAt], ["partial",
       "Picture and About me updated here, name not yet. Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.", null]);
     const grant = new URL(status.grantUrl!);
     assert.deepEqual([grant.origin, grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), grant.searchParams.get("disable_guild_select")], ["https://discord.com", APP, G2, "true"]);
-    assert.ok((BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n, "it asks for Change Nickname");
+    const asked = BigInt(grant.searchParams.get("permissions")!);
+    assert.equal(asked, botPermissions({ moderation: true }, { sharedApp: true }), "Change Nickname, and kit's Kick and Ban Members");
+    assert.ok((asked & (1n << 26n)) !== 0n && (asked & (1n << 1n)) !== 0n && (asked & (1n << 2n)) !== 0n);
+    assert.equal(await sharedAppPermissions(db, G2), asked);
+    assert.equal(await sharedAppPermissions(db, G1), botPermissions(null, { sharedApp: true }));
     assert.deepEqual([(await row(G2)).nick_refused, (await row(G2)).refused_roles, (await row(G2)).error], [true, [R1, R2], null]);
     // A role camel doesn't have, or camel's roles as they were (its own member update after the PATCH): nothing to try.
     await directory.rolesChanged(G2, { role: OTHER });
     await directory.rolesChanged(G2, { roles: [R2, R1] });
     assert.equal((await row(G2)).due_at, null);
+    // A later failure isn't hidden by the refused name: it shows as itself. Refused again, it's partial again.
+    await profiles.save(pebble, ANA, { bio: "Scores!" });
+    answers.set(G2, [{ status: 404, body: { message: "Unknown Guild", code: 10004 } }]);
+    await run();
+    status = await g2();
+    assert.deepEqual([status.state, status.error, status.grantUrl], ["failed", "camel isn't in this server anymore", null]);
+    await profiles.save(pebble, ANA, { bio: "Scores." });
+    answers.set(G2, [{ status: 403, body: { message: "Missing Permissions", code: 50013 } }]);
+    await run();
+    assert.deepEqual([patches(G2).at(-1), (await g2()).state, (await row(G2)).refused_roles], [{ nick: "Pebble" }, "partial", [R1, R2]]);
     // A role given to camel, still without Change Nickname: the name alone is tried, refused, and it stays partial.
     await directory.rolesChanged(G2, { roles: [R1, R2, R3] });
     assert.notEqual((await row(G2)).due_at, null);
@@ -215,8 +235,6 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     // Applied, a reconnect's GUILD_CREATE tries nothing.
     await directory.rolesChanged(G2, null);
     assert.equal((await row(G2)).due_at, null);
-    // G1 took both.
-    assert.deepEqual(patches(G1).at(-1), { nick: "Pebble", bio: "Scores." });
 
     // A picture Discord refuses (too large for it, say), and a server camel was removed from: recorded, not retried.
     answers.set(G1, [{ status: 400, body: { message: "Invalid Form Body", code: 50035, errors: { avatar: { _errors: [{ code: "BINARY_TYPE_MAX_SIZE", message: "File cannot be larger than 10240.0 kb." }] } } } }]);
@@ -270,7 +288,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
   }
 });
 
-test("migration 071: a binding's real add time where every add of its bot was recorded, else none; servers whose look may change are worked out again", async () => {
+test("migration 071: each binding's best time on record, unknown only where nothing says; created_at stays non-null for the old code", async () => {
   const { pool } = await testDatabase({ upTo: "070_triage_status.sql" });
   const db = pool();
   // As in production: ops events began three days ago (035), server profiles a day ago (053).
@@ -293,6 +311,7 @@ test("migration 071: a binding's real add time where every add of its bot was re
     db.query("insert into discord_bindings (guild, bot, channels, created_at) values ($1, $2, '{}', $3)", [guild, id(name), at]);
   for (const name of ["old", "early", "late", "quiet"] as const) await bind(name, G1, T0);
   await bind("early", G2, T0);
+  await bind("old", G2, T0);
   const freshAt = ago(1);
   await bind("fresh", G1, freshAt);
   const bound = (name: keyof typeof made, guild: string, at: Date) =>
@@ -305,29 +324,43 @@ test("migration 071: a binding's real add time where every add of its bot was re
   await bound("late", G1, ago(10));
   await bound("quiet", G1, ago(20));
   await bound("fresh", G1, ago(1));
-  // early and late have looks in G1 (whose look shows there may change); in G2 early is alone.
+  // early and late have looks in G1 (whose look shows there may change); in G2 early is alone with one.
   for (const name of ["early", "late"] as const) await db.query("insert into bot_profiles (bot, display_name, set_by) values ($1, $2, $3)", [id(name), name, ANA]);
   // G3's name was refused as 053 recorded it, G4 isn't camel's any more.
   await db.query(`insert into guild_bot_profiles (guild, seq, error) values ($1, 3, 'Discord didn''t let camel change its name in this server: its role needs Change Nickname'),
     ($2, 2, 'camel isn''t in this server anymore')`, [G3, G4]);
 
   assert.ok((await migrate(db)).includes("071_server_profile_fixes.sql"));
-  const added = async (name: keyof typeof made, guild: string) =>
-    (await db.query("select created_at from discord_bindings where guild = $1 and bot = $2", [guild, id(name)])).rows[0].created_at?.getTime() ?? null;
+  const binding = async (name: keyof typeof made, guild: string) => {
+    const { rows: [row] } = await db.query("select created_at, added_known from discord_bindings where guild = $1 and bot = $2", [guild, id(name)]);
+    return [row.created_at.getTime(), row.added_known];
+  };
   const event = async (name: keyof typeof made, guild: string) =>
     (await db.query("select min(at) as at from ops_events where subject = $1 and detail->>'guild' = $2", [id(name), guild])).rows[0].at.getTime();
-  assert.equal(await added("old", G1), null);
-  assert.equal(await added("early", G1), await event("early", G1));
-  assert.equal(await added("early", G2), null);
-  assert.equal(await added("late", G1), await event("late", G1));
-  assert.equal(await added("quiet", G1), null);
+  // Every add of the bot on record: its first is when it was added.
+  assert.deepEqual(await binding("early", G1), [await event("early", G1), true]);
+  assert.deepEqual(await binding("late", G1), [await event("late", G1), true]);
+  // Every add on record but none before 053 here (an admin script, or a dropped event): 053's time, an upper bound.
+  assert.deepEqual(await binding("quiet", G1), [T0.getTime(), true]);
+  assert.deepEqual(await binding("early", G2), [T0.getTime(), true]);
+  // Made before adds were recorded: its first recorded one is an upper bound; with none, it isn't known (053's time
+  // stays, so created_at is never null).
+  assert.deepEqual(await binding("old", G1), [await event("old", G1), true]);
+  assert.deepEqual(await binding("old", G2), [T0.getTime(), false]);
   // Made since 053: kept as it was.
-  assert.equal(await added("fresh", G1), freshAt.getTime());
+  assert.deepEqual(await binding("fresh", G1), [freshAt.getTime(), true]);
+  // Expand-only: the code from before reads the table as it did (created_at non-null, its order unchanged in kind).
+  const { rows: [column] } = await db.query("select is_nullable from information_schema.columns where table_schema = current_schema() and table_name = 'discord_bindings' and column_name = 'created_at'");
+  assert.equal(column.is_nullable, "NO");
+  assert.deepEqual((await db.query("select bot from discord_bindings where guild = $1 order by created_at, bot", [G1])).rows.map(row => row.bot),
+    [id("early"), id("old"), id("late"), id("quiet"), id("fresh")]);
   const queue = new Map((await db.query("select guild, seq, due_at, nick_refused from guild_bot_profiles")).rows.map(row => [row.guild, row]));
   assert.deepEqual([...queue.keys()].sort(), [G1, G3, G4]);
-  assert.ok(queue.get(G1).due_at && queue.get(G3).due_at);
+  // Due in 5 minutes, once a deploy's old task has stopped.
+  for (const guild of [G1, G3]) assert.ok(Date.parse(queue.get(guild).due_at) - Date.now() > 4 * 60_000);
   assert.deepEqual([queue.get(G3).seq, queue.get(G4).seq, queue.get(G4).due_at, queue.get(G3).nick_refused], ["4", "2", null, false]);
-  // A bot added now gets now, as before.
+  // A bot added now gets now, known, as before.
   await db.query("insert into discord_bindings (guild, bot) values ($1, $2)", [G2, id("late")]);
-  assert.ok(Date.now() - (await added("late", G2))! < 60_000);
+  const [at, known] = await binding("late", G2);
+  assert.ok(Date.now() - (at as number) < 60_000 && known === true);
 });
