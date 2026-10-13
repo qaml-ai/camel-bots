@@ -30,6 +30,8 @@ test("the test channel takes a command in Discord's /bot form, and Enter runs it
   await expect(field).toHaveValue("");
   await expect(replies).toHaveCount(1);
   await expect(channel).toContainText("used /mochi roll");
+  // mochi has no look in Discord: its replies come from camelBot, as there.
+  await expect(channel.getByRole("article", { name: "camelBot", exact: true })).toHaveCount(1);
   // The short form still works.
   await field.fill("/roll");
   await field.press("Enter");
@@ -199,4 +201,26 @@ test("the test channel's ⋯ shows the test data: its tables, a table's rows, a 
   await dialog.getByLabel("A SELECT to run on the test data").fill("delete from kv");
   await dialog.getByRole("button", { name: "Run" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Only one SELECT");
+});
+
+test("the test channel's replies come from who Discord shows: the bot's look once it has one", async ({ page }) => {
+  // A look with a name and a picture, set in Settings: its replies show them, as in its servers.
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const look = page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" });
+  await page.getByRole("tabpanel").locator("input[name=picture]").setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+  await expect(page.getByText("mochi's picture is saved, in Camel")).toBeVisible();
+  await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
+  await look.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("mochi's look is saved")).toBeVisible();
+  await page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^camel-builder/ }).click();
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
+  await field.fill("/mochi roll");
+  await field.press("Enter");
+  const looked = channel.getByRole("article", { name: "Mochi the Dice Goblin", exact: true });
+  await expect(looked).toHaveCount(1);
+  await expect(looked.locator("img").first()).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(channel.getByRole("article", { name: "camelBot", exact: true })).toHaveCount(0);
 });

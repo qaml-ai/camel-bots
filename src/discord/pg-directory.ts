@@ -13,7 +13,7 @@ import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
 import type { BreakerTrip } from "./breaker.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
-import { forgetApplied, queueBotGuilds, queueGuilds } from "./server-profiles.ts";
+import { forgetApplied, queueBotGuilds, queueGuilds, retryRefusedName } from "./server-profiles.ts";
 import type { ChannelVisibility } from "./visibility.ts";
 
 interface BotRow {
@@ -269,6 +269,10 @@ export class PgBotDirectory implements BotDirectory {
   async guildRemoved(guild: Snowflake): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
     await forgetApplied(this.#db, guild);
+  }
+
+  async rolesChanged(guild: Snowflake, change: { role: Snowflake } | { roles: Snowflake[] } | null): Promise<void> {
+    await retryRefusedName(this.#db, guild, change);
   }
 
   async startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">): Promise<CreatedChannel | null> {

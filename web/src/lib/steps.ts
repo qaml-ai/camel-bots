@@ -33,6 +33,23 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
   if (name === "enable_server_members") return part.state === "input_required" ? "Waiting for you to turn on Server Members" : failed ? "Didn't turn on Server Members" : done ? "Turned on Server Members" : "Turning on Server Members";
   if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
+  if (name === "set_bot_profile") {
+    // Its look in Discord (Camel's app), changed or removed (`clear`), once the person approves it.
+    const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
+    return part.state === "input_required" ? `Waiting for you to ${verb} its look` : failed ? `Didn't ${verb} its look` : done ? `${did} its look in Discord` : `${doing} its look in Discord`;
+  }
+  // Its drawing tool, and how it shows what it drew (the image then shows in its message).
+  if (name === "draw_picture") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
+  if (name === "present_file") {
+    const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
+    return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;
+  }
+  if (name === "set_app_pictures") {
+    // Its own app's picture, banner or both, as its card says (approval.ts, pictureWords); "none" removes.
+    const { what, removes } = pictureWords(args);
+    const [verb, doing, did] = removes ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
+    return part.state === "input_required" ? `Waiting for you to ${verb} its ${what}` : failed ? `Didn't ${verb} its ${what}` : done ? `${did} its ${what}` : `${doing} its ${what}`;
+  }
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
   if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
   if (name === "preview_data") return done ? "Looked at its test data" : "Looking at its test data";
@@ -91,7 +108,7 @@ function safeJson(text?: string): unknown {
 }
 
 /** Steps that only look (read, list, search, open): left out of a summary when there's anything else. */
-const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$/i;
+const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$|^present_file$/i;
 
 /** The steps that changed or tried something, in a line: "Wrote bot.ts · Ran 3 checks · Tried /roll". */
 export function stepsSummary(parts: ToolPart[], words: StepWords = {}): string {
@@ -120,4 +137,13 @@ export function workLine(parts: ToolPart[], words: StepWords & { bot?: string | 
   const ran = finished.some((part) => /check|test|lint|typecheck/.test(toolName(part.name)));
   const tail = problems ? `${problems} ${problems === 1 ? "problem" : "problems"}` : ran ? "checks passed" : null;
   return `${built ? "Built" : "Updated"} ${words.bot}${tail ? ` · ${tail}` : ""}`;
+}
+
+/**
+ * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
+ * removes them (each "none"). As its cards (approval.ts) and the Discord DM's card say it (src/app/builder-dm.ts).
+ */
+export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
+  const given = ([["picture", args.avatar], ["banner", args.banner]] as Array<[string, unknown]>).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
 }

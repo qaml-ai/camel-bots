@@ -78,5 +78,3 @@ export function shortDescription(text: string, max = 100): string {
   const cut = clean.slice(0, max - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 40 ? cut.lastIndexOf(" ") : cut.length).replace(/[,.;:]$/, "")}…`;
 }
-
-export const EMOJI_CHOICES = ["🤖", "🎲", "🧠", "👋", "🗳️", "⏰", "☀️", "🎵", "🏆", "🍕", "🐱", "🐸", "🦊", "🐙", "🌵", "🍄", "🚀", "✨", "🔥", "💜", "📚", "🎮", "🛡️", "🌙"];

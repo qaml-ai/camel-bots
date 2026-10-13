@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { LocalTokenVault, MADE_WITH_LINE, PROFILE_LIMITS } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -38,6 +38,8 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     v8.close();
     await Promise.all([discord.stop(), camelRun.close()]);
   });
+  // camel without Change Nickname in the server: Discord refuses its name.
+  let noNickname = false;
   discord.handler = async req => {
     const app = await apps.handle(req);
     if (app) return app;
@@ -51,7 +53,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
-    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) return { body: { nick: req.body.nick ?? null } };
+    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/@me`) {
+      if (noNickname && "nick" in req.body) return { status: 403, body: { message: "Missing Permissions", code: 50013 } };
+      return { body: { nick: req.body.nick ?? null, roles: [] } };
+    }
     return undefined;
   };
   const { pool } = await testDatabase();
@@ -99,9 +104,23 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(await refused({ avatar: `data:image/webp;base64,${randomBytes(30).toString("base64")}` }), [400, "invalid_image"]);
   assert.deepEqual(await refused({ avatar: png().replace("image/png", "image/gif") }), [400, "invalid_image"]);
   assert.deepEqual(await refused({ banner: png(Buffer.concat([PNG, Buffer.alloc(PROFILE_LIMITS.imageBytes)])) }), [413, "image_too_large"]);
-  assert.deepEqual(await refused({ displayName: "Camel" }), [400, "reserved"]);
+  assert.deepEqual(await refused({ displayName: "Camel" }), [400, "known_name"]);
+  // A popular bot's name is refused, in plain words (src/shared/known-names.ts).
+  const carl = await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Carl Bot" });
+  assert.deepEqual([carl.status, carl.body.error.code, carl.body.error.message],
+    [400, "known_name", "Carl Bot is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one."]);
   assert.deepEqual(await refused({ bio: `my token ${Buffer.from("700000000000000099").toString("base64url")}.GaBcDe.${"x".repeat(31)}` }), [400, "token_in_text"]);
   assert.deepEqual(await refused({ displayName: "x".repeat(33) }), [400, "invalid_request"]);
+  // A known name the profile has already (saved before the list had it) stays, sent again with the rest; a new one
+  // like it doesn't.
+  await db.query("insert into bot_profiles (bot, display_name, set_by) values ($1, 'Dyno', $2)", [dice, USERS.ana.id]);
+  const kept = await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dyno", bio: "Rolls dice." });
+  assert.deepEqual([kept.status, kept.body.profile?.displayName], [200, "Dyno"]);
+  assert.deepEqual(await refused({ displayName: "dyno bot" }), [400, "known_name"]);
+  await db.query("delete from bot_profiles where bot = $1", [dice]);
+  // 150 characters, plus the made-with line Camel adds at the end.
+  const long = await api(ana, "PUT", `/api/bots/${dice}/profile`, { bio: "x".repeat(151) });
+  assert.deepEqual([long.status, long.body.error.message], [400, `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`]);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile, null);
 
   // Saved: its picture is public, by its hash, and cached for good.
@@ -121,7 +140,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await api(ana, "POST", `/api/bots/${dice}/release`, {})).status, 200);
   assert.equal((await api(ana, "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   await apply();
-  assert.deepEqual(patches(), [{ nick: "Dice Goblin", avatar: png(), bio: "Rolls dice." }]);
+  // The bio with the made-with line after it; the profile keeps it as written.
+  assert.deepEqual(patches(), [{ nick: "Dice Goblin", avatar: png(), bio: `Rolls dice.\n\n${MADE_WITH_LINE}` }]);
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile.bio, "Rolls dice.");
   const servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
   assert.deepEqual(servers.map((server: { guildName: string; identity: { name: string } | null; state: string; others: unknown[] }) => [server.guildName, server.identity?.name, server.state, server.others]),
     [["Test server", "dice", "applied", []]]);
@@ -134,10 +155,10 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal(patches().length, 1);
   const theirs = (await api(bo, "GET", `/api/bots/${quiz}/profile`)).body.servers[0];
   assert.equal(theirs.reason, "first");
-  assert.match(theirs.why, /^the first bot added here with a look \(added \d{4}-\d{2}-\d{2}\)$/);
+  assert.equal(theirs.why, "it was added here before any other bot with a look");
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
   // quiz isn't shown: its page says why, and what would change that. There is no choosing.
-  assert.equal(theirs.notShown, "another bot's look is shown here: dice was added first; to show this bot's look, dice's look has to be cleared or dice removed from the server");
+  assert.equal(theirs.notShown, "This bot shows as dice here, because dice was added here first. To show this bot's look here, dice's owner can remove its look, or someone who manages this server can remove dice. Or connect your own Discord app for this bot.");
   assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
@@ -175,10 +196,25 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
+  // Too big a file: its limit as people say it, and where it's shrunk to fit (#174's words).
+  camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
+  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /That picture is over 700 KB\. Upload it in Settings → Picture instead: it's shrunk to fit there\./);
+  assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
+    .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`));
+  // A bio saved before the line, too long for it now (until the next start cuts it): a new name alone still saves.
+  const old = `${"Rolls every die you can name, ".repeat(6)}twice`;
+  await db.query("update bot_profiles set bio = $2 where bot = $1", [dice, old]);
+  const renamed = (await call("set_bot_profile", { bot: dice, displayName: "Dice Goblin" }, { key: "p-2c", approvedBy: { via: "api", from: USERS.ana.id } })).value;
+  assert.deepEqual([renamed.profile?.displayName, renamed.profile?.bio], ["Dice Goblin", old]);
+  // The web's form sends only what changed: the same with the API.
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice Goblin" })).status, 200);
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.bannerUrl}`)).arrayBuffer()), banner);
+  // A known name, approved, is refused in the same words, with no name suggested.
+  assert.match(String((await call("set_bot_profile", { bot: dice, displayName: "MEE6" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value),
+    /MEE6 is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\.$/);
   await apply();
   // list_installs says whose look each server shows, and why.
   const why = servers[0].why as string;
@@ -188,14 +224,32 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, banner: null });
   const look = (await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look;
-  assert.deepEqual([look.shows, look.why.startsWith("the first bot added here with a look"), look.notShown],
-    ["@quiz (someone else's)", true, "another bot's look is shown here: quiz was added first; to show this bot's look, quiz's look has to be cleared or quiz removed from the server"]);
+  assert.deepEqual([look.shows, look.why, look.notShown],
+    ["@quiz (someone else's)", "it was added here before any other bot with a look", "This bot shows as quiz here, because quiz was added here first. To show this bot's look here, quiz's owner can remove its look, or someone who manages this server can remove quiz. Or connect your own Discord app for this bot."]);
   // A look for dice again: added first, so it's dice's again. Deleting it takes its profile; quiz's shows.
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Dice" });
+  // Without Change Nickname there: all of it but the name goes. The page and list_installs say only the name is missing,
+  // with Discord's screen that grants it; once granted (its role updated), the name goes by itself.
+  noNickname = true;
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice!", bio: "Rolls." })).status, 200);
+  await apply();
+  assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: `Rolls.\n\n${MADE_WITH_LINE}` }, { bio: `Rolls.\n\n${MADE_WITH_LINE}` }]);
+  const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
+  const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.";
+  assert.deepEqual([partial.state, partial.error], ["partial", nameRefused]);
+  const grant = new URL(partial.grantUrl);
+  assert.deepEqual([grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), (BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n], [APP, GUILD, true]);
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look,
+    { shows: "@dice", why: partial.why, state: "partial", error: nameRefused, grantUrl: partial.grantUrl });
+  noNickname = false;
+  await node!.directory.rolesChanged!(GUILD, { role: GUILD });
+  await apply();
+  assert.deepEqual(patches().at(-1), { nick: "Dice!" });
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0].state, "applied");
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
   await apply();
-  assert.deepEqual(patches().at(-1), { nick: "Quiz Master" });
+  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", bio: MADE_WITH_LINE });
   assert.equal((await db.query("select count(*)::int as n from bot_profiles where bot = $1", [dice])).rows[0].n, 0);
 });

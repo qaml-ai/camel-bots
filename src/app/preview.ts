@@ -624,13 +624,13 @@ function asWritten(payload: DiscordMessagePayload): PreviewMessage {
 
 /**
  * Whether a message in the bot's test channel gets its attention (`mentionsBot`), as in a channel it is added to on
- * Discord: it @mentions the bot (`@camel` on Camel's app, else the app's name), or addresses it by prefix or name
- * (src/discord/messages.ts).
+ * Discord: it @mentions the bot (on Camel's app `@camelBot`, its member's name in Discord, or `@camel`; else the app's
+ * name), or addresses it by prefix or name (src/discord/messages.ts).
  */
 export function previewMentionsBot(profile: BotProfile, content: string, appName?: string, options: { mentionOnly?: boolean } = {}): boolean {
-  const mention = (profile.app ? appName : "camel")?.normalize("NFC").trim();
+  const mentions = (profile.app ? [appName] : ["camelBot", "camel"]).flatMap(name => name?.normalize("NFC").trim() || []);
   const text = content.normalize("NFC").trimStart();
-  if (mention && new RegExp(`^@${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
+  if (mentions.some(mention => new RegExp(`^@${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text))) return true;
   if (options.mentionOnly) return false;
   return profile.app ? addressesOwnBot(profile, content, appName) : addresses(profile, content);
 }

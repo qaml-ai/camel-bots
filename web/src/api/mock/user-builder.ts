@@ -1,9 +1,11 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
+import { emojiPicture } from "@/lib/image";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
+import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
-import type { BuilderState, PreviewRequest, PreviewRun } from "../types";
+import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
 
@@ -12,7 +14,8 @@ import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, s
  * (docs/builder.md). Its tools reach the chat as `bot__<tool>` with a `bot` argument, and each result starts with
  * `bot: {id, name}`; camelRun's file tools (read, edit) and `ask_user` are bare. Which bot a message is about: the last
  * one it @mentions, else the one being viewed when that's the open one (or none is open), else it asks "Which bot?" (a
- * question input). "publish" asks for an approval (publish_bot) and "my own app" or "token" for a bot token (a url
+ * question input). "publish" asks for an approval (publish_bot), "look" for one of its look (set_bot_profile, Camel's
+ * app only) and "my own app" or "token" for a bot token (a url
  * input at /connect/<id>), as camelRun asks: answering marks the input `answering` until it's settled, a failed answer
  * leaves it pending with its error, and closed calls get camelRun's own words (`lib/inputs.ts`).
  */
@@ -29,6 +32,8 @@ export interface MockActions {
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
+  /** Its look in Discord on Camel's app (set_bot_profile); null removes it (`clear`). */
+  look: (id: string, patch: ProfilePatch | null) => Promise<Record<string, unknown>>;
   /** A preview of the builder's, in the bot's test channel: its draft's `commands`. */
   preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
   /** What the person tried in test channels since the builder was last told: the block that leads their message. */
@@ -124,8 +129,24 @@ function tool(id: string, part: Pick<Part, "name" | "args"> & Partial<Part>, sta
     ...(input ? { input } : {}),
   };
 }
+/** A finished call as the chat shows it: the file a present_file call showed, else the call. */
+function shown(id: string, part: Part): AssistantPart {
+  if (part.file) return { type: "file", id, toolCallId: id, ...part.file };
+  return tool(id, part, part.error ? "error" : "done");
+}
+/**
+ * A picture camel-builder "drew" for a bot (an SVG standing in for draw_picture's JPEG): its emoji on a soft gradient,
+ * square, or a wide banner.
+ */
+function drawing(emoji: string, banner: boolean): string {
+  const [w, h] = banner ? [1536, 1024] : [1024, 1024];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><radialGradient id="g" cx="35%" cy="30%" r="85%"><stop offset="0" stop-color="#ffd6a5"/><stop offset=".55" stop-color="#f4978e"/><stop offset="1" stop-color="#7b5ea7"/></radialGradient></defs>`
+    + `<rect width="${w}" height="${h}" fill="url(#g)"/><circle cx="${w / 2}" cy="${h / 2}" r="${h * 0.3}" fill="#fff" opacity=".22"/>`
+    + `<text x="50%" y="54%" font-size="${h * 0.42}" text-anchor="middle" dominant-baseline="middle">${emoji}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 function assistant(turn: MockTurn, streaming = false): AssistantChatMessage {
-  const parts: AssistantPart[] = turn.parts.map((part, index) => tool(`${turn.id}-p${index}`, part, part.error ? "error" : "done"));
+  const parts: AssistantPart[] = turn.parts.map((part, index) => shown(`${turn.id}-p${index}`, part));
   if (turn.reply) parts.push({ type: "text", id: `${turn.id}-text`, text: turn.reply, streaming: false });
   return { id: `${turn.id}-a`, role: "assistant", parts, createdAt: turn.at + 1, streaming, stopReason: "stop" };
 }
@@ -145,6 +166,10 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   const listeners = new Set<() => void>();
   let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
+  // Its workspace's files, by path, for chat.fileUrl: what it drew (and showed) so far, kept with its turns, and a
+  // picture the person "sent".
+  const files = new Map<string, string>();
+  for (const part of turns.flatMap((entry) => entry.parts)) if (part.file) files.set(part.file.path, part.file.url);
   // Messages wait for the turn before them, as camelRun queues them; they show at once, as "sending".
   let queue: Promise<void> = Promise.resolve();
   // The input the running turn waits on, its tool part, and how the turn goes on once it's settled.
@@ -183,7 +208,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     const record: MockTurn = { id, user: sent, at, viewing, parts: [], reply: "" };
     const live: AssistantChatMessage = { id: `${id}-a`, role: "assistant", parts: [], createdAt: Date.now(), streaming: true };
     const show = (extra: ToolPart[] = []) => {
-      const done = record.parts.map((part, index) => tool(`${id}-p${index}`, part, part.error ? "error" : "done"));
+      const done = record.parts.map((part, index) => shown(`${id}-p${index}`, part));
       const message = { ...live, parts: [...done, ...extra] };
       set({ status: "streaming", messages: [...snapshot.messages.filter((entry) => entry.id !== live.id), message] });
     };
@@ -262,7 +287,13 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
             ? await publish(target, version)
             : /\btoken\b|\bown (discord )?app\b/i.test(text)
               ? await token(target)
-              : await build(target, text);
+              : /\bdraw\b/i.test(text)
+                ? await draw(target, /\bbanner\b/i.test(text))
+              : /\b(remove|clear)\b.*\blook\b/i.test(text) && !target.bot.app
+                ? await unlook(target)
+              : /\blook\b/i.test(text) && !target.bot.app
+                ? await look(target)
+                : await build(target, text);
       // Closed by a new message or stop: nothing more for this turn.
       if (outcome === null) break;
       replies.push(outcome);
@@ -371,6 +402,39 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         { done: (result) => `@${name} is back on v${version}'s code, as v${made(result)}.`, declined: `OK, @${name} stays as it is.`, failed: `I couldn't roll @${name} back` },
       );
     }
+    // Its look in Discord on Camel's app: a name, an About me, and a picture (the attachment's stand-in: its emoji).
+    async function look(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      const displayName = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+      const bio = target.bot.description || `${displayName}, at your service.`;
+      const path = "/workspace/picture.png";
+      const picture = emojiPicture(target.bot.avatarEmoji, "#5865f2");
+      files.set(path, picture);
+      return approved(
+        "bot__set_bot_profile",
+        { bot, displayName, bio, avatar: path },
+        async () => ({ bot: { id: bot, name }, ...(await actions.look(bot, { displayName, bio, avatar: picture })) }),
+        {
+          // As docs/builder.md asks: where it shows, naming the servers that show another bot's look (its result's).
+          done: (result) => {
+            const elsewhere = otherLooks((result as { servers?: ServerIdentity[] }).servers ?? [], bot);
+            return `Done: @${name}'s look is set. In its servers it shows as “${displayName}”${elsewhere ? `, except in ${elsewhere}` : ""}. DMs still show camelBot.`;
+          },
+          declined: `OK, @${name}'s look stays as it is.`,
+          failed: `I couldn't change @${name}'s look`,
+        },
+      );
+    }
+    // Its look removed ("remove its look"): set_bot_profile with `clear`, behind its removal card.
+    async function unlook(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      return approved(
+        "bot__set_bot_profile",
+        { bot, clear: true },
+        async () => ({ bot: { id: bot, name }, ...(await actions.look(bot, null)) }),
+        { done: () => `Done: @${name}'s look is removed.`, declined: `OK, @${name} keeps its look.`, failed: `I couldn't remove @${name}'s look` },
+      );
+    }
     // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.
     async function remove(target: MockBot) {
       const { id: bot, name } = target.bot;
@@ -383,6 +447,44 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           return { deleted: { id: bot, name } };
         },
         { done: () => `Deleted ${name}.`, declined: `OK, @${name} stays.`, failed: `I couldn't delete @${name}` },
+      );
+    }
+
+    /**
+     * "draw": a picture (or a banner) drawn (draw_picture, into its workspace) and shown (present_file), then set behind
+     * an approval: on its own app with set_app_pictures, on Camel's app with set_bot_profile.
+     */
+    async function draw(target: MockBot, banner: boolean) {
+      const name = target.bot.name;
+      const what = banner ? "banner" : "picture";
+      const path = `/workspace/drawings/${id}-p${record.parts.length}-${what}.jpg`;
+      const url = drawing(target.bot.avatarEmoji, banner);
+      await step({ name: "bot__draw_picture", args: { prompt: `A friendly ${what} for ${name}`, kind: banner ? "banner" : "picture" }, result: JSON.stringify({ path, kind: banner ? "banner" : "picture", costUsd: 0.0132 }) }, 2400);
+      if (stopped) return null;
+      record.parts.push({ name: "present_file", args: { path }, result: JSON.stringify({ path }), file: { path, name: path.split("/").pop()!, contentType: "image/jpeg", url } });
+      files.set(path, url);
+      show();
+      await wait(300 * speed());
+      const own = target.bot.app;
+      const field = banner ? "banner" : "avatar";
+      return approved(
+        own ? "bot__set_app_pictures" : "bot__set_bot_profile",
+        { bot: target.bot.id, [field]: path },
+        async () => {
+          if (own) {
+            const app = state.apps.find((entry) => entry.app.id === own.id);
+            if (app) app.app = { ...app.app, [`${field}Url`]: url };
+            if (!banner) target.bot.app = { ...own, avatarUrl: url };
+          } else {
+            const now = new Date().toISOString();
+            target.profile = { displayName: target.profile?.displayName ?? null, bio: target.profile?.bio ?? null, avatarUrl: target.profile?.avatarUrl ?? null, bannerUrl: target.profile?.bannerUrl ?? null, [`${field}Url`]: url, updatedAt: now };
+            // One picture (#161): set_bot_profile's picture is its picture in Camel too, as the server sets both.
+            if (!banner) target.bot.picture = url;
+          }
+          save(state);
+          return JSON.parse(about(target, { changed: [field] })) as Record<string, unknown>;
+        },
+        { done: () => `Done: @${name} has its new ${what} in Discord.`, declined: `OK, @${name} keeps its ${what}.`, failed: `I couldn't change @${name}'s ${what}` },
       );
     }
 
@@ -497,6 +599,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
+    async fileUrl(path) {
+      const file = files.get(path);
+      // As the chat's route refuses one: a ChatError, 404.
+      if (!file) throw { code: "not_found", message: `${path}: no such file`, status: 404 };
+      return file;
+    },
     async stop() {
       stopped = true;
       if (waiting) settle({ closed: ABORTED });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approvalWords, closedWords } from "./approval";
+import { approvalWords, closedWords, pictureWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
 
@@ -65,8 +65,8 @@ it("asks plainly for any other tool that waits for an approval", () => {
 
 it("shows a call's arguments only for a tool it has no words for", () => {
   // Every tool with its own words: never the box of ids.
-  const args = { bot: "b1", version: 1, guild: "g", channel: "c", app: "1300" };
-  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
+  const args = { bot: "b1", version: 1, guild: "g", channel: "c", app: "1300", displayName: "Mochi", avatar: "/workspace/picture.png" };
+  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
   expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi).generic).toBe(true);
 });
 
@@ -103,4 +103,76 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
     tone: "blurple",
   });
   expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
+});
+
+it("words set_bot_profile as a change to its look in Discord, naming each change, and clearing it as removing it", () => {
+  const words = approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "Mochi the Dice Goblin", bio: "Rolls dice\nfor the table.", avatar: "/workspace/dice.png", banner: "none" }, mochi);
+  // The buttons of every change card of camel-builder's, as the Discord DM card's.
+  expect(words).toMatchObject({ title: "Change mochi's look in Discord?", confirm: "Change it", cancel: "Not now", tone: "blurple", done: "You changed mochi's look", declined: "Look not changed" });
+  // A new picture is shown on the card, from its file; the rest in words.
+  expect(words.images).toEqual([{ label: "Picture", path: "/workspace/dice.png" }]);
+  expect(words.detail).toBe("Name in Discord: “Mochi the Dice Goblin” · About me: “Rolls dice for the table.” · Banner: removed. It shows in its servers. DMs still show camelBot.");
+  // "" goes back: its own name, no About me. "none" removes a picture, so camelBot's shows.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", displayName: "", bio: "" }, mochi).detail).toBe("Name in Discord: back to mochi · About me: removed. It shows in its servers. DMs still show camelBot.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", avatar: "none" }, mochi).detail).toBe("Picture: removed, so camelBot's picture shows. It shows in its servers. DMs still show camelBot.");
+  // An About me last ends the list itself.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", bio: "Rolls dice." }, mochi).detail).toBe("About me: “Rolls dice.” It shows in its servers. DMs still show camelBot.");
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi)).toMatchObject({
+    title: "Remove mochi's look in Discord?",
+    detail: "Its servers show camelBot again, unless another Camel bot there has a look. You can give it a look again any time.",
+    confirm: "Remove it",
+    cancel: "Keep it",
+    done: "You removed mochi's look",
+  });
+  // No server with another Camel bot: one result, said plainly.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", clear: true }, mochi, undefined, { shared: false }).detail).toBe("Its servers show camelBot again. You can give it a look again any time.");
+});
+
+it("leaves out removing what its look doesn't have", () => {
+  const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
+  const now = { displayName: "Mochi the Dice Goblin", bio: null, avatarUrl: "/api/bots/b1/profile/avatar/a1", bannerUrl: null };
+  // A name and a picture, no About me or banner.
+  expect(approvalWords("bot__set_bot_profile", removeAll, mochi, undefined, { current: now }).detail).toBe(
+    "Name in Discord: back to mochi · Picture: removed, so camelBot's picture shows. It shows in its servers. DMs still show camelBot.",
+  );
+  // No look at all: nothing to remove.
+  expect(approvalWords("bot__set_bot_profile", removeAll, mochi, undefined, { current: null }).detail).toBe("It shows in its servers. DMs still show camelBot.");
+  // A new banner is a change, whatever it had.
+  expect(approvalWords("bot__set_bot_profile", { bot: "b1", banner: "/workspace/b.png" }, mochi, undefined, { current: null }).images).toEqual([{ label: "Banner", path: "/workspace/b.png" }]);
+});
+
+it("names the servers where another bot's look shows, only when there are some", () => {
+  const call = { bot: "b1", displayName: "Mochi" };
+  expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { elsewhere: null }).detail).toBe("Name in Discord: “Mochi”. It shows in its servers. DMs still show camelBot.");
+  // A bot with a look already: that one was added there first, and stays. (For one without, the card can't know, and
+  // gets no `elsewhere`.)
+  expect(approvalWords("bot__set_bot_profile", call, mochi, undefined, { elsewhere: "Dice Goblins, where goblin-gm's look shows" }).detail).toBe(
+    "Name in Discord: “Mochi”. It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.",
+  );
+});
+
+it("words changing a bot's own app's picture or banner, from the call's files, by the bot's name or else its app's", () => {
+  const juniper = { ...mochi, name: "juniper", app: { id: "1300", name: "Juniper", avatarUrl: null, status: "ready" as const } };
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/drawings/c1-picture.jpg" }, juniper)).toMatchObject({
+    title: "Change juniper's picture in Discord?",
+    detail: "Everyone sees the change on Discord, in every server juniper is in.",
+    confirm: "Change it",
+    cancel: "Not now",
+    tone: "blurple",
+    done: "You changed juniper's picture",
+    declined: "Left juniper's picture as it was",
+    failed: "Didn't change juniper's picture",
+    // The card shows what it would set (as set_bot_profile's does).
+    images: [{ label: "Picture", path: "/workspace/drawings/c1-picture.jpg" }],
+  });
+  expect(approvalWords("bot__set_app_pictures", { bot: "b1", avatar: "/workspace/a.png", banner: "/workspace/b.png" }, juniper)).toMatchObject({
+    title: "Change juniper's picture and banner in Discord?",
+    images: [{ label: "Picture", path: "/workspace/a.png" }, { label: "Banner", path: "/workspace/b.png" }],
+  });
+  const off = approvalWords("bot__set_app_pictures", { bot: "b1", banner: "none" }, juniper);
+  expect(off).toMatchObject({ title: "Remove juniper's banner in Discord?", confirm: "Remove it", cancel: "Keep it", done: "You removed juniper's banner" });
+  expect(off.images).toBeUndefined();
+  // An app that runs no bot: by its name, the result's once it ran.
+  expect(approvalWords("bot__set_app_pictures", { app: "1300", avatar: "/workspace/a.png" }, null, { app: { name: "Juniper" } }).title).toBe("Change Juniper's picture in Discord?");
+  expect(pictureWords({})).toEqual({ what: "picture", removes: false });
 });

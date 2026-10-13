@@ -238,6 +238,21 @@ export const guildSchema = z.object({
 });
 export type Guild = z.infer<typeof guildSchema>;
 
+/**
+ * camelBot, Camel's app's own Discord user as Discord shows it: in DMs, other servers and Discord's add screen, and in
+ * a look's place for a banner or About me it doesn't have (`GET /api/camel-bot`).
+ */
+export const camelBotSchema = z.object({ name: z.string(), tag: z.string(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(), bio: z.string().nullable() });
+export type CamelBotProfile = z.infer<typeof camelBotSchema>;
+/** What stands in for camelBot when Discord can't say (and in mock mode): its name, tag and About me as they are. */
+export const CAMEL_BOT: CamelBotProfile = {
+  name: "camelBot",
+  tag: "camelBot#8972",
+  avatarUrl: null,
+  bannerUrl: null,
+  bio: "The easiest way to build a full scale Discord bot. Get started bots.camelai.com",
+};
+
 /** In Discord's order: uncategorized first, then by category. */
 export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable() });
 export type Channel = z.infer<typeof channelSchema>;
@@ -288,6 +303,10 @@ export const botSchema = z.object({
   name: z.string(),
   description: z.string(),
   avatarEmoji: z.string(),
+  /** The colour behind its emoji; null: its emoji's own (PICTURE_COLORS). Absent from older servers. */
+  avatarColor: z.string().nullable().optional().transform((color) => color ?? null),
+  /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
+  picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
@@ -379,7 +398,8 @@ export const botProfileSchema = z.object({
   updatedAt: z.string(),
 });
 export type BotProfile = z.infer<typeof botProfileSchema>;
-const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+/** `picture`: its look's picture, else (yours) its uploaded one; null or absent (an older API): its emoji. */
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean(), picture: z.string().nullable().optional() });
 export const serverIdentitySchema = z.object({
   guildId: z.string(),
   guildName: z.string().nullable(),
@@ -388,14 +408,26 @@ export const serverIdentitySchema = z.object({
   others: z.array(serverBotSchema),
   /** Why: the first bot added there with a look (on `identityAddedAt`), or no bot there has one. */
   reason: z.enum(["first", "none"]),
+  /** null: not known (added before such times were kept), so no date is said. */
   identityAddedAt: z.string().nullable(),
   why: z.string(),
   /** When this bot isn't the one shown: why, and what would change it. */
   notShown: z.string().nullable(),
-  state: z.enum(["applied", "pending", "failed"]),
+  /**
+   * Once this bot has a look of its own, the other bot whose look still shows here (added first, an unknown add time
+   * counting as first); null: its own would show. Optional: an API from before it doesn't send it.
+   */
+  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  /**
+   * partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). A state this page
+   * doesn't know (from a newer API) reads as pending, whose line shows the API's own words (`error`).
+   */
+  state: z.enum(["applied", "pending", "failed", "partial"]).catch("pending"),
   error: z.string().nullable(),
   appliedAt: z.string().nullable(),
   retryAt: z.string().nullable(),
+  /** Optional: an API from before it (a half-done deploy) doesn't send it. */
+  grantUrl: z.string().nullable().optional(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
@@ -822,11 +854,15 @@ export type Idea = z.output<typeof ideaSchema>;
 /** Its bot: made by this call (`created`), or by an earlier one. */
 export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
 export type IdeaStarted = z.output<typeof ideaStartedSchema>;
-export type StartIdea = { name: string; description: string; avatarEmoji?: string };
+export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
-export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
-/** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
-export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });
+/** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor">> & { paused?: boolean; picture?: string | null };
+/**
+ * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its
+ * picture: its emoji on `avatarColor`, or on Camel's app `picture` (a data: URI).
+ */
+export type NewBot = { description: string; avatarEmoji?: string; avatarColor?: string } & ({ name: string; appId?: never; picture?: string } | { appId: string; name?: never; picture?: never });
 
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {

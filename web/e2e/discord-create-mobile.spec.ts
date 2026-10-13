@@ -96,7 +96,7 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
   expect(tabs.y).toBeGreaterThan(compare.y + compare.height);
   await expect(page.getByRole("img", { name: /, with / })).toHaveCount(1);
   await page.getByRole("tab", { name: "DMs" }).tap();
-  await expect(page.getByRole("img", { name: "DMs, with Camel's app" })).toContainText("passed to brainy");
+  await expect(page.getByRole("img", { name: "DMs, with Camel's app" })).toContainText("camelBot answers each person's DMs for the Camel bot they used last");
   await docked(page);
   await noSideScroll(page);
 
@@ -110,7 +110,7 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   await noSideScroll(page);
-  await dialog.getByRole("button", { name: "More differences (4)" }).tap();
+  await dialog.getByRole("button", { name: "More differences (5)" }).tap();
   await dialog.getByRole("button", { name: "Use your own app" }).tap();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("navigation", { name: "Steps" }).getByRole("button")).toHaveCount(4);
@@ -126,12 +126,13 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
   await page.getByRole("button", { name: "Back", exact: true }).tap();
   await expect(page.getByText("Commands like /a-very-long-trivia-bot-name-here trivia")).toBeVisible();
   await noSideScroll(page);
-  for (const tab of ["Chatting", "DMs"]) {
+  // On Camel's app the replies and its profile carry its name too.
+  for (const tab of ["Chatting", "Profile", "DMs"]) {
     await page.getByRole("tab", { name: tab }).tap();
     await noSideScroll(page);
   }
   await page.getByRole("button", { name: "See every difference" }).tap();
-  await page.getByRole("dialog").getByRole("button", { name: "More differences (4)" }).tap();
+  await page.getByRole("dialog").getByRole("button", { name: "More differences (5)" }).tap();
   const dialog = page.getByRole("dialog");
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await dialog.locator(".overflow-y-auto").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);

@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, MeEmail, MeResponse, TeamMessage, TokenRequest } from "../types";
+import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 
@@ -7,7 +7,13 @@ import { usesInLastDay } from "@/lib/activity";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels"> & { bindings: Array<Omit<Binding, "camelInstalled">>; notAddedChannels?: Bot["notAddedChannels"] };
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture"> & {
+  bindings: Array<Omit<Binding, "camelInstalled">>;
+  notAddedChannels?: Bot["notAddedChannels"];
+  /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
+  avatarColor?: string | null;
+  picture?: string | null;
+};
 export interface MockBot {
   bot: StoredBot;
   kind: Kind;
@@ -34,7 +40,8 @@ export interface MockTurn {
   at: number;
   /** The bot open in the app when it was sent (the message's metadata). */
   viewing?: string;
-  parts: Array<{ name: string; args: Record<string, unknown>; result: string; error?: boolean }>;
+  /** Its tool calls; `file`: what a present_file call showed (an image it drew), shown in its message. */
+  parts: Array<{ name: string; args: Record<string, unknown>; result: string; error?: boolean; file?: { path: string; name: string; contentType: string; url: string } }>;
   reply: string;
 }
 export interface MockState {
@@ -51,6 +58,11 @@ export interface MockState {
   tokenRequests?: TokenRequest[];
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
+  /**
+   * How a server's look stands, past the rule (`?mock=looks`): `addedUnknown`, when its look's bot was added isn't known
+   * (added before such times were kept); `nameRefused`, everything but the name is shown (camel lacks Change Nickname).
+   */
+  looks?: Record<string, { addedUnknown?: boolean; nameRefused?: boolean }>;
   /** The person's email (`?mockEmail`, or added with a code); not set yet: Discord's (mock/help.ts). */
   email?: MeEmail | null;
 }
@@ -106,10 +118,18 @@ export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji:
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
 /** A bot as the server sends it, with whether camel is in each of its channels' servers now, and its uses of the day. */
+/**
+ * A request body the server takes: 1 MiB at most (src/discord/http.ts), above which it answers 413 with no JSON, which
+ * the web shows as "Something went wrong. Try again." (web/src/api/real.ts), as a request the mock gets here would.
+ */
+export function fitsRequest(body: unknown): void {
+  if (new Blob([JSON.stringify(body)]).size > 1 << 20) throw new ApiError(413, "http_413", "Something went wrong. Try again.");
+}
+
 export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   return structuredClone({
-    ...bot, usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...bot, avatarColor: bot.avatarColor ?? null, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });
 }
@@ -331,7 +351,9 @@ const seedPebble = (now: number) =>
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
- * #general, where camel isn't.
+ * #general, where camel isn't. `?mock=looks`: mochi has a look (its uploaded picture is its picture in Camel too), and is
+ * also in Cozy Corner's #general, where when it was added isn't known, and Book Club's #reading, where Discord took all
+ * of its look but the name.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -444,6 +466,20 @@ export function seedState(scenario: string | null): MockState {
       entry.bot.bindings.push({ guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" });
     }
     state.bots.find((entry) => entry.bot.id === "bot_juniper")!.bot.bindings.push({ guildId: GUILDS[2].id, guildName: GUILDS[2].name, channelId: "930000000000000001", channelName: "general" });
+  }
+  if (scenario === "looks") {
+    const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
+    // Its look's picture, uploaded: its picture in Camel too (one picture, as the server keeps it since #161).
+    const picture = `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0965a"/><stop offset="1" stop-color="#b4bed2"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><rect x="13" y="13" width="38" height="38" rx="5" fill="#faf8f0"/><g fill="#3c285a"><circle cx="22.5" cy="22.5" r="3"/><circle cx="41.5" cy="22.5" r="3"/><circle cx="32" cy="32" r="3"/><circle cx="22.5" cy="41.5" r="3"/><circle cx="41.5" cy="41.5" r="3"/></g></svg>`,
+    )}`;
+    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: picture, bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
+    mochi.bot.picture = picture;
+    mochi.bot.bindings.push(
+      { guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000001", channelName: "general" },
+      { guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" },
+    );
+    state.looks = { [GUILDS[0].id]: { addedUnknown: true }, [BOOK_CLUB.id]: { nameRefused: true } };
   }
   return state;
 }

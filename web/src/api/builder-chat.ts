@@ -68,6 +68,8 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
     decline: (input) => chat.decline(input),
     retry: (messageId) => chat.retry(messageId),
     loadOlder: () => chat.loadOlder(),
+    // camelRun links files in the agent's own workspace (where the person's pictures are) through the chat's route.
+    fileUrl: (path) => chat.fileUrl(path),
     stop: () => chat.stop(),
     destroy() {
       listeners.clear();

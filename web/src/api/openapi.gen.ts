@@ -22,6 +22,23 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/camel-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say */
+        get: operations["getApiCamelbot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/email/code": {
         parameters: {
             query?: never;
@@ -174,7 +191,7 @@ export interface paths {
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
-        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name */
+        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name (400 known_name for a popular bot's or Discord's own) */
         patch: operations["patchApiAppsBy_appId"];
         trace?: never;
     };
@@ -274,7 +291,7 @@ export interface paths {
         /** The user's bots */
         get: operations["getApiBots"];
         put?: never;
-        /** Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off) */
+        /** Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off) */
         post: operations["postApiBots"];
         delete?: never;
         options?: never;
@@ -297,7 +314,7 @@ export interface paths {
         delete: operations["deleteApiBotsBy_id"];
         options?: never;
         head?: never;
-        /** Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name */
+        /** Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own */
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
@@ -308,12 +325,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own) */
         get: operations["getApiBotsBy_idProfile"];
-        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
+        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
         post?: never;
-        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        /** Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays */
         delete: operations["deleteApiBotsBy_idProfile"];
         options?: never;
         head?: never;
@@ -328,7 +345,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands) */
+        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands) */
         put: operations["putApiBotsBy_idApp"];
         post?: never;
         delete?: never;
@@ -882,7 +899,7 @@ export interface components {
              * @enum {string|null}
              */
             emailSource?: "discord" | "added" | null;
-            /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
+            /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
@@ -907,6 +924,16 @@ export interface components {
         };
         UpdateMe: {
             notifyOffline?: boolean;
+        };
+        CamelBot: {
+            /** @description Its name as Discord shows it: camelBot */
+            name: string;
+            /** @description Its username as profiles show it in small print: camelBot#8972 */
+            tag: string;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description Its About me */
+            bio: string | null;
         };
         EmailCodeRequest: {
             address: string;
@@ -1002,6 +1029,10 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji: string;
+            /** @description The colour behind its emoji (#rrggbb); null: its emoji's own */
+            avatarColor: string | null;
+            /** @description On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its */
+            picture: string | null;
             /**
              * @description draft: never released; paused: by its owner; error: its latest event failed; live otherwise
              * @enum {string}
@@ -1035,6 +1066,9 @@ export interface components {
             name?: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
+            /** @description On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most) */
+            picture?: string;
             /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
             appId?: string;
         };
@@ -1050,6 +1084,7 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
         };
         IdeaStarted: {
             bot: components["schemas"]["Bot"];
@@ -1062,6 +1097,10 @@ export interface components {
             description?: string;
             avatarEmoji?: string;
             paused?: boolean;
+            /** @description The colour behind its emoji; null: its emoji's own */
+            avatarColor?: string | null;
+            /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */
+            picture?: string | null;
         };
         FileEntry: {
             path: string;
@@ -1463,7 +1502,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             bannerUrl: string | null;
-            /** @description The application's description (its About me) */
+            /** @description The application's description (its About me), as its owner wrote it: Camel adds "Made with camelBots · bots.camelai.com" at its end in Discord */
             description: string;
             /** @description Its activity's text on Discord: a custom status, or what activityType says it is doing */
             activity: string | null;
@@ -1578,6 +1617,7 @@ export interface components {
             /** @description A data: URI (PNG, JPEG, GIF or WebP), or null */
             avatar?: string | null;
             banner?: string | null;
+            /** @description Its About me: it fits 360 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end */
             description?: string;
             activity?: string | null;
             /**
@@ -1597,9 +1637,9 @@ export interface components {
         UpdateBotProfile: {
             /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
             displayName?: string | null;
-            /** @description Its About me in its servers: 190 characters at most */
+            /** @description Its About me in its servers: it fits 150 characters, plus "Made with camelBots · bots.camelai.com", which Camel adds at the end */
             bio?: string | null;
-            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's */
             avatar?: string | null;
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
             banner?: string | null;
@@ -1615,13 +1655,15 @@ export interface components {
         ServerIdentity: {
             guildId: string;
             guildName: string | null;
-            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look */
             identity: {
                 id: string;
                 name: string;
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             } | null;
             /** @description The other camel bots there: they reply with the identity's name and picture */
             others: {
@@ -1630,30 +1672,39 @@ export interface components {
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             }[];
             /**
-             * @description Why: the first bot added there with a look, or none there has one (camel's own)
+             * @description Why: the first bot added there with a look, or none there has one (camelBot's own look)
              * @enum {string}
              */
             reason: "first" | "none";
-            /** @description ISO 8601: when the identity bot was added to the server */
+            /** @description ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept) */
             identityAddedAt: string | null;
             /** @description The reason in words */
             why: string;
             /** @description When this bot isn't the one shown: why, and what would change it, in words */
             notShown: string | null;
+            /** @description Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show */
+            withLook?: {
+                id: string;
+                name: string;
+            } | null;
             /**
-             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
              * @enum {string}
              */
-            state: "applied" | "pending" | "failed";
+            state: "applied" | "pending" | "failed" | "partial";
             error: string | null;
             appliedAt: string | null;
             /** @description When Discord asked to wait: when it's tried again */
             retryAt: string | null;
+            /** @description partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server */
+            grantUrl: string | null;
         };
         ServerProfile: {
-            /** @description null: none, so its servers show camel's name and picture */
+            /** @description null: none, so its servers show camelBot's name and picture */
             profile: components["schemas"]["BotProfile"] | null;
             /** @description Each server it's in on the camel app */
             servers: components["schemas"]["ServerIdentity"][];
@@ -1775,6 +1826,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiCamelbot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CamelBot"];
                 };
             };
             /** @description An error */

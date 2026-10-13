@@ -3,11 +3,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type DiscordApp, type PresenceStatus } from "@/api";
-import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCheck, useUpdateBot } from "@/api/queries";
+import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type BotPatch, type DiscordApp, type PresenceStatus } from "@/api";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useServerProfile, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
+import { AboutMeNotes, aboutMeTooLongHere } from "@/components/discord/made-with";
 import { TokenField } from "@/components/discord/token-field";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -15,12 +16,17 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { newNameRefusal } from "@shared/known-names";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
-import { imageDataUri } from "@/lib/image";
-import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { emojiPicture, imageDataUri } from "@/lib/image";
+import { profileImage } from "@/lib/look";
+import { slugName } from "@/lib/naming";
+import { pictureColor, usedPictures } from "@/lib/create-flow";
+import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
+import { ABOUT_ME_MAX } from "@shared/made-with";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
@@ -70,7 +76,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
-      {bot.app ? null : <ServerProfileRow bot={bot} />}
+      {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
       <MoreRow bot={bot} />
     </div>
   );
@@ -112,27 +118,35 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
     },
     onError: (error) => toast.error(errorText(error)),
   });
-  const replies = own ? own.name : "camel";
+  const camel = useCamelBot();
+  const commandPart = command ? (
+    <>
+      , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+    </>
+  ) : null;
   const readsMessages = check.data?.handlers?.includes("message") ?? false;
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <b className="text-sm font-semibold text-dc-strong">Discord app</b>
       <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
-        {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelAvatar className="size-10" />}
+        {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-dc-strong">
-            <strong className="font-semibold">{own ? own.name : "camel"}</strong>
+            <strong className="font-semibold">{own ? own.name : camel.name}</strong>
             <AppTag />
             {own ? <StatusChip status={own.status} /> : null}
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {own ? "Your own app" : "Camel's app"}. Replies as {replies}
-            {command ? (
+            {/* On Camel's app, its servers show its look (Look in Discord, below), or another bot's there: never "Replies as camelBot". */}
+            {own ? (
               <>
-                , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+                Your own app. Replies as {own.name} everywhere, DMs too{commandPart}.
               </>
-            ) : null}
-            .
+            ) : (
+              <>
+                Camel's app{commandPart}. Its look in its servers (its name and picture there) is set in Look in Discord, below. DMs show {camel.name}.
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-none items-center gap-2 max-md:basis-full max-md:pl-[52px]">
@@ -279,7 +293,7 @@ function NameRow({ bot }: { bot: Bot }) {
   const [typed, setTyped] = useState(bot.name);
   const next = slugName(typed);
   const others = (bots.data ?? []).filter((other) => other.id !== bot.id).map((other) => other.name);
-  const problem = handleProblem(typed, others);
+  const problem = handleProblem(typed, others, bot.name);
   const changed = !!next && next !== bot.name;
   const rename = useMutation({
     mutationFn: () => api.updateBot(bot.id, { name: next }),
@@ -293,7 +307,8 @@ function NameRow({ bot }: { bot: Bot }) {
       title="Name"
       hint={
         <>
-          People use <code className="font-mono text-foreground">{commandText({ ...bot, name: next || bot.name }, command ?? "help")}</code>. Lowercase, because it's also the command.
+          Used in its commands (<code className="font-mono text-foreground">{commandText({ ...bot, name: (newNameRefusal(next, bot.name) ? "" : next) || bot.name }, command ?? "help")}</code>) and here in
+          Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below.
         </>
       }
       error={(changed ? problem : null) ?? (rename.isError ? errorText(rename.error) : null)}
@@ -335,8 +350,8 @@ function NameRow({ bot }: { bot: Bot }) {
 const discordSays = (error: unknown) => errorText(error);
 
 /** Why its own app's name and picture can't change now (its app isn't ready). */
-const lockedHint = (status: DiscordApp["status"]) =>
-  status === "needs_token" ? "You can change it after you paste a new token." : status === "disabled" ? "You can't change it while its Discord app is turned off." : "You can't change it: its Discord app was deleted.";
+const lockedHint = (status: DiscordApp["status"], what: "it" | "them" = "it") =>
+  status === "needs_token" ? `You can change ${what} after you paste a new token.` : status === "disabled" ? `You can't change ${what} while its Discord app is turned off.` : `You can't change ${what}: its Discord app was deleted.`;
 
 /** On its own app the name is the app's, and changes it in Discord too; the bot's name in Camel follows. */
 function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
@@ -347,17 +362,19 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   const update = useAppUpdate(appId, bot.id);
   const next = typed.trim();
   const changed = !!next && next !== own.name;
+  // A new name that's a known one (a popular bot's, or Discord's own): said before anything is sent, and Save is off.
+  const refused = changed ? (newNameRefusal(next, own.name)?.text ?? null) : null;
   return (
     <Row
       title="Name"
       hint={locked ? lockedHint(own.status) : "Changes it in Discord too. Discord allows about two name changes an hour."}
-      error={update.isError ? discordSays(update.error) : null}
+      error={refused ?? (update.isError ? discordSays(update.error) : null)}
     >
       <form
         className="flex items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (changed && !locked) update.mutate({ name: next }, { onSuccess: (app) => toast.success(`Renamed to ${app.name}, in Discord too`) });
+          if (changed && !locked && !refused) update.mutate({ name: next }, { onSuccess: (app) => toast.success(`Renamed to ${app.name}, in Discord too`) });
         }}
       >
         <label htmlFor={id} className="sr-only">
@@ -377,7 +394,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
           className={field}
         />
         {changed && !locked ? (
-          <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2}>
+          <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2 || !!refused}>
             Save
           </Button>
         ) : null}
@@ -399,44 +416,61 @@ function useAppUpdate(appId: string, botId: string) {
   });
 }
 
-/** Its picture on Camel's app: an emoji, shown in Camel only. It saves on click. */
+/**
+ * Its picture on Camel's app, the one place to change it: a picture of your own, or an emoji on a background colour
+ * (picking one replaces an upload, and the other way around). Your other bots' pictures can't be picked. It saves on
+ * click. One picture: with a look in Discord, it goes there too (an emoji drawn on its colour), so Camel and Discord
+ * never show different ones; Look in Discord uses it.
+ */
 function PictureRow({ bot }: { bot: Bot }) {
+  const client = useQueryClient();
   const update = useUpdateBot(bot.id);
+  const bots = useBots();
+  const look = useServerProfile(bot.id).data?.profile ?? null;
+  const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
+  // One notice at a time, however many are picked in a row.
+  const saved = (where: string) => toast.success(`${bot.name}'s picture is saved, ${where}`, { id: `picture-${bot.id}` });
+  const choose = (patch: BotPatch, forDiscord: () => string, quiet: boolean) =>
+    update.mutate(patch, {
+      onSuccess: () => {
+        if (!look) return void (quiet || saved("in Camel"));
+        api.saveServerProfile(bot.id, { avatar: forDiscord() }).then(
+          (fresh) => {
+            client.setQueryData(keys.serverProfile(bot.id), fresh);
+            saved("in Camel and Discord");
+          },
+          (error) => toast.error(`${bot.name}'s picture is saved in Camel, but not in Discord: ${errorText(error)}`),
+        );
+      },
+    });
   return (
-    <Row title="Picture" hint="Shown in Camel." column>
-      <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
-        {EMOJI_CHOICES.map((emoji) => (
-          <button
-            key={emoji}
-            type="button"
-            role="radio"
-            aria-checked={emoji === bot.avatarEmoji}
-            aria-label={emoji}
-            onClick={() => emoji !== bot.avatarEmoji && update.mutate({ avatarEmoji: emoji })}
-            className={cn(
-              "grid size-10 place-items-center rounded-full bg-muted text-xl transition-colors outline-none hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring",
-              emoji === bot.avatarEmoji && "ring-2 ring-brand",
-            )}
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
+    <Row title="Picture" hint="Its picture here in Camel, and in its look in Discord when it has one." column>
+      <PicturePicker
+        label={`Picture for ${bot.name}`}
+        value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
+        upload={bot.picture}
+        onUpload={(uri) => choose({ picture: uri }, () => uri, false)}
+        used={used}
+        // An emoji picked without a look says nothing: it shows at once, here and in the rail.
+        onEmoji={(chosen) => choose({ avatarEmoji: chosen.emoji, avatarColor: chosen.color, ...(bot.picture ? { picture: null } : {}) }, () => emojiPicture(chosen.emoji, chosen.color), true)}
+      />
     </Row>
   );
 }
 
-/** Its own app's picture, in Discord too, and More profile options (About me, presence). */
+/** Its own app's picture and banner, in Discord too, and More profile options (About me, presence). */
 function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
   const own = bot.app!;
   const locked = own.status !== "ready";
   const update = useAppUpdate(own.id, bot.id);
   const file = useRef<HTMLInputElement>(null);
+  const bannerFile = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const banner = app?.bannerUrl ?? null;
   return (
     <Row
-      title="Picture"
-      hint={locked ? lockedHint(own.status) : "Changes it in Discord too."}
+      title="Picture and banner"
+      hint={locked ? lockedHint(own.status, "them") : "Changes them in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
       column
     >
@@ -445,6 +479,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
         <input
           ref={file}
           type="file"
+          name="picture"
           accept="image/png,image/jpeg,image/gif,image/webp"
           className="sr-only"
           tabIndex={-1}
@@ -467,6 +502,46 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
           Upload a picture
         </Button>
       </div>
+      {/* Its banner (PATCH /users/@me, as the picture): what its profile shows above its picture. */}
+      {app ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {banner ? <img src={banner} alt="" className="aspect-[5/2] h-16 rounded-md object-cover" /> : null}
+          <input
+            ref={bannerFile}
+            type="file"
+            name="banner"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden
+            onChange={async (event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = "";
+              if (!picked) return;
+              setProblem(null);
+              try {
+                const uri = await profileImage(picked, "banner");
+                update.mutate({ banner: uri }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is updated in Discord`) });
+              } catch (error) {
+                setProblem(errorText(error));
+              }
+            }}
+          />
+          <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => bannerFile.current?.click()}>
+            {banner ? "Change the banner" : "Add a banner"}
+          </Button>
+          {banner ? (
+            <Button
+              variant="text-link"
+              className={small}
+              disabled={locked || update.isPending}
+              onClick={() => update.mutate({ banner: null }, { onSuccess: (saved) => toast.success(`${saved.name}'s banner is removed in Discord`) })}
+            >
+              Remove the banner
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {!locked && app ? <ProfileMore key={app.id} bot={bot} app={app} /> : null}
     </Row>
   );
@@ -478,6 +553,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const [about, setAbout] = useState(app.description);
   const [presence, setPresence] = useState(() => presenceForm(app));
   const aboutId = useId();
+  const aboutNotesId = useId();
   const statusId = useId();
   const typeId = useId();
   const textId = useId();
@@ -485,6 +561,8 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const presenceChange = presencePatch(app, presence);
   const problem = presenceChange ? presenceProblem(presence) : null;
   const changed = about !== app.description || presenceChange !== null;
+  // An About me that loaded longer than it takes (written in Discord's developer portal): Save shows, off, until it fits.
+  const aboutTooLong = aboutMeTooLongHere(about, "ownApp");
   const field = "h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
   const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong";
   const line = presenceLine(presence);
@@ -495,18 +573,22 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
         <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 grid gap-3">
-        <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
-          About me
-          <textarea
-            id={aboutId}
-            rows={3}
-            maxLength={400}
-            value={about}
-            placeholder="What it does, in a line or two."
-            onChange={(event) => setAbout(event.target.value)}
-            className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
-          />
-        </label>
+        <div className="grid gap-1">
+          <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
+            About me
+            <textarea
+              id={aboutId}
+              rows={3}
+              maxLength={ABOUT_ME_MAX.ownApp}
+              value={about}
+              placeholder="What it does, in a line or two."
+              aria-describedby={aboutNotesId}
+              onChange={(event) => setAbout(event.target.value)}
+              className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
+            />
+          </label>
+          <AboutMeNotes id={aboutNotesId} text={about} app="ownApp" />
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1 text-[13px] text-muted-foreground">
             <label htmlFor={statusId}>Status</label>
@@ -568,12 +650,12 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
             {discordSays(update.error)}
           </p>
         ) : null}
-        {changed ? (
+        {changed || aboutTooLong ? (
           <div>
             <Button
               variant="blurple"
               className={small}
-              disabled={update.isPending || problem !== null}
+              disabled={update.isPending || problem !== null || aboutTooLong}
               onClick={() =>
                 update.mutate(
                   { ...(about !== app.description ? { description: about } : {}), ...presenceChange },

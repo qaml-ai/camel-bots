@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsUser,
-  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -29,6 +29,8 @@ export interface BuilderChat {
   retry(messageId: string): Promise<void>;
   /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
   loadOlder(): Promise<boolean>;
+  /** A short-lived link to one of camel-builder's files (in its workspace, like a picture the person sent). */
+  fileUrl(path: string): Promise<string>;
   stop(): Promise<void>;
   destroy(): void;
 }
@@ -50,6 +52,8 @@ export interface Api {
   signIn(): void;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;
+  /** camelBot, Camel's app's own Discord user (`GET /api/camel-bot`). */
+  camelBot(): Promise<CamelBotProfile>;
   /** As `botId`'s own Discord app sees them, when it has one. */
   channels(guildId: string, botId?: string): Promise<Channel[]>;
 

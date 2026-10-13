@@ -70,6 +70,34 @@
         }
       }
     },
+    "/api/camel-bot": {
+      "get": {
+        "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
+        "operationId": "getApiCamelbot",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CamelBot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/email/code": {
       "post": {
         "summary": "Email a 6-digit code to an address the user wants to add (it works 15 minutes; once sent, it replaces the user's older ones). An address counts as its mailbox for the limits (any case, any +tag). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour or 10 a day for the address (whoever asked), or 10 an hour for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent (an older code still works); 503 email_unavailable when this server sends no email",
@@ -509,7 +537,7 @@
         }
       },
       "patch": {
-        "summary": "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name",
+        "summary": "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name (400 known_name for a popular bot's or Discord's own)",
         "operationId": "patchApiAppsBy_appId",
         "parameters": [
           {
@@ -864,7 +892,7 @@
         }
       },
       "post": {
-        "summary": "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)",
+        "summary": "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)",
         "operationId": "postApiBots",
         "requestBody": {
           "required": true,
@@ -938,7 +966,7 @@
         }
       },
       "patch": {
-        "summary": "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name",
+        "summary": "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own",
         "operationId": "patchApiBotsBy_id",
         "parameters": [
           {
@@ -1015,7 +1043,7 @@
     },
     "/api/bots/{id}/profile": {
       "get": {
-        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)",
+        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)",
         "operationId": "getApiBotsBy_idProfile",
         "parameters": [
           {
@@ -1051,7 +1079,7 @@
         }
       },
       "put": {
-        "summary": "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large",
+        "summary": "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large",
         "operationId": "putApiBotsBy_idProfile",
         "parameters": [
           {
@@ -1097,7 +1125,7 @@
         }
       },
       "delete": {
-        "summary": "Remove its profile: its servers show camel's own (or another camel bot's there)",
+        "summary": "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays",
         "operationId": "deleteApiBotsBy_idProfile",
         "parameters": [
           {
@@ -1135,7 +1163,7 @@
     },
     "/api/bots/{id}/app": {
       "put": {
-        "summary": "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)",
+        "summary": "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)",
         "operationId": "putApiBotsBy_idApp",
         "parameters": [
           {
@@ -2739,7 +2767,7 @@
           },
           "notifyOffline": {
             "type": "boolean",
-            "description": "Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"
+            "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline"
           },
           "ops": {
             "type": "boolean",
@@ -2799,6 +2827,39 @@
             "type": "boolean"
           }
         }
+      },
+      "CamelBot": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name as Discord shows it: camelBot"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Its username as profiles show it in small print: camelBot#8972"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bannerUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bio": {
+            "nullable": true,
+            "description": "Its About me",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tag",
+          "avatarUrl",
+          "bannerUrl",
+          "bio"
+        ]
       },
       "EmailCodeRequest": {
         "type": "object",
@@ -3099,6 +3160,16 @@
           "avatarEmoji": {
             "type": "string"
           },
+          "avatarColor": {
+            "nullable": true,
+            "description": "The colour behind its emoji (#rrggbb); null: its emoji's own",
+            "type": "string"
+          },
+          "picture": {
+            "nullable": true,
+            "description": "On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its",
+            "type": "string"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -3188,6 +3259,8 @@
           "name",
           "description",
           "avatarEmoji",
+          "avatarColor",
+          "picture",
           "status",
           "releasedVersion",
           "draftChanged",
@@ -3217,6 +3290,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16
+          },
+          "avatarColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "picture": {
+            "description": "On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most)",
+            "type": "string",
+            "maxLength": 1000000
           },
           "appId": {
             "description": "Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app",
@@ -3266,6 +3348,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16
+          },
+          "avatarColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
           }
         },
         "required": [
@@ -3310,6 +3396,18 @@
           },
           "paused": {
             "type": "boolean"
+          },
+          "avatarColor": {
+            "description": "The colour behind its emoji; null: its emoji's own",
+            "nullable": true,
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "picture": {
+            "description": "Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
           }
         }
       },
@@ -4622,7 +4720,7 @@
           },
           "description": {
             "type": "string",
-            "description": "The application's description (its About me)"
+            "description": "The application's description (its About me), as its owner wrote it: Camel adds \"Made with camelBots · bots.camelai.com\" at its end in Discord"
           },
           "activity": {
             "nullable": true,
@@ -5026,8 +5124,9 @@
             "maxLength": 1000000
           },
           "description": {
+            "description": "Its About me: it fits 360 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
             "type": "string",
-            "maxLength": 400
+            "maxLength": 800
           },
           "activity": {
             "nullable": true,
@@ -5074,13 +5173,13 @@
             "maxLength": 64
           },
           "bio": {
-            "description": "Its About me in its servers: 190 characters at most",
+            "description": "Its About me in its servers: it fits 150 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
             "nullable": true,
             "type": "string",
             "maxLength": 400
           },
           "avatar": {
-            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's",
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's",
             "nullable": true,
             "type": "string",
             "maxLength": 1000000
@@ -5139,7 +5238,7 @@
           },
           "identity": {
             "nullable": true,
-            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camel's own",
+            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look",
             "type": "object",
             "properties": {
               "id": {
@@ -5154,6 +5253,11 @@
               "mine": {
                 "type": "boolean",
                 "description": "The signed-in user owns it"
+              },
+              "picture": {
+                "description": "Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji",
+                "nullable": true,
+                "type": "string"
               }
             },
             "required": [
@@ -5180,6 +5284,11 @@
                 "mine": {
                   "type": "boolean",
                   "description": "The signed-in user owns it"
+                },
+                "picture": {
+                  "description": "Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji",
+                  "nullable": true,
+                  "type": "string"
                 }
               },
               "required": [
@@ -5197,11 +5306,11 @@
               "first",
               "none"
             ],
-            "description": "Why: the first bot added there with a look, or none there has one (camel's own)"
+            "description": "Why: the first bot added there with a look, or none there has one (camelBot's own look)"
           },
           "identityAddedAt": {
             "nullable": true,
-            "description": "ISO 8601: when the identity bot was added to the server",
+            "description": "ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept)",
             "type": "string"
           },
           "why": {
@@ -5213,14 +5322,32 @@
             "description": "When this bot isn't the one shown: why, and what would change it, in words",
             "type": "string"
           },
+          "withLook": {
+            "description": "Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show",
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
           "state": {
             "type": "string",
             "enum": [
               "applied",
               "pending",
-              "failed"
+              "failed",
+              "partial"
             ],
-            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error)"
+            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"
           },
           "error": {
             "nullable": true,
@@ -5233,6 +5360,11 @@
           "retryAt": {
             "nullable": true,
             "description": "When Discord asked to wait: when it's tried again",
+            "type": "string"
+          },
+          "grantUrl": {
+            "nullable": true,
+            "description": "partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server",
             "type": "string"
           }
         },
@@ -5248,7 +5380,8 @@
           "state",
           "error",
           "appliedAt",
-          "retryAt"
+          "retryAt",
+          "grantUrl"
         ]
       },
       "ServerProfile": {
@@ -5256,7 +5389,7 @@
         "properties": {
           "profile": {
             "nullable": true,
-            "description": "null: none, so its servers show camel's name and picture",
+            "description": "null: none, so its servers show camelBot's name and picture",
             "allOf": [
               {
                 "$ref": "#/components/schemas/BotProfile"
