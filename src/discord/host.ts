@@ -18,6 +18,7 @@ import {
   checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
+import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { ValidationError, editBody, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
@@ -73,6 +74,8 @@ export interface DiscordHostOptions {
   /** The node's caps on a bot's deletes of others' messages and its DMs (MANAGE_LIMITS.deletesPerMinute, dmsPerMinute). */
   deleteLimiter?: SendLimiter;
   dmLimiter?: SendLimiter;
+  /** The moderation breaker's limits (breaker.ts): its defaults unless the node says otherwise. */
+  breaker?: BreakerLimits;
   /** Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them). */
   log?: (message: string) => void;
 }
@@ -130,6 +133,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
   readonly #dmLimiter: SendLimiter;
+  readonly #breaker: BreakerLimits;
   readonly #log: (message: string) => void;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
@@ -156,6 +160,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
+    this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
   }
 
@@ -399,7 +404,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!guild) throw new HostError("a bot deletes messages in its servers' channels, not in a DM");
     // Discord's bulk delete takes 2-100; one is an ordinary delete.
     if (ids.length === 1) return this.deleteMessage(target, ids[0]!, options);
-    await this.#act({ guild, action: "deleteMessages", target, reason: reason ?? null }, `deleted ${ids.length} messages in channel ${target}`,
+    await this.#act({ guild, action: "deleteMessages", target, reason: reason ?? null, n: ids.length }, `deleted ${ids.length} messages in channel ${target}`,
       async () => this.#call("Manage Messages", guild, async () => this.#rest.post(`/channels/${target}/messages/bulk-delete`, { body: { messages: ids }, reason: await this.#reason(reason) })),
       /isn't in that channel/, { limiter: this.#deleteLimiter });
   }
@@ -761,10 +766,31 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
+   * The moderation breaker (breaker.ts), for a destructive action just recorded (`fresh`: by this run, not a retry's
+   * first one, which counted it): refused while the bot's breaker is tripped, and past its kind's limit in the window,
+   * which trips it (its owner is told, and the team: owner-notices.ts, watcher.ts). A refused action is taken back.
+   */
+  async #guard(kind: DestructiveKind, entry: ModerationAction, key: string, fresh: boolean): Promise<void> {
+    let trip = await this.#directory.breaker(this.#bot);
+    if (!trip) {
+      if (!fresh) return;
+      const max = this.#breaker.max[kind];
+      const count = await this.#directory.destroyed(this.#bot, actionsOf(kind), this.#breaker.windowMin * 60_000);
+      if (count <= max) return;
+      trip = await this.#directory.tripBreaker(this.#bot, { kind, count, max, guild: entry.guild }, this.#breaker.cooloffMin * 60_000);
+      console.log(JSON.stringify({ type: "metric", name: "moderation_breaker_tripped", bot: this.#bot, kind, count, max, guild: entry.guild, until: trip.until.toISOString() }));
+      this.#log(breakerMessage(trip, this.#breaker));
+    }
+    if (fresh) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+    throw new HostError(breakerMessage(trip, this.#breaker));
+  }
+
+  /**
    * Take a moderation or role action once per key: counted and rate-limited, recorded before Discord is asked, skipped
    * when a run of the same event did it already, and said in the bot's logs. `gone`: the refusal a run that never heard
    * back leaves for its retry (a kick's member is gone), taken as done then. `limiter`: its rate (moderation's by
    * default); `again`: asked even when done already, for a call Discord keeps from repeating itself (a DM's nonce).
+   * A destructive one (breaker.ts) goes through the bot's breaker first.
    */
   async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp, options: { limiter?: SendLimiter; again?: boolean } = {}): Promise<void> {
     this.#take();
@@ -775,6 +801,8 @@ export class DiscordBotHost implements DiscordHost {
       this.#acted = true;
       return;
     }
+    const destructive = DESTRUCTIVE[entry.action];
+    if (destructive) await this.#guard(destructive, entry, key, !prior);
     try {
       await call();
     } catch (error) {

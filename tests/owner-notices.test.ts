@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { maskEmail, offlineNotice, OwnerNotices, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { breakerNotice, maskEmail, offlineNotice, OwnerNotices, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
@@ -255,4 +255,46 @@ test("with sending off, incidents are kept and nothing is sent", async () => {
   assert.equal(dmsTo(USERS.ana.id).length, 0);
   assert.equal(sent.length, 0);
   assert.equal((await db.query("select count(*)::int as n from app_incidents where app = $1 and resolved_at is null", [app.app])).rows[0].n, 1);
+});
+
+test("a bot's moderation breaker tripping: its owner gets one DM and one email per trip, unless they turned notices off", async () => {
+  await reset();
+  const bot = async (owner: Name, label: string) => {
+    const id = `b${label.padStart(16, "f")}`;
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}')", [id, `mod${label}`]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, USERS[owner].id]);
+    await db.query("insert into moderation_breakers (bot, kind, count, max, guild, until) values ($1, 'members', 21, 20, $2, '2030-01-02T03:04:00Z')", [id, GUILD]);
+    return id;
+  };
+  const anas = await bot("ana", "1");
+  await me(cookies.bo, { notifyOffline: false });
+  const bos = await bot("bo", "2");
+  const state = async (id: string) => (await db.query("select notified_at is not null as notified, notice from moderation_breakers where bot = $1", [id])).rows[0];
+  const round = await notices.run();
+  assert.equal(round?.sent, 2);
+  const [dm] = dmsTo(USERS.ana.id);
+  assert.equal(dm.body.content, breakerNotice({ id: anas, name: "mod1" }, { kind: "members", max: 20, until: new Date("2030-01-02T03:04:00Z") }, publicUrl).text);
+  assert.match(dm.body.content, /^Your bot @mod1 went past camel bots' limit: more than 20 members banned or kicked in 10 minutes\. Its bans and kicks[^.]* are refused until 2030-01-02 03:04 UTC\. Everything else it does still works\./);
+  assert.ok(dm.body.content.includes(`${publicUrl}/bots/${anas}`));
+  assert.deepEqual(dm.body.allowed_mentions, { parse: [] });
+  assert.deepEqual(sent.map(mail => [mail.to, mail.subject.replace(/its .* are stopped/, "its … are stopped")]), [[["ana@example.com"], "@mod1: its … are stopped until 2030-01-02 03:04 UTC"]]);
+  assert.deepEqual(await state(anas), { notified: true, notice: "dm: sent; email: sent" });
+  // Opted out: marked, not told.
+  assert.equal(dmsTo(USERS.bo.id).length, 0);
+  assert.deepEqual(await state(bos), { notified: true, notice: "dm: opted out" });
+  // Once per trip: nothing more while it lasts; the next trip (pg-directory's tripBreaker clears notified_at) tells again.
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  assert.equal(sent.length, 1);
+  await db.query("update moderation_breakers set notified_at = null, tripped_at = now() - interval '2 days' where bot = $1", [anas]);
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1, "a trip from days ago isn't news");
+  await db.query("update moderation_breakers set tripped_at = now() where bot = $1", [anas]);
+  dmAnswer[USERS.ana.id] = "closed";
+  await notices.run();
+  delete dmAnswer[USERS.ana.id];
+  assert.equal(sent.length, 2);
+  assert.match((await state(anas)).notice, /^dm: .*; email: sent$/);
+  await me(cookies.bo, { notifyOffline: true });
+  await db.query("delete from moderation_breakers");
 });

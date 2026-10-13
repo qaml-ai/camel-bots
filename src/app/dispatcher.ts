@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
@@ -37,12 +37,13 @@ export interface DispatcherOptions {
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
   /**
-   * `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation and
-   * role actions; `deleteLimiter` and `dmLimiter`, on its deletes of anyone's messages and its DMs.
+   * `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation
+   * and role actions; `deleteLimiter` and `dmLimiter`, on its deletes of anyone's messages and its DMs; `breaker`: the
+   * moderation breaker's limits (src/discord/breaker.ts).
    */
   discord: {
-    rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter;
-    deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps;
+    rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
+    breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
   };
   internalSecret: string;
   pool?: CodeExecutor;

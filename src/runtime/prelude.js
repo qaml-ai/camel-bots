@@ -196,9 +196,15 @@
     },
     transcribe: (attachment, options = {}) => call("transcribe", { audio: attachment, options }),
     images: Object.freeze({
-      generate: async (request = {}) => Object.freeze(await call("images_generate", {
-        prompt: request.prompt, size: request.size, quality: request.quality, images: await fileRefs(request.images),
-      })),
+      generate: (request = {}) => {
+        // Its images' bytes upload first, as ctx.ai's do: the event waits for both, awaited or not. Bad input (null) is a
+        // rejected promise, never a throw.
+        const made = fileRefs(request?.images).then(async images => Object.freeze(await call("images_generate", {
+          prompt: request.prompt, size: request.size, quality: request.quality, images,
+        })));
+        calls.push(made);
+        return made;
+      },
     }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
@@ -208,7 +214,13 @@
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({
-      send: (text, options = {}) => call("agent_send", { key, name, text, options }),
+      send: (text, options = {}) => {
+        if (!options || typeof options !== "object" || options.images === undefined) return call("agent_send", { key, name, text, options });
+        // Its images' bytes upload first, as ctx.ai's do.
+        const sent = fileRefs(options.images).then(images => call("agent_send", { key, name, text, options: { ...options, images } }));
+        calls.push(sent);
+        return sent;
+      },
       stop: () => call("agent_stop", { key, name }),
       reset: () => call("agent_reset", { key, name }),
     }),

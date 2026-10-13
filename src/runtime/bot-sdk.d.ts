@@ -365,7 +365,8 @@ declare module "camel-bots" {
       react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
       // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
       // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
-      // another camel bot's message. A message already gone counts as deleted.
+      // another camel bot's message. A message already gone counts as deleted. Past 500 messages deleted in 10 minutes
+      // a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
       /** Delete anyone's message in the bot's channels: the event's channel by default. */
       deleteMessage(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
       /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
@@ -420,7 +421,8 @@ declare module "camel-bots" {
       // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
       // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
       // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
-      // retried event doesn't do it twice.
+      // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
+      // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
       /** Remove a member (they can join again with an invite). */
       kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
       /** Ban a user (a member or not), deleting their recent messages when asked. */
@@ -586,10 +588,16 @@ declare module "camel-bots" {
     data?: Record<string, string>;
     /** Audio attachments (5 at most), transcribed before the turn starts: the agent reads their transcripts first. */
     audio?: Attachment[];
+    /**
+     * Images the agent sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
+     * attachments, or files. They may come alone (`text` ""), or with words saying what to do with them; they stay in
+     * the conversation.
+     */
+    images?: Array<Attachment | BotFile>;
   }
 
   export interface Agent {
-    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio. */
+    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images. */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;

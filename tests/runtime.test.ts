@@ -687,6 +687,23 @@ test("calls a handler did not await still reach the host before the event ends",
   assert.deepEqual(calls, [["reply", "message", "one"], ["react", "c1", "m1", "✅"]]);
 });
 
+test("an image edit a handler did not await: its bytes upload (in chunks), and it is asked, before the event ends; bad input rejects", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        ctx.images.generate({ prompt: "on a beach", images: [{ name: "x.png", data: new Uint8Array(200_000).fill(7) }] });
+        // A rejected promise, not a throw.
+        ctx.images.generate(null).catch(error => ctx.log(error.name));
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["image", { prompt: "on a beach", images: [{ data: new Uint8Array(200_000).fill(7), contentType: "image/png" }] }]]);
+  assert.deepEqual(logs, ["info: TypeError"]);
+});
+
 test("logs are capped by count and size", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`export default { async message(event, ctx) { for (let i = 0; i < 50; i++) ctx.log("line", i, "x".repeat(10000)); } };`);
   const outcome = await run(bot, events.message, fakeHost().host, { logs: 3 });
@@ -928,6 +945,104 @@ test("images for ctx.ai: a message's attachments, images made and bytes, checked
   assert.deepEqual(later.logs.map(line => line.slice("info: ".length)), [
     "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
     "the attachment must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+  ]);
+});
+
+test("images for agents: agent.send takes them as ctx.ai does (attachments, images made, bytes uploaded first, awaited or not), checked", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [photo, kept] = event.message.attachments;
+        const made = await ctx.images.generate({ prompt: "a camel" });
+        await ctx.agent("c1").send("What are these?", { images: [photo, kept, made] });
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        await refuse(() => ctx.agent("c1").send("x", { images: [{ ...kept, url: "https://bots.example/preview-files/pf_other" }] }));
+        await refuse(() => ctx.agent("c1").send("x", { images: photo }));
+        // Not awaited: its bytes upload, and it is sent, before the event ends.
+        ctx.agent("c1").send("And this", { images: [{ name: "x.webp", data: "AQID", contentType: "image/webp" }] });
+      },
+    };
+  `);
+  const photo = { id: "2", name: "image.png", url: "https://cdn.discordapp.com/attachments/c1/2/image.png?ex=1", contentType: "image/png", size: 100 };
+  const kept = { id: "3", name: "image.png", url: `https://bots.example/preview-files/pf_${"a".repeat(32)}`, contentType: "image/jpeg", size: 200 };
+  const event = { ...events.message, message: { ...events.message.message, attachments: [photo, kept] } } satisfies BotEvent;
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.slice(1), [
+    ["agent_send", null, "c1", "What are these?", { images: [
+      { url: photo.url, name: "image.png", contentType: "image/png", size: 100 },
+      { url: kept.url, name: "image.png", contentType: "image/jpeg", size: 200 },
+      { data: new Uint8Array([137, 80, 78, 71, 0]), name: "image-1.png", contentType: "image/png" },
+    ] }],
+    ["agent_send", null, "c1", "And this", { images: [{ data: new Uint8Array([1, 2, 3]), name: "x.webp", contentType: "image/webp" }] }],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "images must be an array of attachments or files",
+  ]);
+});
+
+test("the attachments fetchMessages gave are the event's own from then on (a preview's, on our origin); a link the bot makes up or changes is not", { skip, timeout: 30_000 }, async () => {
+  const picture = { id: "9", name: "cat.png", url: `https://bots.example/preview-files/pf_${"c".repeat(32)}`, contentType: "image/png", size: 4 };
+  const voice = { id: "10", name: "voice-message.ogg", url: `https://bots.example/preview-files/pf_${"d".repeat(32)}`, contentType: "audio/ogg", size: 10, voice: { seconds: 2 } };
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        // Not yet fetched: no attachment of this event.
+        await refuse(() => ctx.ai({ prompt: "Before", images: [${JSON.stringify(picture)}] }));
+        const [message] = await ctx.discord.fetchMessages(event.channel, { limit: 1 });
+        const [picture, voice] = message.attachments;
+        await ctx.ai({ prompt: "Describe it", images: [picture] });
+        await ctx.transcribe(voice);
+        // One made up on our origin, or a fetched one changed, is still refused.
+        await refuse(() => ctx.ai({ prompt: "x", images: [{ ...picture, url: "https://bots.example/preview-files/pf_${"e".repeat(32)}" }] }));
+        message.attachments[0].url = "https://bots.example/preview-files/pf_made_up";
+        await refuse(() => ctx.ai({ prompt: "x", images: [message.attachments[0]] }));
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost({ discord: {
+    fetchMessages: async (channel, options) => {
+      calls.push(["fetchMessages", channel, options]);
+      return [{ id: "8", content: "look", author: { id: "u1", name: "ada", bot: false }, at: 1, attachments: [picture, voice] }];
+    },
+  } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["fetchMessages", "c1", { limit: 1 }],
+    ["ai", { prompt: "Describe it", images: [{ url: picture.url, name: "cat.png", contentType: "image/png", size: 4 }] }],
+    ["transcribe", { url: voice.url, name: "voice-message.ogg", contentType: "audio/ogg", seconds: 2 }, {}],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), Array(3).fill("images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)"));
+});
+
+test("a form's uploads are the event's own (a preview's, on our origin): ctx.ai, ctx.transcribe, ctx.images and agent.send take them", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async interaction(event, ctx) {
+        const [photo] = event.files.photo, [voice] = event.files.voice;
+        await ctx.ai({ prompt: "Describe it", images: [photo] });
+        await ctx.transcribe(voice);
+        await ctx.images.generate({ prompt: "on a beach", images: [photo] });
+        await ctx.agent("c1").send("Look", { images: [photo], audio: [voice] });
+      },
+    };
+  `);
+  const photo = { id: "5", name: "cat.png", url: `https://bots.example/preview-files/pf_${"e".repeat(32)}`, contentType: "image/png", size: 4 };
+  const voice = { id: "6", name: "memo.ogg", url: `https://bots.example/preview-files/pf_${"f".repeat(32)}`, contentType: "audio/ogg", size: 10 };
+  const event = { ...events.interaction, customId: "apply", modal: "apply", fields: {}, files: { photo: [photo], voice: [voice] } } satisfies BotEvent;
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const image = { url: photo.url, name: "cat.png", contentType: "image/png", size: 4 }, audio = { url: voice.url, name: "memo.ogg", contentType: "audio/ogg" };
+  assert.deepEqual(calls, [
+    ["ai", { prompt: "Describe it", images: [image] }],
+    ["transcribe", audio, {}],
+    ["image", { prompt: "on a beach", images: [{ url: photo.url }] }],
+    ["agent_send", null, "c1", "Look", { images: [image], audio: [audio] }],
   ]);
 });
 

@@ -5,6 +5,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
+import { DESTRUCTIVE, type BreakerLimits } from "../src/discord/breaker.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, deleteLimiter, dmLimiter } from "../src/discord/host.ts";
 import { BOT_PERMISSIONS, MESSAGE_PERMISSIONS, MODERATION_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
@@ -85,12 +86,12 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
 });
 const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
 type Capabilities = Partial<typeof all>;
-const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[] } = {}) =>
+const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits } = {}) =>
   new DiscordBotHost({
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
-    threads: new ThreadMap(), ...(options.logs ? { log: (message: string) => options.logs!.push(message) } : {}),
+    threads: new ThreadMap(), ...(options.logs ? { log: (message: string) => options.logs!.push(message) } : {}), ...(options.breaker ? { breaker: options.breaker } : {}),
   });
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
 const writes = () => fake.requests.filter((r) => r.method !== "GET");
@@ -160,6 +161,34 @@ test("deleteMessages: Discord's bulk delete for 2-100 messages under 14 days old
   // Discord's own 14-day refusal (its clock), said the same way.
   override = (req) => (req.path.endsWith("/bulk-delete") ? { status: 400, body: { code: 50034, message: "You can only bulk delete messages that are under 14 days old." } } : undefined);
   await assert.rejects(host().deleteMessages(BOUND, [posted(BOUND), posted(BOUND)], {}), refused(/only messages under 14 days old/));
+});
+
+test("the moderation breaker counts each message deleted, a bulk delete's every one; past its limit deletes, bans and kicks stop, DMs don't", async () => {
+  await directory.upsertBot({ id: "purge1", name: "purge" });
+  await directory.bind("purge1", GUILD, [BOUND]);
+  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, messages: 10 } };
+  const h = () => host(messageEvent({ bot: "purge1" }), { breaker });
+  const fresh = (n: number) => Array.from({ length: n }, () => posted(BOUND));
+  const stopped = refused(/^camel bots stopped this bot's bans and kicks and deletes of other people's messages for 30 more min .*: more than 10 messages deleted in 10 minutes/);
+  await h().deleteMessage(BOUND, posted(BOUND), {});
+  await h().deleteMessages(BOUND, fresh(6), {});
+  // One already gone isn't counted: nothing was deleted.
+  await h().deleteMessage(BOUND, snowflake(), {});
+  assert.equal(await directory.destroyed("purge1", ["deleteMessage", "deleteMessages"], 600_000), 7);
+  // Four more would make 11: the whole bulk delete is refused, and none of its messages go.
+  const four = fresh(4);
+  const before = writes().length;
+  await assert.rejects(h().deleteMessages(BOUND, four, {}), stopped);
+  assert.equal(writes().length, before);
+  assert.ok(four.every((id) => messages.has(`${BOUND}/${id}`)));
+  assert.deepEqual([(await directory.breaker("purge1"))?.kind, (await directory.breaker("purge1"))?.count], ["messages", 11]);
+  // Tripped: every destructive call, of any kind. DMs and nicknames aren't destructive.
+  await assert.rejects(h().deleteMessage(BOUND, posted(BOUND), {}), stopped);
+  await assert.rejects(h().ban(GUILD, BO, {}), stopped);
+  await h().dm(ANA, "You were warned.");
+  await h().setNickname(GUILD, ANA, "calm", {});
+  // The bot's own messages are still its own to delete (ctx.discord.delete isn't the breaker's).
+  assert.deepEqual([DESTRUCTIVE.deleteMessage, DESTRUCTIVE.deleteMessages, DESTRUCTIVE.dm, DESTRUCTIVE.setNickname], ["messages", "messages", undefined, undefined]);
 });
 
 test("a missing Manage Messages says so, with the link that grants what the bot asks", async () => {

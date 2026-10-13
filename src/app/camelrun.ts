@@ -80,13 +80,15 @@ export class CamelRun {
 
   /**
    * Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request.
-   * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model).
+   * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model);
+   * bytes go with the message, as base64 (4 MiB across its files).
    */
   prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
-    files?: Array<{ url: string; name?: string; contentType?: string }>;
+    files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
   }) {
-    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: input }) as Promise<RequestRecord>;
+    const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
+    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) } }) as Promise<RequestRecord>;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

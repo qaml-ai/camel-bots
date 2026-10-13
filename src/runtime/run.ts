@@ -188,9 +188,13 @@ const audioList = (value: unknown, own: ReadonlySet<string>) => {
   if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
   return value.map((entry, index) => audioInput(entry, `audio[${index}]`, own));
 };
-/** The URLs of an event's own attachments: a message's files, or a command's attachment options. */
-const ownAttachments = (event: BotEvent) => new Set(
-  (event.kind === "message" ? event.message.attachments ?? [] : event.kind === "command" ? Object.values(event.options) : [])
+/**
+ * The URLs of an event's own attachments, from the host's copy of it: a message's files, a command's attachment options,
+ * or a form's files. The bridge adds those of the messages fetchMessages gives it (`bridge`), never any the bot sends.
+ */
+const ownAttachments = (event: BotEvent): Set<string> => new Set(
+  (event.kind === "message" ? event.message.attachments ?? [] : event.kind === "command" ? Object.values(event.options)
+    : event.kind === "interaction" ? Object.values(event.files ?? {}).flat() : [])
     .flatMap(file => file && typeof file === "object" && typeof file.url === "string" ? [file.url] : []));
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
@@ -292,7 +296,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     if (stored.data.byteLength > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
     return { data: stored.data, contentType: type };
   };
-  /** An image for ctx.ai's model: an attachment (camelRun fetches its URL) or an event's file; the host checks its type and size. */
+  /** An image for ctx.ai's or an agent's model: an attachment (camelRun fetches its URL) or an event's file; the host checks its type and size. */
   const aiImage = (value: unknown, at: string): AiImage => {
     const given = record(value, at);
     const name = optional(given.name, `${at}.name`, string), contentType = optional(given.contentType, `${at}.contentType`, string);
@@ -303,6 +307,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     const stored = files.get(given.handle, at);
     const file = name ?? stored.name, type = contentType ?? stored.contentType;
     return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
+  };
+  const aiImages = (value: unknown) => {
+    if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
+    return value.map((entry, index) => aiImage(entry, `images[${index}]`));
   };
   let made = 0;
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
@@ -341,7 +349,13 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     discord_remove_member: args => host.discord.removeMember(string(args.channel, "channel"), string(args.user, "user")),
     discord_edit_thread: args => host.discord.editThread(string(args.thread, "thread"), record(args.edit ?? {}, "edit") as never),
     discord_delete_channel: args => host.discord.deleteChannel(string(args.channel, "channel")),
-    discord_fetch_messages: args => host.discord.fetchMessages(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
+    discord_fetch_messages: async args => {
+      const page = await host.discord.fetchMessages(string(args.channel, "channel"), record(args.options ?? {}, "options") as never);
+      // Their attachments are the event's own from here on (a preview's are on our origin): taken from the host's answer
+      // before it crosses to the bot, so the bot never adds one.
+      for (const message of page) for (const file of message.attachments ?? []) if (typeof file.url === "string") own.add(file.url);
+      return page;
+    },
     discord_set_permissions: args => host.discord.setPermissions(string(args.channel, "channel"), record(args.target, "target") as never,
       args.permissions === null || args.permissions === undefined ? null : record(args.permissions, "permissions") as never),
     discord_kick: args => host.discord.kick(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
@@ -382,10 +396,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
       const audio = optional(args.audio, "audio", value => audioList(value, own));
-      const images = optional(args.images, "images", value => {
-        if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
-        return value.map((entry, index) => aiImage(entry, `images[${index}]`));
-      });
+      const images = optional(args.images, "images", aiImages);
       // Images alone reach the host, which says what they need with them.
       if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
       return host.ai({
@@ -428,8 +439,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         return given as Record<string, string>;
       });
       const audio = optional(options.audio, "audio", value => audioList(value, own));
+      // As ctx.ai's: the host checks them, and what they need with them.
+      const images = optional(options.images, "images", aiImages);
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
         ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
+        ...(images?.length ? { images } : {}),
       });
     },
     file_put: async args => files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),

@@ -680,6 +680,10 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(6 * 1024 * 1024), name: "big.png" }] }), /images\[0\] is over 4 MiB/);
     const half = { data: new Uint8Array(2.5 * 1024 * 1024), name: "half.png" };
     await assert.rejects(ai.run("b", { prompt: "x", images: [half, half] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments$/);
+    // Counted as camelRun counts them, from their base64: 4 MiB exactly is over, alone or in all.
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(4 * 1024 * 1024), name: "edge.png" }] }), /^HostError: images\[0\] is over 4 MiB/);
+    const quarter = { data: new Uint8Array(1024 * 1024), name: "quarter.png" };
+    await assert.rejects(ai.run("b", { prompt: "x", images: [quarter, quarter, quarter, quarter] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all/);
     await assert.rejects(ai.run("b", { images: [png] }), /^HostError: ctx.ai needs a prompt with its images, saying what to do with them \(or messages or audio\)$/);
     await assert.rejects(ai.run("b", { prompt: " ", images: [png] }), /needs a prompt with its images/);
     assert.equal(calls.length, asked);
