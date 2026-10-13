@@ -180,6 +180,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
+  // Too big a file: its limit as people say it.
+  camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
+  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /\/bot\/huge\.png is over 700 KB, the most a file can be/);
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);

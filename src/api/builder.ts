@@ -182,6 +182,8 @@ const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall"
 const BOT_ID = BOT_ID_SHAPE;
 
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
+/** A size limit as people say it: "20 MB" when it's whole megabytes, else "700 KB". */
+export const sizeText = (bytes: number) => bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0 ? `${bytes / 1024 / 1024} MB` : `${Math.round(bytes / 1024)} KB`;
 
 /** A check's result with at most MAX_PROBLEMS problems and ignored files, and how many more there were. */
 function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T): T & { moreProblems?: number; moreIgnored?: number } {
@@ -477,7 +479,7 @@ export class Builder {
     if (response.status === 404) throw new Error(`${path}: no such file`);
     if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
+    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`);
     return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
   }
 
