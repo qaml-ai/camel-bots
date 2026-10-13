@@ -755,9 +755,9 @@ export class Bots {
   }
 
   /**
-   * What publishing now would release: the next version's number, and the code files (notes left out) the saved code
-   * adds, changes or removes since the live version (all of them when nothing is live, or the live one's sources were
-   * not kept).
+   * What publishing now would release: the next version's number, the code files (notes left out) the saved code adds,
+   * changes or removes since the live version (all of them when nothing is live, or the live one's sources were not
+   * kept), and the commands it adds and removes.
    */
   async changes(bot: string) {
     const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select version from bot_releases where bot = $1", [bot])]);
@@ -778,7 +778,14 @@ export class Bots {
     const capabilities = bundled?.ok
       ? CAPABILITIES.filter(name => bundled.manifest[name] === true).map(name => ({ name, added: released?.[name] !== true }))
       : [];
-    return { live: version, nextVersion: next, files, capabilities };
+    // The commands people gain and lose, by the manifests' names: none said when either manifest can't be read.
+    const commands = { added: [] as string[], removed: [] as string[] };
+    if (bundled?.ok && released !== undefined) {
+      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => command.name));
+      commands.added = now.filter(name => !before.includes(name));
+      commands.removed = before.filter(name => !now.includes(name));
+    }
+    return { live: version, nextVersion: next, files, capabilities, commands };
   }
 
   /** The saved code's sources (its notes left out). */

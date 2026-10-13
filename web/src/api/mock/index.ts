@@ -538,7 +538,9 @@ export const mockApi: Api = {
     }
     // The mock's commands stand for its code when its files didn't change.
     if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
-    return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [] };
+    const before = live?.commands ?? [];
+    const commands = { added: entry.commands.filter((name) => !before.includes(name)), removed: before.filter((name) => !entry.commands.includes(name)) };
+    return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
   },
   async reach(id) {
     await latency();

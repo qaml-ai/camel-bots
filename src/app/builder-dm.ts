@@ -92,8 +92,28 @@ const toolName = (name: string) => name.replace(/^bot__/, "");
 const shortPath = (path: unknown) => typeof path === "string" ? path.replace(/^\/bot\//, "").replace(/^\/workspace\//, "") : "";
 const clipText = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
-/** Names in a list, as people say them: "a", "a and b", "a, b and c". */
-const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+/** Items as a sentence lists them: "a", "a and b", "a, b and c"; past 4, the first 4 "and 3 more". */
+const listed = (items: string[]) => {
+  const shown = items.length > 4 ? [...items.slice(0, 4), `${items.length - 4} more`] : items;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0] ?? "";
+};
+
+/**
+ * What publishing changes for the people using a bot, as the web chat's card says it (web/src/lib/release-cards.ts):
+ * the version that's live, then what the next one does: the commands it adds and removes (as people type them:
+ * `/mochi roll` on Camel's app, `/roll` on its own), else that it updates its code. Never live yet, what it takes for
+ * people to use them: publishing, and adding it to a server unless it's in a channel already.
+ */
+export function publishSummary(bot: { name: string; app: unknown; releasedVersion: number | null; bindings: readonly unknown[] }, changes: { nextVersion: number; files: unknown[]; commands: { added: string[]; removed: string[] } }): string {
+  const command = (name: string) => bot.app ? `/${name.trim().toLowerCase()}` : `/${bot.name.toLowerCase()} ${name.trim().toLowerCase()}`;
+  const [added, removed] = [changes.commands.added.map(command), changes.commands.removed.map(command)];
+  if (bot.releasedVersion === null) {
+    return `It isn't live yet.${added.length ? ` People will be able to use ${listed(added)} once you publish it${bot.bindings.length ? "" : " and add it to a server"}.` : ""}`;
+  }
+  const does = [...added.length ? [`adds ${listed(added)}`] : [], ...removed.length ? [`removes ${listed(removed)}`] : []];
+  const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
+  return `Version ${bot.releasedVersion} is live right now.${what ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
+}
 
 /**
  * What set_bot_profile's card needs to know about `bot`'s look, as the web card does (web/src/lib/approval.ts):
@@ -1004,7 +1024,8 @@ export class BuilderDm {
 
   /**
    * After a turn that saved code: for each of the owner's bots saved since the turn began whose code is now ahead of
-   * what's live (or never released), a card to publish it as its next version, with the files changed.
+   * what's live (or never released), a card to publish it as its next version, saying what that changes for people
+   * using it (publishSummary), with the files changed behind a spoiler.
    */
   private async offerPublish(turn: TurnRow) {
     const { bots } = this.options;
@@ -1014,9 +1035,10 @@ export class BuilderDm {
       try {
         const bot = await bots.get(turn.owner, id);
         if (bot.releasedVersion !== null && !bot.draftChanged) continue;
-        const { nextVersion, files } = await bots.changes(id);
+        const changes = await bots.changes(id);
+        const { nextVersion, files } = changes;
         const changed = files.slice(0, 6).map(file => `\`${file.path}\` ${file.change}`).join(", ") + (files.length > 6 ? `, and ${files.length - 6} more` : "");
-        await this.say(turn.channel, clipText(`**Publish @${bot.name} as version ${nextVersion}?**${changed ? `\n-# Changed: ${changed}` : ""}`, 1900),
+        await this.say(turn.channel, clipText(`**Publish @${bot.name} as version ${nextVersion}?**\n-# ${publishSummary(bot, changes)}${changed ? `\n-# Details: ||${changed}||` : ""}`, 1900),
           [row([button(`Publish v${nextVersion}`, ButtonStyle.success, { customId: `cb:p:${id}` })])]);
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_dm_publish_offer_failed", turn: turn.id, bot: id, error: (error as Error).message }));

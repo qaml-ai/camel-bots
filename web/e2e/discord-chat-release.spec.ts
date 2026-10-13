@@ -22,12 +22,17 @@ test("a save offers Publish vN with what changed; publishing a bot in no channel
   const publish = page.getByRole("button", { name: /^Publish v\d+$/ });
   await expect(publish).toHaveCount(1);
   await expect(page.getByText(/^Publish @penny as version \d+\?$/)).toBeVisible();
-  await expect(page.getByText(/It isn.t live yet\./)).toBeVisible();
+  const first = page.getByRole("region", { name: "Publish @penny" });
+  await expect(first.getByText("It isn't live yet. People will be able to use /penny welcome once you publish it and add it to a server.")).toBeVisible();
 
-  // A newer save replaces it: still one card, now after the newest save.
+  // A newer save replaces it: still one card, now after the newest save, saying what it changes in plain words; its
+  // files are behind Details.
   await ask(page, "@penny add a rules command", /Done: @penny has/);
   await expect(publish).toHaveCount(1);
-  await expect(page.getByText(/Changed: .*bot\.ts/)).toBeVisible();
+  await expect(first.getByText("It isn't live yet. People will be able to use /penny welcome and /penny rules once you publish it and add it to a server.")).toBeVisible();
+  await expect(first.getByText("bot.ts added")).toHaveCount(0);
+  await first.getByRole("button", { name: "Details" }).click();
+  await expect(first.getByText("bot.ts added")).toBeVisible();
 
   // The click is the approval: published, and, in no channel yet, it offers Add to Discord.
   await publish.click();
@@ -69,7 +74,7 @@ test("a bot already in Discord: Publish vN, and nothing after", async ({ page })
   await ask(page, "@mochi add a help command", /Done: @mochi has/);
   const card = page.getByRole("region", { name: "Publish @mochi" });
   await expect(page.getByText(/^Publish @mochi as version \d+\?$/)).toBeVisible();
-  await expect(page.getByText(/Live is version \d+\./)).toBeVisible();
+  await expect(card.getByText("Version 2 is live right now. Version 3 adds /mochi help.")).toBeVisible();
   await card.getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(card).toHaveCount(0);
   await expect(page.getByText("@mochi is published. Add it to Discord?")).toHaveCount(0);
