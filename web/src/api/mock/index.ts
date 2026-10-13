@@ -202,13 +202,13 @@ function simulateTraffic(entry: MockBot) {
 /**
  * A run in a bot's test channel, by the person (its saved code) or the pretend camel-builder (its draft, `commands`):
  * shown as running, then as what came of it. A message gets the bot's attention as on Discord: its name first
- * ("mochi, hi"), or @camel (@ its app's name under its own app); the welcome bot reads every message.
+ * ("mochi, hi"), or @camelBot or @camel (@ its app's name under its own app); the welcome bot reads every message.
  */
 async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRun["actor"], commands?: readonly string[]): Promise<PreviewRun> {
   const entry = find(id);
   const { clientId, ...asked } = request;
-  const mention = entry.bot.app ? `@${entry.bot.app.name}` : "@camel";
-  const mentionsBot = asked.kind === "message" && (asked.content.toLowerCase().startsWith(mention.toLowerCase()) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
+  const mentions = entry.bot.app ? [`@${entry.bot.app.name}`] : ["@camelbot", "@camel"];
+  const mentionsBot = asked.kind === "message" && (mentions.some((mention) => asked.content.toLowerCase().startsWith(mention.toLowerCase())) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
   // A message's files, as the bot gets them.
   const attachments = asked.kind === "message" ? (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []) : [];
   // Who said it and where, as the server records them; a reply to the bot addresses it.

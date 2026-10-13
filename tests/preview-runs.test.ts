@@ -79,11 +79,12 @@ test("a preview records a layout as the bot wrote it, refuses what Discord refus
 
 test("a message in the test channel addresses the bot as on Discord: its name, prefix or @camel; under its own app, the app's name", () => {
   const shared = { id: "dice", name: "dice", prefix: "d!" };
-  for (const content of ["dice, roll", "Dice roll", "d!roll", "@camel roll", "@Camel", "<@1> dice roll"]) assert.equal(previewMentionsBot(shared, content), true, content);
+  // @camelBot, its member's name in Discord, and @camel both mention it.
+  for (const content of ["dice, roll", "Dice roll", "d!roll", "@camel roll", "@Camel", "@camelBot roll", "@camelbot", "<@1> dice roll"]) assert.equal(previewMentionsBot(shared, content), true, content);
   for (const content of ["hi", "dicey", "roll the dice", "@cameleon hi", "@dice roll"]) assert.equal(previewMentionsBot(shared, content), false, content);
   const own = { id: "pebble", name: "pebble", app: "500000000000000001" };
   for (const content of ["@Pebble Bot hi", "pebble bot, hi", "Pebble: hi", "pebble"]) assert.equal(previewMentionsBot(own, content, "Pebble Bot"), true, content);
-  for (const content of ["@camel hi", "pebble is cute", "hi"]) assert.equal(previewMentionsBot(own, content, "Pebble Bot"), false, content);
+  for (const content of ["@camel hi", "@camelBot hi", "pebble is cute", "hi"]) assert.equal(previewMentionsBot(own, content, "Pebble Bot"), false, content);
 });
 
 test("a run reads as a line of the transcript: who, what, what the bot did, errors and logs", () => {
