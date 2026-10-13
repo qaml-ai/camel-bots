@@ -128,9 +128,9 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal(await day(), 0.2632);
   assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0 });
 
-  // A banner is wide.
+  // A banner is wide, and drawn at low quality (Discord shows about 600×240 of it; medium comes close to 700 KB).
   const banner = (await call("draw_picture", { prompt: "Dice tumbling across a green table", kind: "banner" })).value;
-  assert.equal(camelRun.images.at(-1).size, "1536x1024");
+  assert.deepEqual([camelRun.images.at(-1).size, camelRun.images.at(-1).quality, banner.quality], ["1536x1024", "low", "low"]);
 
   // The camel app: set_bot_profile takes the drawing as it is.
   const set = (await call("set_bot_profile", { bot: dice, avatar: drawn.path, banner: banner.path }, ok)).value;
@@ -165,8 +165,11 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("set_bot_profile", { bot: dice, banner: huge }, ok)).value, "Error: That banner is over 700 KB. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.");
   assert.equal((await call("set_app_pictures", { bot: pebble, avatar: huge }, ok)).value, "Error: That picture is over 700 KB. Upload it in Settings → Picture instead: it's shrunk to fit there.");
   assert.equal((await call("set_app_pictures", { bot: pebble, banner: huge }, ok)).value, "Error: That banner is over 700 KB, the most Discord takes here. Send a smaller one.");
+  // A drawing over it: drawn again at low; one drawn at low already (a banner), simpler, never "low" again.
   workspace.put("/drawings/big-picture.jpg", jpeg(LIMIT + 10));
-  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, ok)).value), /^Error: This drawing is over 700 KB: draw it again/);
+  assert.equal((await call("set_bot_profile", { bot: dice, avatar: "/workspace/drawings/big-picture.jpg" }, ok)).value, "Error: This drawing is over 700 KB: draw it again with draw_picture and quality \"low\", which comes out smaller");
+  workspace.put(banner.path.slice("/workspace".length), jpeg(LIMIT + 10));
+  assert.equal((await call("set_bot_profile", { bot: dice, banner: banner.path }, ok)).value, "Error: This drawing is over 700 KB: draw a simpler one with draw_picture (fewer details come out smaller)");
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/workspace/uploads/r1/banner.webp" }, ok)).value), /a PNG, JPEG or GIF image/);
   assert.equal(discord.find("PATCH", "/users/@me").length, 2);
 

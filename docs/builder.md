@@ -116,7 +116,7 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   look. Show it with `present_file`, then set it by its path: `set_bot_profile` on the camel app, `set_app_pictures`
   under its own app. The person sees the change on the approval card.
 - Discord shows a banner at about 5:2 (960×384): keep what matters in the middle.
-- Offer it once, in a line, when it fits (a new bot with only an emoji); never push it. Each costs 1-5¢ of their daily
+- Offer it once, in a line, when it fits (a new bot with only an emoji); never push it. Each costs about 1¢ of their daily
   budget, and 4 a turn at most: then show what you drew and ask.
 - Never draw other bots' logos, real people, brands or Discord's marks: Discord's rules forbid impersonation.
 
