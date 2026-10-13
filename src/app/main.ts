@@ -95,7 +95,7 @@ const node = await createNode({
   },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
-  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel and Illiana by default.
+  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel, Illiana and lettucee by default.
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),

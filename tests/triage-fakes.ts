@@ -134,3 +134,84 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
   };
 }
 export type FakeGitHub = ReturnType<typeof fakeGitHub>;
+
+// GitHub's hosted MCP server (https://api.githubcopilot.com/mcp/, github/github-mcp-server docs/remote-server.md),
+// faked as far as the triage agent's definition relies on it:
+// - a bearer token, or 401; the token decides which repositories answer (a fine-grained token's);
+// - `/mcp/readonly`, or the X-MCP-Readonly header, leaves only the read tools: a write tool is not listed and not callable;
+// - X-MCP-Tools (comma separated) leaves only those tools; an unknown name there is an error, as GitHub's is;
+// - stateless JSON-RPC over POST: initialize, tools/list, tools/call.
+// Its files and pull requests are the test's. `callAs` plays camelRun: it sends what a definition's server entry says
+// (its URL, sealed token and headers) and offers only the entry's allowTools, as camelRun does.
+const GITHUB_READ_TOOLS = ["get_file_contents", "search_code", "list_commits", "get_commit", "list_pull_requests", "search_pull_requests", "pull_request_read", "get_me", "issue_read", "list_issues", "search_repositories"];
+const GITHUB_WRITE_TOOLS = ["create_or_update_file", "push_files", "create_pull_request", "merge_pull_request", "delete_file", "create_branch", "issue_write", "add_issue_comment"];
+
+export function fakeGitHubMcp(options: { token: string; repos: string[]; files: Record<string, string>; pulls: Array<{ number: number; title: string; body: string; merged_at: string | null; files: string[] }> }) {
+  const calls: Array<{ path: string; tool?: string; args?: any; headers: Record<string, string> }> = [];
+  const result = (id: unknown, value: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result: value }), { headers: { "content-type": "application/json" } });
+  const failure = (id: unknown, message: string) => new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message } }), { headers: { "content-type": "application/json" } });
+  const text = (value: unknown) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
+  const handler = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const headers = Object.fromEntries([...request.headers]);
+    if (!url.pathname.startsWith("/mcp")) return new Response("not found", { status: 404 });
+    if (request.headers.get("authorization") !== `Bearer ${options.token}`) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401, headers: { "www-authenticate": "Bearer" } });
+    const message = await request.json() as { id?: unknown; method: string; params?: any };
+    const truthy = (value: string | null) => value !== null && !["", "false", "f", "no", "n", "0", "off"].includes(value.trim().toLowerCase());
+    const readonly = /\/readonly(\/|$)/.test(url.pathname) || truthy(request.headers.get("x-mcp-readonly"));
+    const only = request.headers.get("x-mcp-tools")?.split(",").map(name => name.trim()).filter(Boolean);
+    const every = [...GITHUB_READ_TOOLS, ...GITHUB_WRITE_TOOLS];
+    const unknown = only?.find(name => !every.includes(name));
+    if (unknown) return failure(message.id, `unknown tool ${unknown}`);
+    const tools = (only ?? every).filter(name => !readonly || GITHUB_READ_TOOLS.includes(name));
+    calls.push({ path: url.pathname, ...(message.method === "tools/call" ? { tool: message.params?.name, args: message.params?.arguments } : {}), headers });
+    if (message.method === "initialize") return result(message.id, { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "github-mcp-server", version: "fake" } });
+    if (message.method === "tools/list") return result(message.id, { tools: tools.map(name => ({ name, inputSchema: { type: "object" }, annotations: { readOnlyHint: GITHUB_READ_TOOLS.includes(name) } })) });
+    if (message.method !== "tools/call") return failure(message.id, "Method not found");
+    const { name, arguments: args = {} } = message.params ?? {};
+    if (!tools.includes(name)) return failure(message.id, `unknown tool ${name}`);
+    const repo = `${args.owner}/${args.repo}`;
+    if (["get_file_contents", "list_commits", "get_commit", "list_pull_requests", "pull_request_read"].includes(name) && !options.repos.includes(repo)) return result(message.id, { ...text("404 Not Found"), isError: true });
+    if (name === "get_file_contents") {
+      const found = options.files[`${repo}:${String(args.path).replace(/^\/+/, "")}`];
+      return result(message.id, found === undefined ? { ...text("404 Not Found"), isError: true } : text(found));
+    }
+    if (name === "search_code") {
+      const words = String(args.query ?? "").split(/\s+/).filter(word => word && !word.includes(":"));
+      return result(message.id, text({ items: Object.entries(options.files).filter(([, body]) => words.every(word => body.includes(word))).map(([key]) => ({ repository: key.split(":")[0], path: key.split(":")[1] })) }));
+    }
+    if (name === "search_pull_requests" || name === "list_pull_requests") {
+      const words = String(args.query ?? "").toLowerCase().split(/\s+/).filter(word => word && !word.includes(":"));
+      const merged = /is:merged/.test(String(args.query ?? ""));
+      return result(message.id, text({ items: options.pulls.filter(pull => (!merged || pull.merged_at) && words.every(word => `${pull.title} ${pull.body}`.toLowerCase().includes(word))).map(({ files: _, ...pull }) => pull) }));
+    }
+    if (name === "pull_request_read") {
+      const pull = options.pulls.find(entry => entry.number === Number(args.pullNumber));
+      if (!pull) return result(message.id, { ...text("404 Not Found"), isError: true });
+      return result(message.id, text(args.method === "get_files" ? pull.files.map(filename => ({ filename })) : pull));
+    }
+    return result(message.id, text({}));
+  };
+  /** One request as camelRun makes it for a definition's server entry (`server`): its URL, bearer and headers. */
+  const send = async (server: { url: string; auth?: { token?: string }; headers?: Record<string, string> }, method: string, params: unknown = {}) => {
+    const response = await handler(new Request(server.url, {
+      method: "POST", headers: { "content-type": "application/json", ...(server.auth?.token ? { authorization: `Bearer ${server.auth.token}` } : {}), ...server.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    }));
+    return { status: response.status, body: response.status === 200 ? await response.json() as { result?: any; error?: { message: string } } : null };
+  };
+  return {
+    handler, calls, send,
+    /** The tools camelRun would offer the model for `server`: what the server lists, of its allowTools. */
+    offered: async (server: Parameters<typeof send>[0] & { allowTools?: string[] }) => {
+      const listed = await send(server, "tools/list");
+      return ((listed.body?.result?.tools ?? []) as Array<{ name: string }>).map(tool => tool.name).filter(name => !server.allowTools || server.allowTools.includes(name));
+    },
+    /** A tool call the model makes through camelRun: refused there when the tool is not one of allowTools. */
+    callAs: async (server: Parameters<typeof send>[0] & { allowTools?: string[] }, name: string, args: Record<string, unknown>) => {
+      if (server.allowTools && !server.allowTools.includes(name)) return { ok: false, text: `No tool ${name}` };
+      const answer = await send(server, "tools/call", { name, arguments: args });
+      if (!answer.body?.result) return { ok: false, text: answer.body?.error?.message ?? `HTTP ${answer.status}` };
+      return { ok: !answer.body.result.isError, text: String(answer.body.result.content?.[0]?.text ?? "") };
+    },
+  };
+}

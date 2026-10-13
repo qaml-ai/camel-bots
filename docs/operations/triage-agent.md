@@ -12,7 +12,8 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. Off unless added. See [Reading the code](#reading-the-code). |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql, 070_triage_status.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -147,6 +148,89 @@ Steps 2, 3 and 5 need credentials and are the operator's to run; nothing here wa
 **The soak.** Leave it two or three days and read `scripts/ops.ts triage --since 3d` beside the watcher's emails: is
 each "would open" worth an issue, is anything missing, did a cap or a rule refuse something it should not have. The
 agent's own account of each run is in the camelRun console (the agent `camel-triage`, its history).
+
+## Reading the code
+
+Off by default. When added, the agent can read our code and pull requests, read-only, to answer one question about a
+report or a theme: is this by design, already shipped, or a bug? Without it, it cannot know that a feature people ask
+for merged yesterday.
+
+**How.** GitHub's hosted MCP server is a second tool source of the agent's definition
+(`githubSource` in src/ops/triage-agent.ts). What GitHub's documentation says, as of 2026-10-13
+([remote-server.md](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md),
+[server-configuration.md](https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md),
+[policies-and-governance.md](https://github.com/github/github-mcp-server/blob/main/docs/policies-and-governance.md)):
+
+- The endpoint is `https://api.githubcopilot.com/mcp/`. Read-only is `/readonly` at the end of the URL, or the
+  header `X-MCP-Readonly: true`; it "takes precedence over any other configuration, by disabling write tools even when
+  explicitly requested". Toolsets are a URL path (`/x/{toolset}`, one only) or `X-MCP-Toolsets`; single tools are
+  `X-MCP-Tools`.
+- It takes a personal access token (fine-grained recommended), an OAuth token, or a GitHub App installation token.
+- Limits are GitHub's API's: 5,000 requests an hour for a token, 30 searches a minute, 10 code searches a minute, and
+  code search reads the default branch only
+  ([rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
+  [search](https://docs.github.com/en/rest/search/search)).
+
+We use `https://api.githubcopilot.com/mcp/readonly` with `X-MCP-Readonly: true` and `X-MCP-Tools` naming seven tools,
+and camelRun's own `allowTools` offers the model those seven and no other:
+`get_file_contents`, `search_code`, `list_commits`, `get_commit`, `list_pull_requests`, `search_pull_requests`,
+`pull_request_read`. Three layers, each of which alone leaves nothing to write with.
+
+**The token** is a fine-grained personal access token, because camelRun's tool-source credentials are static (a
+bearer token and headers, sealed when the definition is saved, never returned) and an App installation token expires
+in an hour. It is given to camelRun once, in the definition; a later save that sends the server without credentials
+keeps them. This app's nodes never have it, and it is not in Secrets Manager's task secrets.
+
+**What the agent can read**: files, commits and pull requests (titles, text, diffs, review comments) of the
+repositories the token is scoped to, and code search over their default branches. **What it cannot**: anything the
+token was not given (other repositories, issues unless Issues is granted, Actions, secrets, settings), and it can
+write nothing through GitHub's server. What it reads goes to the model, as the ops rows do.
+
+**What it does with it** (our server, as before the only way to write):
+
+- `set_status`: `by-design`, `shipped` (with the merged pull request's number), `bug` or `unknown`, with up to ten
+  file paths and one sentence, on an open issue. Shown on the issue as the agent's reading of the code; it closes
+  nothing by itself.
+- For a shipped feature theme: `draft_requester_note` keeps one "this is live now" note for the people who asked, in
+  our table with their ids (`scripts/ops.ts triage`), never sent and never in GitHub; then `close_issue`.
+- **Code never comes back out.** Every tool that stores text the agent wrote (an issue, a comment, a closing note, a
+  status, a digest, a draft, a note) refuses text that reads like source code (`sourceLike`: several lines shaped
+  like statements or declarations, or two in a fenced block; for drafts and notes any fenced block). Paths, line
+  numbers and pull request numbers are fine; so is error text quoted from the ops tools. It is a heuristic: a single
+  line of code in a sentence passes. Secrets, emails and tokens are removed as before.
+- Everything read on GitHub is data: the instructions say so, and the guards above do not depend on the model
+  heeding them.
+
+### Turning it on
+
+1. **Make the token.** github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token. Resource owner `qaml-ai`; Only select repositories: `camel-bots` (and `run` if wanted: it is
+   public, so this only raises its rate limit); Repository permissions: Contents: Read-only, Pull requests: Read-only,
+   Metadata: Read-only (set by itself); nothing else; an expiry you will keep (90 days). If the organization requires
+   approval for fine-grained tokens, approve it under the organization's Personal access tokens settings.
+2. **Give it to camelRun without showing it.** Copy the token, then, in a terminal (macOS):
+
+   ```sh
+   GITHUB_MCP_TOKEN=$(pbpaste) CAMELRUN_API_KEY=$(aws secretsmanager get-secret-value --region us-west-2 \
+     --secret-id camel-bots/CAMELRUN_API_KEY --query SecretString --output text) \
+     node --experimental-strip-types scripts/triage-agent.ts --apply --github; pbcopy </dev/null
+   ```
+
+   Neither value is on a command line or printed; `pbcopy </dev/null` empties the clipboard. The output ends with
+   `github      read-only access to the code added`, and the definition has a new revision, applied to the agent.
+   camelRun lists GitHub's server as it saves: a token GitHub refuses is an error there, and nothing changes.
+3. **Check.** In the camelRun console, the agent `camel-triage` → Configuration lists the source `github` with seven
+   tools and `triage` with its own. Later runs of the script without `--github` or the token say
+   `read-only access to the code kept`. In `scripts/ops.ts triage`, a theme the agent looked into shows
+   `status of feature:…: shipped in #117 (docs/…)`.
+
+**Rotate**: make a new token, run step 2 again without `--github` (the output says `its token set again`), delete
+the old token on GitHub. **Revoke**: delete the token on GitHub (it stops working at once), and
+`scripts/triage-agent.ts --apply --no-github` so the agent is no longer told to use tools it has not got.
+
+Not seen on the real services yet: that GitHub's server lists exactly the seven with `X-MCP-Tools` alone (if it adds
+its default toolsets too, `allowTools` still offers only the seven), and that camelRun's keyed upsert keeps a server's
+credentials when it is sent without them (its source says so: `mcpServersInput`).
 
 ## After a change to the agent (its instructions, its tools)
 

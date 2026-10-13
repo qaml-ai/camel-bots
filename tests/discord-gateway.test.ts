@@ -32,6 +32,8 @@ function start(options: Partial<ConstructorParameters<typeof Gateway>[0]> = {}) 
 const identifies = () => gw.connections.flatMap((c) => c.received.filter((p) => p.op === 2).map((p) => p.d));
 
 test("identifies every shard with its shard pair and the intents", async () => {
+  // No heartbeats: a shard whose first ack came late (a stalled runner) would identify a second time.
+  gw.heartbeatInterval = 3_600_000;
   const { dispatches, ready } = start();
   await ready;
   await gw.until(() => dispatches.filter((d) => d.t === "READY").length === 2);
@@ -119,6 +121,27 @@ test("a zombie connection (no heartbeat ack) is dropped and resumed", async () =
   gw.ackHeartbeats = true;
   await gw.until(() => resumed);
   assert.ok(gw.connections[1]!.received.some((p) => p.op === 6));
+});
+
+test("a presence set while the session is down is sent once it has resumed", async () => {
+  // No heartbeats: a late ack would have it resume once more, on a third connection.
+  gw.heartbeatInterval = 3_600_000;
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1, presence: { activity: "Counting sheep" } });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  const first = gw.connections[0]!;
+  assert.deepEqual(first.received.find((p) => p.op === 2).d.presence.activities, [{ name: "Custom Status", type: 4, state: "Counting sheep" }]);
+  // Between connections: the old one is closed, the new one not yet opened.
+  gateway.once("reconnecting", () => gateway.setPresence({ activity: "Napping" }));
+  first.ws.terminate();
+  await gw.until(() => gw.connections[1]?.received.some((p) => p.op === 3) ?? false);
+  const second = gw.connections[1]!;
+  assert.deepEqual(second.received.map((p) => p.op).filter((op) => op !== 1), [6, 3], "after the resume, once");
+  assert.deepEqual(second.received.find((p) => p.op === 3).d.activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  assert.equal(first.received.filter((p) => p.op === 3).length, 0);
+  // Up again: a change is sent at once.
+  gateway.setPresence({ activity: "Awake" });
+  await gw.until(() => second.received.filter((p) => p.op === 3).length === 2);
 });
 
 test("a connection that never gets HELLO, or READY after identifying, is dropped and retried", async () => {

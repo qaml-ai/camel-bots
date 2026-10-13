@@ -43,27 +43,36 @@ test("fencing: a stale owner's commit and compaction are refused once another no
   await event(third, async () => assert.deepEqual(await third.query("select v from t", []), [{ v: "fresh" }]));
 });
 
-test("a node that cannot renew its heartbeat fences itself and stops serving", async () => {
+test("a node that cannot renew its heartbeat fences itself and stops serving", async t => {
   const { pool } = await testDatabase();
   const db = pool();
-  const ownership = new Ownership(db, { node: "http://a", ttlMs: 600 });
+  // The heartbeat's timers run on the test's clock, under a TTL no stalled machine reaches: with a real 600 ms one, a
+  // busy runner had the node fence before it took the bot, and the fence was given a fixed 700 ms to come.
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const ownership = new Ownership(db, { node: "http://a", ttlMs: 60_000 });
   await ownership.start();
   const taken = await ownership.acquire("bot");
   assert.ok("claim" in taken);
   const reasons: string[] = [];
   ownership.onFence(reason => reasons.push(reason));
   assert.ok(ownership.holds(taken.claim));
-  // The database stops answering this node: every renewal fails.
+  // The database stops answering this node: every renewal fails, until the time to renew by has passed.
   const query = db.query.bind(db);
-  (db as { query: unknown }).query = async () => { throw new Error("connection refused"); };
+  let refused = 0;
+  (db as { query: unknown }).query = async () => { refused++; throw new Error("connection refused"); };
   const errors = console.error;
   console.error = () => {};
   try {
-    await new Promise(resolve => setTimeout(resolve, 700));
+    for (let passed = 0; passed < ownership.ttlMs; passed += ownership.heartbeatMs) {
+      t.mock.timers.tick(ownership.heartbeatMs);
+      // The renewal that came due fails before the next does.
+      await new Promise(resolve => setImmediate(resolve));
+    }
   } finally {
     console.error = errors;
     (db as { query: unknown }).query = query;
   }
+  assert.ok(refused > 1, `${refused} renewals tried`);
   assert.deepEqual(reasons, ["heartbeat_expired"]);
   assert.ok(!ownership.holds(taken.claim));
   // It rejoins under a new session, and takes the bot back under a later epoch.

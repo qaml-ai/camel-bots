@@ -6,6 +6,12 @@
 //   scripts/triage-agent.ts --apply               make it so, with CAMELRUN_API_KEY from the environment (never an argument)
 //   scripts/triage-agent.ts --apply --remove-schedules   remove its repeating schedules: the agent stops waking (pause, rollback)
 //
+//   scripts/triage-agent.ts --apply --github      also give it GitHub's read-only MCP server, to read our code and pull
+//                                                 requests (docs/operations/triage-agent.md, "Reading the code"): its token
+//                                                 is GITHUB_MCP_TOKEN in the environment, needed the first time and to
+//                                                 change it. Later runs keep the access without the flag or the token.
+//   scripts/triage-agent.ts --apply --no-github   take that access away (camelRun forgets the token)
+//
 //   --public-url <url>     the app whose tool server the agent calls (default https://bots.camelai.com): names the
 //                          agent's key (camel-triage; camel-triage-<host> elsewhere) and its tools' URL
 //   --camelrun-url <url>   default CAMELRUN_URL, else https://run.camelai.com
@@ -21,7 +27,7 @@ import { setupTriage, triagePlan, TRIAGE_DAILY_USD, TRIAGE_RUN_USD } from "../sr
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
 const value = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
-const known = ["--apply", "--print", "--dry-run", "--remove-schedules", "--json", "--public-url", "--camelrun-url", "--model"];
+const known = ["--apply", "--print", "--dry-run", "--remove-schedules", "--github", "--no-github", "--json", "--public-url", "--camelrun-url", "--model"];
 const unknown = args.filter((arg, index) => arg.startsWith("--") ? !known.includes(arg) : !["--public-url", "--camelrun-url", "--model"].includes(args[index - 1] ?? ""));
 if (unknown.length) { console.error(`Unknown argument ${unknown[0]}. See the top of scripts/triage-agent.ts.`); process.exit(2); }
 
@@ -31,7 +37,7 @@ const model = value("--model");
 const apply = flag("--apply") && !flag("--print") && !flag("--dry-run");
 
 if (!apply) {
-  const plan = triagePlan({ publicUrl, ...(model ? { model } : {}) });
+  const plan = triagePlan({ publicUrl, ...(model ? { model } : {}), github: flag("--github") });
   if (flag("--json")) { console.log(JSON.stringify(plan, null, 2)); process.exit(0); }
   const { systemPrompt, ...definition } = plan.definition;
   console.log(`Nothing is sent: this is what --apply would send ${camelRunUrl}.\n`);
@@ -49,7 +55,9 @@ if (!apply) {
 const apiKey = process.env.CAMELRUN_API_KEY;
 if (!apiKey) { console.error("Set CAMELRUN_API_KEY (the app's camelRun API key) in the environment. Without --apply this prints the plan and calls nothing."); process.exit(2); }
 try {
-  const result = await setupTriage({ camelRun: { url: camelRunUrl, apiKey }, publicUrl, ...(model ? { model } : {}), removeSchedules: flag("--remove-schedules") });
+  const result = await setupTriage({ camelRun: { url: camelRunUrl, apiKey }, publicUrl, ...(model ? { model } : {}), removeSchedules: flag("--remove-schedules"),
+    ...(flag("--no-github") ? { github: "remove" as const } : flag("--github") ? { github: "add" as const } : {}), ...(process.env.GITHUB_MCP_TOKEN && !flag("--no-github") ? { githubToken: process.env.GITHUB_MCP_TOKEN } : {}),
+  });
   if (flag("--json")) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`tenant      ${result.tenant}`);
@@ -57,6 +65,7 @@ try {
     console.log(`agent       ${result.agent.id}  ${result.agent.created ? "created" : "already there"}; spend limit ${result.agent.spendLimit === "set" ? `set to $${TRIAGE_DAILY_USD}` : "left as it is"}`);
     for (const schedule of result.schedules) console.log(`schedule    ${schedule.did.padEnd(8)} ${schedule.name}${schedule.id ? `  ${schedule.id}` : ""}`);
     if (!result.schedules.length) console.log("schedule    none");
+    console.log(`github      ${{ added: "read-only access to the code added", kept: "read-only access to the code kept (its token as it was)", "token set": "read-only access to the code kept, its token set again", removed: "access to the code removed", off: "no access to the code" }[result.github]}`);
   }
 } catch (error) {
   console.error((error as Error).message);
