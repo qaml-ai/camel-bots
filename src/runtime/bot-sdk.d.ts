@@ -782,8 +782,8 @@ declare module "camel-bots" {
     reactions?: boolean;
     /**
      * It hears members join and leave its servers: the `member` handler (both or neither). This is Discord's Server
-     * Members intent: the shared camel app has it only while Discord allows (approval past 100 servers); a bot under
-     * its own app needs it switched on in the app's Developer Portal (Bot > Server Members Intent).
+     * Members intent: the shared camel app has it only while Discord allows (Discord reviews apps by the users they
+     * reach); a bot under its own app needs it switched on in the app's Developer Portal (Bot > Server Members Intent).
      */
     members?: boolean;
   }

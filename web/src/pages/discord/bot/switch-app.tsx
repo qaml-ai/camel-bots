@@ -138,6 +138,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const picked = all.find((app) => app.id === choice);
   const target = choice === CAMEL ? null : picked ?? null;
   const usedBy = (app: DiscordApp) => (bots.data ?? []).find((candidate) => candidate.app?.id === app.id) ?? null;
+  // An unused app that needs a new token says what a token is in its row; else Connect your own app does.
+  const tokenSaid = all.some((app) => app.status === "needs_token" && !usedBy(app));
   const others = (bots.data ?? []).filter((candidate) => candidate.id !== bot.id).map((candidate) => candidate.name);
 
   const radio = (id: string) => group.current?.querySelector<HTMLElement>(`[role="radio"][data-row="${id}"]`);
@@ -248,7 +250,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             : user
               ? `Your own app, used by your ${user.name} bot. One app runs one bot.`
               : app.status === "needs_token"
-                ? "Your own app, not used by a bot. Discord stopped accepting its token: paste a new token to use it."
+                ? "Your own app, not used by a bot. Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to use it."
                 : app.status === "disabled"
                   ? "Your own app, not used by a bot. It's turned off right now."
                   : `Your own app, not used by a bot. Replies as ${app.name} everywhere, DMs too. Commands like /${cmd}.`;
@@ -347,11 +349,11 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                     <p className="text-[13px] text-muted-foreground">
                       Make one on{" "}
                       <a href={PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
-                        Discord's Developer Portal
+                        Discord's developer site
                         <ExternalLink aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />
                         <span className="sr-only"> (opens in a new tab)</span>
                       </a>{" "}
-                      (New Application), then paste its bot token here.
+                      (click New Application), then paste its token here.{tokenSaid ? "" : " A token is the key Discord gives you for your app."}
                     </p>
                     <TokenField submitLabel="Connect" autoFocus={grab} onToken={connect} />
                   </div>

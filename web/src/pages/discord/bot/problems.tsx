@@ -36,9 +36,10 @@ export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" |
  * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
  * Discord…" once the app joins, say), so the focus never falls to the page. `openToken` (a link's `fix=token`: the
  * offline notices') opens the token card's field at once. With none of these, `ReachNotice` says why messages may not
- * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off).
+ * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off: not while
+ * `settingsOpen`, where Settings says that).
  */
-export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
+export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false, settingsOpen = false }: {
   bot: Bot;
   servers: string[] | undefined;
   waiting: string[];
@@ -46,6 +47,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   onSwitchApp: () => void;
   onFixed: () => void;
   openToken?: boolean;
+  settingsOpen?: boolean;
 }) {
   const resume = useUpdateBot(bot.id);
   const problem = botProblem(bot, servers);
@@ -71,7 +73,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     toNext();
   });
   // Nothing stops it answering: whether messages reach it where they should.
-  if (!problem) return <ReachNotice bot={bot} />;
+  if (!problem) return <ReachNotice bot={bot} settingsOpen={settingsOpen} />;
 
   let shown: ReactNode;
   if (problem.kind === "deleted")
@@ -250,7 +252,10 @@ function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId:
     );
   };
   return (
-    <Notice ref={ref} text={soon ?? `Discord stopped accepting ${app}'s token, so it isn't answering. It keeps its channels.`}>
+    <Notice
+      ref={ref}
+      text={soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`}
+    >
       {soon ? (
         <Button asChild variant="grey" className={small}>
           <a href={`https://discord.com/developers/applications/${appId}/bot`} target="_blank" rel="noreferrer">

@@ -72,6 +72,9 @@ fi
 if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.variables.inject_github_app.value' "$plan.json")" != true ]]; then
   echo "!! triage=true without inject_github_app=true: the triage tool server would stay off. Not applying." >&2; exit 1
 fi
+if [[ "$(jq -r '.variables.triage_alarms.value' "$plan.json")" == true && "$(jq -r '.variables.triage.value' "$plan.json")" != true ]]; then
+  echo "!! triage_alarms=true without triage=true: no alarm would be read. Not applying." >&2; exit 1
+fi
 
 if [[ ! -s "$plan.changes" ]] && diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "Nothing to do."; exit 0; fi
 if [[ -t 0 ]]; then read -r -p "Type apply to apply this plan and save prod.tfvars: " answer; else answer=${CONFIRM:-}; fi

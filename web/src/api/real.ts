@@ -4,7 +4,8 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsUserSchema,
+  opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema,
+  opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
@@ -203,5 +204,8 @@ export const realApi: Api = {
     },
     cohorts: async (weeks) => (await json(rowsOf(opsCohortSchema), "GET", `/api/ops/cohorts?weeks=${weeks}`)).rows,
     spend: (days, team) => json(opsSpendSchema, "GET", `/api/ops/spend?days=${days}${team ? "&team=true" : ""}`),
+    reports: async (days) => (await json(rowsOf(opsReportSchema), "GET", `/api/ops/reports?days=${days}`)).rows,
+    blockers: (days) => json(opsBlockersSchema, "GET", `/api/ops/blockers?days=${days}`),
+    blockerDays: async (days) => (await json(opsBlockerDaysSchema, "GET", `/api/ops/blockers?days=${days}&parts=days`)).days,
   },
 };

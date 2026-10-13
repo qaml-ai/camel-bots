@@ -24,10 +24,32 @@ variable "triage_digest" {
   default     = false
 }
 
+variable "triage_alarms" {
+  description = "Let the triage tools read this account's CloudWatch alarms on each tick (TRIAGE_ALARM_PREFIXES) and keep them as occurrences. Adds cloudwatch:DescribeAlarms to the nodes' task role. Needs triage = true. Then roll the services (docs/operations/triage-agent.md, \"AWS alarms\")."
+  type        = bool
+  default     = false
+}
+
+variable "triage_alarm_prefixes" {
+  description = "The name prefixes (comma separated) of the alarms read: this service's and camelRun's, which are in the same account and region."
+  type        = string
+  default     = "camel-bots-,camelai-agent-runtime-"
+}
+
 locals {
-  triage_environment = var.triage && var.inject_github_app ? {
+  triage_alarms = var.triage && var.inject_github_app && var.triage_alarms
+  triage_environment = var.triage && var.inject_github_app ? merge({
     TRIAGE        = "on"
     TRIAGE_WRITES = var.triage_writes
     TRIAGE_DIGEST = var.triage_digest ? "email" : "off"
-  } : {}
+  }, local.triage_alarms ? { TRIAGE_ALARM_PREFIXES = var.triage_alarm_prefixes } : {}) : {}
+  # DescribeAlarms has no resource-level permissions (AWS takes only "*" for it), so this lets the nodes read the
+  # state and configuration of every alarm in the account and region. Reading is all: no alarm can be changed with it.
+  # Which alarms the app follows is the prefixes' to say.
+  triage_alarm_statements = local.triage_alarms ? [{
+    Sid      = "TriageReadAlarms"
+    Effect   = "Allow"
+    Action   = "cloudwatch:DescribeAlarms"
+    Resource = "*"
+  }] : []
 }

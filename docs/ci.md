@@ -63,6 +63,8 @@ From a push to the deploy finishing, as medians of recent main runs:
      then carry a sequence), and send to where it is now. With one client on the fake, `FakeGateway.broadcast`. With
      several (app-e2e's own app), `broadcast` reaches all of them, so `dispatch` on that client's live connection,
      found by the token it identified or resumed with;
+   - a short real time limit, TTL or heartbeat that a slow machine reaches by itself. Put the code's timers on the
+     test's clock (`t.mock.timers.enable({ apis: ["setTimeout"] })`, then `tick`), or take the timer out of the test;
    - an e2e step racing the mock's pretend latency. Hold the mock call with `window.api`
      (e2e/mock-discord.ts, `MockWindow`) until the test is ready.
 5. If the image job failed but CI is green, Deploy still ships: it builds the image itself. Look at the image job's
@@ -113,6 +115,30 @@ From a push to the deploy finishing, as medians of recent main runs:
   and heartbeat acks dropped (builder-dm, app-e2e, app-gateway-handoff), nothing sent on the own app's first connection
   after its IDENTIFY (app-e2e's own app), 74e67ec reverted, and the turn's delivered mark held for 300 ms. Each file
   passed 20 runs under 8 busy loops.
+- tests/discord-app-gateways.test.ts, "one connection per ready app" (PR #118, 2c6223d): the fake gateway asks for a
+  heartbeat every 50 ms. A runner stalled that long had the client beat again before it read the ack, take the
+  connection for a zombie and resume on a new one, and the test went on watching the first connection for the presence
+  update. Nothing in that file is about heartbeats, so its fake now asks for none (an hour's interval); the handoff test
+  learns that READY was handled by asking for a heartbeat (op 1). 10 of 80 runs failed with 16 copies beside 160 busy
+  loops, and 5 of 5 with an ack dropped after the first message; 80 of 80 pass now. discord-gateway.test.ts's "identifies
+  every shard" could count a second IDENTIFY the same way (1 of 30 under load, never on CI) and has no heartbeats either.
+- src/discord/gateway.ts, found on the way: a presence set while a shard was between connections was dropped, and a
+  RESUME carries none, so the bot kept its old status until its next IDENTIFY. It is now sent once the session is up
+  again (discord-gateway.test.ts, "a presence set while the session is down").
+- tests/build.test.ts, "typechecks run side by side" (main a903bd1, and two PR runs): the type bomb was to run out of
+  its 512 MB before the 60 s time limit, and on a busy runner it took longer (21 s for the 128 MB one in the test
+  before). Both tests now put the time limit on the test's clock (`t.mock.timers`): the memory test's never moves, and the
+  side-by-side test ends the bomb by moving it once the other worker has answered. 22 of 24 runs failed with 12 copies
+  beside 150 busy loops; 24 of 24 pass now, and the test takes 0.7 s, not 7.5.
+- tests/discord-apps.test.ts, "checkGone" (main 210fe51): the fake's token reset drew two random digits, 1 time in 90
+  the ones the token already ended with, so the old token still worked. #150 fixed it: a reset token is never an old one.
+- tests/storage-ownership.test.ts, "a node that cannot renew its heartbeat" (two PR runs): a real 600 ms TTL, and a fixed
+  700 ms for the fence to come. With a slow database the node fenced before it had taken the bot ("could not take
+  ownership"). The heartbeat's timers now run on the test's clock under a 60 s TTL. With every statement held 300 ms it
+  failed 5 of 5 before and passes 5 of 5 now.
+- tests/app-alarms.test.ts, "date was set for 3153 ms" (one PR run): the alarms' times were checked against the moment
+  before the command was sent, with 1.5 s to spare for it to run. They are set while the command runs, so the window is
+  now from before it to after it. With the command held 1.7 s it failed 3 of 3 before and passes 3 of 3 now.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
