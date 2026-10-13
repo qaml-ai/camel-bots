@@ -86,3 +86,34 @@ test("phone: the confirmed email, and the account menu's Email item with its dia
   const menu = (await page.getByRole("menu").boundingBox())!;
   expect(menu.x + menu.width).toBeLessThanOrEqual(390);
 });
+
+test("phone: before the first bot, /new's Get help opens full screen and sends without an email", async ({ page }) => {
+  await page.goto("/?mock=empty&fast&mockEmail=none");
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(rail(page)).toBeHidden();
+  const help = page.getByRole("main").locator("header").getByRole("button", { name: "Get help" });
+  await expect(help).toBeInViewport();
+  await noSideScroll(page);
+  await help.tap();
+  const modal = dialog(page);
+  await expect(modal.getByRole("heading", { name: "Get help" })).toBeVisible();
+  await expect.poll(() => modal.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await modal.getByRole("combobox", { name: "What do you need help with?" }).tap();
+  await page.getByRole("option", { name: "camel-builder got stuck" }).tap();
+  await modal.getByRole("textbox", { name: "What's going on?" }).fill("I don't know what to type to make my first bot.");
+  await modal.getByRole("button", { name: "Send request" }).tap();
+  await expect(modal.getByRole("heading", { name: "Request sent" })).toBeVisible();
+  await expect(modal).toContainText("so we'll reply in your camel-builder chat");
+  await expect(modal).toContainText("HR-7KQ2");
+  expect(await fitsAcross(page)).toEqual([]);
+  await modal.getByRole("button", { name: "Done" }).tap();
+  await expect(modal).toBeHidden();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+  // With bots, the rail steps aside on a phone while making one: the header has Get help beside Close.
+  await page.goto("/new?mock=seeded&fast");
+  await expect(rail(page)).toBeHidden();
+  await expect(page.getByRole("main").locator("header").getByRole("button", { name: "Get help" })).toBeVisible();
+  await expect(page.getByRole("main").locator("header").getByRole("link", { name: "Close" })).toBeVisible();
+});

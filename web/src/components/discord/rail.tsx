@@ -1,6 +1,6 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { CircleHelp, Plus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type FocusEvent, type ReactElement } from "react";
+import type { FocusEvent, ReactElement } from "react";
 import type { Bot, Me } from "@/api";
 import { useAppGuilds, useBots } from "@/api/queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,10 +10,7 @@ import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
-
-// Get help's modal: its code loads when it's about to open (a pointer or the focus on its button), not with every page.
-const loadGetHelp = () => import("./get-help-dialog");
-const GetHelpDialog = lazy(() => loadGetHelp().then((module) => ({ default: module.GetHelpDialog })));
+import { useGetHelp } from "./use-get-help";
 
 // An icon's page is open at exactly its address, whatever the query string says (?installed=1): for
 // its link's own aria-current, and for its pill.
@@ -79,31 +76,20 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
 
 /** Get help: a ? that turns blurple on hover, opening the modal about the bot whose page is open (if any). */
 function GetHelp({ botId }: { botId: string | null }) {
-  // null until it first opens.
-  const [open, setOpen] = useState<boolean | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const help = useGetHelp(botId);
   return (
     <>
       <RailItem tip="Get help" active={false}>
         <button
-          ref={button}
+          {...help.trigger}
           type="button"
           aria-label="Get help"
-          aria-haspopup="dialog"
-          aria-expanded={!!open}
-          onPointerEnter={() => void loadGetHelp()}
-          onFocus={() => void loadGetHelp()}
-          onClick={() => setOpen(true)}
-          className={cn(icon, "text-muted-foreground group-hover/item:bg-brand group-hover/item:text-white", open && "rounded-[14px] bg-brand text-white")}
+          className={cn(icon, "text-muted-foreground group-hover/item:bg-brand group-hover/item:text-white", help.open && "rounded-[14px] bg-brand text-white")}
         >
           <CircleHelp aria-hidden className="size-[22px]" />
         </button>
       </RailItem>
-      {open === null ? null : (
-        <Suspense fallback={null}>
-          <GetHelpDialog open={open} onOpenChange={setOpen} botId={botId} returnFocus={button} />
-        </Suspense>
-      )}
+      {help.dialog}
     </>
   );
 }
@@ -125,7 +111,7 @@ function BotItem({ bot: full, active }: { bot: Bot; active: boolean }) {
 
 // Tooltips show on mouse hover and on keyboard focus, never after a tap: a tap focuses the link too (after the pointer
 // is up, so the tooltip's own check misses it), and on a phone that would leave the tooltip on screen.
-const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
+export const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
   if (!(event.target as HTMLElement).matches(":focus-visible")) event.preventDefault();
 };
 

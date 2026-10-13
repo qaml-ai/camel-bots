@@ -185,5 +185,24 @@ for (const width of [1440, 390]) {
     await page.getByRole("menuitem", { name: /^Email · / }).click();
     await expect(dialog.getByRole("heading", { name: "Your email" })).toBeVisible();
     await shot(page, "account-menu-email-dialog", width);
+
+    // Before the first bot, /new has no rail: Get help is its header's ?.
+    await page.goto("/?mock=empty&fast&mockEmail=none");
+    await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+    const help = page.getByRole("main").locator("header").getByRole("button", { name: "Get help" });
+    if (width >= 600) {
+      await help.hover();
+      await expect(page.getByRole("tooltip", { name: "Get help" })).toBeVisible();
+    }
+    await shot(page, "new-page-get-help", width);
+    await help.click();
+    await expect(dialog.getByRole("heading", { name: "Get help" })).toBeVisible();
+    await shot(page, "new-page-get-help-open", width);
+    await dialog.getByRole("combobox", { name: "What do you need help with?" }).click();
+    await page.getByRole("option", { name: "camel-builder got stuck" }).click();
+    await dialog.getByRole("textbox", { name: "What's going on?" }).fill("I don't know what to type to make my first bot.");
+    await dialog.getByRole("button", { name: "Send request" }).click();
+    await expect(dialog.getByRole("heading", { name: "Request sent" })).toBeVisible();
+    await shot(page, "new-page-get-help-sent", width);
   });
 }

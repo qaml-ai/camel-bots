@@ -289,6 +289,47 @@ test("a request whose id the server has with other words goes again, quietly, as
   expect({ ...again, requestId: "" }).toEqual({ ...refused, requestId: "" });
 });
 
+test("before the first bot there's no rail: /new has its own quiet Get help, which sends without an email", async ({ page }) => {
+  await page.goto("/?mock=empty&fast&mockEmail=none");
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+  await expect(rail(page)).toBeHidden();
+  // The flow keeps its focus and its main action; Get help is the header's quiet ?, with its tooltip.
+  await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeFocused();
+  const help = page.getByRole("main").locator("header").getByRole("button", { name: "Get help" });
+  await expect(help).toHaveCount(1);
+  await help.hover();
+  await expect(page.getByRole("tooltip", { name: "Get help" })).toBeVisible();
+  await help.click();
+  const modal = dialog(page);
+  await expect(modal.getByRole("heading", { name: "Get help" })).toBeVisible();
+  // No bots to pick: only "Not about a specific bot".
+  await expect(bot(page)).toHaveText(/Not about a specific bot$/);
+  await bot(page).click();
+  await expect(page.getByRole("option")).toHaveText([/Not about a specific bot$/]);
+  await page.keyboard.press("Escape");
+  await topic(page).click();
+  await page.getByRole("option", { name: "camel-builder got stuck" }).click();
+  await description(page).fill("I don't know what to type to make my first bot.");
+  await modal.getByRole("button", { name: "Send request" }).click();
+
+  await expect(modal.getByRole("heading", { name: "Request sent" })).toBeVisible();
+  await expect(modal).toContainText("so we'll reply in your camel-builder chat");
+  await expect(modal).toContainText("mention request ID HR-7KQ2");
+  expect((await sentRequests(page))[0]).toMatchObject({ topic: "builder_stuck", botId: null });
+  expect((await sentRequests(page))[0].page).toMatch(/\/new$/);
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toBeHidden();
+  await expect(help).toBeFocused();
+  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+
+  // With bots, the rail is beside the flow on a computer: its ? is the one, and the header has only Close.
+  await page.goto("/new?mock=seeded&fast");
+  await expect(page.getByRole("main").locator("header").getByRole("link", { name: "Close" })).toBeVisible();
+  await expect(page.getByRole("main").locator("header").getByRole("button", { name: "Get help" })).toBeHidden();
+  await expect(helpButton(page)).toBeVisible();
+});
+
 test("the account menu's email: Add email or Email · address, opening Your email", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockEmail=none");
   const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
