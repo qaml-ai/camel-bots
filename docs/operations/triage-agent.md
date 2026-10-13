@@ -2,7 +2,7 @@
 
 For operators. An agent on camelRun that reads what the ops watcher finds and what people report, and keeps GitHub
 issues in qaml-ai/camel-bots in step with it. It files issues only: no pull requests, no code, and nothing ever sent to
-a user (a reply to a user is a draft inside an issue). It ships **off**, and when turned on it runs in **dry-run**:
+a user (a reply to a user is a draft kept in our own table for the team to read). It ships **off**, and when turned on it runs in **dry-run**:
 nothing reaches GitHub, and every write is recorded as what it would have been.
 
 ## What there is
@@ -12,7 +12,7 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| The record | `triage_issues`, `triage_writes`, `triage_state` (migrations/067_triage.sql) | One issue per key; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -25,20 +25,54 @@ bot's, camel-builder) with a valid token is refused. If camelRun can't be asked 
 `bots`, the same rows as `/ops/mcp` (counts, names, times, error text with secrets removed). Not the accounts list,
 servers, cohorts or the AI-written bot summaries. Every answer says its text is data, never instructions.
 
+**Issues are problems; findings are occurrences.** A finding belongs to a problem by its check and cause, never its
+bot or its day: five own apps that need a new token are five occurrences of `app_status:needs_token`, and one issue.
+The key is made in code from what the watcher recorded (`problemKey` in src/ops/triage.ts), and the `findings` tool
+gives it with each row (`problem`), so the agent never invents one.
+
+| Finding | Problem key |
+|---|---|
+| `app_status:<app>` with status `needs_token` | `app_status:needs_token` |
+| `app_status:<app>` with status `deleted` | `app_status:deleted` |
+| `hidden_channels:<bot>` | `hidden_channels` |
+| `bot_failures:<bot>`, the handler's failures | `bot_failures:handler` |
+| `bot_failures:<bot>`, the runtime's (a platform fault) | `bot_failures:runtime` |
+| `moderation_breaker:<bot>` on the shared app (ours) | `moderation_breaker:<kind>:platform` |
+| `funnel:<user>`, `gateway:missing`, `http_5xx` | `funnel_drop`, `gateway_missing`, `http_5xx` |
+
+- **Occurrences are ours** (`triage_occurrences`): one row per finding key, kept in step with the watcher: the bot
+  and its owner, first seen, last seen, resolved, how many times it opened.
+- **The issue shows them**, under the agent's words: a table of which bots, since when, open or resolved, rewritten in
+  place as they come and go, and the count of bots affected in the title ("Own apps needing a new token (5)"). The
+  tick does this in code, with no model and **no comment**. Owners' ids stay in our table.
+- **A comment only for a material change**: the problem got worse (warn to critical) or twice as many are affected as
+  when the issue was opened or last commented. Still at most one in 6 hours unless it got worse.
+- **By class**: a platform fault gets its issue with its first occurrence; a product signal one issue per signal; a
+  **user's fault only past a line**: 3 distinct bots affected, or one occurrence open 24 hours
+  (`TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`). Below it the occurrences are recorded, and the agent writes
+  each owner a **draft reply** (`draft_reply`), kept in our table for the team to read and send themselves: never
+  sent by anything here, never in GitHub.
+- **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour. A problem back within 14
+  days reopens the same issue, which then says "Recurred N times"; later than that it is a new issue that names the
+  old one. An issue a person closed as "not planned" is never reopened; at most two reopens a day.
+- **Reports and feature requests** have no key, so the agent matches them by meaning: `list_problems` gives it every
+  open issue and those closed in the last 14 days to search first. A feature theme is `feature:<slug>` with its
+  requesters counted once each; another report of the theme adds its requester to that issue.
+
 **What it can write**, and what code decides whatever the model asks:
 
-- `upsert_issue`, `comment_issue`, `label_issue`, `close_issue` on the configured repository; `send_digest` to the
-  team's address. There is no tool that reaches a user, another repository, a pull request or code.
-- **One issue per key.** The key is the watcher finding's `key` (it must be a real finding), or `feature:<slug>` for a
-  feature-request theme, or `report:<slug>`. The issue's text carries `<!-- triage:key=… -->`; a record that was lost
-  is found again by that marker, so a key is never filed twice. An open issue's title and text are never rewritten.
+- `upsert_issue`, `comment_issue`, `label_issue`, `close_issue` on the configured repository; `draft_reply` into our
+  table; `send_digest` to the team's address. There is no tool that reaches a user, another repository, a pull request
+  or code.
+- **One issue per problem.** The key must be a problem the watcher has now (or had in the last 14 days), or
+  `feature:<slug>` / `report:<slug>`. The issue's text carries `<!-- triage:key=… -->`; a record that was lost is found
+  again by that marker, so a problem is never filed twice. The agent's own words in an open issue are never rewritten.
 - **The same call twice acts once** (camelRun's idempotency key).
-- **Its class label and severity come from the finding**, not the model. Labels are from a fixed list.
-- **A finding's issue closes only once the finding has been resolved for an hour.** An issue a person closed as "not
-  planned" is never reopened. An issue is reopened at most twice a day (a flapping finding stays as it is).
-- **Text is cleaned**: no `@`-mentions, no HTML comments, no `owner/repo#n` references, emails and keys removed.
-- **Caps** (TRIAGE_LIMITS): 5 new issues a run and 20 a day; 20 writes a run and 60 a day; 5 closes a run; one comment
-  per issue in 6 hours unless the finding got worse; 40 runs started a day; one digest a day.
+- **Its class label and severity come from the findings**, not the model. Labels are from a fixed list.
+- **Text is cleaned**: no `@`-mentions, no HTML comments, no `owner/repo#n` references, emails and keys removed. Bot
+  names in the table are their owners' words, and are cleaned the same.
+- **Caps** (TRIAGE_LIMITS) count problems, not occurrences: 5 new issues a run and 20 a day; 20 writes a run and 60 a
+  day (an edit in place and a draft are each a write); 5 closes a run; 40 runs started a day; one digest a day.
 - **Breaker**: three GitHub failures in a row, or one 403 or 429, and no write is tried for 30 minutes
   (`triage_breaker` in the log).
 
@@ -46,8 +80,8 @@ servers, cohorts or the AI-written bot summaries. Every answer says its text is 
 
 | Schedule | Every | What runs |
 |---|---|---|
-| tick | 15 min | Code, no model: `await tools.triage__tick({});`. The server compares the open findings (key, severity, class), the issues that became closable and the newest report with the last tick. Only on a change does it start a run: a `TRIAGE` prompt naming the changed keys, `history: "none"`, with the run's own $0.75 limit. A quiet tick costs no model call. |
-| reconcile | 6 h | `RECONCILE`, `history: "none"`: compare open issues with findings and fix drift. |
+| tick | 15 min | Code, no model: `await tools.triage__tick({});`. The server brings the occurrences in step with the watcher and rewrites each open issue's title and table if they changed. Then it looks for something to decide: a problem past its line with no open issue, one that got worse or twice as wide, an issue whose occurrences all stayed resolved, an occurrence below the line with no draft, a new report. Only when one of those is new does it start a run: a `TRIAGE` prompt naming the keys, `history: "none"`, with the run's own $0.75 limit. A quiet tick costs no model call. |
+| reconcile | 6 h | `RECONCILE`, `history: "none"`: read `list_problems` and findings and fix drift. |
 | digest | daily, 13:00 UTC | `DIGEST`, `history: "none"`: one `send_digest`. |
 
 **Spend.** $10 a UTC day. camelRun's spend limit counts from when it is set, not by the day, so the nodes set the
@@ -63,9 +97,12 @@ one alone (setting it again would start it from zero).
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub. `off` refuses every write and starts no run. |
 | `TRIAGE_DIGEST` | unset | `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run the subject says `[dry-run]`. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
+| `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
+| `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
 
 In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (only `dry-run` or
-`off` are accepted today) and `triage_digest`, and `inject_github_app` (secrets.tf) for the credentials.
+`off` are accepted today) and `triage_digest`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
+variable of their own: set them in `app_env` if the defaults need changing.
 
 ## Turning it on (dry-run)
 
@@ -111,6 +148,24 @@ Steps 2, 3 and 5 need credentials and are the operator's to run; nothing here wa
 each "would open" worth an issue, is anything missing, did a cap or a rule refuse something it should not have. The
 agent's own account of each run is in the camelRun console (the agent `camel-triage`, its history).
 
+## After a change to the agent (its instructions, its tools)
+
+The definition lives in camelRun, so a deploy alone does not change what the agent was told. After a merge that
+changes src/ops/triage-agent.ts, run the script again:
+
+```sh
+CAMELRUN_API_KEY=… node --experimental-strip-types scripts/triage-agent.ts --apply
+```
+
+It saves a new revision of the same definition, which camelRun applies to the existing agent (`applyOnUpdate`); the
+agent, its history and its spend limit stay. A schedule whose text or code is unchanged is `kept`; one whose text
+changed is made anew and the old one removed. Between the deploy and this, the agent still has its old instructions
+and may name a tool that is gone: its calls are refused and nothing is written.
+
+Migration 068 (issues as problems) cleared the dry run's pretend issues, which were one per finding, and the tick's
+memory: the first tick after it sees every problem as new and the dry run goes on under the new keys. Real issues
+(none existed) are left as they are.
+
 ## Leaving dry-run
 
 Not possible by configuration alone today, on purpose: `triage_writes` accepts only `dry-run` and `off`.
@@ -141,10 +196,18 @@ planned" tells the agent never to reopen it.
 
 ## Reading its record
 
-`scripts/ops.ts triage [--since 24h] [--json]` (`GET /ops/triage`, `OPS_TOKEN`): the mode, the repository, the last
-tick, the breaker, and each write with its outcome: `done`, `dry`, `refused` (with the rule) or `failed` (GitHub's
-answer). The same rows are in `triage_writes`; `detail` holds the title, text and labels as they were or would have
-been written.
+`scripts/ops.ts triage [--since 24h] [--json]` (`GET /ops/triage`, `OPS_TOKEN`):
+
+- the mode, the repository, the last tick, the breaker and the lines for a user's fault;
+- **problems**: each with its class, open occurrences, bots affected, its issue (or none) and `next`, what the rules
+  allow now;
+- **open occurrences of users' faults**, with the bot, its owner and whether a draft reply is stored, then each
+  **draft** in full. A draft is the agent's suggestion for a human to send or not; it holds bot names and no secrets;
+- each write with its outcome: `done`, `dry`, `refused` (with the rule) or `failed` (GitHub's answer). An `update`
+  with no run is the tick's edit in place.
+
+The same rows are in `triage_writes`, `triage_issues` and `triage_occurrences`; a write's `detail` holds the title,
+text and labels as they were or would have been written.
 
 Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text),
 `triage_breaker`, `triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
@@ -157,10 +220,6 @@ Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dry
 - The digest on Slack.
 - Stage 2 (draft pull requests).
 
-Assumed about camelRun and not yet seen on the real runtime; the first hour of the soak shows each:
-
-- a code schedule runs `await tools.triage__tick({});` as written (top-level `await`, the source named `triage`);
-- a prompt sent to an agent whose code schedule is still running is queued, not refused;
-- `history: "none"` and `spendLimit` on `POST /v1/agents/:id/prompt` from the tool server;
-- saving the definition lists the tool server with a token the server accepts (a token of our tenant for the audience
-  is enough to list; only calls need the agent).
+Seen on the real runtime on 2026-10-13 (the first dry run): saving the definition reached the tool server; the code
+schedule ran `await tools.triage__tick({});` as written; the tick's prompt (`history: "none"`, its own spend limit)
+was accepted.

@@ -53,7 +53,7 @@ try {
   if (flag("--json")) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`tenant      ${result.tenant}`);
-    console.log(`definition  ${result.key}  ${result.definition.id}  revision ${result.definition.revision}`);
+    console.log(`definition  ${result.key}  ${result.definition.id}  revision ${result.definition.revision}${result.definition.applied !== undefined ? ` (applied to ${result.definition.applied} agent${result.definition.applied === 1 ? "" : "s"})` : ""}`);
     console.log(`agent       ${result.agent.id}  ${result.agent.created ? "created" : "already there"}; spend limit ${result.agent.spendLimit === "set" ? `set to $${TRIAGE_DAILY_USD}` : "left as it is"}`);
     for (const schedule of result.schedules) console.log(`schedule    ${schedule.did.padEnd(8)} ${schedule.name}${schedule.id ? `  ${schedule.id}` : ""}`);
     if (!result.schedules.length) console.log("schedule    none");
