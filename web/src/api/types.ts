@@ -5,12 +5,22 @@ import { z } from "zod";
 /** The server sends times as ISO 8601; the app uses epoch ms. */
 const time = z.union([z.string(), z.number()]).transform((value) => (typeof value === "number" ? value : Date.parse(value)));
 
+/**
+ * The person's email: Discord's verified one (`discord`), or one they added and confirmed with a code (`added`, which
+ * wins, and signing in again never changes it).
+ */
+export const meEmailSchema = z.object({ address: z.string(), source: z.enum(["discord", "added"]) });
+export type MeEmail = z.infer<typeof meEmailSchema>;
+
 export const meSchema = z.object({
   id: z.string(),
   name: z.string(),
   avatarUrl: z.string().nullable().optional(),
-  /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
-  email: z.string().nullable().optional(),
+  /**
+   * Where help replies and offline notices go, besides a DM. An older node sends Discord's address as a string: a
+   * half-done deploy still signs people in.
+   */
+  email: z.union([meEmailSchema, z.string().transform((address): MeEmail => ({ address, source: "discord" }))]).nullable().optional(),
   /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
   notifyOffline: z.boolean().optional(),
   /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
@@ -712,6 +722,24 @@ export type TeamMessage = z.infer<typeof teamMessageSchema>;
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
+/** A code on its way to an address the person wants to add: it works `expiresInSeconds` (900); another after `resendInSeconds` (60). */
+export const emailCodeSentSchema = z.object({ address: z.string(), expiresInSeconds: z.number(), resendInSeconds: z.number() });
+export type EmailCodeSent = z.infer<typeof emailCodeSentSchema>;
+
+/** Get help (POST /api/help): what it's about, and how much it's blocking them (lib/help.ts has their words). */
+export const HELP_TOPICS = ["bot_not_working", "builder_stuck", "adding_to_discord", "account_usage", "feedback", "other"] as const;
+export type HelpTopic = (typeof HELP_TOPICS)[number];
+export const HELP_BLOCKING = ["low", "medium", "high"] as const;
+export type HelpBlocking = (typeof HELP_BLOCKING)[number];
+/**
+ * A help request. `requestId` is one per draft, the same each time it's sent again, so the server stores it once.
+ * `page` and `screen` say where it was sent from (location.href, innerWidth x innerHeight).
+ */
+export type HelpRequest = { requestId: string; topic: HelpTopic; botId: string | null; blocking: HelpBlocking; description: string; page?: string; screen?: string };
+/** Stored as `id` ("HR-7KQ2"). The team replies to `replyEmail`, or in the camel-builder chat when it's null. `created: false`: sent before. */
+export const helpSentSchema = z.object({ id: z.string(), replyEmail: z.string().nullable(), created: z.boolean() });
+export type HelpSent = z.infer<typeof helpSentSchema>;
+
 /**
  * camel-builder asking for a bot token (`GET /api/builder/token-requests/{id}`): the person adds it on a card (or at
  * /connect/<id>), never in the chat. `connect` adds a new app; `replace` gives `app` a new token.
@@ -756,10 +784,13 @@ export type NewBot = { description: string; avatarEmoji?: string } & ({ name: st
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** A 429's whole seconds until asking again works. */
+  readonly retryAfter?: number;
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.status = status;
     this.code = code;
+    if (retryAfter !== undefined) this.retryAfter = retryAfter;
   }
 }
 

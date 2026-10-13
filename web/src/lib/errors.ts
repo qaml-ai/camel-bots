@@ -20,6 +20,9 @@ const COPY: Record<string, (message: string) => string> = {
   discord_error: (message) => message,
   discord_unavailable: () => "Discord didn't answer. Try again in a moment.",
   rate_limited: (message) => `${message.replace(/^Discord is rate limiting this; try again in/, "Discord asked us to slow down. Try again in")}.`,
+  // A code that couldn't be emailed, or a server that sends no email: its own words, though it's a 5xx.
+  email_send_failed: (message) => message,
+  email_unavailable: (message) => message,
 };
 
 export function errorText(error: unknown): string {

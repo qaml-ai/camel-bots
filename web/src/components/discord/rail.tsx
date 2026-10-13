@@ -1,6 +1,6 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { Plus, RotateCw } from "lucide-react";
-import type { FocusEvent, ReactElement } from "react";
+import { CircleHelp, Plus, RotateCw } from "lucide-react";
+import { lazy, Suspense, useRef, useState, type FocusEvent, type ReactElement } from "react";
 import type { Bot, Me } from "@/api";
 import { useAppGuilds, useBots } from "@/api/queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,6 +10,10 @@ import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
+
+// Get help's modal: its code loads when it's about to open (a pointer or the focus on its button), not with every page.
+const loadGetHelp = () => import("./get-help-dialog");
+const GetHelpDialog = lazy(() => loadGetHelp().then((module) => ({ default: module.GetHelpDialog })));
 
 // An icon's page is open at exactly its address, whatever the query string says (?installed=1): for
 // its link's own aria-current, and for its pill.
@@ -21,14 +25,16 @@ const icon =
   "grid size-11 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 outline-none group-hover/item:rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /**
- * The one side nav (docs/discord-ui.md): camel-builder at the top, your bots, + for a new bot, and your avatar (the
- * account menu) at the bottom. Only the middle scrolls.
+ * The one side nav (docs/discord-ui.md): camel-builder at the top, your bots, + for a new bot, and at the bottom Get
+ * help above your avatar (the account menu). Only the middle scrolls.
  */
 export function Rail({ me, className }: { me: Me; className?: string }) {
   const bots = useBots();
   const match = useMatchRoute();
   const home = !!match({ to: "/", ...onPage });
   const making = !!match({ to: "/new", ...onPage });
+  // Get help starts on the bot whose page is open.
+  const onBot = match({ to: "/bots/$botId", ...onPage });
   return (
     <nav aria-label="camel-builder and your bots" className={cn("flex w-[72px] flex-none flex-col bg-background", className)}>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto py-3 [scrollbar-width:none]">
@@ -63,10 +69,42 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
           </Link>
         </RailItem>
       </div>
-      <div className="flex flex-none flex-col items-center pt-2.5 pb-3.5">
+      <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
+        <GetHelp botId={onBot ? onBot.botId : null} />
         <AccountMenu me={me} />
       </div>
     </nav>
+  );
+}
+
+/** Get help: a ? that turns blurple on hover, opening the modal about the bot whose page is open (if any). */
+function GetHelp({ botId }: { botId: string | null }) {
+  // null until it first opens.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <RailItem tip="Get help" active={false}>
+        <button
+          ref={button}
+          type="button"
+          aria-label="Get help"
+          aria-haspopup="dialog"
+          aria-expanded={!!open}
+          onPointerEnter={() => void loadGetHelp()}
+          onFocus={() => void loadGetHelp()}
+          onClick={() => setOpen(true)}
+          className={cn(icon, "text-muted-foreground group-hover/item:bg-brand group-hover/item:text-white", open && "rounded-[14px] bg-brand text-white")}
+        >
+          <CircleHelp aria-hidden className="size-[22px]" />
+        </button>
+      </RailItem>
+      {open === null ? null : (
+        <Suspense fallback={null}>
+          <GetHelpDialog open={open} onOpenChange={setOpen} botId={botId} returnFocus={button} />
+        </Suspense>
+      )}
+    </>
   );
 }
 

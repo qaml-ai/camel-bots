@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsSpend, OpsUser,
-  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -40,6 +40,12 @@ export interface Api {
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot goes offline. */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
+  requestEmailCode(address: string): Promise<EmailCodeSent>;
+  /** Confirm the latest code: its address becomes their email (`source: "added"`). */
+  confirmEmailCode(code: string): Promise<Me>;
+  /** A help request for the camel bots team; again with the same `requestId`, that same request (`created: false`). */
+  sendHelp(request: HelpRequest): Promise<HelpSent>;
   /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
   signIn(): void;
   signOut(): Promise<void>;

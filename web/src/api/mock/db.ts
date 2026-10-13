@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, MeEmail, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 
@@ -51,6 +51,8 @@ export interface MockState {
   tokenRequests?: TokenRequest[];
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
+  /** The person's email (`?mockEmail`, or added with a code); not set yet: Discord's (mock/help.ts). */
+  email?: MeEmail | null;
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -69,7 +71,7 @@ export function kindOf(description: string): Kind {
   return "general";
 }
 
-export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", notifyOffline: true };
+export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: { address: "rowan@example.com", source: "discord" }, notifyOffline: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -490,8 +492,10 @@ export function load(): MockState {
   const scenario = params.get("mock");
   if (scenario) {
     const state = seedState(scenario);
-    // `?mockTeam`: a reply from the camel team to a report, waiting in the chat.
-    if (params.has("mockTeam"))
+    // `?mockTeam`: a reply from the camel team to a report, waiting in the chat; `?mockTeam=help`, to a help request.
+    if (params.get("mockTeam") === "help")
+      state.teamMessages = [{ id: "tm_mock2", text: "Thanks for the details! mochi's timer was the problem; it's fixed now. Try /mochi roll again.", report: { id: "HR-7KQ2", summary: "mochi stopped answering /mochi roll" }, at: new Date().toISOString() }];
+    else if (params.has("mockTeam"))
       state.teamMessages = [{ id: "tm_mock1", text: "Thanks for the report! The test channel froze because of a bug on our side. It's fixed now; try /roll again.", report: { id: "Rp0rt1d2e3f4g5h6", summary: "The test channel stopped answering /roll" }, at: new Date().toISOString() }];
     save(state);
     return state;

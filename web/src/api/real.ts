@@ -5,7 +5,7 @@ import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsUserSchema,
-  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -16,9 +16,11 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
   if (!response.ok) {
-    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string } };
+    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.");
+    // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
+    const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter);
   }
   return response;
 }
@@ -45,6 +47,9 @@ export const realApi: Api = {
   updateMe(patch) {
     return json(meSchema, "PATCH", "/api/me", patch);
   },
+  requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
+  confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
+  sendHelp: (request) => json(helpSentSchema, "POST", "/api/help", request),
   signIn() {
     window.location.assign(signInUrl(window.location));
   },
