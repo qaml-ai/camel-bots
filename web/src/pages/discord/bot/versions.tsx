@@ -88,7 +88,9 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
     <ol aria-label="Versions" className="rounded-xl border bg-card">
       {list.map((version) => {
         const newer = bot.releasedVersion !== null && version.version > bot.releasedVersion;
-        const commands = version.manifest.commands.map((command) => commandText(bot, command)).join(", ");
+        // The live version's commands share the app with its Discord Activity entry point, which camel keeps.
+        const kept = version.released && bot.app?.entryPoint ? ["Discord Activity entry point (kept)"] : [];
+        const commands = [...version.manifest.commands.map((command) => commandText(bot, command)), ...kept].join(", ");
         return (
           <li key={version.version} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5 text-sm first:border-t-0", version.released && "bg-success/[0.06]")}>
             <div className="grid min-w-0 flex-1 gap-0.5">

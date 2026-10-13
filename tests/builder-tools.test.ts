@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault } from "../src/discord/index.ts";
+import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -279,7 +279,14 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.equal(pebbleApp.description, "A pebble that talks");
   assert.equal((await tool("update_app_profile", { app: pebbleApp.id, activity: "" })).value.app.activity, null);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id })).value, /Nothing to change/);
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile on Discord is camel's own/);
+  // Its presence: status, the activity's kind, and a stream's link.
+  const streaming = (await tool("update_app_profile", { app: pebbleApp.id, status: "dnd", activityType: "streaming", activity: "Rock climbing", url: "https://youtube.com/@pebble" })).value;
+  assert.deepEqual([streaming.app.status, streaming.app.activityType, streaming.app.activity, streaming.app.url], ["dnd", "streaming", "Rock climbing", "https://youtube.com/@pebble"]);
+  assert.match((await tool("update_app_profile", { app: pebbleApp.id, url: "" })).value, /needs its stream's link/);
+  const playing = (await tool("update_app_profile", { app: pebbleApp.id, activityType: "playing" })).value.app;
+  assert.deepEqual([playing.activityType, playing.url], ["playing", null]);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
   assert.match((await tool("update_app_profile", { description: "x" })).value, /Pass bot .* or app \(list_apps\)$/);
 });
 
@@ -375,4 +382,44 @@ test("publish_bot makes one version per call from the saved code; rollback_bot o
   assert.deepEqual([rolled[0].value.version.version, rolled[0].value.version.rolledBackFrom], [second.value.version.version + 1, back]);
   assert.equal(await versions(), before + 3);
   assert.equal((await named(dice)).releasedVersion, second.value.version.version + 1);
+});
+
+test("an app deleted on Discord: list_apps marks it and doesn't count it; remove_app, once approved, frees it, its bot kept", async () => {
+  const gone = apps.add({ username: "Gone App", owner: USERS.ana.id });
+  assert.equal((await api(ana, "POST", "/api/apps", { token: gone.token })).status, 200);
+  const made = await api(ana, "POST", "/api/bots", { description: "Pings", appId: gone.id });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const bot = made.body.id as string;
+  const files = (await api(ana, "GET", `/api/bots/${bot}/files`)).body;
+  // Deleted in the portal; its gateway's token check found the token refused, and the lookup that it's gone.
+  apps.deleteApp(gone);
+  await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [gone.id]);
+  const checker = new DiscordApps({ db, vault: new LocalTokenVault(randomBytes(32)), publicUrl, sharedApplicationId: APP, apiBase: discord.url });
+  assert.equal(await checker.checkGone(gone.id), "deleted");
+
+  const listed = (await tool("list_apps", {})).value;
+  const entry = listed.apps.find((app: { id: string }) => app.id === gone.id);
+  assert.deepEqual([entry.status, entry.messages, entry.bot], ["deleted", "not arriving", { id: bot, name: made.body.name }]);
+  assert.match(entry.problem, /was deleted on Discord.*remove_app/);
+  assert.equal(entry.tokenPage, undefined, "no token to paste");
+  assert.deepEqual([listed.counted, listed.max], [listed.apps.filter((app: { status: string }) => app.status !== "deleted").length, 5]);
+  assert.ok(listed.counted < listed.apps.length);
+
+  // Only once the person approves it, and only their own app.
+  assert.ok((await tool("remove_app", { app: gone.id }, { key: "rm-1" })).inputRequired);
+  assert.equal((await api(ana, "GET", `/api/apps/${gone.id}`)).status, 200);
+  assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
+  assert.match((await tool("remove_app", { app: gone.id }, { as: asBo, key: "rm-bo", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No Discord app .* among this person's apps/);
+  const removed = await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna });
+  assert.equal(removed.error, false, removed.value);
+  assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" });
+  assert.deepEqual([removed.value.bot.id, removed.value.bot.app, removed.value.max], [bot, null, 5]);
+  // Called again with the same key: the same answer, not "no such app".
+  assert.deepEqual((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna })).value.removed, removed.value.removed);
+  assert.match((await tool("remove_app", { app: gone.id }, { key: "rm-2", approvedBy: byAna })).value, /No Discord app/);
+  // The app is gone; its bot is on the camel app, in no server, with its code.
+  assert.equal((await api(ana, "GET", `/api/apps/${gone.id}`)).status, 404);
+  const after = (await api(ana, "GET", `/api/bots/${bot}`)).body;
+  assert.deepEqual([after.app, after.bindings], [null, []]);
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/files`)).body, files);
 });

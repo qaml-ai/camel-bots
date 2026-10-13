@@ -174,7 +174,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     // A bot token never goes to the model (it keeps what it's sent).
     if (containsToken(text)) throw new ToolError(TOKEN_IN_MESSAGE);
     let agent = await builder.ensureAgent(owner.id);
-    const refused = await builder.admit(owner.id, agent);
+    const refused = await builder.admit(owner.id, agent, "mcp");
     if (refused) throw new ToolError(refused);
     // A plain reply while camel-builder waits on its question answers the question, as in DMs.
     const answering = await answer(owner, agent, text);
@@ -318,7 +318,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = await botOf(owner, args.bot);
       const version = await bots.release(bot.id, undefined, owner.id);
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
-      return { structured: { published: version.version, ...(await card(owner, await bots.get(owner.id, bot.id))) } };
+      return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...(await card(owner, await bots.get(owner.id, bot.id))) } };
     },
   });
 

@@ -1,4 +1,4 @@
-import type { Activity, Bot, LogLine } from "@/api/types";
+import type { Activity, Bot, EventPage, LogLine } from "@/api/types";
 import { commandText } from "./commands";
 
 type ActivityBot = Pick<Bot, "name" | "app">;
@@ -28,10 +28,11 @@ export interface EventLine {
   where: string | null;
 }
 
-export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName">): EventLine {
+export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName" | "ignored">): EventLine {
   const who = event.user?.name ?? null;
   const where = event.channelName ? `#${event.channelName}` : null;
   if (!event.ok) return { who: null, action: "Failed on", code: eventSubject(bot, event), forWhom: who, where };
+  if (wasIgnored(event)) return { who: null, action: ignoredAction(event), code: null, forWhom: null, where: event.kind === "member" ? null : where };
   if (event.kind === "command") return { who, action: "used", code: commandText(bot, event.name ?? ""), forWhom: null, where };
   if (event.kind === "interaction") return { who, action: event.name ? "clicked" : "clicked a button", code: event.name ?? null, forWhom: null, where };
   if (event.kind === "schedule") return { who: null, action: "Ran on schedule", code: event.name ?? null, forWhom: null, where };
@@ -44,8 +45,36 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 
+/**
+ * Whether the bot saw this and did nothing people could see (the API's `ignored`, what the team's figures call heard).
+ * Activity hides these unless asked, and they aren't uses. From an API without the field (a deploy halfway done):
+ * unknown, so shown and counted as any other event, as before.
+ */
+export function wasIgnored(event: Pick<Activity, "ignored">): boolean {
+  return event.ignored === true;
+}
+
+/**
+ * What it let be, in plain words: "Saw a message, didn't reply", 'Ran its "morning-post" schedule, didn't post
+ * anything'. A schedule's name, when it has one, is only its name: it may run at any interval.
+ */
+function ignoredAction(event: Pick<Activity, "kind" | "name">): string {
+  if (event.kind === "reaction") return "Saw a reaction, didn't respond";
+  if (event.kind === "member") return event.name === "leave" ? "Saw someone leave, didn't respond" : "Saw someone join, didn't respond";
+  if (event.kind === "schedule") return event.name ? `Ran its "${event.name}" schedule, didn't post anything` : "Ran on schedule, didn't post anything";
+  return "Saw a message, didn't reply";
+}
+
+/**
+ * The rows Activity shows, in order: only problems while they're filtered (`problemsOnly`); otherwise everything but
+ * what it ignored, unless `showIgnored` ("Show what it didn't respond to"). A problem always shows.
+ */
+export function shownEvents<T extends Pick<Activity, "ok" | "ignored">>(events: readonly T[], { problemsOnly, showIgnored }: { problemsOnly: boolean; showIgnored: boolean }): T[] {
+  return events.filter((event) => !event.ok || (!problemsOnly && (showIgnored || !wasIgnored(event))));
+}
+
 /** A row as one sentence, for screen readers as it arrives: "kit used /mochi roll in #dice-tower". */
-export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName">): string {
+export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName" | "ignored">): string {
   const line = eventLine(bot, event);
   return [line.who, line.action, line.code, line.forWhom && `for ${line.forWhom}`, line.where && `in ${line.where}`].filter(Boolean).join(" ");
 }
@@ -94,9 +123,53 @@ export function fixAsk(bot: ActivityBot, event: Pick<Activity, "kind" | "name">)
   return `${what} is failing, can you fix it?`;
 }
 
-/** Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. */
-export function usesInLastDay(events: readonly Pick<Activity, "at">[], now = Date.now()): number {
-  return events.filter((event) => event.at > now - 86_400_000).length;
+/**
+ * Uses in the 24 hours before `now` among the events loaded (`wasUse`): the bot's own count (`usesLast24h`) is the
+ * server's, over all its events; this is for a server without it.
+ */
+export function usesInLastDay(events: readonly Pick<Activity, "at" | "ignored" | "used">[], now = Date.now()): number {
+  return events.filter((event) => event.at > now - 86_400_000 && wasUse(event)).length;
+}
+
+/** The "Last 24 hours" card's count: the server's (`usesLast24h`), else what the loaded events say. */
+export function usesToday(bot: Pick<Bot, "usesLast24h">, events: readonly Pick<Activity, "at" | "ignored" | "used">[], now = Date.now()): number {
+  return bot.usesLast24h ?? usesInLastDay(events, now);
+}
+
+/**
+ * Whether an event was a use of the bot, as its "Last used" counts them: the API's `used`, its one rule (not what it
+ * ignored, nor its AI's work; of failures, only a command or a button). From an API without it, everything it didn't
+ * ignore, as before.
+ */
+export function wasUse(event: Pick<Activity, "ignored" | "used">): boolean {
+  return event.used ?? !wasIgnored(event);
+}
+
+/**
+ * A list of events with one that just came live, newest first and at most `limit` long. The list of only what shows
+ * (`hideIgnored`) never keeps one it ignored, so they can't push uses out; it notes one came (`hidden`), for the switch.
+ * Unchanged when the list has it already.
+ */
+export function withLiveEvent(page: EventPage, event: Activity, hideIgnored: boolean, limit: number): EventPage {
+  if (page.items.some((item) => item.id === event.id)) return page;
+  if (hideIgnored && wasIgnored(event)) return page.hidden ? page : { ...page, hidden: true };
+  return { ...page, items: [event, ...page.items].slice(0, limit) };
+}
+
+/** The bot with a use that just came live (`wasUse`): its "Last used" and the day's uses move at once. */
+export function withLiveUse<T extends Pick<Bot, "lastActivityAt" | "usesLast24h">>(bot: T, event: Pick<Activity, "at" | "ignored" | "used">): T {
+  if (!wasUse(event)) return bot;
+  return { ...bot, lastActivityAt: Math.max(bot.lastActivityAt ?? 0, event.at), ...(bot.usesLast24h === undefined ? {} : { usesLast24h: bot.usesLast24h + 1 }) };
+}
+
+/**
+ * What Activity says when no row shows, in plain words. "Nothing yet" only when that's true: never when it ignored
+ * something (`hidden`, "Show what it didn't respond to" shows it) or has been used.
+ */
+export function emptyActivity(bot: Pick<Bot, "name" | "lastActivityAt">, hidden: boolean): { title: string; text: string } {
+  if (hidden) return bot.lastActivityAt ? { title: "No replies lately", text: "It has seen messages lately but didn't respond to them." } : { title: "No replies yet", text: "It has seen messages but didn't respond to them." };
+  if (bot.lastActivityAt) return { title: "Nothing to show right now", text: `When people use ${bot.name} in Discord, it shows up here as it happens.` };
+  return { title: "Nothing yet", text: `When people use ${bot.name} in Discord, it shows up here as it happens.` };
 }
 
 /** "2 problems", or "Showing 2 problems" while they're the only rows shown. */

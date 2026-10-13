@@ -1,14 +1,15 @@
+import { wasIgnored } from "@/lib/activity";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
-import { COMMANDS, runInteraction, type RunContext } from "./commands";
+import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -77,6 +78,45 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
   return version.files;
 }
 
+/**
+ * The camel bots in a server, oldest there first (other people's, then Rowan's in the order they were made), and whose
+ * look it shows: the first with a look of its own (as the server picks), else camel's.
+ */
+function serverBots(guildId: string) {
+  const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
+  return [
+    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false })),
+    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true })),
+  ];
+}
+function identityIn(guildId: string) {
+  const bots = serverBots(guildId);
+  return { bots, shown: bots.find((bot) => bot.hasProfile) ?? null };
+}
+/** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
+const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
+function serverIdentity(guildId: string, botId: string): ServerIdentity {
+  const { bots, shown } = identityIn(guildId);
+  const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
+  const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
+  const added = shown ? addedAt(shown) : null;
+  return {
+    guildId, guildName: guild?.name ?? null,
+    reason: shown ? "first" : "none", identityAddedAt: added,
+    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    notShown: shown && shown.id !== botId
+      ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+      : null,
+    identity: shown ? strip(shown) : null,
+    others: bots.filter((bot) => bot !== shown).map(strip),
+    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+  };
+}
+function serverProfileOf(entry: MockBot): ServerProfile {
+  const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
+  return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map((guild) => serverIdentity(guild, entry.bot.id)) };
+}
+
 const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
 function publish(id: string, message: LiveMessage) {
   for (const listener of subscribers.get(id) ?? []) listener(message);
@@ -143,7 +183,9 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     actor, code: actor === "builder" ? "draft" : "saved", clientId: clientId ?? null,
     request: asked.kind === "message"
       ? { kind: "message", content: asked.content, messageId: snowflake(), mentionsBot: addressed, ...(attachments.length ? { attachments } : {}), ...(replyTo ? { replyTo } : {}), ...where }
-      : { ...asked, ...where },
+      : asked.kind === "interaction"
+        ? { ...asked, attachments: (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []), ...where }
+        : { ...asked, ...where },
   });
   const speaker = asked.as ? people[asked.as] : ME.name;
   await latency();
@@ -156,10 +198,14 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     if (!command) return finish({ outcome: { ok: false, error: `${entry.bot.name} doesn't have /${asked.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] });
     return finish(runPreview(entry, (ctx) => command.run({ ...ctx, options: asked.options })));
   }
+  if (asked.kind === "interaction" && asked.modal) {
+    const answered = [...Object.values(asked.fields ?? {}), ...Object.values(asked.selected ?? {}).flat(), ...Object.entries(asked.checked ?? {}).filter(([, on]) => on).map(([id]) => id)];
+    return finish(runPreview(entry, () => [{ type: "reply", message: { content: `📝 Thanks for applying, ${speaker}: ${answered.join(" · ")}`, ephemeral: true } }]));
+  }
   if (asked.kind === "interaction" && asked.fields) {
     return finish(runPreview(entry, () => [{ type: "reply", message: { content: `Thanks for the feedback, ${speaker}: “${Object.values(asked.fields!).join(" ")}”`, ephemeral: true } }]));
   }
-  if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, ctx)));
+  if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, { ...ctx, values: asked.values })));
   if (asked.kind === "schedule") {
     const schedule = mockRuns.schedules(id, entry.kind).find((candidate) => candidate.name === asked.schedule);
     if (!schedule) return finish({ outcome: { ok: false, error: `No schedule or alarm named "${asked.schedule}": the bot hasn't set it, and its manifest has none`, reason: "request", wallMs: 0, logs: [] }, actions: [] });
@@ -315,14 +361,16 @@ export const mockApi: Api = {
     const entry = find(id);
     // Welcome and general bots read ordinary messages; the others work with commands and buttons.
     const handlers: CheckResult["handlers"] = entry.kind === "welcome" || entry.kind === "general" ? ["message", "command"] : ["command", "interaction"];
-    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) }, handlers };
+    // A bot with /rules has the form its rules' button opens.
+    const modals = entry.commands.includes("rules") ? { modals: clone(MODALS) } : {};
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals }, handlers };
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),
   async uploadPreviewFile(id, file, options) {
     await latency();
     find(id);
-    if (file.size > 10 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 10 MB at most, as on Discord");
+    if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 20 MB at most, as on Discord");
     return mockRuns.upload(file, options);
   },
   // The test data, as a kv table of what the mock bot keeps.
@@ -437,6 +485,35 @@ export const mockApi: Api = {
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
   },
+  async serverProfile(id) {
+    await latency();
+    return serverProfileOf(find(id));
+  },
+  async saveServerProfile(id, patch) {
+    await latency();
+    const entry = find(id);
+    if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
+    if (patch === null) entry.profile = null;
+    else {
+      const name = patch.displayName?.trim();
+      if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
+      if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
+      if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
+      for (const image of [patch.avatar, patch.banner]) {
+        if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");
+      }
+      const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
+      entry.profile = {
+        displayName: patch.displayName === undefined ? before.displayName : name || null,
+        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
+        bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    save(state);
+    return serverProfileOf(entry);
+  },
   async bind(id, guildId, channelId) {
     await latency();
     const entry = find(id);
@@ -457,9 +534,14 @@ export const mockApi: Api = {
     touch(entry);
   },
 
-  async events(id) {
+  async events(id, _cursor, options) {
     await latency();
-    return { items: clone(find(id).events.slice(0, 50)), nextCursor: null };
+    // As the server: with hideIgnored, a page of only what shows, saying whether it left any out of what it covers.
+    const events = find(id).events;
+    if (!options?.hideIgnored) return { items: clone(events.slice(0, 50)), nextCursor: null };
+    const shown = events.filter((event) => !wasIgnored(event)).slice(0, 50);
+    const reach = shown.length === 50 ? shown[49].at : -Infinity;
+    return { items: clone(shown), nextCursor: null, hidden: events.some((event) => wasIgnored(event) && event.at >= reach) };
   },
   async logs(id, cursor) {
     countCall("logs");

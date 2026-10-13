@@ -3,9 +3,9 @@ import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
-  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema,
+  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
+  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -85,7 +85,7 @@ export const realApi: Api = {
     });
     if (!response.ok) {
       const value = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
-      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 10 MB at most, as on Discord." : "The file didn't upload. Try again."));
+      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 20 MB at most, as on Discord." : "The file didn't upload. Try again."));
     }
     return previewFileSchema.parse(await response.json());
   },
@@ -116,7 +116,10 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}/bindings/${enc(guildId)}/${enc(channelId)}`);
   },
 
-  events: (id, cursor) => json(pageSchema(activitySchema), "GET", `/api/bots/${enc(id)}/events${cursor ? `?cursor=${enc(cursor)}` : ""}`),
+  events: (id, cursor, options) => {
+    const query = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(options?.hideIgnored ? { ignored: "hide" } : {}) }).toString();
+    return json(eventPageSchema, "GET", `/api/bots/${enc(id)}/events${query ? `?${query}` : ""}`);
+  },
   logs: (id, cursor) => json(pageSchema(logSchema), "GET", `/api/bots/${enc(id)}/logs${cursor ? `?cursor=${enc(cursor)}` : ""}`),
   live(id, onMessage) {
     // The server ends the stream after a while; EventSource reconnects by itself.
@@ -178,14 +181,25 @@ export const realApi: Api = {
   async disconnectApp(appId) {
     await request("DELETE", `/api/apps/${enc(appId)}`);
   },
+  serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
+  saveServerProfile: (id, patch) =>
+    patch === null ? json(serverProfileSchema, "DELETE", `/api/bots/${enc(id)}/profile`) : json(serverProfileSchema, "PUT", `/api/bots/${enc(id)}/profile`, patch),
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
 
   ops: {
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
     bots: async () => (await json(rowsOf(opsBotSchema), "GET", "/api/ops/bots")).rows,
     signupsDaily: async (days) => (await json(rowsOf(opsSignupSchema), "GET", `/api/ops/signups_daily?days=${days}`)).rows,
-    eventsHourly: async (hours) => (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?hours=${hours}`)).rows,
+    eventsHourly: async (range) =>
+      (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?${range.by === "day" ? `by=day&days=${range.days}` : `by=hour&hours=${range.hours}`}`)).rows,
     findings: async (days) => (await json(rowsOf(opsFindingSchema), "GET", `/api/ops/findings?days=${days}`)).rows,
     health: () => json(opsHealthSchema, "GET", "/api/ops/health"),
+    daily: async (days) => (await json(rowsOf(opsDaySchema), "GET", `/api/ops/daily?days=${days}`)).rows,
+    servers: async () => (await json(rowsOf(opsServerSchema), "GET", "/api/ops/servers")).rows,
+    botInsights: (filter = {}) => {
+      const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      return json(opsBotInsightsSchema, "GET", `/api/ops/bot_insights${query.size ? `?${query}` : ""}`);
+    },
+    cohorts: async (weeks) => (await json(rowsOf(opsCohortSchema), "GET", `/api/ops/cohorts?weeks=${weeks}`)).rows,
   },
 };

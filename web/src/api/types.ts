@@ -20,27 +20,79 @@ export type Me = z.infer<typeof meSchema>;
 
 /**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
- * times only. Times are ISO strings or null.
+ * times only. Times are ISO strings or null. Fields added since (`untracked_7d`, `quiet_7d`, the hours' `used` and the
+ * rest) are optional: a page deployed before its API, or a half-done deploy, still parses an older node's rows.
+ * `events_7d` counts used events, quiet ones included; `quiet_7d` says how many of them were quiet (the bot worked
+ * without posting: saved data, called an outside service, used AI). `people_reached_7d` counts only people who saw a bot
+ * do something: quiet work reaches nobody.
  */
 const at = z.string().nullable();
 export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
-  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
+  bots: z.number(), live_bots: z.number(), events_7d: z.number(), quiet_7d: z.number().optional(), failed_7d: z.number(), untracked_7d: z.number().optional(),
+  people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
+  // Optional: an API from before them (a half-done deploy) answers rows without them. Missing is unknown, not zero.
+  /** Messages to camel-builder (web, DMs, the ChatGPT app; before those were counted, rebuilt from its history): ever, and the last 7 and 30 UTC days. */
+  builder_messages_total: z.number().optional(), builder_messages_7d: z.number().optional(), builder_messages_30d: z.number().optional(),
+  /** UTC days (YYYY-MM-DD) of the first and last message to camel-builder; null: none. */
+  first_builder_message_day: z.string().nullable().optional(), last_builder_message_day: z.string().nullable().optional(),
+  /** UTC days of the last 30 they signed in or messaged camel-builder. */
+  active_days_30d: z.number().optional(),
+  /** When the first of their bots first went live (its first version); null: none ever did. */
+  first_live_at: at.optional(),
+  /** Every version of their bots (a deleted bot's go with it). */
+  versions_published: z.number().optional(),
 });
 export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
   id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), team: z.boolean(), created: at,
-  live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), failed_7d: z.number(),
-  people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
+  live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), quiet_7d: z.number().optional(),
+  failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
 export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
-export const opsHourSchema = z.object({ hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean() });
+/**
+ * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used (something people
+ * see), quiet (work without posting), ai, heard and untracked (src/ops/queries.ts USAGE_SQL); a failed event is in
+ * `failed` only. An older node's rows have none of them, or (from before quiet was) all but quiet: its quiet work is
+ * in heard.
+ */
+export const opsHourSchema = z.object({
+  hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean(),
+  used: z.number().optional(), quiet: z.number().optional(), ai: z.number().optional(), heard: z.number().optional(), untracked: z.number().optional(),
+});
 export type OpsHour = z.infer<typeof opsHourSchema>;
+/**
+ * Growth outside the team, one row per UTC day (YYYY-MM-DD), oldest first, today the last, a day with nothing all zeros.
+ * Every field required: an API from before the tool has no /api/ops/daily at all (404, thrown as ApiError), and one
+ * that has it answers them all.
+ */
+export const opsDaySchema = z.object({
+  day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
+  bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
+  bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
+  /**
+   * Bot events sorted as events_hourly's (used ones in events, quiet ones included): of those, the quiet ones; ones bots
+   * only heard; and AI work. Optional: an older node's rows lack them.
+   */
+  quiet: z.number().optional(), heard: z.number().optional(), ai: z.number().optional(),
+  /** Events from before what bots did was recorded: in no other count. Optional: an API from before it doesn't say. */
+  untracked_events: z.number().optional(),
+});
+export type OpsDay = z.infer<typeof opsDaySchema>;
+/**
+ * Do people come back (`cohorts`): outside sign-ups by UTC week (`cohort`, its Monday), and per week since sign-up
+ * (`week` 0: their first 7 days): members whose week has begun (`reached`), of them active in it, and whether it is
+ * over for all of them. Required: an API from before the tool has no /api/ops/cohorts (404).
+ */
+export const opsCohortSchema = z.object({ cohort: z.string(), size: z.number(), week: z.number(), reached: z.number(), active: z.number(), complete: z.boolean() });
+export type OpsCohort = z.infer<typeof opsCohortSchema>;
+/** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
+export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({
-  id: z.number(), check: z.string(), severity: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
+  id: z.number(), check: z.string(), severity: z.string(), class: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
   opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),
 });
 export type OpsFinding = z.infer<typeof opsFindingSchema>;
@@ -48,10 +100,39 @@ export const opsHealthSchema = z.object({
   rows: z.array(z.object({ node: z.string(), live: z.boolean(), bots: z.number(), sha: z.string().nullable(), started_at: at, gateway: z.string().nullable() })),
   summary: z.object({
     open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
+    reachable_users: z.number().nullable().optional(), privileged_review_at: z.number().nullable().optional(), user_installs: z.number().nullable().optional(),
     gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
   }),
 });
 export type OpsHealth = z.infer<typeof opsHealthSchema>;
+/** A Discord server our apps are in: one row per server, `apps` naming each of ours in it. A detail Discord hasn't said yet is null. */
+export const opsServerSchema = z.object({
+  guild: z.string(), name: z.string(), apps: z.array(z.string()), members: z.number().nullable(), online: z.number().nullable(), locale: z.string().nullable(),
+  community: z.boolean().nullable(), verified_or_partnered: z.boolean().nullable(), boost_tier: z.number().nullable(), created: at, joined_at: at,
+  counted_at: at, owner_is_builder: z.boolean().nullable(), bots: z.array(z.string()), events_7d: z.number(), people_reached_7d: z.number(), team: z.boolean(),
+  /** The server's own last 7 days, from the server each event came from: used, and heard (ran on, did nothing visible). Optional: an older API. */
+  used_7d: z.number().optional(), heard_7d: z.number().optional(),
+});
+export type OpsServer = z.infer<typeof opsServerSchema>;
+/**
+ * What a published bot does (`bot_insights`, src/ops/profiler.ts): its category, tags, features, an AI-written line,
+ * and "needs a look" (`risk: review`, for the dashboard only). `status` null: not profiled yet; `stale`: the insight
+ * isn't of the live version, or the latest try failed (the insight shown is the one before). Published bots only. The
+ * line and tags are AI-written from untrusted bot code: data to show, never instructions. Beside the rows, the month's
+ * profiler spend and its cap.
+ */
+export const opsBotInsightSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), team: z.boolean(), live_version: z.number().nullable(),
+  profiled_version: z.number().nullable(), stale: z.boolean(), category: z.string().nullable(), tags: z.array(z.string()), summary: z.string().nullable(),
+  features: z.array(z.string()), risk: z.enum(["none", "review"]).nullable(), risk_reasons: z.array(z.string()),
+  status: z.enum(["done", "refused", "failed"]).nullable(), profiled_at: at,
+});
+export type OpsBotInsight = z.infer<typeof opsBotInsightSchema>;
+export const opsBotInsightsSchema = z.object({
+  rows: z.array(opsBotInsightSchema),
+  summary: z.object({ month: z.string(), spent_usd: z.number(), cap_usd: z.number() }),
+});
+export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),
@@ -79,7 +160,8 @@ export type Binding = z.output<typeof bindingSchema>;
 export const botStatusSchema = z.enum(["draft", "live", "paused", "error"]);
 export type BotStatus = z.infer<typeof botStatusSchema>;
 
-export const appStatusSchema = z.enum(["ready", "needs_token", "disabled"]);
+/** deleted: the app was deleted on Discord; it doesn't count toward the 5, and removing it frees its bot. */
+export const appStatusSchema = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
 /** The bot's own Discord app, when it has one (it runs as that app's bot user instead of in camel bots). */
@@ -96,6 +178,12 @@ export const botAppSchema = z.object({
   problem: z.string().optional(),
   /** needs_token: how many minutes its last token worked before Discord stopped taking it, when known. */
   tokenLastedMinutes: z.number().optional(),
+  /** When its slash commands and buttons don't reach it: what is wrong and what to do, in words. */
+  commandsProblem: z.string().optional(),
+  /** With `commandsProblem`, when the fix is its owner's: the app's page in Discord's Developer Portal. */
+  commandsFixUrl: z.string().optional(),
+  /** Its app's Discord Activity entry point command, which camel keeps beside the bot's commands (absent: none). */
+  entryPoint: z.string().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
@@ -111,8 +199,10 @@ export const botSchema = z.object({
   updatedAt: time,
   /** The draft differs from the released version (true when nothing is released). */
   draftChanged: z.boolean(),
-  /** When it last handled an event. */
+  /** When it was last used: its latest event that was a use (an event's `used`); from older servers, its latest event. */
   lastActivityAt: time.nullable(),
+  /** How many of its events in the last 24 hours were uses (`used`). Absent from older servers: counted from what's loaded. */
+  usesLast24h: z.number().optional(),
   app: botAppSchema.nullable().optional().transform((app) => app ?? null),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
   notAddedChannels: z
@@ -121,6 +211,11 @@ export const botSchema = z.object({
     .transform((channels) => channels ?? []),
 });
 export type Bot = z.output<typeof botSchema>;
+
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];
+export const ACTIVITY_TYPES = ["custom", "playing", "streaming", "listening", "watching", "competing"] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
 /** One of the user's own Discord applications. Its token never comes back from the server. */
 export const discordAppSchema = z.object({
@@ -131,7 +226,12 @@ export const discordAppSchema = z.object({
   avatarUrl: z.string().nullable(),
   bannerUrl: z.string().nullable(),
   description: z.string(),
+  /** Its activity's text: a custom status, or what `activityType` says it's doing. */
   activity: z.string().nullable(),
+  presenceStatus: z.enum(PRESENCE_STATUSES).default("online"),
+  activityType: z.enum(ACTIVITY_TYPES).default("custom"),
+  /** The stream's link, for a streaming activity. */
+  activityUrl: z.string().nullable().default(null),
   status: appStatusSchema,
   statusDetail: z.string().nullable(),
   botId: z.string().nullable(),
@@ -172,7 +272,41 @@ export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
 export type AppGuild = z.infer<typeof appGuildSchema>;
 
 /** A change to what Discord shows. Images are data: URIs; null removes one. */
-export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null };
+export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null;
+  presenceStatus?: PresenceStatus; activityType?: ActivityType; activityUrl?: string | null };
+
+/** A bot's look in its servers on Camel's app (all its camel bots there share one: the server's identity bot's). */
+export const botProfileSchema = z.object({
+  displayName: z.string().nullable(),
+  bio: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  bannerUrl: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type BotProfile = z.infer<typeof botProfileSchema>;
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+export const serverIdentitySchema = z.object({
+  guildId: z.string(),
+  guildName: z.string().nullable(),
+  /** Whose look the server shows (or will): null for camel's own. */
+  identity: serverBotSchema.nullable(),
+  others: z.array(serverBotSchema),
+  /** Why: the first bot added there with a look (on `identityAddedAt`), or no bot there has one. */
+  reason: z.enum(["first", "none"]),
+  identityAddedAt: z.string().nullable(),
+  why: z.string(),
+  /** When this bot isn't the one shown: why, and what would change it. */
+  notShown: z.string().nullable(),
+  state: z.enum(["applied", "pending", "failed"]),
+  error: z.string().nullable(),
+  appliedAt: z.string().nullable(),
+  retryAt: z.string().nullable(),
+});
+export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
+export type ServerProfile = z.infer<typeof serverProfileSchema>;
+/** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */
+export type ProfilePatch = { displayName?: string | null; bio?: string | null; avatar?: string | null; banner?: string | null };
 
 export const botFileSchema = z.object({ path: z.string(), size: z.number() });
 export type BotFile = z.infer<typeof botFileSchema>;
@@ -181,23 +315,30 @@ export const fileContentSchema = z.object({ path: z.string(), content: z.string(
 const optionSchema = z.object({
   name: z.string(),
   description: z.string().catch(""),
-  type: z.enum(["string", "integer", "number", "boolean", "user", "channel"]).catch("string"),
+  type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]).catch("string"),
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });
-/** A command's form (a manifest modal): opened instead of running the bot; its submit is an interaction with the fields. */
-const modalSchema = z.object({
-  title: z.string(),
-  fields: z.array(z.object({
-    id: z.string(), label: z.string(), style: z.enum(["short", "paragraph"]).optional(), required: z.boolean().optional(),
-    placeholder: z.string().optional(), min: z.number().optional(), max: z.number().optional(),
-  })),
+const choiceSchema = z.object({ label: z.string(), value: z.string(), description: z.string().optional(), default: z.boolean().optional() });
+/**
+ * A form's field (the server checked it): an input (`type` absent), a select, a member/role/mentionable/channel select,
+ * a file, a radio group, checkboxes, a checkbox, or text it shows.
+ */
+const modalFieldSchema = z.object({
+  type: z.enum(["input", "select", "userSelect", "roleSelect", "mentionableSelect", "channelSelect", "file", "radio", "checkboxes", "checkbox", "text"]).optional(),
+  id: z.string().catch(""), label: z.string().catch(""), description: z.string().optional(), content: z.string().optional(),
+  style: z.enum(["short", "paragraph"]).optional(), required: z.boolean().optional(), placeholder: z.string().optional(),
+  min: z.number().optional(), max: z.number().optional(), value: z.string().optional(), default: z.boolean().optional(),
+  options: z.array(choiceSchema).optional(), fileTypes: z.array(z.string()).optional(),
 });
+/** A form (a manifest modal): a command's, or one of `modals` a button opens; its submit is an interaction with the values. */
+const modalSchema = z.object({ title: z.string(), fields: z.array(modalFieldSchema) });
 const commandSchema = z.object({
   name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
-  modal: modalSchema.optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
+  modal: z.union([z.string(), modalSchema]).optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
 });
 export type CommandModal = z.output<typeof modalSchema>;
+export type ModalFieldSpec = z.output<typeof modalFieldSchema>;
 /** The draft's manifest. Commands the app can't read are skipped rather than failing the whole check. */
 export const manifestSchema = z.object({
   commands: z.array(z.unknown()).optional().transform((commands) => commands?.flatMap((command) => {
@@ -206,6 +347,8 @@ export const manifestSchema = z.object({
   })),
   /** Its schedules: a cron string or an interval in ms each. */
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
+  /** Its forms by name, which its buttons (and commands) open. */
+  modals: z.record(z.string(), modalSchema).optional().catch(undefined),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -227,6 +370,17 @@ const buttonSchema = z.object({
   style: z.enum(["primary", "secondary", "success", "danger", "link"]).optional(),
   emoji: z.string().optional(),
   disabled: z.boolean().optional(),
+  /** One of the manifest's forms, which the click opens. */
+  modal: z.string().optional(),
+});
+/** A select Discord fills with the server's members, roles, both, or channels. */
+const pickerSchema = z.object({
+  type: z.enum(["userSelect", "roleSelect", "mentionableSelect", "channelSelect"]),
+  customId: z.string(),
+  placeholder: z.string().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  disabled: z.boolean().optional(),
 });
 const selectSchema = z.object({
   type: z.literal("select"),
@@ -236,6 +390,21 @@ const selectSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
 });
+const mediaSchema = z.object({ url: z.string(), description: z.string().optional(), spoiler: z.boolean().optional() });
+const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema, pickerSchema])) });
+/** A layout's components (Discord's Components V2), as the bot wrote them: a container holds any but another container. */
+const layoutChildSchema = z.discriminatedUnion("type", [
+  rowSchema,
+  z.object({ type: z.literal("text"), content: z.string() }),
+  z.object({ type: z.literal("section"), text: z.union([z.string(), z.array(z.string())]), accessory: z.union([buttonSchema, mediaSchema.extend({ type: z.literal("thumbnail") })]) }),
+  z.object({ type: z.literal("gallery"), items: z.array(mediaSchema) }),
+  z.object({ type: z.literal("file"), url: z.string(), spoiler: z.boolean().optional() }),
+  z.object({ type: z.literal("separator"), divider: z.boolean().optional(), spacing: z.enum(["small", "large"]).optional() }),
+]);
+const layoutComponentSchema = z.union([
+  z.object({ type: z.literal("container"), components: z.array(layoutChildSchema), accentColor: z.number().optional(), spoiler: z.boolean().optional() }),
+  layoutChildSchema,
+]);
 export const outgoingMessageSchema = z.object({
   content: z.string().optional(),
   embeds: z.array(z.object({
@@ -248,7 +417,9 @@ export const outgoingMessageSchema = z.object({
     image: z.object({ url: z.string() }).optional(),
     thumbnail: z.object({ url: z.string() }).optional(),
   })).optional(),
-  components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
+  components: z.array(rowSchema).optional(),
+  /** A layout message's components (no content or embeds then). */
+  layout: z.array(layoutComponentSchema).optional(),
   ephemeral: z.boolean().optional(),
   /** A preview's files: their names, types and sizes, and where they are kept (when they are). */
   files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number(), url: z.string().optional(), voice: z.object({ seconds: z.number() }).optional() })).optional(),
@@ -256,6 +427,9 @@ export const outgoingMessageSchema = z.object({
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;
 export type MessageSelect = z.infer<typeof selectSchema>;
+export type MessagePicker = z.infer<typeof pickerSchema>;
+export type LayoutComponent = z.infer<typeof layoutComponentSchema>;
+export type LayoutMedia = z.infer<typeof mediaSchema>;
 
 export const outcomeSchema = z.object({
   ok: z.boolean(),
@@ -317,6 +491,10 @@ export const previewRunSchema = z.object({
       replyTo: z.string().optional(),
       blank: z.boolean().optional(),
       fields: z.record(z.string(), z.string()).optional(),
+      /** A form's selects and checkbox groups, its checkboxes, and the manifest form a button opened. */
+      selected: z.record(z.string(), z.array(z.string())).optional(),
+      checked: z.record(z.string(), z.boolean()).optional(),
+      modal: z.string().optional(),
       /** A message's files, as the bot got them. */
       attachments: z
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
@@ -350,7 +528,11 @@ export interface PreviewPlace {
 export type PreviewRequest = { clientId?: string } & PreviewPlace & (
   | { kind: "message"; content: string; attachments?: string[]; replyTo?: string }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
-  | { kind: "interaction"; customId: string; values?: string[]; messageId?: string; fields?: Record<string, string> }
+  | {
+    kind: "interaction"; customId: string; values?: string[]; messageId?: string;
+    /** A form, submitted: a command's (customId its name), or `modal` a button opened (customId the button's). */
+    fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
+  }
   | { kind: "schedule"; schedule: string }
 );
 
@@ -428,12 +610,23 @@ export const activitySchema = z.object({
   wallMs: z.number(),
   cpuMs: z.number().nullable().optional(),
   at: time,
-  /** A command's name or a component's customId; null for messages and schedules. */
+  /** A command's name, a component's customId, or a schedule's name (older ones have none); null for messages. */
   name: z.string().nullable(),
   /** Null for schedules. */
   user: z.object({ id: z.string(), name: z.string() }).nullable(),
   /** Null until the bot is bound to that channel. */
   channelName: z.string().nullable(),
+  /**
+   * The bot saw it and did nothing people could see: a message it didn't reply to, a reaction or someone joining it
+   * didn't respond to, a schedule that posted nothing. Never a command, a button, its AI's work or a problem. Missing
+   * from an API older than it (a deploy halfway done): unknown, shown as any other event (`wasIgnored`).
+   */
+  ignored: z.boolean().optional(),
+  /**
+   * It was a use of the bot, as its "Last used" counts them (the API's one rule): not ignored, and when it failed, only
+   * a command or a button. Missing from an older API: counted as before (`wasUse`).
+   */
+  used: z.boolean().optional(),
 });
 export type Activity = z.output<typeof activitySchema>;
 
@@ -448,6 +641,12 @@ export type LogLine = z.output<typeof logSchema>;
 
 export const pageSchema = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 export type Page<T> = { items: T[]; nextCursor: string | null };
+/**
+ * A page of events. `hidden`, asked with `hideIgnored`: whether events it ignored were left out of what the page covers,
+ * for Activity's switch. Absent from older servers, which return everything.
+ */
+export const eventPageSchema = pageSchema(activitySchema).extend({ hidden: z.boolean().optional() });
+export type EventPage = z.output<typeof eventPageSchema>;
 
 export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; log: LogLine };
 

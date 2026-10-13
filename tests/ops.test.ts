@@ -1,16 +1,21 @@
 // Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ answers only the operator's bearer
 // token (and is not there without one), and never answers tokens, client secrets, sessions or people's messages unless
-// asked for the builder's messages (which is recorded); the watcher opens one finding per issue, emails it once, and
-// once more when it resolves. A real node on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+// asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
+// a platform fault once, and once more when it resolves, and puts everything else in the daily digest only. A real node
+// on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+import { readFileSync } from "node:fs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CamelRun } from "../src/app/camelrun.ts";
+import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
+import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
-import { builderTurns } from "../src/ops/queries.ts";
-import { camelRunSpend, detect, digest, guilds, notify, reconcile, refreshExternal, sendDigest, type Finding } from "../src/ops/watcher.ts";
+import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
+import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { channelVisibility } from "../src/discord/visibility.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -78,6 +83,8 @@ await db.query("update discord_bots set app = '600000000000000001' where bot = '
 await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node) values ('b0123456789abcdef', 1, 'message', false, $1, 5, 'ops-node')`,
   [`TypeError: x is undefined (with ${SECRETS.botToken})`]);
 await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+// And as builder_daily counted it (Builder.admit), from the web today.
+await db.query("insert into builder_daily (owner, day, source, messages) values ($1, (now() at time zone 'utc')::date, 'web', 1)", [ANA.id]);
 camelRun.agent(session.agentId)!.history = [
   { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 10_000 },
   { role: "assistant", content: [{ type: "toolCall", name: "list_bots", arguments: {} }], stopReason: "toolUse", usage: { cost: { total: 0.01 } }, timestamp: Date.now() - 8_000 },
@@ -122,25 +129,61 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   const [user] = bodies.users.users;
   assert.equal(user.id, ANA.id);
   assert.equal(user.bots, 1);
-  assert.equal(user.builderTurns, 1);
-  assert.equal(user.failed24h, 1);
+  assert.equal(user.builderMessages, 1);
+  // Its one event failed: no use, nothing heard.
+  assert.deepEqual([user.used24h, user.failed24h, user.heard24h], [0, 1, 0]);
   assert.ok(user.lastSeenAt, "signing in counts as being seen");
   assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
   const { bot } = bodies["bots/mochi"];
-  assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper (fast)"], tools: [] });
+  assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper"], tools: [] });
   assert.equal(bot.app.status, "needs_token");
+  assert.deepEqual(bot.last24h, { used: 0, quiet: 0, failed: 1, heard: 0 });
   assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);
   assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
   const builder = bodies["builder/Ana"];
   assert.equal(builder.content, false);
+  assert.deepEqual([builder.sends.total, builder.sends.lastDay], [1, new Date().toISOString().slice(0, 10)]);
   assert.equal(builder.turns.length, 1);
   assert.deepEqual(builder.turns[0].tools, [{ name: "list_bots", error: "camelRun didn't answer" }]);
   assert.equal(builder.turns[0].costUsd, 0.03);
   assert.equal(builder.turns[0].prompt, undefined);
   assert.equal(bodies["signups?since=24h"].funnel.signups, 1);
+  assert.equal(bodies["signups?since=24h"].users[0].firstBuilderDay, new Date().toISOString().slice(0, 10));
+  assert.ok(bodies["signups?since=24h"].users[0].firstBuilderAt, "ops_events still has the first message's time");
   assert.equal(bodies.health.nodes[0].node, "ops-node");
   assert.equal((await ops("bots/nobody")).status, 404);
   assert.equal((await ops("errors?since=forever")).status, 400);
+});
+
+test("budget: a person's daily AI budget for each bot, everyone's or their own, set by POST and recorded", async () => {
+  const post = (body: unknown) => ops("budget", TOKEN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const read = async () => (await ops(`budget/${ANA.id}`)).json();
+  let body = await read();
+  assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: 1, dailyUsd: 1 });
+  assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
+
+  const set = await post({ user: "Ana", usd: 2, author: "illiana" });
+  assert.equal(set.status, 200);
+  body = await set.json();
+  assert.deepEqual({ user: body.user.id, ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { user: ANA.id, ownUsd: 2, dailyUsd: 2 });
+  assert.equal(Number((await db.query("select ai_daily_usd from users where id = $1", [ANA.id])).rows[0].ai_daily_usd), 2);
+  const { rows: [event] } = await db.query("select detail from ops_events where kind = 'ai_budget_set' and subject = $1 order by id desc limit 1", [ANA.id]);
+  assert.deepEqual(event.detail, { usd: 2, before: null, author: "illiana" });
+
+  // Back to everyone's.
+  body = await (await post({ user: ANA.id, usd: null, author: "illiana" })).json();
+  assert.deepEqual({ ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, dailyUsd: 1 });
+  const { rows: [cleared] } = await db.query("select detail from ops_events where kind = 'ai_budget_set' and subject = $1 order by id desc limit 1", [ANA.id]);
+  assert.deepEqual(cleared.detail, { usd: null, before: 2, author: "illiana" });
+
+  // Refused: not a number, nothing or too much, nobody, no author; and only with the operator's token.
+  for (const bad of [{ user: "Ana", usd: "2", author: "x" }, { user: "Ana", usd: 0, author: "x" }, { user: "Ana", usd: 51, author: "x" }, { user: "Ana", usd: 2 }]) {
+    assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await post({ user: "nobody", usd: 2, author: "x" })).status, 404);
+  assert.equal((await ops("budget", "wrong", { method: "POST", body: JSON.stringify({ user: "Ana", usd: 2, author: "x" }) })).status, 401);
+  assert.equal((await ops("budget/nobody")).status, 404);
+  assert.equal((await db.query("select ai_daily_usd from users where id = $1", [ANA.id])).rows[0].ai_daily_usd, null);
 });
 
 test("the builder's messages come only with content=1, and each such read is recorded", async () => {
@@ -164,47 +207,113 @@ test("a turn's summary: tools, errors, time and cost, and text only when asked",
   assert.equal(routeOf("/api/bots/b0123456789abcdef/versions/12/files"), "/api/bots/:id/versions/:id/files");
 });
 
-test("the watcher opens one finding per issue, emails it once, and once more when it resolves", async () => {
+test("USAGE_SQL: one bucket per event; quiet work (worked, nothing people see) apart from use people see", async () => {
+  // [kind, ok, acted, worked] and its bucket.
+  const cases: Array<[string, boolean, boolean | null, boolean | null, string]> = [
+    // A failure is a failure, whatever it did; an agent's turn and its tool calls are AI work.
+    ["message", false, true, true, "failed"], ["schedule", false, false, true, "failed"],
+    ["agent", true, false, true, "ai"], ["tool", true, null, null, "ai"],
+    // A person chose to use the bot: used, whatever it then did.
+    ["command", true, false, false, "used"], ["command", true, false, true, "used"], ["interaction", true, null, null, "used"],
+    // Something people see, saved or not.
+    ["message", true, true, false, "used"], ["reaction", true, true, true, "used"], ["schedule", true, true, null, "used"],
+    // Nothing people see, but work: saved data, an outside call, AI, a schedule set.
+    ["message", true, false, true, "quiet"], ["reaction", true, false, true, "quiet"], ["member", true, false, true, "quiet"],
+    ["schedule", true, false, true, "quiet"], ["something-new", true, false, true, "quiet"],
+    // Nothing at all; or from a node that recorded acted but not yet worked.
+    ["message", true, false, false, "heard"], ["member", true, false, false, "heard"], ["schedule", true, false, null, "heard"],
+    // From before acted was recorded.
+    ["message", true, null, null, "untracked"], ["schedule", true, null, null, "untracked"],
+  ];
+  const { rows } = await db.query(`select ${USAGE_SQL("e")} as usage from jsonb_to_recordset($1::jsonb) as e(i int, kind text, ok boolean, acted boolean, worked boolean) order by e.i`,
+    [JSON.stringify(cases.map(([kind, ok, acted, worked], i) => ({ i, kind, ok, acted, worked })))]);
+  assert.deepEqual(rows.map(row => row.usage), cases.map(entry => entry[4]));
+});
+
+test("the watcher opens one finding per issue; only a platform fault is emailed, once, and once more when it resolves", async () => {
   sent.length = 0;
-  // Ana's own app needs a token: found, and found again next round (one finding, one email).
+  // Ana's own app needs a token: found, and found again next round (one finding), a user fault: never emailed alone.
   const appStatus = async () => (await detect(db)).filter(finding => finding.key.startsWith("app_status:"));
   const first = await appStatus();
   assert.ok(first.some(finding => finding.key === "app_status:600000000000000001"));
   assert.equal((await reconcile(db, first)).opened.length, first.length);
-  assert.equal((await notify(db, mail)).opened, first.length);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /\[camel-bots ops\]/);
-  assert.ok(!JSON.stringify(sent).includes(SECRETS.botToken));
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 });
   const again = await appStatus();
   assert.equal((await reconcile(db, again)).opened.length, 0);
-  assert.equal((await notify(db, mail)).opened, 0);
-  assert.equal(sent.length, 1);
-  const { rows: open } = await db.query("select count(*)::int as n from ops_findings where key = 'app_status:600000000000000001'");
-  assert.equal(open[0].n, 1);
-
-  // Fixed: still open while within RESOLVE_MS of last being seen, then resolved, with one note.
+  const { rows: open } = await db.query("select count(*)::int as n, min(class) as class, bool_or(emailed_at is not null) as emailed from ops_findings where key = 'app_status:600000000000000001'");
+  assert.deepEqual(open[0], { n: 1, class: "user_fault", emailed: false });
   await db.query("update discord_apps set status = 'ready', gateway_state = 'connected' where application_id = '600000000000000001'");
-  const fixed = await appStatus();
-  assert.deepEqual(fixed, []);
-  assert.equal((await reconcile(db, fixed)).resolved.length, 0);
-  assert.equal((await reconcile(db, fixed, 0)).resolved.some(finding => finding.key === "app_status:600000000000000001"), true);
+  assert.deepEqual(await appStatus(), []);
+  assert.equal((await reconcile(db, [], 0)).resolved.some(finding => finding.key === "app_status:600000000000000001"), true);
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 }, "nor its resolving");
+  assert.equal(sent.length, 0);
+
+  // A platform fault: emailed once, still open next round with nothing more, then one "resolved" email.
+  const fault: Finding = { key: "http_5xx:test", check: "http_5xx", severity: "warn", summary: "API: 7 5xx responses in 10 min" };
+  assert.equal((await reconcile(db, [fault])).opened.length, 1);
+  assert.equal((await notify(db, mail)).opened, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /\[camel-bots ops\] API: 7 5xx/);
+  assert.ok(!JSON.stringify(sent).includes(SECRETS.botToken));
+  assert.equal((await reconcile(db, [fault])).opened.length, 0);
+  assert.equal((await notify(db, mail)).opened, 0);
+  assert.equal((await reconcile(db, [])).resolved.length, 0, "within RESOLVE_MS of last seen");
+  assert.equal((await reconcile(db, [], 0)).resolved.some(finding => finding.key === "http_5xx:test"), true);
   assert.equal((await notify(db, mail)).resolved, 1);
   assert.match(sent[1].subject, /resolved/);
   assert.equal((await notify(db, mail)).resolved, 0);
-  assert.equal(sent.length, 2);
-
   // Broken again: a new finding, a new email.
-  await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
-  assert.equal((await reconcile(db, await appStatus())).opened.some(finding => finding.key === "app_status:600000000000000001"), true);
+  await reconcile(db, [fault]);
   await notify(db, mail);
   assert.equal(sent.length, 3);
+  await reconcile(db, [], 0);
+  await notify(db, mail);
+
+  // A user fault the runtime turns out to cause (bot_failures, reason host) becomes a platform fault while open: emailed then.
+  sent.length = 0;
+  const handler: Finding = { key: "bot_failures:test", check: "bot_failures", severity: "warn", summary: "@x: 5 of 6 events failed" };
+  await reconcile(db, [handler]);
+  assert.equal((await notify(db, mail)).opened, 0);
+  await reconcile(db, [{ ...handler, class: "platform_fault" }]);
+  assert.equal((await notify(db, mail)).opened, 1);
+  await reconcile(db, [{ ...handler }]);
+  const { rows: [kept] } = await db.query("select class from ops_findings where key = 'bot_failures:test' and resolved_at is null");
+  assert.equal(kept.class, "platform_fault", "not lowered while open");
+  await reconcile(db, [], 0);
+  await notify(db, mail);
+  await db.query("delete from ops_findings where key in ('http_5xx:test', 'bot_failures:test')");
+  await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
 });
 
-test("a one-off finding opens once ever and closes quietly; a finding to confirm waits before its email", async () => {
+test("every check has a class; a finding's own class wins; bot failures the runtime caused are a platform fault", async () => {
+  const source = readFileSync(new URL("../src/ops/watcher.ts", import.meta.url), "utf8");
+  const checks = new Set([...source.matchAll(/check: "([a-z0-9_]+)"/g)].map(match => match[1]));
+  assert.ok(checks.size >= 15, [...checks].join());
+  for (const check of checks) assert.ok(CHECK_CLASS[check], `${check} has no class in CHECK_CLASS`);
+  assert.deepEqual(
+    ["gateway", "gateway_missing", "inbox_backlog", "inbox_dropped", "http_5xx", "camelrun_spend"].map(check => classOf({ check })),
+    Array(6).fill("platform_fault"));
+  assert.deepEqual(["bot_failures", "app_status", "mass_moderation"].map(check => classOf({ check })), Array(3).fill("user_fault"));
+  assert.deepEqual(["funnel_drop", "builder_budget", "builder_refusals"].map(check => classOf({ check })), Array(3).fill("product_signal"));
+  assert.equal(classOf({ check: "silent_bot" }), "quiet");
+  assert.equal(classOf({ check: "camelrun_spend", class: "product_signal" }), "product_signal");
+  assert.equal(classOf({ check: "not_a_check_yet" }), "product_signal", "an unknown check is never emailed alone");
+
+  // 5 failures of 6 events: the handler's (code) is the owner's; the runtime's (host) is ours.
+  const insert = (bot: string, reason: string, n: number) => db.query(`
+    insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node) select $1, 1, 'command', false, $2, 'boom', 5, 'ops-node' from generate_series(1, $3)`, [bot, reason, n]);
+  await insert("b00000000000c0de", "code", 5);
+  await insert("b00000000000b057", "host", 5);
+  const found = (await detect(db)).filter(finding => finding.check === "bot_failures" && /c0de|b057/.test(finding.key));
+  assert.deepEqual(found.map(finding => [finding.key, classOf(finding)]).sort(), [["bot_failures:b00000000000b057", "platform_fault"], ["bot_failures:b00000000000c0de", "user_fault"]]);
+  await db.query("delete from bot_events where bot in ('b00000000000c0de', 'b00000000000b057')");
+});
+
+test("a one-off finding opens once ever and closes quietly; a platform fault to confirm waits before its email", async () => {
   sent.length = 0;
   const once: Finding = { key: "budget:test:2026-10-10", check: "builder_budget", severity: "warn", summary: "hit the budget", once: true };
   assert.equal((await reconcile(db, [once])).opened.length, 1);
-  assert.equal((await notify(db, mail)).opened, 1);
+  assert.equal((await notify(db, mail)).opened, 0, "a product signal: the digest's");
   await reconcile(db, [], 0);
   assert.equal((await reconcile(db, [once])).opened.length, 0, "never opened twice");
   await notify(db, mail);
@@ -247,13 +356,23 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
+  // Use and chatter apart: a reply, a message saved without a reply (quiet use, counted as used too), the agent turn it
+  // started, a message and a schedule only heard, one message from before acted was recorded; with the 7 failures, they
+  // add up to every event.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted, worked) values
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true, false), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false, true),
+    ('b0123456789abcdef', 1, 'agent', true, 5, 'ops-node', false, false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false, false), ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false, null),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null, null)`);
+
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T17:00:00Z")), false, "once a day");
   assert.equal(await sendDigest(db, mail, new Date("2026-10-11T09:00:00Z")), false, "not before 15:00 UTC");
   assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /daily/);
+  assert.match(sent[0].subject, /daily: .*, 2 used events,/);
   assert.match(sent[0].text, /Funnel/);
+  assert.match(sent[0].text, /Bot events: 13, 7 failed \(54%\)\. Of the rest, used: 2 \([^)]*\), 1 of them quietly \([^)]*\); AI working: 1 \(.*\); only heard: 2; not tracked yet: 1 \(/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 
@@ -299,6 +418,141 @@ test("a bot's sends refused for Missing Permissions are found: its role can't po
   await db.query("delete from bot_events where error like '%(50013)%'");
 });
 
+test("sign-in failing is found: critical while nobody signs in, warn while most fail; cancelled and old ones don't count, and it resolves once sign-ins work", async () => {
+  // Ana's sign-in above may have recorded hers: from nothing here.
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+  const found = async () => (await detect(db)).filter(finding => finding.check === "signin_failures");
+  const failed = (code: string, detail: Record<string, unknown>, n = 1, minutesAgo = 1) => db.query(`
+    insert into ops_events (kind, subject, detail, at) select 'signin_failed', $1, $2, now() - make_interval(mins => $3) from generate_series(1, $4)`,
+    [code, JSON.stringify(detail), minutesAgo, n]);
+  const completed = (n: number) => db.query(`
+    insert into ops_events (kind, subject, detail) select 'signin_completed', '30000000000000020' || g, '{"isNew":true,"ref":null}' from generate_series(1, $1) g`, [n]);
+  const refused = { stage: "token", status: 401, discordError: "invalid_client" };
+  // People backing out, and failures from before the window, aren't failing now; nor are two failures.
+  await failed("signin_cancelled", { stage: "callback", discordError: "access_denied" }, 5);
+  await failed("discord_refused", refused, 3, 20);
+  assert.deepEqual(await found(), []);
+  await failed("rate_limited", { stage: "me", status: 429 });
+  await failed("discord_refused", refused);
+  assert.deepEqual(await found(), []);
+  await failed("discord_refused", refused);
+  const [broken] = await found();
+  assert.deepEqual([broken?.key, broken?.severity, broken?.summary], ["signin_failures", "critical", "Sign-in: 3 failed, none succeeded in 15 min (top: discord_refused, invalid_client)"]);
+  assert.deepEqual(broken.detail, { failed: 3, completed: 0, byCode: { discord_refused: 2, rate_limited: 1 }, example: { stage: "token", status: 401, discordError: "invalid_client" } });
+  assert.equal((await reconcile(db, [broken])).opened.length, 1);
+
+  // Someone signs in: most still fail (3 of 4), a warn.
+  await completed(1);
+  const [most] = await found();
+  assert.deepEqual([most?.severity, most?.summary], ["warn", "Sign-in: 3 of 4 failed in 15 min (top: discord_refused, invalid_client)"]);
+  // Half or fewer fail: nothing, and the finding resolves.
+  await completed(2);
+  const fixed = await found();
+  assert.deepEqual(fixed, []);
+  assert.ok((await reconcile(db, fixed, 0)).resolved.some(finding => finding.key === "signin_failures"));
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+});
+
+test("sign-in failures before reaching Discord raise nothing, however many and with nobody signing in: anyone can call the callback", async () => {
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+  // A burst of garbage callbacks (no code or state), backing out, and unknown or old states.
+  await db.query(`
+    insert into ops_events (kind, subject, detail) select 'signin_failed', code, jsonb_build_object('stage', stage)
+    from (values ('invalid_callback', 'callback'), ('signin_cancelled', 'callback'), ('signin_expired', 'state')) failures (code, stage), generate_series(1, 20)`);
+  assert.deepEqual((await detect(db)).filter(finding => finding.check === "signin_failures"), []);
+  await db.query("delete from ops_events where kind = 'signin_failed'");
+});
+
+// Sign-ups by the hour, in a June of 2025 of their own: before anyone else here signed up, so only these count.
+const QUIET_AT = new Date("2025-06-18T20:00:00Z");
+let signups = 0;
+/** `n` new accounts `hoursAgo` before QUIET_AT (an id of `id` instead, for the team's). */
+const signup = async (hoursAgo: number, n = 1, id?: string) => {
+  for (let i = 0; i < n; i++) {
+    await db.query("insert into users (id, name, created_at) values ($1, 'New', $2)", [id ?? `4000000000000${String(signups++).padStart(5, "0")}`, new Date(QUIET_AT.getTime() - hoursAgo * 3600_000)]);
+  }
+};
+const clearSignups = () => db.query("delete from users where id like '4000000000000%' or id in ('pw_quiet', '300000000000000066')");
+
+test("sign-ups gone quiet are found against the same hours of the last 7 days, once a spell, and close quietly when someone signs up", async () => {
+  const TEAM = "300000000000000066";
+  // The first account 8 days back, then 5 in these hours on each of the 7 days, and the last 5 hours ago.
+  await signup(8 * 24);
+  for (let day = 1; day <= 7; day++) await signup(day * 24 + 2, 5);
+  await signup(5);
+  // The team's new accounts (on the list, or operator-made) aren't sign-ups.
+  await signup(1, 1, TEAM);
+  await signup(1, 1, "pw_quiet");
+  const [quiet] = await signupsQuiet(db, QUIET_AT, [TEAM]);
+  assert.deepEqual([quiet?.key, quiet?.severity, quiet?.once, quiet?.summary], [
+    "signups_quiet:2025-06-18T15:00:00.000Z", "warn", true, "No sign-ups in 4 h; usually ~5 by now (last 2025-06-18 15:00 UTC)",
+  ]);
+  assert.deepEqual(quiet.detail, { lastSignupAt: "2025-06-18T15:00:00.000Z", quietHours: 4, usual: 5, days: 7 });
+  assert.equal((await signupsQuiet(db, QUIET_AT)).length, 0, "without the list, the team's account is a sign-up");
+
+  // Emailed once; found again, nothing more.
+  sent.length = 0;
+  const emails = () => sent.filter(message => message.text.includes("No sign-ups"));
+  assert.equal((await reconcile(db, [quiet])).opened.length, 1);
+  await notify(db, mail);
+  assert.match(emails()[0]?.subject ?? "", /No sign-ups in 4 h/);
+  assert.equal((await reconcile(db, await signupsQuiet(db, QUIET_AT, [TEAM]))).opened.length, 0);
+
+  // Someone signs up: not found, so resolved, without a "resolved" email.
+  await signup(0.2);
+  const back = await signupsQuiet(db, QUIET_AT, [TEAM]);
+  assert.deepEqual(back, []);
+  assert.ok((await reconcile(db, back, 0)).resolved.some(finding => finding.key === quiet.key));
+  await notify(db, mail);
+  assert.equal(emails().length, 1);
+  // Found again in the same spell (as when the usual count dips under 4 and comes back): never opened twice.
+  await db.query("delete from users where id like '4000000000000%' and created_at > $1", [new Date(QUIET_AT.getTime() - 1800_000)]);
+  assert.equal((await reconcile(db, await signupsQuiet(db, QUIET_AT, [TEAM]))).opened.length, 0);
+  await clearSignups();
+});
+
+test("sign-ups gone quiet aren't found at night (few usual), or before 3 days since the first account", async () => {
+  // Night: one a day in these hours.
+  await signup(8 * 24);
+  for (let day = 1; day <= 7; day++) await signup(day * 24 + 2);
+  assert.deepEqual(await signupsQuiet(db, QUIET_AT), []);
+  await clearSignups();
+
+  // Busy hours, but only 2 days since the first account; a third day, and it is found.
+  await signup(2 * 24 + 5);
+  for (const day of [1, 2]) await signup(day * 24 + 2, 6);
+  assert.deepEqual(await signupsQuiet(db, QUIET_AT), []);
+  await signup(3 * 24 + 5);
+  await signup(3 * 24 + 2, 6);
+  const [quiet] = await signupsQuiet(db, QUIET_AT);
+  assert.deepEqual(quiet?.detail, { lastSignupAt: "2025-06-17T18:00:00.000Z", quietHours: 4, usual: 6, days: 3 });
+  await clearSignups();
+});
+
+test("a busy bot gone quiet is found; the messages a bot without a message handler ran for nothing don't count", async () => {
+  const BOT = "b00000000000000a5";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'dice', '{}')", [BOT]);
+  await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [BOT]);
+  await db.query("insert into bot_releases (bot, version) values ($1, 1)", [BOT]);
+  // Every hour for the week before its last event, 8 hours ago: steady, and silent past 6 hours and 3 times its lull.
+  const ran = (kind: string) => db.query(`
+    insert into bot_events (bot, version, kind, ok, wall_ms, node, at) select $1, 1, $2, true, 5, 'ops-node', now() - interval '8 hours' - make_interval(hours => h) from generate_series(0, 167) h`, [BOT, kind]);
+  const silent = async () => (await detect(db)).filter(finding => finding.key === `silent_bot:${BOT}`).map(finding => finding.summary);
+  // Its messages, none for 8 hours: its handlers not known, so they count.
+  await ran("message");
+  assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
+  // Slash commands only: those messages never ran anything, and it gets none now.
+  await db.query("update bot_versions set handlers = '{command}' where bot = $1", [BOT]);
+  assert.deepEqual(await silent(), []);
+  // Its commands count.
+  await ran("command");
+  assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
+  await db.query("delete from bot_events where bot = $1", [BOT]);
+  await db.query("delete from bot_releases where bot = $1", [BOT]);
+  await db.query("delete from bot_versions where bot = $1", [BOT]);
+  await db.query("delete from discord_bots where bot = $1", [BOT]);
+});
+
 test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
   const now = new Date("2026-10-10T12:00:00Z");
   let spent = 400;
@@ -334,7 +588,7 @@ test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, wit
 
 test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
   let reads = 0, count = 74;
-  const external = { guildCount: async () => { reads++; return count; } };
+  const external = { appReach: async () => { reads++; return { guilds: count, userInstalls: 7, userAuthorizations: 40 }; } };
   const day = new Date("2026-10-10T12:00:00Z");
   await refreshExternal(db, external, day);
   assert.deepEqual(await guilds(db), []);
@@ -353,6 +607,58 @@ test("the camel app's server count is read once a day, and found at 75 (critical
   assert.equal((await guilds(db))[0].severity, "critical");
   const health = await (await ops("health")).json() as any;
   assert.equal(health.guilds.count, 96);
+  assert.equal(health.guilds.userInstalls, 7);
+});
+
+test("the shared app's reach: its servers' members (GUILD_CREATE) summed, found at 7,500 and critical at 9,000 of the 10,000 review line", async () => {
+  const directory = new PgBotDirectory(db);
+  await directory.guildInstalled("100000000000000071", "Big", { memberCount: 6_000 });
+  await directory.guildInstalled("100000000000000072", "Small", { memberCount: 1_000 });
+  assert.deepEqual(await reach(db), []);
+  await directory.guildInstalled("100000000000000073", "Another", { memberCount: 600 });
+  // A GUILD_CREATE without a count keeps the last one; a server the app left counts no more.
+  await directory.guildInstalled("100000000000000072", "Small", undefined);
+  const [found] = await reach(db);
+  assert.equal(found.key, "reach:shared");
+  assert.equal(found.severity, "warn");
+  assert.match(found.summary, /reaches up to 7600 users in \d+ servers: Discord reviews Message Content and Server Members access from 10000/);
+  await directory.guildInstalled("100000000000000073", "Another", { memberCount: 2_000 });
+  assert.equal((await reach(db))[0].severity, "critical");
+  const health = await (await ops("health")).json() as any;
+  assert.equal(health.reach.users, 9_000);
+  assert.equal(health.reach.review, 10_000);
+  await directory.guildRemoved("100000000000000071");
+  assert.deepEqual(await reach(db), []);
+  await db.query("delete from discord_guilds where guild = any($1)", [["100000000000000071", "100000000000000072", "100000000000000073"]]);
+});
+
+test("a bot added to a channel its app's gateway sends obfuscated (it can't view it) is found until the channel comes in full", async () => {
+  const directory = new PgBotDirectory(db);
+  const SHARED = "b00000000000000c1", G = "100000000000000081", SECRET = "200000000000000081", OPEN = "200000000000000082", ELSE = "200000000000000083";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'lurker', '{}') on conflict do nothing", [SHARED]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [SHARED, G, [SECRET, OPEN]]);
+  const hidden = (id: string) => ({ id, guild_id: G, type: 0, name: "___hidden___", flags: 1 << 17, permission_overwrites: [{ id: G, type: 0, allow: "0", deny: "1024" }] });
+  // GUILD_CREATE: the bound channel it can't view, and one no bot is in (not kept).
+  await directory.channelVisibility(null, channelVisibility("GUILD_CREATE", { id: G, name: "S", channels: [hidden(SECRET), hidden(ELSE), { id: OPEN, guild_id: G, type: 0, name: "open", flags: 0 }] })!);
+  // The same channel seen hidden by some own app is that app's, not the shared one's: no bot of it is there.
+  await directory.channelVisibility("600000000000000001", channelVisibility("CHANNEL_UPDATE", hidden(OPEN))!);
+  assert.deepEqual((await db.query("select app, channel from discord_hidden_channels order by channel")).rows, [{ app: "", channel: SECRET }]);
+  const [found] = await hiddenChannels(db);
+  assert.equal(found.key, `hidden_channels:${SHARED}`);
+  assert.match(found.summary, /^@lurker: added to 1 channel the camel app can't view \(private\), so it hears nothing there: allow View Channel/);
+  assert.deepEqual(found.detail!.channels, [SECRET]);
+  assert.ok(!JSON.stringify(found).includes("___hidden___"), "never the placeholder name");
+  assert.ok((await detect(db)).some(finding => finding.key === `hidden_channels:${SHARED}`));
+  // Allowed View Channel: Discord sends it in full again.
+  await directory.channelVisibility(null, channelVisibility("CHANNEL_UPDATE", { id: SECRET, guild_id: G, type: 0, name: "secret", flags: 0 })!);
+  assert.deepEqual(await hiddenChannels(db), []);
+  // Hidden again, then a reconnect's GUILD_CREATE with it in full clears it too.
+  await directory.channelVisibility(null, channelVisibility("CHANNEL_UPDATE", hidden(SECRET))!);
+  assert.equal((await hiddenChannels(db)).length, 1);
+  await directory.channelVisibility(null, channelVisibility("GUILD_CREATE", { id: G, channels: [{ id: SECRET, guild_id: G, type: 0, name: "secret" }] })!);
+  assert.deepEqual(await hiddenChannels(db), []);
+  await db.query("delete from discord_bots where bot = $1", [SHARED]);
+  await db.query("delete from discord_hidden_channels");
 });
 
 test("the provider's refusals are no failed turns: one quiet finding per person a day, labelled in errors and the digest", async () => {
@@ -370,16 +676,16 @@ test("the provider's refusals are no failed turns: one quiet finding per person 
   assert.equal(found[0].summary, "camel-builder: the model provider blocked 3 of Rex's requests today (safety filter)");
   assert.equal(found[0].once, true);
 
-  // Emailed once; not again that day, however often it is found.
+  // A product signal: opened once that day, however often it is found, and never emailed alone (the digest has it).
   sent.length = 0;
-  await reconcile(db, found);
+  assert.equal((await reconcile(db, found)).opened.length, 1);
+  assert.equal(classOf(found[0]), "product_signal");
   await notify(db, mail);
-  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
   await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', '300000000000000077', $1)", [JSON.stringify({ ts: "4", error: REFUSED, refusal: true })]);
   await reconcile(db, [], 0);
   assert.equal((await reconcile(db, await builderFindings())).opened.length, 0);
   await notify(db, mail);
-  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
+  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 0);
 
   // Real failures still open builder_turns, counting only themselves.
   for (const ts of ["5", "6"]) await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', $1, $2)", [ANA.id, JSON.stringify({ ts, error: "529 overloaded" })]);
@@ -427,4 +733,260 @@ test("the watcher records a refused turn from the builder's history as the provi
   } finally {
     agent.history = history;
   }
+});
+
+// The backfill (src/ops/activity.ts) over Ana's history, and Bea's and Cid's camel-builders, both after hers.
+const PRIVATE = "BACKFILL-PRIVATE-TEXT";
+const BEA = "300000000000000012", CID = "300000000000000013";
+/** Noon UTC (and `seconds`) `daysAgo` days back, and that UTC day. */
+const noon = (daysAgo: number, seconds = 0) => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo, 12, 0, seconds); };
+const dayOf = (daysAgo: number) => new Date(noon(daysAgo)).toISOString().slice(0, 10);
+const said = (daysAgo: number, seconds: number, extra: Record<string, unknown> = {}) => ({ role: "user", content: [{ type: "text", text: `${PRIVATE} ${seconds}` }], timestamp: noon(daysAgo, seconds), ...extra });
+const answered = (daysAgo: number, seconds: number) => ({ role: "assistant", content: [{ type: "text", text: PRIVATE }], stopReason: "stop", timestamp: noon(daysAgo, seconds) });
+// Ana's: 40 days ago, two; 5 days ago, two of hers, a worker's notice and someone else's; 3 days ago, one; today, one,
+// but today was counted as it came (her builder_daily row from the web), so the day is hers already.
+const anaHistory = [
+  said(40, 1), answered(40, 2), said(40, 3), answered(40, 4),
+  said(5, 1, { from: { id: ANA.id, name: "Ana" } }), answered(5, 2),
+  said(5, 3, { source: { kind: "agent", agentId: "worker_1", name: "worker" } }), said(5, 4, { from: { id: "300000000000000999", name: "Not Ana" } }),
+  { role: "toolResult", toolName: "list_bots", content: [{ type: "text", text: PRIVATE }], timestamp: noon(5, 5) }, said(5, 6), answered(5, 7),
+  said(3, 1), answered(3, 2),
+  said(0, 1), answered(0, 2),
+];
+const anaRows = [
+  { owner: ANA.id, day: dayOf(40), source: "history", messages: 2 },
+  { owner: ANA.id, day: dayOf(5), source: "history", messages: 2 },
+  { owner: ANA.id, day: dayOf(3), source: "history", messages: 1 },
+  { owner: ANA.id, day: dayOf(0), source: "web", messages: 1 },
+];
+const backfillRows = async () => (await db.query(`
+  select owner, to_char(day, 'YYYY-MM-DD') as day, source, messages from builder_daily where owner = any($1) order by owner, day, source`, [[ANA.id, BEA, CID]])).rows;
+const backfillState = async () => {
+  const { rows: [row] } = await db.query("select value from ops_state where key = $1", [BACKFILL_KEY]);
+  return row ? JSON.parse(row.value) : null;
+};
+/** No test waits: no gaps between people or pages, and a failed person is due again at once. */
+const quick = { delayMs: 0, pageDelayMs: 0, retryMs: 0 };
+
+test("camel-builder's days before counting began are rebuilt from its history: its person's own messages by UTC day, counts only", async () => {
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  agent.history = anaHistory;
+  // Bea's first read fails (500); Cid's agent is gone from camelRun (nothing to rebuild).
+  await db.query("insert into users (id, name) values ($1, 'Bea'), ($2, 'Cid')", [BEA, CID]);
+  await db.query("insert into builder_agents (owner, agent, setup) values ($1, 'agent-bea', '[]'), ($2, 'agent-cid', '[]')", [BEA, CID]);
+  camelRun.fail("GET", /^\/v1\/agents\/agent-bea\/history/);
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  const logged: string[] = [];
+  const [log, error] = [console.log, console.error];
+  try {
+    // Another node's fresh claim: not now. A claim left for an hour (a node that died) is taken over.
+    await db.query(`insert into ops_state (key, value) values ($1, '{"claim":"another"}')`, [BACKFILL_KEY]);
+    assert.deepEqual(await backfillBuilderHistory(db, operator, quick), { state: "busy" });
+    await db.query("update ops_state set updated_at = now() - interval '2 hours' where key = $1", [BACKFILL_KEY]);
+    console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+    console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+    // Bea failed: tried again later, so not done yet.
+    assert.deepEqual(await backfillBuilderHistory(db, operator, { ...quick, pageSize: 3, node: "ops-node" }), { state: "pending", retry: 1 });
+    assert.match(logged.join("\n"), /builder_backfill_user_failed.*300000000000000012.*"attempts":1/);
+    const pending = await backfillState();
+    assert.deepEqual([pending.claim, pending.passed, Object.keys(pending.retry), pending.done], [undefined, true, [BEA], undefined]);
+    assert.deepEqual(await backfillRows(), anaRows);
+    const { rows: active } = await db.query("select to_char(day, 'YYYY-MM-DD') as day from user_days where owner = $1 and day < (now() at time zone 'utc')::date order by day", [ANA.id]);
+    assert.deepEqual(active.map(row => row.day), [dayOf(40), dayOf(5), dayOf(3)]);
+    // Her second try reads (nothing there): nobody is left, so it is done.
+    const result = await backfillBuilderHistory(db, operator, { ...quick, pageSize: 3, node: "ops-node" });
+    [console.log, console.error] = [log, error];
+    assert.ok(result.state === "ran", JSON.stringify(result));
+    assert.ok(result.counts.pages > 4, "paged back to the start");
+    assert.deepEqual([{ ...result.counts, pages: 0 }, result.gaveUp], [{ users: 3, days: 3, messages: 5, pages: 0, truncated: 0 }, []]);
+    const { rows: [event] } = await db.query("select subject, node, detail from ops_events where kind = 'builder_backfill'");
+    assert.deepEqual({ ...event, detail: { ...event.detail, pages: 0 } }, { subject: null, node: "ops-node", detail: { users: 3, days: 3, messages: 5, pages: 0, truncated: 0, gaveUp: 0 } });
+
+    // Once over, never again: run again (here or on another node), it does nothing, whatever the history says now.
+    agent.history = [said(9, 1)];
+    assert.deepEqual(await backfillBuilderHistory(db, operator, quick), { state: "done" });
+    assert.deepEqual(await backfillRows(), anaRows);
+    assert.deepEqual(Object.keys(await backfillState()).sort(), ["counts", "done", "gaveUp", "node"]);
+
+    // Nothing anyone wrote is kept, in any table, nor logged.
+    const { rows: tables } = await db.query("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'");
+    for (const { table_name: table } of tables) {
+      const { rows: kept } = await db.query(`select t::text as row from "${table}" t`);
+      assert.ok(!kept.some(row => row.row.includes(PRIVATE)), `${table} holds message text`);
+    }
+    assert.ok(!logged.join("\n").includes(PRIVATE), "logged message text");
+  } finally {
+    [console.log, console.error] = [log, error];
+    agent.history = history;
+  }
+});
+
+test("the backfill goes on: a drain mid-person stops it for later, two nodes never both run it, a taken claim stops it, a 429 waits, and a failing person is given up on after 5 tries", async () => {
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  agent.history = anaHistory;
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  const reads: Array<{ agent: string; at: number }> = [];
+  /** camelRun as each step plays it: `onRead` before each read; Bea's reads always 429 (Retry-After 150 ms). */
+  let onRead: (read: number, signal?: AbortSignal) => Promise<void> | void = () => {};
+  const playing: Pick<CamelRun, "history"> = {
+    async history(id, limit, signal, before) {
+      reads.push({ agent: id, at: Date.now() });
+      await onRead(reads.length, signal);
+      if (id === "agent-bea") throw new CamelRunError(429, "slow down", undefined, 150);
+      // A sloppy page: two entries the page before it had too. They're not counted again.
+      return operator.history(id, before === undefined ? limit : limit + 2, signal, before === undefined ? before : before + 2);
+    },
+  };
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    // Deleting its row runs it again (its writes are set, not added).
+    await db.query("delete from ops_state where key = $1", [BACKFILL_KEY]);
+    // Two nodes at once, each with its own drain: one runs it, the other is told it's busy. The one running holds its
+    // first read until the other has answered (so that answer comes while its claim is fresh), then is drained mid-Ana
+    // (her second page): stopped, not her failure, with its claim let go and nothing of hers marked done.
+    /** Each read's signal (the run's drain joined with a timeout) → that run's drain. */
+    const drainOf = new WeakMap<AbortSignal, AbortController>();
+    const node = (drain: AbortController): Pick<CamelRun, "history"> => ({
+      history(id, limit, signal, before) {
+        if (signal) drainOf.set(signal, drain);
+        return playing.history(id, limit, signal, before);
+      },
+    });
+    let runs: Array<Promise<BackfillResult>> = [];
+    onRead = async (read, signal) => {
+      if (read === 1) await Promise.race(runs);
+      if (read === 2) { drainOf.get(signal!)!.abort(); signal!.throwIfAborted(); }
+    };
+    runs = [1, 2].map(() => {
+      const drain = new AbortController();
+      return backfillBuilderHistory(db, node(drain), { ...quick, pageSize: 2, signal: drain.signal });
+    });
+    const raced = await Promise.all(runs);
+    assert.deepEqual(raced.map(result => result.state).sort(), ["busy", "stopped"]);
+    const stopped = await backfillState();
+    assert.deepEqual([stopped.claim, stopped.cursor, stopped.passed, stopped.retry, stopped.counts.users], [undefined, undefined, undefined, {}, 0]);
+
+    // A node whose claim another took over (renewing it every 10 pages finds it gone) stops too.
+    onRead = async read => { if (read === 5) await db.query(`update ops_state set value = jsonb_set(value::jsonb, '{claim}', '"another"')::text where key = $1`, [BACKFILL_KEY]); };
+    assert.deepEqual(await backfillBuilderHistory(db, playing, { ...quick, pageSize: 1 }), { state: "busy" });
+    await db.query("update ops_state set updated_at = now() - interval '2 hours' where key = $1", [BACKFILL_KEY]);
+
+    // Taken over: Ana again (the same counts, a page read twice or not), Bea's 429 waits its Retry-After before Cid.
+    onRead = () => {};
+    reads.length = 0;
+    assert.deepEqual(await backfillBuilderHistory(db, playing, { ...quick, pageSize: 2 }), { state: "pending", retry: 1 });
+    assert.deepEqual(await backfillRows(), anaRows);
+    const bea = reads.find(read => read.agent === "agent-bea")!, cid = reads.find(read => read.agent === "agent-cid")!;
+    assert.ok(cid.at - bea.at >= 140, `waited ${cid.at - bea.at} ms`);
+    // Tried again on later rounds (here at once: retryMs 0), five times in all, then given up on: done, her id kept.
+    const results = [];
+    for (let round = 0; round < 4; round++) results.push(await backfillBuilderHistory(db, playing, quick));
+    assert.deepEqual(results.map(result => result.state), ["pending", "pending", "pending", "ran"]);
+    assert.deepEqual(results.at(-1), { state: "ran", counts: { users: 2, days: 3, messages: 5, pages: (results.at(-1) as any).counts.pages, truncated: 0 }, gaveUp: [BEA] });
+    assert.equal(reads.filter(read => read.agent === "agent-bea").length, 5);
+    assert.deepEqual((await backfillState()).gaveUp, [BEA]);
+    assert.deepEqual(await backfillBuilderHistory(db, playing, quick), { state: "done" });
+  } finally {
+    [console.log, console.error] = [log, error];
+    agent.history = history;
+  }
+});
+
+test("the daily digest: findings by class, new or ongoing, counts per check, where to start; builder reports grouped; no details", async () => {
+  await db.query("delete from ops_findings");
+  const now = new Date();
+  const since = new Date(now.getTime() - 3600_000);
+  const open = async (finding: Finding, openedMinutesAgo: number, resolved = false) => {
+    await reconcile(db, [finding]);
+    await db.query(`update ops_findings set opened_at = now() - make_interval(mins => $2)${resolved ? ", resolved_at = now() - interval '10 minutes'" : ""} where key = $1`, [finding.key, openedMinutesAgo]);
+  };
+  await open({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: "Event inbox: 3 events given up on in the last hour" }, 30, true);
+  await open({ key: "app_status:a1", check: "app_status", severity: "warn", summary: "Own app One (@one) is needs_token", detail: { app: "a1" } }, 3000);
+  await open({ key: "app_status:a2", check: "app_status", severity: "warn", summary: "Own app Two (@two) is needs_token", detail: { app: "a2" } }, 12);
+  await open({ key: "bot_failures:b1", check: "bot_failures", severity: "warn", summary: "@one: 5 of 6 events failed in 15 min", detail: { bot: "b1" } }, 18);
+  await open({ key: "funnel:u1", check: "funnel_drop", severity: "warn", once: true, summary: "New user Quiet has not built anything 30 min after signing up" }, 24, true);
+  // Resolved before the last digest: not in this one.
+  await open({ key: "silent_bot:old", check: "silent_bot", severity: "warn", summary: "@old: no events" }, 1800, true);
+  await db.query("update ops_findings set resolved_at = now() - interval '5 hours' where key = 'silent_bot:old'");
+
+  await db.query("insert into users (id, name) values ('300000000000000071', 'Rei'), ('300000000000000072', 'Ines') on conflict do nothing");
+  const report = (id: string, owner: string, kind: string, summary: string, minutesAgo = 5) => db.query(
+    "insert into issue_reports (id, owner, kind, summary, details, context, created_at) values ($1, $2, $3, $4, 'PRIVATE-DETAILS', '{}', now() - make_interval(mins => $5))",
+    [id, owner, kind, summary, minutesAgo]);
+  await report("rep_bug_1", "300000000000000071", "bug", "Publishing failed with an error");
+  await report("rep_fb_1", "300000000000000071", "feedback", "Add music playback to bots!");
+  await report("rep_fb_2", "300000000000000072", "feedback", "please add bots music playback");
+  await report("rep_fb_3", "300000000000000072", "feedback", "Dark mode for the editor");
+  await report("rep_old", "300000000000000072", "feedback", "Before the last digest", 120);
+
+  const { subject, text } = await digest(db, { since, now, publicUrl });
+  assert.match(subject, /daily: 1 platform, 3 user, 1 product, 0 quiet; \d+ signups, \d+ used events, 4 reports/);
+  assert.match(text, /Platform faults \(ours; each was emailed as it opened\): 1 new, 0 ongoing/);
+  assert.match(text, /new +Event inbox: 3 events given up on in the last hour \(resolved\)\n +→ scripts\/ops\.ts inbox/);
+  assert.match(text, /User faults \(a user's own code or app; the owner is who can fix it\): 2 new, 1 ongoing/);
+  assert.match(text, /app_status 2 \(1 new\) · bot_failures 1/);
+  assert.match(text, /ongoing Own app One \(@one\) is needs_token\n +→ scripts\/ops\.ts apps/);
+  assert.match(text, /new +@one: 5 of 6 events failed in 15 min\n +→ scripts\/ops\.ts bot b1/);
+  assert.ok(text.indexOf("Own app Two") < text.indexOf("Own app One"), "new ones first");
+  assert.match(text, /Product signals \(the funnel, budgets, camel-builder's errors\): 1 new, 0 ongoing/);
+  assert.match(text, /Quiet \(probably nothing wrong\): none/);
+  assert.match(text, /Builder reports since the last digest: 1 bug, 3 feedback/);
+  assert.match(text, /bug +Rei: Publishing failed with an error \[rep_bug_1\]/);
+  assert.match(text, /feedback 2x from 2 people: Add music playback to bots!/);
+  assert.match(text, /feedback Dark mode for the editor/);
+  assert.match(text, /camelRun spend \d{4}-\d{2}: \$/);
+  assert.ok(!text.includes("PRIVATE-DETAILS") && !text.includes("Before the last digest"));
+  assert.ok(!text.includes(SECRETS.botToken));
+  assert.equal(similarKey("Add music playback to bots!"), similarKey("please add bots music playback"));
+  assert.notEqual(similarKey("music playback"), similarKey("dark mode"));
+  assert.equal(fixFor("builder_budget", { user: "300000000000000071" }), "scripts/ops.ts builder 300000000000000071");
+
+  // sendDigest covers what came since the last one it sent.
+  sent.length = 0;
+  await db.query("delete from ops_state where key = 'digest_at'");
+  await db.query("update ops_state set value = '' where key = 'digest_day'");
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-12T15:30:00Z")), true);
+  assert.match(sent[0].text, /since 2026-10-11T15:30Z/);
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-13T16:00:00Z")), true);
+  assert.match(sent[1].text, /since 2026-10-12T15:30Z \(to 2026-10-13T16:00Z\)/);
+  // No finding in the digest was emailed on its own, but the platform fault.
+  const { rows } = await db.query("select class, emailed_at is not null as emailed from ops_findings");
+  assert.ok(rows.every(row => !row.emailed || row.class === "platform_fault"));
+  await db.query("delete from ops_findings; delete from issue_reports where id like 'rep_%'");
+});
+
+test("a silent bot: only a steady one, silent while its server is active, or for 3 times its usual daily lull", async () => {
+  const last = "now() - interval '7 hours'";
+  const bot = async (id: string, guild: string, hours: string) => {
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $1, '{}')", [id]);
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [id]);
+    await db.query("insert into bot_releases (bot, version) values ($1, 1)", [id]);
+    await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, '{}')", [guild, id]);
+    await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, channel, at)
+      select $1, 1, 'message', true, 1, 'ops-node', $2, ${last} - make_interval(hours => h) from generate_series(0, 167) h where ${hours}`, [id, `ch-${guild}`]);
+  };
+  await db.query("insert into bot_channels (channel, guild, name) values ('ch-g1', 'g1', 'a'), ('ch-g2', 'g2', 'b'), ('ch-g4', 'g4', 'c')");
+  await bot("silent-hourly", "g1", "true");                  // every hour, round the clock: a 7-hour silence is 3x its lull
+  await bot("silent-busy-server", "g2", "h % 24 < 4");       // 4 an hour each day: a 20-hour lull, but its server is active
+  await bot("quiet-server", "g4", "h % 24 < 4");             // the same, alone in its server: a quiet day, no finding
+  await bot("rare", "g2", "h % 24 < 2");                     // 2 a day: never steady
+  // Another bot in g2 hears people now; a schedule in g4 says nothing of g4.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, channel, at) values
+    ('other-g2', 1, 'message', true, 1, 'ops-node', 'ch-g2', now() - interval '1 hour'),
+    ('other-g4', 1, 'schedule', true, 1, 'ops-node', 'ch-g4', now() - interval '1 hour')`);
+  const silent = (await detect(db)).filter(finding => finding.check === "silent_bot");
+  assert.deepEqual(silent.map(finding => finding.key).sort(), ["silent_bot:silent-busy-server", "silent_bot:silent-hourly"]);
+  assert.ok(silent.every(finding => classOf(finding) === "quiet"));
+  const busy = silent.find(finding => finding.key === "silent_bot:silent-busy-server")!;
+  assert.match(busy.summary, /no events for 7 h \(4 a day the week before, longest daily lull about 21 h\); other bots in its servers had events meanwhile/);
+  assert.deepEqual([busy.detail!.serverActive, silent.find(finding => finding.key === "silent_bot:silent-hourly")!.detail!.serverActive], [true, false]);
+  const ids = ["silent-hourly", "silent-busy-server", "quiet-server", "rare", "other-g2", "other-g4"];
+  await db.query("delete from bot_events where bot = any($1)", [ids]);
+  await db.query("delete from bot_releases where bot = any($1)", [ids]);
+  await db.query("delete from bot_versions where bot = any($1)", [ids]);
+  await db.query("delete from discord_bots where bot = any($1)", [ids]);
 });

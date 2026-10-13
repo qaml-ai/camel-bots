@@ -20,6 +20,7 @@ export interface StatusLine {
  */
 export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">, appServers?: readonly string[]): StatusLine {
   const changes = bot.releasedVersion !== null && bot.draftChanged ? "Unpublished changes" : null;
+  if (bot.app?.status === "deleted") return { text: "Discord app deleted", dot: "yellow", changes };
   if (bot.app?.status === "needs_token") return { text: "Needs a new token", dot: "yellow", changes };
   if (bot.app?.status === "disabled") return { text: "Discord app turned off", dot: "yellow", changes };
   if (bot.status === "paused") return { text: "Paused", dot: null, changes };

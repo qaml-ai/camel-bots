@@ -1,13 +1,19 @@
 /**
  * The Postgres `BotDirectory` (tables in migrations/001_discord.sql). Collisions are checked with `checkCollision`
  * under transaction-scoped advisory locks: one per bot, then one per guild in id order, so a bind and a rename that
- * would collide can't both pass, and lock order never cycles.
+ * would collide can't both pass, and lock order never cycles. A bot's released handlers are read from the version it
+ * runs (bot_releases, bot_versions.handlers) in the same query as its profile: no copy here to fall out of step.
+ * What changes a server's camel bots (adding, removing, renaming or moving one) also queues that server's profile
+ * (server-profiles.ts), in the same transaction.
  */
 
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
-import type { BotManifest, Snowflake } from "../types.ts";
-import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
+import { BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
+import { forgetApplied, queueBotGuilds, queueGuilds } from "./server-profiles.ts";
+import type { ChannelVisibility } from "./visibility.ts";
 
 interface BotRow {
   bot: string;
@@ -36,6 +42,8 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
 }
 
 const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
+/** `v.handlers`, the released version's, beside `b` (a discord_bots row): primary-key lookups, null without a release. */
+const RELEASED = "left join bot_releases r on r.bot = b.bot left join bot_versions v on v.bot = r.bot and v.version = r.version";
 
 interface CreatedRow { guild: string; parent: string | null; kind: CreatedChannel["kind"]; name: string; channel: string | null; created_at: Date }
 const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
@@ -72,6 +80,8 @@ export class PgBotDirectory implements BotDirectory {
          on conflict (bot) do update set name = excluded.name, description = excluded.description, prefix = excluded.prefix, updated_at = now()`,
         [p.id, p.name, p.description ?? null, p.prefix ?? null],
       );
+      // A server showing it by its name shows the new one.
+      await queueBotGuilds(sql, p.id);
     });
   }
 
@@ -95,6 +105,7 @@ export class PgBotDirectory implements BotDirectory {
       if (!app) await checkGuilds(sql, { ...profile(rows[0]), app: undefined });
       try {
         await sql.query("update discord_bots set app = $2, updated_at = now() where bot = $1", [bot, app]);
+        await queueBotGuilds(sql, bot);
       } catch (error) {
         if ((error as { code?: string }).code === "23505") throw new BindingConflict("that Discord app already serves another bot");
         if ((error as { code?: string }).code === "23503") throw new BindingConflict("no such Discord app");
@@ -103,9 +114,19 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
-  async appBot(app: Snowflake): Promise<BotProfile | null> {
-    const { rows } = await this.#db.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.app = $1`, [app]);
-    return rows[0] ? profile(rows[0]) : null;
+  async leaveApp(bot: string): Promise<Snowflake[]> {
+    return transaction(this.#db, async (sql) => {
+      await lockBot(sql, bot);
+      const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
+      if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
+      return rows.map((r) => r.guild);
+    });
+  }
+
+  async appBot(app: Snowflake): Promise<AppBot | null> {
+    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, v.handlers from discord_bots b ${RELEASED} where b.app = $1`, [app]);
+    return rows[0] ? { ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
@@ -118,6 +139,7 @@ export class PgBotDirectory implements BotDirectory {
       await lockBot(sql, bot);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await sql.query("delete from discord_bots where bot = $1", [bot]);
+      await queueGuilds(sql, rows.map((r) => r.guild));
       return rows.map((r) => r.guild);
     });
   }
@@ -133,11 +155,12 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null }>(
-      `select ${BOT_COLUMNS}, g.channels, b.manifest from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
+    const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
+      `select ${BOT_COLUMNS}, g.channels, b.manifest, v.handlers from discord_bindings g join discord_bots b using (bot) ${RELEASED}
+       where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
-    return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null }));
+    return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}) }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
@@ -168,11 +191,15 @@ export class PgBotDirectory implements BotDirectory {
         "insert into discord_bindings (guild, bot, channels) values ($1, $2, $3) on conflict (guild, bot) do update set channels = excluded.channels",
         [guild, bot, unique],
       );
+      await queueGuilds(sql, [guild]);
     });
   }
 
   async unbind(bot: string, guild: Snowflake): Promise<void> {
-    await this.#db.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
+    await transaction(this.#db, async (sql) => {
+      const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
+      if (rowCount) await queueGuilds(sql, [guild]);
+    });
   }
 
   async recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void> {
@@ -209,15 +236,38 @@ export class PgBotDirectory implements BotDirectory {
     return rows[0]?.bot ?? null;
   }
 
-  async guildInstalled(guild: Snowflake, name: string): Promise<void> {
-    await this.#db.query(
-      "insert into discord_guilds (guild, name, installed) values ($1, $2, true) on conflict (guild) do update set name = excluded.name, installed = true, updated_at = now()",
-      [guild, name],
+  async guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void> {
+    // One write, as before the details: they are checked (guilds.ts), so they can't fail it.
+    const { rows } = await this.#db.query<{ was: boolean | null }>(
+      `with before as (select installed from discord_guilds where guild = $1)
+       insert into discord_guilds (guild, name, installed, ${DETAIL_COLUMNS}) values ($1, $2, true, $3, $4, $5, $6, $7, $8)
+       on conflict (guild) do update set name = excluded.name, installed = true, updated_at = now(), ${detailUpdates("discord_guilds")}
+       returning (select installed from before) as was`,
+      [guild, name, ...detailValues(details)],
     );
+    // Added back: its camel bots there show their identity again (a new member starts as camel's own).
+    if (rows[0]?.was === false) await queueGuilds(this.#db, [guild]);
+  }
+
+  async channelVisibility(app: Snowflake | null, seen: ChannelVisibility): Promise<void> {
+    const key = app ?? "";
+    if (seen.complete) {
+      await this.#db.query("delete from discord_hidden_channels where app = $1 and guild = $2 and channel <> all($3::text[])", [key, seen.guild, seen.hidden]);
+    } else if (seen.visible.length) {
+      await this.#db.query("delete from discord_hidden_channels where app = $1 and channel = any($2::text[])", [key, seen.visible]);
+    }
+    if (!seen.hidden.length) return;
+    // Only the ones a bot on that app is added to (an obfuscated channel's own data says nothing worth keeping).
+    await this.#db.query(`
+      insert into discord_hidden_channels (app, guild, channel)
+      select $1, $2, h.channel from unnest($3::text[]) as h (channel)
+      where exists (select 1 from discord_bindings g join discord_bots d using (bot) where g.guild = $2 and h.channel = any(g.channels) and coalesce(d.app, '') = $1)
+      on conflict (app, channel) do nothing`, [key, seen.guild, seen.hidden]);
   }
 
   async guildRemoved(guild: Snowflake): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
+    await forgetApplied(this.#db, guild);
   }
 
   async startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">): Promise<CreatedChannel | null> {

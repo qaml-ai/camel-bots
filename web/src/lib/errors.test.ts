@@ -25,6 +25,7 @@ it("turns every server code into words people can act on", () => {
   expect(errorText(new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 5 s"))).toBe("Discord asked us to slow down. Try again in 5 s.");
   expect(errorText(new ApiError(502, "discord_error", "Discord said: Missing Permissions"))).toBe("Discord said: Missing Permissions");
   expect(errorText(new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"))).toMatch(/Discord didn't answer/);
-  expect(signinErrorText("access_denied")).toMatch(/cancelled/);
-  expect(signinErrorText("state_mismatch")).toMatch(/didn't finish/);
+  // The server's codes: Cancel on Discord's page is signin_cancelled; the rest didn't finish.
+  expect(signinErrorText("signin_cancelled")).toMatch(/You cancelled on Discord/);
+  for (const code of ["signin_expired", "discord_refused", "invalid_callback", "signin_failed"]) expect(signinErrorText(code)).toMatch(/didn't finish/);
 });

@@ -20,7 +20,7 @@ import {
 } from "./manage.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
-import { ValidationError, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { ValidationError, editBody, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 export { HostError };
 
@@ -64,6 +64,8 @@ export interface DiscordHostOptions {
   threads?: ThreadMap;
   /** What the running version's manifest declares: `channels` (threads and channels) and `history` (fetchMessages). */
   capabilities?: Partial<Record<Capability, boolean>>;
+  /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
+  modals?: string[];
   /** The node's cap on the threads and channels a bot makes (MANAGE_LIMITS.createsPerMinute by default). */
   createLimiter?: SendLimiter;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
@@ -123,6 +125,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #maxActions: number;
   readonly #threads: ThreadMap | null;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
+  readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
@@ -135,6 +138,8 @@ export class DiscordBotHost implements DiscordHost {
   #creates = 0;
   /** Whether the deferred "thinking…" response has been replaced (or removed). */
   #originalUsed = false;
+  /** See `acted`. */
+  #acted = false;
 
   constructor(options: DiscordHostOptions) {
     this.#rest = options.rest;
@@ -146,11 +151,25 @@ export class DiscordBotHost implements DiscordHost {
     this.#maxActions = options.maxActionsPerEvent ?? 20;
     this.#threads = options.threads ?? null;
     this.#capabilities = options.capabilities ?? {};
+    this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
     this.#log = options.log ?? (() => {});
+  }
+
+  /**
+   * Whether the handler changed something people see in Discord (bot_events.acted, which the team's usage figures
+   * read): a message posted, edited or deleted, a reaction, a thread, channel or role made, changed or deleted, a member
+   * added to or taken from one, or a moderation action. Set once such a call has succeeded (a retry's that finds the
+   * ledger says its first run did it counts too); a refused or failed one leaves it, and so does a delete of something
+   * already gone. Reads (fetchMessages, fetchMember, listRoles) don't count, nor does `finalize` clearing a "thinking…"
+   * the handler never answered. An agent turn it started counts as
+   * well, but that is the dispatcher's to add (its answer comes later, through the turn's stream).
+   */
+  get acted(): boolean {
+    return this.#acted;
   }
 
   /** Whether the ack was a deferred message ("thinking…") that a reply should replace, rather than a silent ack. */
@@ -222,14 +241,16 @@ export class DiscordBotHost implements DiscordHost {
 
   #message(message: OutgoingMessage | string, allowEphemeral: boolean) {
     try {
-      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral });
+      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral, ...(this.#modals ? { modals: this.#modals } : {}) });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;
     }
   }
 
+  /** A message the bot just posted (or put in place of "thinking…"): it has acted, and the ledger names it the sender. */
   async #record(channel: Snowflake, sent: { id?: unknown } | null): Promise<Snowflake | null> {
+    this.#acted = true;
     const id = sent && isSnowflake(sent.id) ? sent.id : null;
     if (id) await this.#directory.recordSent(this.#bot, channel, id);
     return id;
@@ -259,14 +280,14 @@ export class DiscordBotHost implements DiscordHost {
     const hook = this.#hook();
     // An `ephemeral` command was deferred privately: all its replies stay private.
     const privately = e.interaction.ephemeral === true;
-    if (privately) payload.flags = MessageFlags.EPHEMERAL;
+    if (privately) payload.flags = (payload.flags ?? 0) | MessageFlags.EPHEMERAL;
     if (this.#deferredMessage && !this.#originalUsed) {
       this.#originalUsed = true;
-      // Ephemerality is fixed by the deferral. A first reply that matches it replaces the "thinking…"; an ephemeral
-      // reply to a public deferral removes it and follows up privately instead.
-      if (privately || payload.flags === undefined) {
-        const { flags: _, ...edit } = payload;
-        const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: edit, ...uploading(files) });
+      // Ephemerality is fixed by the deferral. A first reply that matches it replaces the "thinking…" (a layout one
+      // too: Discord makes a layout from an interaction's response only by this edit); an ephemeral reply to a public
+      // deferral removes it and follows up privately instead.
+      if (privately || !((payload.flags ?? 0) & MessageFlags.EPHEMERAL)) {
+        const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: editBody(payload), ...uploading(files) });
         return { id: await this.#record(e.channel, sent) };
       }
       await this.#rest.delete(`${hook}/messages/@original`, { auth: false }).catch(() => undefined);
@@ -293,14 +314,21 @@ export class DiscordBotHost implements DiscordHost {
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
-    const { flags: _, files, ...payload } = this.#message(message, false);
+    const { files, ...payload } = this.#message(message, false);
+    const body = editBody(payload);
     this.#take();
-    if (componentMessage) {
+    try {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
-      await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: payload, ...uploading(files) });
-      return;
+      if (componentMessage) await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) });
+      else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body, ...uploading(files) });
+      this.#acted = true;
+    } catch (error) {
+      // Discord can't turn a layout message back into content: the likeliest 400 for an edit without one.
+      if (error instanceof DiscordApiError && error.status === 400 && !isLayout(payload)) {
+        throw new HostError(`${error.message}. If that message was sent with \`layout\`, edit it with \`layout\` too: a layout message can't go back to content and embeds`);
+      }
+      throw error;
     }
-    await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: payload, ...uploading(files) });
   }
 
   async delete(channel: Snowflake, messageId: Snowflake): Promise<void> {
@@ -314,8 +342,10 @@ export class DiscordBotHost implements DiscordHost {
     try {
       if (componentMessage) await this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false });
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
+      this.#acted = true;
     } catch (error) {
-      // Already gone (a retried event's delete, or a moderator's): what was asked is done.
+      // Already gone (a retried event's delete, or a moderator's): what was asked is done, but not by this run, as far
+      // as it can tell (nothing records a delete), so it hasn't acted.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
     }
   }
@@ -420,6 +450,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const encoded = encodeURIComponent(parsed.id ? `${parsed.name}:${parsed.id}` : parsed.name);
     await this.#rest.put(`/channels/${target}/messages/${messageId}/reactions/${encoded}/@me`);
+    this.#acted = true;
   }
 
   // Threads, channels and history (the manifest's `channels` and `history`; manage.ts checks their arguments). Every
@@ -533,8 +564,16 @@ export class DiscordBotHost implements DiscordHost {
     let live = await this.#directory.createdIn(this.#bot, guild, "channel");
     if (live.length < MANAGE_LIMITS.liveChannels) return;
     const present = new Set((await this.#call("View Channel", guild, () => this.#rest.get<RawChannel[]>(`/guilds/${guild}/channels`))).map((c) => c.id));
-    for (const channel of live) if (!present.has(channel)) await this.#directory.forgetCreated(this.#bot, channel);
-    live = live.filter((channel) => present.has(channel));
+    // Not listed is deleted, or (from 2026-11-16, when Discord leaves those out) one it made but can no longer view,
+    // which still counts: only a 404 forgets it.
+    const gone = new Set<Snowflake>();
+    for (const channel of live.filter((entry) => !present.has(entry))) {
+      if (await this.#rest.get(`/channels/${channel}`).then(() => false, (error) => error instanceof DiscordApiError && error.status === 404)) {
+        gone.add(channel);
+        await this.#directory.forgetCreated(this.#bot, channel);
+      }
+    }
+    live = live.filter((channel) => !gone.has(channel));
     if (live.length >= MANAGE_LIMITS.liveChannels) {
       throw new HostError(`a bot keeps at most ${MANAGE_LIMITS.liveChannels} channels it made in a server: delete some first (ctx.discord.deleteChannel)`);
     }
@@ -568,6 +607,7 @@ export class DiscordBotHost implements DiscordHost {
         return made.id;
       },
     );
+    this.#acted = true;
     // Again on a retry: adding a member twice is a no-op.
     for (const member of opts.members) {
       this.#take();
@@ -621,6 +661,7 @@ export class DiscordBotHost implements DiscordHost {
         return made.id;
       },
     );
+    this.#acted = true;
     return { id };
   }
 
@@ -657,6 +698,7 @@ export class DiscordBotHost implements DiscordHost {
     await this.#call(add ? "Send Messages in Threads" : "Manage Threads", guild, () => add
       ? this.#rest.put(`/channels/${target}/thread-members/${member}`)
       : this.#rest.delete(`/channels/${target}/thread-members/${member}`), place.made ? target : undefined);
+    this.#acted = true;
   }
 
   addMember(channel: Snowflake, user: Snowflake): Promise<void> {
@@ -729,7 +771,10 @@ export class DiscordBotHost implements DiscordHost {
     (options.limiter ?? this.#moderationLimiter).take(this.#bot);
     const key = this.#actionKey();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
-    if (prior?.done && !options.again) return;
+    if (prior?.done && !options.again) {
+      this.#acted = true;
+      return;
+    }
     try {
       await call();
     } catch (error) {
@@ -740,6 +785,7 @@ export class DiscordBotHost implements DiscordHost {
       }
     }
     await this.#directory.finishAction(this.#bot, key);
+    this.#acted = true;
     this.#log(`${said}${entry.reason ? ` (reason: ${entry.reason})` : ""}`);
   }
 
@@ -847,6 +893,7 @@ export class DiscordBotHost implements DiscordHost {
         return role.id;
       },
     );
+    this.#acted = true;
     if (made) this.#log(`made role ${id} “${name}” in server ${guild}`);
     return { id };
   }
@@ -873,7 +920,7 @@ export class DiscordBotHost implements DiscordHost {
       await this.#act({ guild: made.guild, action: "deleteRole", target: made.channel, reason: null }, `deleted role ${made.channel} in server ${made.guild}`,
         async () => this.#call("Manage Roles", made.guild, async () => this.#rest.delete(`/guilds/${made.guild}/roles/${made.channel}`, { reason: await this.#reason() }), undefined, DOES.deleteRole), /role isn't in this server/);
     } catch (error) {
-      // Gone already is as good.
+      // Gone already is as good, but someone else's doing: #act counts a retry of this event's own delete (its ledger).
       if (!(error instanceof HostError && /role isn't in this server/.test(error.message))) throw error;
     }
     await this.#directory.forgetCreated(this.#bot, made.channel);
@@ -910,6 +957,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const reason = await this.#reason();
     await this.#call("Manage Threads", place.made?.guild ?? this.#event.guild, () => this.#rest.patch(`/channels/${target}`, { body: changes, reason }), place.made ? target : undefined);
+    this.#acted = true;
   }
 
   async deleteChannel(channel: Snowflake): Promise<void> {
@@ -919,8 +967,9 @@ export class DiscordBotHost implements DiscordHost {
     const reason = await this.#reason();
     try {
       await this.#call(made.kind === "thread" ? "Manage Threads" : "Manage Channels", made.guild, () => this.#rest.delete(`/channels/${channel}`, { reason }), channel);
+      this.#acted = true;
     } catch (error) {
-      // Gone already is as good.
+      // Gone already is as good, though not this run's doing as far as it can tell (as for delete).
       if (!(error instanceof HostError && /doesn't exist/.test(error.message))) throw error;
     }
     await this.#directory.forgetCreated(this.#bot, channel);

@@ -26,7 +26,7 @@ export interface MessageEvent extends EventBase {
   message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
 }
 
-/** A file on a message (Discord's CDN `url`, signed for about a day). `voice`: a voice message's recording. */
+/** A file on a message (its `url` on Discord's CDN, signed for about a day; in a preview, on our origin). `voice`: a voice message's recording. */
 export interface Attachment {
   id: Snowflake;
   name: string;
@@ -36,7 +36,7 @@ export interface Attachment {
   voice?: { seconds: number };
 }
 
-/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's (Discord's CDN) URL. */
+/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's own). */
 export interface AudioInput {
   url: string;
   name?: string;
@@ -50,19 +50,46 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
-  options: Record<string, string | number | boolean>;
+  /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
+  options: Record<string, string | number | boolean | Attachment>;
+  /** Who and what its user, role, mentionable and channel options name (their values are ids). */
+  resolved?: Resolved;
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
   /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
 }
 
+/**
+ * The users, roles and channels an event's ids name, as Discord resolved them: a user's display name (and whether it
+ * is an app), a role's and a channel's name. A mentionable's id is in `users` or `roles`, which tells which it is.
+ */
+export interface Resolved {
+  users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+  roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+  channels?: Record<Snowflake, { id: Snowflake; name: string }>;
+}
+
 export interface InteractionEvent extends EventBase {
   kind: "interaction";
-  /** The bot's own id, without the namespace the host adds; for a manifest modal's submit, its command's name. */
+  /**
+   * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
+   * the command's name.
+   */
   customId: string;
+  /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
   values?: string[];
-  /** A modal's fields. */
+  /** A modal's submit: the manifest modal's name, when a button opened it. */
+  modal?: string;
+  /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
+  /** A modal's selects and checkbox groups: the chosen values (a member, role or channel select's, ids). */
+  selected?: Record<string, string[]>;
+  /** A modal's checkboxes. */
+  checked?: Record<string, boolean>;
+  /** A modal's file uploads: the files given. */
+  files?: Record<string, Attachment[]>;
+  /** Who and what the ids in `values` and `selected` name. */
+  resolved?: Resolved;
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
   message?: { id: Snowflake };
 }
@@ -186,16 +213,63 @@ export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   messageEdited: "messageEdited", messageDeleted: "messageDeleted",
 };
 
-/** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */
-export interface OutgoingMessage {
+/**
+ * A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids):
+ * content with embeds and rows, or a layout (Discord's Components V2), never both.
+ */
+export type OutgoingMessage = ContentMessage | LayoutMessage;
+
+export interface ContentMessage {
   content?: string;
   embeds?: Array<{ title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>; footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string } }>;
-  components?: Array<{ type: "row"; components: Array<{ type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean } | { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }> }>;
+  components?: MessageRow[];
+  layout?: never;
   /** Only for interaction replies. */
   ephemeral?: boolean;
   /** Uploaded with it, as attachments (an embed's `attachment://<name>` shows one); an edit's replace the message's. */
   files?: OutgoingFile[];
 }
+
+/** A message of layout components (Discord's IS_COMPONENTS_V2): no content or embeds, and a layout for good once sent. */
+export interface LayoutMessage {
+  layout: LayoutComponent[];
+  content?: never;
+  embeds?: never;
+  components?: never;
+  ephemeral?: boolean;
+  /** Shown only where a file, gallery or thumbnail names one (`attachment://<name>`). */
+  files?: OutgoingFile[];
+}
+
+/** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
+export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string };
+export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number };
+/** The channel kinds a channel select may offer. */
+export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
+/** A select Discord fills with the server's members, roles, both, or channels: its values are their ids. */
+export type MessagePickerSelect = {
+  type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect";
+  customId: string;
+  placeholder?: string;
+  /** 0-25 (1 and 1 by default). */
+  min?: number;
+  max?: number;
+  /** Picked to start with: ids, a mentionable's as `{ user }` or `{ role }`. */
+  defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
+  channelTypes?: ChannelKind[];
+  disabled?: boolean;
+};
+export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect | MessagePickerSelect> };
+/** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */
+export type LayoutMedia = { url: string; description?: string; spoiler?: boolean };
+export type LayoutText = { type: "text"; content: string };
+export type LayoutThumbnail = { type: "thumbnail" } & LayoutMedia;
+export type LayoutSection = { type: "section"; text: string | string[]; accessory: LayoutThumbnail | MessageButton };
+export type LayoutGallery = { type: "gallery"; items: LayoutMedia[] };
+export type LayoutFile = { type: "file"; url: string; spoiler?: boolean };
+export type LayoutSeparator = { type: "separator"; divider?: boolean; spacing?: "small" | "large" };
+export type LayoutContainer = { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean };
+export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | MessageRow;
 
 /** A file on a bot's message, as the bridge resolved it (the bot's bytes, or an image it made): src/discord/files.ts checks it. */
 export interface OutgoingFile { name: string; data: Uint8Array; contentType?: string }
@@ -210,6 +284,9 @@ export interface ImageRequest {
 
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
+
+/** An image `ctx.ai`'s model sees, as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
+export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
@@ -272,8 +349,8 @@ export interface BotHost {
     rollback(): Promise<void>;
   };
   fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
-  /** `audio` is transcribed first, and its transcripts lead the input. */
-  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[] }): Promise<{ text: string; json?: unknown }>;
+  /** `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see. */
+  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
   /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */
@@ -323,6 +400,13 @@ export type RolePermission =
   | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
   | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
   | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+/** What a command may require of whoever uses it: a role's permissions, or Manage Server or Administrator. */
+export type CommandPermission = RolePermission | "manageServer" | "administrator";
+export const COMMAND_PERMISSIONS = Object.freeze([
+  "view", "send", "history", "react", "attach", "embed", "threads", "createThreads", "externalEmojis", "useCommands", "connect", "speak",
+  "mentionEveryone", "manageMessages", "manageThreads", "manageChannels", "manageRoles", "manageNicknames", "changeNickname", "kick", "ban",
+  "timeout", "manageServer", "administrator",
+] as const satisfies readonly CommandPermission[]);
 /** What a channel overwrite may allow or deny: the channel's own permissions among RolePermission. */
 export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
 export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
@@ -424,8 +508,11 @@ export type StorageErrorCode = "quota" | "timeout" | "refused" | "lost_claim";
 export interface BotStorage {
   sql: BotHost["sql"];
   beginEvent(): Promise<void>;
-  /** The record's position in the bot's log, or null when the event wrote nothing. */
-  commitEvent(): Promise<{ seq: number | null }>;
+  /**
+   * The record's position in the bot's log, or null when the event wrote nothing; `delivery` is recorded with it.
+   * `wrote`: whether the event's own statements changed rows it kept, the delivery's aside (bot_events.worked).
+   */
+  commitEvent(options?: { delivery?: string }): Promise<{ seq: number | null; wrote?: boolean }>;
   abortEvent(): void;
 }
 
@@ -434,15 +521,25 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[] }>;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**
-     * Open this form instead of running the bot (a command with a modal has no options). Its submit is an
-     * `InteractionEvent` with `customId` the command's name and `fields` by field id.
+     * Only members with all of these permissions (in the channel) may use it; Discord hides it from the rest. The
+     * edge checks it too, before the bot runs.
      */
-    modal?: BotModal;
+    requires?: CommandPermission[];
+    /**
+     * Open this form instead of running the bot (a command with a modal has no options): its own, or one of `modals`
+     * by name. Its submit is an `InteractionEvent` with `customId` the command's name and the fields' values.
+     */
+    modal?: BotModal | string;
   }>;
+  /**
+   * Forms by name, which a button opens (`modal: "<name>"`, the edge answering the click with it) as a command can.
+   * They are the version's, so a button keeps opening its form while the version that sent it is released.
+   */
+  modals?: Record<string, BotModal>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
   /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
@@ -504,10 +601,34 @@ export interface BotToolSpec {
   cpuMs?: number;
 }
 
+/** A form: 1-5 fields (text included). */
 export interface BotModal {
+  /** 1-45 characters. */
   title: string;
-  fields: Array<{ id: string; label: string; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number }>;
+  fields: ModalField[];
 }
+
+/** A modal field's id (1-40 letters, digits, - or _), its label (45) and an optional description under it (100). */
+type ModalFieldBase = { id: string; label: string; description?: string };
+/** A choice of a modal's select, radio group or checkbox group; `default`, chosen to start with. */
+export type ModalOption = { label: string; value: string; description?: string; default?: boolean };
+export type ModalField =
+  /** Text: one line (`short`, the default) or several; `value` prefills it. Required by default. */
+  | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
+  /** A list to choose from: its values come in `selected`. */
+  | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+  /** The server's members, roles, both, or channels: their ids come in `selected`, `resolved` names them. */
+  | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
+  /** Files (1 by default, 10 at most), `fileTypes` as an attachment option's: they come in `files`. */
+  | (ModalFieldBase & { type: "file"; min?: number; max?: number; required?: boolean; fileTypes?: string[] })
+  /** One of 2-10 choices: it comes in `fields` (absent when none was chosen and it isn't required). */
+  | (ModalFieldBase & { type: "radio"; options: ModalOption[]; required?: boolean })
+  /** Any of 1-10 choices: they come in `selected`. */
+  | (ModalFieldBase & { type: "checkboxes"; options: ModalOption[]; min?: number; max?: number; required?: boolean })
+  /** Yes or no: it comes in `checked`. */
+  | (ModalFieldBase & { type: "checkbox"; default?: boolean })
+  /** Text shown in the form (markdown), not asked. */
+  | { type: "text"; content: string };
 
 /** An immutable bot version. */
 export interface BotVersion {
@@ -519,6 +640,11 @@ export interface BotVersion {
    */
   script: string;
   manifest: BotManifest;
+  /**
+   * Which of the runtime's handlers its code has (`loadScript`): left out for a version made before they were kept, until
+   * its first message works them out (bot_versions.handlers).
+   */
+  handlers?: HandlerName[];
   createdAt: number;
 }
 

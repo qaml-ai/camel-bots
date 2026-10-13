@@ -1,7 +1,9 @@
 import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { count, type FunnelStep, type HourBar, type SignupDays } from "@/lib/ops";
+import type { OpsRange } from "@/api";
+import { ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, cameFrom, count, hourLabel, hourTick, type Activity, type ActivityBar, type ActivityGroup, type CohortRow, type FunnelStep, type SignupDays } from "@/lib/ops";
 import { cn } from "@/lib/utils";
+import { FOCUS } from "./parts";
 
 /**
  * The team's dashboard's charts, drawn by hand in SVG (no chart library): thin columns with a 4px rounded end on a
@@ -85,11 +87,17 @@ export function Legend({ items }: { items: Array<{ label: string; color: string 
   );
 }
 
+/** A table view's row: its cells, and a key of its own (a bar's time: two hours can read the same where clocks go back). */
+export interface TableRow {
+  key: string | number;
+  cells: Array<string | number>;
+}
+
 /** The data behind a chart, as a table, closed until asked for. */
-export function TableView({ head, rows }: { head: string[]; rows: Array<Array<string | number>> }) {
+export function TableView({ head, rows }: { head: string[]; rows: TableRow[] }) {
   return (
     <details className="mt-2 text-xs text-muted-foreground">
-      <summary className="cursor-pointer select-none hover:text-foreground">Table view</summary>
+      <summary className={cn("w-fit cursor-pointer rounded select-none hover:text-foreground", FOCUS)}>Table view</summary>
       <div className="mt-2 max-h-60 overflow-auto rounded-md border">
         <table className="w-full text-left tabular-nums">
           <thead className="sticky top-0 bg-card">
@@ -101,8 +109,8 @@ export function TableView({ head, rows }: { head: string[]; rows: Array<Array<st
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={String(row[0])} className="border-t">
-                {row.map((cell, index) => (
+              <tr key={row.key} className="border-t">
+                {row.cells.map((cell, index) => (
                   <td key={index} className={cn("px-2 py-1 text-foreground", index && "text-right")}>{typeof cell === "number" ? count(cell) : cell}</td>
                 ))}
               </tr>
@@ -191,52 +199,98 @@ function Columns({ columns, label, maxWidth = 24 }: { columns: Column[]; label: 
 
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
+/** A sign-up source in plain words: "discord-page" is the Discord page, "direct" no link tag. */
+const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom(source));
+/** The day's title in a tooltip: today's says it is still going. */
+const dayTitle = (day: string, last: boolean) => `${dayLabel(day)}${last ? " (today, so far)" : ""}`;
+
 /** Sign-ups per day, stacked by source. */
 export function SignupsChart({ data }: { data: SignupDays }) {
   const every = Math.max(1, Math.ceil(data.days.length / 5));
   const columns: Column[] = data.days.map((day, index) => ({
-    key: day, title: dayLabel(day),
+    key: day, title: dayTitle(day, index === data.days.length - 1),
     // Ticks from the right (today), so the last day is always labelled.
     tick: (data.days.length - 1 - index) % every === 0 ? dayLabel(day) : undefined,
-    parts: data.sources.map((source, slot) => ({ label: source, value: data.counts[index][source], color: seriesColor(source, slot) })),
+    parts: data.sources.map((source, slot) => ({ label: sourceLabel(source), value: data.counts[index][source], color: seriesColor(source, slot) })),
   }));
   return (
     <>
-      {data.sources.length > 1 ? <Legend items={data.sources.map((source, slot) => ({ label: source, color: seriesColor(source, slot) }))} /> : null}
-      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} />
+      {data.sources.length > 1 ? <Legend items={data.sources.map((source, slot) => ({ label: sourceLabel(source), color: seriesColor(source, slot) }))} /> : null}
+      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={data.days.length > 45 ? 8 : 24} />
       <TableView
-        head={["Day", ...data.sources, "Total"]}
+        head={["Day", ...data.sources.map(sourceLabel), "Total"]}
         rows={data.days
-          .map((day, index) => [dayLabel(day), ...data.sources.map((source) => data.counts[index][source]), data.sources.reduce((sum, source) => sum + data.counts[index][source], 0)])
-          .filter((row) => row.at(-1) !== 0)
+          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...data.sources.map((source) => data.counts[index][source]), data.sources.reduce((sum, source) => sum + data.counts[index][source], 0)] }))
+          .filter((row) => row.cells.at(-1) !== 0)
           .reverse()}
       />
     </>
   );
 }
 
-const hourLabel = (at: number) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" }) + " UTC";
+const utcDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** Outside bots' events per hour: handled, and failed on top in the status red. */
-export function ActivityChart({ bars }: { bars: HourBar[] }) {
-  const columns: Column[] = bars.map((bar) => {
+/**
+ * Each group's own slot (index.css --chart-*, "other" grey), the same whichever groups a range has; what bots only saw
+ * is faint grey, failures the status red.
+ */
+const GROUP_COLORS: Record<ActivityGroup, string> = {
+  commands: "var(--chart-1)", messages: "var(--chart-2)", quiet: "var(--chart-6)", schedules: "var(--chart-3)", members: "var(--chart-4)", other: "var(--chart-other)",
+};
+const groupColor = (group: ActivityGroup) => GROUP_COLORS[group];
+const HEARD = { label: "Saw, didn't act", color: "color-mix(in oklab, var(--chart-other) 35%, transparent)" };
+const AI = { label: "AI working", color: "var(--chart-5)" };
+const FAILED = { label: "Failed", color: "var(--chart-critical)" };
+const groupLabel = (group: ActivityGroup) => ACTIVITY_GROUPS.find((entry) => entry.key === group)!.label;
+
+/**
+ * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did (quiet work, done
+ * without posting, its own layer by the messages it responded to), then their AI's work (never counted as use), failed
+ * ones on top in the status red; with `heard`, what bots only saw as a faint layer above.
+ */
+export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRange["by"]; heard: boolean }) {
+  const { bars, groups } = data;
+  const ai = bars.some((bar) => bar.ai > 0);
+  const daily = by === "day";
+  const title = daily ? utcDay : hourLabel;
+  const every = Math.max(1, Math.ceil(bars.length / 6));
+  const columns: Column[] = bars.map((bar, index) => {
     const date = new Date(bar.at);
     return {
-      key: String(bar.at), title: hourLabel(bar.at),
-      // A tick at each UTC midnight.
-      tick: date.getUTCHours() === 0 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : undefined,
+      key: String(bar.at), title: daily ? `${title(bar.at)} (UTC)` : title(bar.at),
+      // Daily: ticks from the right (today), so the last day is always labelled. Hourly: each local midnight, or every
+      // 6 hours over a single day.
+      tick: daily
+        ? (bars.length - 1 - index) % every === 0 ? utcDay(bar.at) : undefined
+        : bars.length <= 24
+          ? date.getHours() % 6 === 0 ? hourTick(bar.at) : undefined
+          : date.getHours() === 0 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : undefined,
       parts: [
-        { label: "Handled", value: bar.ok, color: "var(--chart-1)" },
-        { label: "Failed", value: bar.failed, color: "var(--chart-critical)" },
+        ...groups.map((group) => ({ label: groupLabel(group), value: bar.used[group], color: groupColor(group) })),
+        ...(ai ? [{ ...AI, value: bar.ai }] : []),
+        { ...FAILED, value: bar.failed },
+        ...(heard ? [{ ...HEARD, value: bar.heard }] : []),
       ],
     };
   });
-  const handled = bars.reduce((sum, bar) => sum + bar.ok, 0), failed = bars.reduce((sum, bar) => sum + bar.failed, 0);
+  const sum = (value: (bar: ActivityBar) => number) => bars.reduce((total, bar) => total + value(bar), 0);
+  const used = sum((bar) => groups.reduce((total, group) => total + bar.used[group], 0)), failed = sum((bar) => bar.failed);
+  const legend = [...groups.map((group) => ({ label: groupLabel(group), color: groupColor(group) })), ...(ai ? [AI] : []), FAILED, ...(heard ? [HEARD] : [])];
   return (
     <>
-      <Legend items={[{ label: "Handled", color: "var(--chart-1)" }, { label: "Failed", color: "var(--chart-critical)" }]} />
-      <Columns columns={columns} label={`Outside bots' events per hour: ${count(handled)} handled, ${count(failed)} failed`} maxWidth={12} />
-      <TableView head={["Hour", "Handled", "Failed"]} rows={bars.filter((bar) => bar.ok || bar.failed).map((bar) => [hourLabel(bar.at), bar.ok, bar.failed]).reverse()} />
+      <Legend items={legend} />
+      <Columns
+        columns={columns}
+        label={`Outside bots' use per ${daily ? "day" : "hour"}: ${count(used)} times used, ${count(failed)} failed${heard ? `, ${count(sum((bar) => bar.heard))} saw but didn't act` : ""}`}
+        maxWidth={daily ? 16 : 12}
+      />
+      <TableView
+        head={[daily ? "Day (UTC)" : "Hour", ...legend.map((item) => item.label)]}
+        rows={bars
+          .map((bar) => ({ key: bar.at, cells: [title(bar.at), ...groups.map((group) => bar.used[group]), ...(ai ? [bar.ai] : []), bar.failed, ...(heard ? [bar.heard] : [])] }))
+          .filter((row) => row.cells.slice(1).some((value) => value !== 0))
+          .reverse()}
+      />
     </>
   );
 }
@@ -272,10 +326,203 @@ export function FunnelChart({ steps }: { steps: FunnelStep[] }) {
   );
 }
 
-/** A small card's frame for one figure. */
-export function Stat({ label, children, tone, sub }: { label: string; children: ReactNode; tone?: "warn" | "bad"; sub?: ReactNode }) {
+/** One figure per UTC day over a range: a column a day (today, so far, the last), a tooltip on each, a table view. */
+export function DailyChart({ days, values, label, name, color = "var(--chart-1)" }: { days: string[]; values: number[]; label: string; name: string; color?: string }) {
+  const every = Math.max(1, Math.ceil(days.length / 5));
+  const columns: Column[] = days.map((day, index) => ({
+    key: day, title: dayTitle(day, index === days.length - 1),
+    tick: (days.length - 1 - index) % every === 0 ? dayLabel(day) : undefined,
+    parts: [{ label: name, value: values[index], color }],
+  }));
   return (
-    <div className="min-w-0 rounded-xl border bg-card px-4 py-3">
+    <>
+      <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
+      <TableView head={["Day", name]} rows={days.map((day, index) => ({ key: day, cells: [dayLabel(day), values[index]] })).filter((row) => row.cells[1] !== 0).reverse()} />
+    </>
+  );
+}
+
+export interface Bar {
+  key: string;
+  label: string;
+  /** Under the label, smaller. */
+  sub?: string;
+  value: number;
+  /** What it means: the row's hover. */
+  definition?: string;
+}
+
+/**
+ * Horizontal bars of one series, to scale against `max` (the largest value, or 100 for shares), the value beside each.
+ * With `onSelect`, each row is a button that picks it (pressed again, none): the others dim.
+ */
+export function HBars({ items, label, max, format = count, selected, onSelect, unit }: {
+  items: Bar[]; label: string; max?: number; format?: (value: number) => string; selected?: string | null; onSelect?: (key: string) => void; unit?: string;
+}) {
+  const top = max ?? Math.max(1, ...items.map((item) => item.value));
+  return (
+    <ul aria-label={label} className="grid gap-0.5">
+      {items.map((item) => {
+        const on = selected === item.key, dim = !!selected && !on;
+        const inner = (
+          <>
+            <span className={cn("min-w-0 text-[13px] leading-tight break-words", dim ? "text-muted-foreground" : "text-foreground")}>
+              {item.label}
+              {item.sub ? <small className="block text-[11px] text-muted-foreground">{item.sub}</small> : null}
+            </span>
+            <span className="flex h-3.5 items-center" aria-hidden>
+              <span
+                className={cn("block h-3.5 rounded-r-[4px] transition-opacity", dim && "opacity-35")}
+                style={{ width: `${(item.value / top) * 100}%`, minWidth: item.value > 0 ? 2 : 0, background: "var(--chart-1)" }}
+              />
+            </span>
+            <span className="text-right text-[13px] text-dc-strong tabular-nums">{format(item.value)}</span>
+          </>
+        );
+        const grid = "grid w-full grid-cols-[minmax(6.5rem,min(11rem,38%))_minmax(0,1fr)_3.75rem] items-center gap-2.5 rounded-md px-1.5 py-1 text-left";
+        return (
+          <li key={item.key} title={item.definition}>
+            {onSelect ? (
+              <button
+                type="button"
+                aria-pressed={on}
+                aria-label={`${item.label}: ${format(item.value)}${unit ? ` ${unit}` : ""}.${item.definition ? ` ${item.definition}.` : ""}`}
+                onClick={() => onSelect(item.key)}
+                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
+              >
+                {inner}
+              </button>
+            ) : (
+              <div className={grid}>{inner}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** One bar split into its parts, to scale, and a legend that carries the numbers and shares. */
+export function SplitBar({ parts, unit, label }: { parts: Array<{ label: string; value: number; color: string }>; unit: string; label: string }) {
+  const sum = parts.reduce((total, part) => total + part.value, 0);
+  const shown = parts.filter((part) => part.value > 0);
+  return (
+    <>
+      <div role="img" aria-label={`${label}: ${parts.map((part) => `${part.label} ${count(part.value)}`).join(", ")}`} className="my-1 flex h-4 gap-0.5">
+        {shown.map((part, index) => (
+          <span
+            key={part.label}
+            className={cn("block h-full", index === 0 && "rounded-l-[4px]", index === shown.length - 1 && "rounded-r-[4px]")}
+            style={{ flex: `${part.value} 1 0`, background: part.color }}
+          />
+        ))}
+        {!shown.length ? <span className="block h-full flex-1 rounded-[4px] bg-muted" /> : null}
+      </div>
+      <ul className="mt-2.5 grid gap-1.5 text-[13px]">
+        {parts.map((part) => (
+          <li key={part.label} className="grid grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2">
+            <span aria-hidden className="size-2.5 rounded-[2px]" style={{ background: part.color }} />
+            <span className="text-foreground">{part.label}</span>
+            <span className="tabular-nums">
+              <b className="font-semibold text-dc-strong">{count(part.value)}</b>
+              <span className="text-muted-foreground"> {unit} · {sum ? Math.round((part.value / sum) * 100) : 0}%</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Blues from few to many (the dark chart slot's ramp), 50% or more the lightest. */
+const RAMP = ["#0d366b", "#104281", "#184f95", "#1c5cab", "#256abf", "#2a78d6", "#3987e5", "#5598e7", "#6da7ec", "#86b6ef"];
+const rampOf = (share: number) => RAMP[Math.min(RAMP.length - 1, Math.floor((share / 0.5) * RAMP.length))];
+/** Dark or white text, whichever reads on the cell. */
+const inkOn = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255 > 0.55 ? "#0b0b0d" : "#ffffff";
+};
+const weekOf = (monday: string) => `Week of ${dayLabel(monday)}`;
+
+/**
+ * Do people come back: a row per sign-up week (oldest first), its size, then per week since sign-up the share of those
+ * who had reached it and came back. A week not over for everyone yet is outlined, dashed.
+ */
+export function CohortTable({ weeks, cohorts }: { weeks: number[]; cohorts: CohortRow[] }) {
+  return (
+    <>
+      <div className="overflow-x-auto overscroll-x-contain pb-1">
+        <table aria-label="Share of each sign-up week who came back, by weeks since they signed up" className="w-full border-separate border-spacing-0.5 text-xs tabular-nums">
+          <thead>
+            <tr>
+              <th scope="col" className="sticky left-0 z-[1] bg-card px-1.5 py-1 text-left align-bottom font-medium whitespace-nowrap text-muted-foreground">Signed up</th>
+              <th scope="col" className="px-1.5 py-1 text-right align-bottom font-medium whitespace-nowrap text-muted-foreground">People</th>
+              {weeks.map((week) => (
+                <th key={week} scope="col" className="px-1 py-1 text-center align-bottom leading-tight font-medium text-muted-foreground">
+                  {week} {week === 1 ? "week" : "weeks"}
+                  <br />
+                  later
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {cohorts.map((cohort) => (
+              <tr key={cohort.cohort}>
+                <th scope="row" className="sticky left-0 z-[1] bg-card px-1.5 py-1 text-left font-medium whitespace-nowrap text-foreground">{weekOf(cohort.cohort)}</th>
+                <td className="px-1.5 py-1 text-right text-muted-foreground">{count(cohort.size)}</td>
+                {cohort.cells.map((cell, index) => {
+                  if (!cell) return <td key={index} className="min-w-14 px-1 py-2 text-center text-dc-faint">·</td>;
+                  const fill = rampOf(cell.share);
+                  const what = `${weekOf(cohort.cohort)}, ${cell.week} ${cell.week === 1 ? "week" : "weeks"} later: ${cell.minimum ? "at least " : ""}${count(cell.active)} of ${count(cell.reached)} came back${cell.complete ? "" : " so far"}`;
+                  // A minimum (some of its week before active days were recorded): the ramp's colour as stripes, and "≥".
+                  const style = cell.minimum
+                    ? { background: `repeating-linear-gradient(135deg, ${fill} 0 5px, color-mix(in oklab, ${fill} 72%, var(--card)) 5px 10px)`, color: inkOn(fill) }
+                    : { background: fill, color: inkOn(fill) };
+                  return (
+                    <td
+                      key={index}
+                      title={what}
+                      aria-label={what}
+                      className={cn("min-w-14 rounded-[4px] px-1 py-2 text-center font-medium", !cell.complete && "italic outline-1 -outline-offset-1 outline-white/60 outline-dashed")}
+                      style={style}
+                    >
+                      {cell.minimum ? "≥" : ""}{Math.round(cell.share * 100)}%
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-2">
+          Fewer came back
+          <span aria-hidden className="flex gap-0.5">
+            {RAMP.map((color) => <i key={color} className="block h-2.5 w-3.5 rounded-[2px]" style={{ background: color }} />)}
+          </span>
+          50% or more
+        </span>
+        <span className="flex items-center gap-1.5">
+          <i aria-hidden className="block h-2.5 w-3.5 rounded-[2px] outline-1 -outline-offset-1 outline-white/60 outline-dashed" style={{ background: RAMP[5] }} />
+          Still going: that week isn't over for everyone yet
+        </span>
+        {cohorts.some((cohort) => cohort.cells.some((cell) => cell?.minimum)) ? (
+          <span className="flex items-center gap-1.5">
+            <i aria-hidden className="block h-2.5 w-3.5 rounded-[2px]" style={{ background: `repeating-linear-gradient(135deg, ${RAMP[5]} 0 3px, color-mix(in oklab, ${RAMP[5]} 72%, var(--card)) 3px 6px)` }} />
+            ≥: before {dayLabel(ACTIVE_DAYS_FROM)} we only know some visits, so these are minimums
+          </span>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/** A small card's frame for one figure; `title` is its definition, on hover. */
+export function Stat({ label, children, tone, sub, title, className }: { label: string; children: ReactNode; tone?: "warn" | "bad"; sub?: ReactNode; title?: string; className?: string }) {
+  return (
+    <div title={title} className={cn("min-w-0 rounded-xl border bg-card px-4 py-3", className)}>
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className={cn("mt-1 text-2xl font-semibold text-dc-strong", tone === "warn" && "text-warning", tone === "bad" && "text-dc-red-text")}>{children}</div>
       {sub ? <div className="mt-0.5 text-xs break-words text-muted-foreground">{sub}</div> : null}

@@ -68,6 +68,7 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
+  remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
 };
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -96,6 +97,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
+    case "remove_app": return "🗑 removing a Discord app";
     case "report_issue": return "📨 sending a report";
     case "work_on_bot": return `🧑‍🔧 handing${bot || " a bot"} to its worker`;
     default: return toolStatus(name, args);
@@ -174,7 +176,7 @@ export class BuilderDm {
     }
     await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
-    const refused = await builder.admit(author.id, agent);
+    const refused = await builder.admit(author.id, agent, "dm");
     if (refused) return void await this.say(channel, refused);
     if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
 
@@ -305,15 +307,20 @@ export class BuilderDm {
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
       const known = APPROVALS[tool];
-      const args = (input.detail.arguments ?? {}) as { bot?: unknown; version?: unknown; summary?: unknown; channel?: unknown };
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown };
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
+      // remove_app names an app: its name, and the bot it runs.
+      const app = tool === "remove_app" && typeof args.app === "string"
+        ? (await this.options.db.query("select a.name, d.name as bot from discord_apps a left join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [args.app, owner])).rows[0] as { name: string; bot: string | null } | undefined
+        : undefined;
       const lines = [
-        known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**` : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
+        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to the camel app, in no server: its code, versions and data stay.` : "-# It stops counting toward your 5 apps."] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
       ];
       return {

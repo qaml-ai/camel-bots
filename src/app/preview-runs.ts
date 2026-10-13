@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import type { EventOutcome, Snowflake } from "../types.ts";
+import type { EventOutcome, LayoutComponent, MessageButton, MessagePickerSelect, MessageSelect, Snowflake } from "../types.ts";
 import type { PreviewAction, PreviewMessage } from "./preview.ts";
 
 /**
@@ -47,9 +47,12 @@ export interface PreviewRunRequest {
   /** A message: the bot's message it replies to; `blank`, Discord gave the bot no text or files (no Message Content). */
   replyTo?: string;
   blank?: boolean;
-  /** interaction: a command's form, submitted. */
+  /** interaction: a form, submitted: a command's, or `modal` (by name) a button opened; its values as given. */
   fields?: Record<string, string>;
-  /** A message's files, as the bot got them. */
+  selected?: Record<string, string[]>;
+  checked?: Record<string, boolean>;
+  modal?: string;
+  /** A message's files, or a command's attachment options', as the bot got them. */
   attachments?: Array<{ id: string; name: string; url: string; contentType: string | null; size: number; voice?: { seconds: number } }>;
   /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
   schedule?: string;
@@ -91,6 +94,31 @@ function runOf(row: Record<string, unknown>): PreviewRun {
     actions: stale ? [] : (row.actions as PreviewAction[] | null) ?? null,
     costUsd: Number(row.cost_usd ?? 0),
   };
+}
+
+/**
+ * Whether a message of a bot's test channel runs is a layout: sent as one, or edited into one (for good, as on
+ * Discord), so a preview refuses a content edit of it as Discord would.
+ */
+export async function previewLayout(db: Db, bot: string, messageId: string): Promise<boolean> {
+  const { rows } = await db.query(`
+    select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->'message' ? 'layout'
+      and ((a->>'type' in ('reply', 'send') and a->>'id' = $2) or (a->>'type' = 'edit' and a->>'messageId' = $2))
+    limit 1`, [bot, messageId]);
+  return rows.length > 0;
+}
+
+/**
+ * Whether a bot's test channel runs posted a message (a reply or a send, its agent turns' too): the preview's ledger
+ * of its own messages, so a preview refuses an edit or delete of anyone else's as the live host does.
+ */
+export async function previewSent(db: Db, bot: string, messageId: string): Promise<boolean> {
+  const { rows } = await db.query(`
+    select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
+    limit 1`, [bot, messageId]);
+  return rows.length > 0;
 }
 
 export class PreviewRuns {
@@ -257,9 +285,14 @@ function triggerText(request: PreviewRunRequest): string {
       const said = request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
       return `${said}${request.replyTo ? ` (a reply to message ${request.replyTo})` : ""}${request.blank ? " (the bot got it with no text or files: its app lacks Message Content, and it didn't mention the bot)" : ""}${placeOf(request)}`;
     }
-    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${placeOf(request)}`;
+    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${(request.attachments ?? []).map(file => ` with ${file.name} (${file.contentType ?? "file"})`).join("")}${placeOf(request)}`;
     case "interaction": return request.fields
-      ? `submitted /${request.customId}'s form (${Object.entries(request.fields).map(([name, value]) => `${name}=${JSON.stringify(clip(value, 60))}`).join(", ")})${placeOf(request)}`
+      ? `submitted ${request.modal ? `form ${request.modal} (from ${request.customId})` : `/${request.customId}'s form`} (${[
+        ...Object.entries(request.fields).map(([name, value]) => `${name}=${JSON.stringify(clip(value, 60))}`),
+        ...Object.entries(request.selected ?? {}).map(([name, values]) => `${name}=[${values.join(", ")}]`),
+        ...Object.entries(request.checked ?? {}).map(([name, value]) => `${name}=${value}`),
+        ...(request.attachments ?? []).map(file => `file ${file.name}`),
+      ].join(", ")})${placeOf(request)}`
       : `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}${placeOf(request)}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
@@ -271,17 +304,31 @@ function triggerText(request: PreviewRunRequest): string {
   }
 }
 
+/** A layout component as text: its kind, its words (clipped), and its buttons' and selects' custom ids. */
+function layoutText(component: LayoutComponent, said: (component: MessageButton | MessageSelect | MessagePickerSelect) => string): string {
+  switch (component.type) {
+    case "container": return `container${component.accentColor !== undefined ? ` #${component.accentColor.toString(16).padStart(6, "0")}` : ""}${component.spoiler ? " (spoiler)" : ""} [${component.components.map(child => layoutText(child, said)).join("; ")}]`;
+    case "section": return `section ${[component.text].flat().map(text => quote(text, 120)).join(" ")} with ${component.accessory.type === "button" ? said(component.accessory) : `thumbnail ${component.accessory.url}`}`;
+    case "text": return `text ${quote(component.content, 160)}`;
+    case "gallery": return `gallery of ${component.items.map(item => item.url).join(", ")}`;
+    case "file": return `file ${component.url}`;
+    case "separator": return component.divider === false ? "space" : "separator";
+    case "row": return component.components.map(said).join(", ");
+  }
+}
+
 /** A message as text: its words, and what else it has. */
 function messageText(message: PreviewMessage): string {
   const parts: string[] = [];
   if (message.content) parts.push(quote(message.content, 240));
   if (message.embeds?.length) parts.push(`${message.embeds.length} embed${message.embeds.length === 1 ? "" : "s"}${message.embeds[0].title ? ` (${quote(message.embeds[0].title, 60)})` : ""}`);
+  const said = (component: MessageButton | MessageSelect | MessagePickerSelect) => component.type === "button"
+    ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.modal ? ` (opens form ${component.modal})` : ""}${component.disabled ? " (disabled)" : ""}`
+    : component.type === "select" ? `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`
+    : `${component.type} customId ${component.customId}`;
   const components = (message.components ?? []).flatMap(row => row.components);
-  if (components.length) {
-    parts.push(`components: ${components.map(component => component.type === "button"
-      ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.disabled ? " (disabled)" : ""}`
-      : `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`).join(", ")}`);
-  }
+  if (components.length) parts.push(`components: ${components.map(said).join(", ")}`);
+  if (message.layout?.length) parts.push(`layout: ${message.layout.map(component => layoutText(component, said)).join("; ")}`);
   if (message.files?.length) parts.push(`files: ${message.files.map(file => file.name).join(", ")}`);
   if (message.ephemeral) parts.push("only the user sees it");
   return parts.join("; ") || "an empty message";

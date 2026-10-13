@@ -4,10 +4,11 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
-import { AppGateways, DiscordApps, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { AppGateways, DiscordApps, OVER_GATEWAY, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 import { recordUnheard } from "../src/discord/reach.ts";
+import { appHealth } from "../src/api/apps.ts";
 
 const ANA = "300000000000000001";
 const GUILD = "100000000000000001";
@@ -29,6 +30,8 @@ beforeEach(async () => {
   if (!pg) return;
   await pg.db.query("delete from discord_bots");
   await pg.db.query("delete from discord_apps");
+  await pg.db.query("delete from bot_releases");
+  await pg.db.query("delete from bot_versions");
   await pg.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [ANA]);
 });
 
@@ -146,6 +149,18 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await gateways.reconcile();
   await gateway.until(() => conn.received.some(p => p.op === 3));
   assert.deepEqual(conn.received.find(p => p.op === 3).d.activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  // So is a change to any other part of the presence: its status alone, then its type and link.
+  const updates = () => conn.received.filter(p => p.op === 3).map(p => p.d);
+  await pg!.db.query("update discord_apps set presence_status = 'dnd' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  await gateway.until(() => updates().length === 2);
+  assert.deepEqual(updates()[1], { since: null, status: "dnd", afk: false, activities: [{ name: "Custom Status", type: 4, state: "Napping" }] });
+  await pg!.db.query("update discord_apps set activity_type = 'streaming', activity_url = 'https://twitch.tv/kit' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  await gateway.until(() => updates().length === 3);
+  assert.deepEqual(updates()[2].activities, [{ name: "Napping", type: 1, url: "https://twitch.tv/kit" }]);
+  await gateways.reconcile();
+  assert.equal(updates().length, 3, "an unchanged presence isn't sent again");
 
   // A new token reconnects with it.
   fakes.apps.delete(one.token);
@@ -228,6 +243,109 @@ test("its owner's messages where its bot isn't added are recorded as unheard: id
   assert.ok(!JSON.stringify(rows).includes("secret"));
 });
 
+test("an app's servers are kept from its GUILD_CREATE, GUILD_UPDATE and GUILD_DELETE; an outage isn't a removal", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  // GUILDS is among the intents an own app asks for, whatever its flags: without it no GUILD_CREATE comes.
+  assert.equal(appIntents(0) & Intents.GUILDS, Intents.GUILDS);
+  const errors: unknown[] = [];
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: error => errors.push(error) });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (type: string, data: unknown) => gateway.dispatch(conn, gateway.sessionOf(conn)!, type, data);
+  const row = async (guild: string) => (await pg!.db.query("select * from app_guilds where app = $1 and guild = $2", [app.id, guild])).rows[0];
+  const eventually = async (check: () => Promise<boolean>) => {
+    for (const deadline = Date.now() + 5000; !(await check());) {
+      if (Date.now() > deadline) throw new Error("timed out");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+
+  send("GUILD_CREATE", {
+    id: GUILD, name: "Cafe", member_count: 42, preferred_locale: "de", features: ["COMMUNITY"], premium_tier: 1, owner_id: ANA,
+    joined_at: "2026-09-01T08:00:00.000000+00:00", channels: [{ id: CHANNEL, type: 0, guild_id: GUILD }], members: [], roles: [],
+  });
+  await eventually(async () => !!(await row(GUILD)));
+  const created = await row(GUILD);
+  assert.deepEqual([created.name, created.installed, created.member_count, created.locale, created.features, created.boost_tier, created.owner_id, created.joined_at.toISOString()],
+    ["Cafe", true, 42, "de", ["COMMUNITY"], 1, ANA, "2026-09-01T08:00:00.000Z"]);
+  send("GUILD_UPDATE", { id: GUILD, name: "Café", preferred_locale: "fr", features: ["COMMUNITY", "VERIFIED"], premium_tier: 2, owner_id: "300000000000000077" });
+  await eventually(async () => (await row(GUILD)).name === "Café");
+  const updated = await row(GUILD);
+  assert.deepEqual([updated.locale, updated.features, updated.boost_tier, updated.owner_id, updated.member_count, updated.joined_at.toISOString()],
+    ["fr", ["COMMUNITY", "VERIFIED"], 2, "300000000000000077", 42, "2026-09-01T08:00:00.000Z"], "what GUILD_UPDATE leaves out is kept");
+
+  // An outage: still installed. A GUILD_CREATE marked unavailable writes nothing either.
+  send("GUILD_DELETE", { id: GUILD, unavailable: true });
+  send("GUILD_CREATE", { id: "100000000000000002", unavailable: true });
+  // Then the bot is removed from the server; one it had no row for gets one, not installed (a refresh then knows).
+  send("GUILD_DELETE", { id: "100000000000000003" });
+  send("GUILD_DELETE", { id: GUILD });
+  await eventually(async () => (await row(GUILD)).installed === false && !!(await row("100000000000000003")));
+  assert.equal(await row("100000000000000002"), undefined);
+  assert.equal((await row("100000000000000003")).installed, false);
+  // And back: installed again, its details kept.
+  send("GUILD_CREATE", { id: GUILD, name: "Café", member_count: 40 });
+  await eventually(async () => (await row(GUILD)).installed === true);
+  assert.deepEqual([(await row(GUILD)).member_count, (await row(GUILD)).locale], [40, "fr"]);
+  assert.deepEqual(errors, []);
+});
+
+test("a bot whose released code has no message handler gets no message, so no inbox row; where it isn't added is unheard as before", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  /** Release `version` with `handlers` (null: a version made before they were kept): what its gateway routes by. */
+  const release = async (version: number, handlers: string[] | null) => {
+    await pg!.db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ('mochi', $1, '', '{}', $2) on conflict do nothing", [version, handlers]);
+    await pg!.db.query("insert into bot_releases (bot, version) values ('mochi', $1) on conflict (bot) do update set version = excluded.version", [version]);
+  };
+  const inboxed: Array<{ key: string; bots: string[] }> = [];
+  const unheard: string[][] = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: () => { throw new Error("the inbox takes them"); },
+    inbox: async (key, events) => { inboxed.push({ key, bots: events.map(event => event.bot) }); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (fields: object) => gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), guild_id: GUILD, content: "hi", ...fields });
+  const OWNER = { id: ANA, username: "ana" };
+
+  // A release with a message handler hears its channel, and so does one whose handlers aren't known (as before).
+  await release(1, ["message", "command"]);
+  send({ channel_id: CHANNEL, author: USER });
+  await until(() => inboxed.length === 1);
+  await release(2, null);
+  send({ channel_id: CHANNEL, author: USER });
+  await until(() => inboxed.length === 2);
+  // One of slash commands only: its channel, a mention, a DM would run nothing, so they aren't written.
+  await release(3, ["command"]);
+  send({ channel_id: CHANNEL, author: USER });
+  send({ channel_id: OTHER, author: USER, content: `<@${app.botUserId}> hi` });
+  send({ channel_id: "400000000000000001", guild_id: undefined, author: USER });
+  // Its owner where it isn't added: unheard, as before.
+  send({ channel_id: OTHER, author: OWNER });
+  await until(() => unheard.length === 1);
+  // (A handoff waits for the messages being handled.)
+  await gateways.handoff();
+  assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
+  assert.deepEqual(inboxed.map(entry => entry.bots), [["mochi"], ["mochi"]]);
+});
+
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
@@ -278,6 +396,36 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   assert.deepEqual(b.connected, []);
 });
 
+test("an app deleted on Discord while connected: its token check refuses it, the reconcile's lookup marks it deleted, offline", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  const spare = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await apps.connect(ANA, spare.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs: 0, goneCheckMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await until(() => gateways.connected.includes(app.id));
+  const status = async (id: string) => (await apps.find(id))!.status;
+
+  // Deleted in the portal: the token check's 401 makes it needs_token, then the lookup (Unknown Application) deleted.
+  // A ready app with no bot, deleted too, is found the same way; one whose token was only reset stays needs_token.
+  fakes.deleteApp(app);
+  fakes.deleteApp(spare);
+  for (let i = 0; i < 200 && ((await status(app.id)) !== "deleted" || (await status(spare.id)) !== "deleted"); i++) {
+    await gateways.reconcile();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.deepEqual([await status(app.id), await status(spare.id)], ["deleted", "deleted"]);
+  await gateways.reconcile();
+  assert.deepEqual(gateways.connected, []);
+  // Its bot is still under it until its owner removes it.
+  assert.equal((await directory.bot("mochi"))!.app, app.id);
+});
+
 test("an app's identifies are budgeted: one failing over and over goes offline long before Discord's 1000 a day, and none start near that limit", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
@@ -326,4 +474,96 @@ test("an app's identifies are budgeted: one failing over and over goes offline l
   } finally {
     rest.handler = handler;
   }
+});
+
+test("each check keeps an app's commands and buttons reaching its bot: an emptied endpoint is set again, one elsewhere and refused commands are said", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  // Endpoint/command changes happen before the audit's final persistence. Keep that write slow so the
+  // test catches attempts to start the next audit from an intermediate side effect.
+  let completedAudits = 0;
+  const persistProblem = apps.setCommandsProblem.bind(apps);
+  apps.setCommandsProblem = async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await persistProblem(...args);
+    completedAudits++;
+  };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  const ours = apps.interactionsUrl(app.id);
+  assert.equal(app.endpoint, ours);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }] });
+  const checking = (checkMs: number) => new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  const problem = async () => (await apps.find(app.id))!.commandsProblem;
+
+  const a = checking(0);
+  after(() => a.stop());
+  await a.reconcile();
+  await gateway.until(() => gateway.connections.some(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const audit = async () => {
+    const before = completedAudits;
+    await a.reconcile();
+    await until(() => completedAudits > before);
+    // Let #audit return and its finally clear the in-flight guard before another scenario starts.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  // The first check, right after connecting: commands registered elsewhere (or never) become the bot's released ones.
+  await audit();
+  assert.deepEqual(app.commands.map(c => c.name), ["roll"]);
+  assert.equal(await problem(), null);
+
+  // A save of the portal's General Information page from a stale tab empties the endpoint: set again at the next check.
+  app.endpoint = null;
+  await audit();
+  assert.equal(app.endpoint, ours);
+  assert.equal(await problem(), null);
+
+  // Pointed elsewhere by its owner: left alone, and said, with the portal page to fix it on.
+  app.endpoint = "https://example.org/hooks/discord";
+  await audit();
+  assert.equal((await problem())?.kind, "endpoint");
+  assert.match((await problem())!.detail, /Interactions Endpoint URL is https:\/\/example\.org\/hooks\/discord, not camel's/);
+  assert.equal(app.endpoint, "https://example.org/hooks/discord");
+  const health = appHealth((await apps.find(app.id))!);
+  assert.equal(health.commandsFixUrl, `https://discord.com/developers/applications/${app.id}/information`);
+  assert.match(health.commandsProblem!, /Empty that field/);
+
+  // Emptied: camel's again, and the problem goes.
+  app.endpoint = null;
+  await audit();
+  assert.equal(app.endpoint, ours);
+
+  // Discord refuses the commands: said, and tried again at the next check.
+  const handler = rest.handler;
+  rest.handler = req => req.method === "PUT" && req.path === `/applications/${app.id}/commands`
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { 0: { name: { _errors: [{ message: "Command name is invalid" }] } } } } }
+    : handler!(req);
+  await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }, { name: "flip", description: "Flip a coin" }] });
+  await audit();
+  assert.deepEqual([(await problem())?.kind, appHealth((await apps.find(app.id))!).commandsFixUrl], ["registration", undefined]);
+  assert.match((await problem())!.detail, /Discord didn't take mochi's slash commands \(Discord refused them: Command name is invalid\)/);
+  rest.handler = handler;
+  await audit();
+  assert.deepEqual(app.commands.map(c => c.name).sort(), ["flip", "roll"]);
+  a.stop();
+
+  // An interaction over the gateway (the app has no endpoint, so Discord sends it there): answered privately, and the
+  // endpoint set again at once, without waiting for the next check.
+  const b = checking(3_600_000);
+  after(() => b.stop());
+  await b.reconcile();
+  await gateway.until(() => gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)).length === 2);
+  const conn = gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)).at(-1)!;
+  app.endpoint = null;
+  const id = snowflake();
+  const beforeInteraction = completedAudits;
+  gateway.dispatch(conn, gateway.sessionOf(conn)!, "INTERACTION_CREATE", { id, application_id: app.id, type: 2, token: "itok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER }, data: { name: "roll" } });
+  await until(() => completedAudits > beforeInteraction && rest.find("POST", `/interactions/${id}/itok/callback`).length === 1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(app.endpoint, ours);
+  const [callback] = rest.find("POST", `/interactions/${id}/itok/callback`);
+  assert.deepEqual(callback!.body, { type: 4, data: { content: OVER_GATEWAY, flags: 64 } });
+  assert.equal(callback!.headers.authorization, undefined, "no bot token on an interaction callback");
 });

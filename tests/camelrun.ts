@@ -94,9 +94,22 @@ export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
-  /** The stateless runs asked for (ctx.ai), and what each costs. */
+  /**
+   * The stateless runs asked for (ctx.ai, the bot profiler), and what each costs. `runReply` (tests set it) answers a run
+   * as camelRun would end it: its fields override the default answer's (`output`, `error`, `usage`, ...).
+   */
   const runs: any[] = [];
-  const settings = { runCostUsd: 0.02 };
+  /**
+   * A model of the catalog GET /v1/models answers (`available`: the tenant has a key for it). No prices unless a test
+   * gives them (USD per million tokens): what models really cost is camelRun's to say.
+   */
+  const model = (id: string, available = true, cost?: { input: number; output: number }) => ({
+    id, provider: id.split("/")[0], modelId: id.split("/").slice(1).join("/"), name: id, api: "openai-responses", reasoning: true, input: ["text"],
+    contextWindow: 272_000, maxTokens: 128_000, toolCallStreaming: true, available, ...(cost ? { cost: { ...cost, cacheRead: 0, cacheWrite: 0 } } : {}),
+  });
+  const settings: { runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>> } = {
+    runCostUsd: 0.02, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
+  };
   const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
@@ -205,10 +218,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
-    // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`.
+    if (path === "/v1/models" && method === "GET") return [200, settings.models.filter(entry => query.get("available") !== "true" || entry.available)];
+    // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
       runs.push(body);
-      return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
+      return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...settings.runReply?.(body) }];
     }
 
     // Definitions: an upsert by key makes one, or a new revision when what it is given differs.
@@ -326,9 +340,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, record];
       }
       if (rest === "history" && method === "GET") {
+        // The page ending before index `before` (the latest without), and `next`, the older page's `before`.
         const messages = agent.history ?? [];
-        const from = Math.max(0, messages.length - Number(query.get("limit") ?? 50));
-        return [200, { entries: messages.slice(from).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, total: messages.length }];
+        const end = query.has("before") ? Math.min(Number(query.get("before")), messages.length) : messages.length;
+        const from = Math.max(0, end - Number(query.get("limit") ?? 50));
+        return [200, { entries: messages.slice(from, end).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, total: messages.length }];
       }
       if (rest === "mounts" && method === "PUT") return [200, agent.mounts = checkMounts(body?.mounts)];
       if (rest === "browser-tokens" && method === "POST") return [201, { token: `browser-${agent.id}`, expiresAt: Date.now() + 900_000, agentId: agent.id, url: "http://camelrun.test" }];
@@ -496,7 +512,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings, model,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

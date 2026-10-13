@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsFinding, OpsHealth, OpsHour, OpsSignup, OpsUser,
-  Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -91,10 +91,15 @@ export interface Api {
   changes(id: string): Promise<BotChanges>;
   /** Where messages can't reach it (a bot under its own app). */
   reach(id: string): Promise<BotReach>;
+  /** Its look in its servers on Camel's app, and whose look each of them shows. */
+  serverProfile(id: string): Promise<ServerProfile>;
+  /** Change its look (fields left out stay), or remove it (null). */
+  saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 
-  events(id: string, cursor?: string): Promise<Page<Activity>>;
+  /** Newest first; `hideIgnored` leaves out what the bot ignored (an older server ignores it and returns everything). */
+  events(id: string, cursor?: string, options?: { hideIgnored?: boolean }): Promise<EventPage>;
   logs(id: string, cursor?: string): Promise<Page<LogLine>>;
   /** Streams the bot's events and logs; returns the unsubscribe. */
   live(id: string, onMessage: (message: LiveMessage) => void): () => void;
@@ -142,8 +147,16 @@ export interface Api {
     users(): Promise<OpsUser[]>;
     bots(): Promise<OpsBot[]>;
     signupsDaily(days: number): Promise<OpsSignup[]>;
-    eventsHourly(hours: number): Promise<OpsHour[]>;
+    eventsHourly(range: OpsRange): Promise<OpsHour[]>;
     findings(days: number): Promise<OpsFinding[]>;
     health(): Promise<OpsHealth>;
+    /** Growth by UTC day, the last `days` (1 to 365). */
+    daily(days: number): Promise<OpsDay[]>;
+    /** The Discord servers our apps are in, one row each: size, language, kind, our apps and bots there. */
+    servers(): Promise<OpsServer[]>;
+    /** What published bots do (`bot_insights`): all of them, or one category, or only those that need a look. */
+    botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
+    /** Do people come back: outside sign-ups by week, the last `weeks` (1 to 12), and how many came back each week since. */
+    cohorts(weeks: number): Promise<OpsCohort[]>;
   };
 }

@@ -6,7 +6,7 @@ import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
-import { NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
+import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
@@ -30,7 +30,20 @@ await directory.setManifest("mochi1", {
     { name: "whisper", description: "Private", ephemeral: true },
     { name: "feedback", description: "Tell us", modal: { title: "Feedback", fields: [{ id: "text", label: "What's up?", style: "paragraph", max: 500 }, { id: "mood", label: "Mood", required: false, placeholder: "happy" }] } },
     { name: "secretform", description: "Private form", ephemeral: true, modal: { title: "Secret", fields: [{ id: "x", label: "X" }] } },
+    { name: "give", description: "Give a role", options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Whom", type: "mentionable" }] },
+    { name: "purge", description: "Mods only", requires: ["manageMessages"] },
+    { name: "report", description: "Mods' form", requires: ["kick"], modal: { title: "Report", fields: [{ id: "x", label: "X" }] } },
+    { name: "apply", description: "Apply", modal: "apply" },
   ],
+  modals: {
+    apply: { title: "Apply", fields: [
+      { type: "text", content: "Tell us about you" },
+      { id: "why", label: "Why?", style: "paragraph" },
+      { id: "team", label: "Team", type: "radio", options: [{ label: "Mods", value: "mods" }, { label: "Events", value: "events" }] },
+      { id: "who", label: "Who vouches", type: "userSelect", required: false, min: 0, max: 2 },
+      { id: "rules", label: "I read the rules", type: "checkbox" },
+    ] },
+  },
 });
 
 let dispatched: Array<CommandEvent | InteractionEvent> = [];
@@ -159,6 +172,49 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
   assert.equal(await directory.sentBy(CHANNEL, second.id!), "mochi1");
   await h.finalize({ ok: true });
   assert.equal(fake.requests.length, 2, "nothing to clean up after a reply");
+});
+
+test("an attachment option comes as its file: metadata and the CDN url Discord resolved, nothing fetched", async () => {
+  const file = { id: "700000000000000001", filename: "cat.png", url: "https://cdn.discordapp.com/ephemeral-attachments/1/2/cat.png?ex=1", content_type: "image/png", size: 1234, width: 10, height: 10 };
+  const interaction = command("mochi", "roll", [{ name: "pic", type: 11, value: file.id }, { name: "gone", type: 11, value: "700000000000000002" }], {});
+  (interaction.data as Record<string, unknown>).resolved = { attachments: { [file.id]: file } };
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  assert.deepEqual((dispatched[0] as CommandEvent).options, {
+    pic: { id: file.id, name: "cat.png", url: file.url, contentType: "image/png", size: 1234 },
+  });
+  assert.equal(fake.requests.length, 0);
+});
+
+test("role and mentionable options are ids, and the event's resolved names them", async () => {
+  const interaction = command("mochi", "give", [{ name: "role", type: 8, value: "400000000000000001" }, { name: "who", type: 9, value: "300000000000000002" }]);
+  (interaction.data as Record<string, unknown>).resolved = {
+    roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator", permissions: "0" } },
+    users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo" } },
+  };
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  assert.deepEqual(event.options, { role: "400000000000000001", who: "300000000000000002" });
+  assert.deepEqual(event.resolved, { roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } }, users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } });
+  await post(command("mochi", "roll"));
+  await until(() => dispatched.length === 2);
+  assert.equal("resolved" in dispatched[1]!, false, "none when nothing was resolved");
+});
+
+test("a command's requires: members without them are told what they lack, and the bot never runs", async () => {
+  const as = (permissions: bigint) => ({ member: { user: USER, nick: null, permissions: permissions.toString() } });
+  const refused = await post(command("mochi", "purge", [], as(1n << 11n)));
+  assert.deepEqual(refused.body, { type: 4, data: { content: "You need Manage Messages to use this command.", flags: 64 } });
+  // Its form isn't opened for them, nor is a submit of it (made up, or opened before they lost the permission) run.
+  assert.equal((await post(command("mochi", "report", [], as(0n)))).body.data.content, "You need Kick Members to use this command.");
+  const submit = { ...command("mochi", "report", [], as(0n)), type: 5, data: { custom_id: "m:mochi1:report", components: [{ type: 18, component: { type: 4, custom_id: "x", value: "y" } }] } };
+  assert.equal((await post(submit)).body.data.content, "You need Kick Members to use this command.");
+  assert.equal(dispatched.length, 0);
+  assert.deepEqual((await post(command("mochi", "purge", [], as(1n << 13n)))).body, { type: 5 });
+  assert.equal((await post(command("mochi", "report", [], as(1n << 3n)))).body.type, 9, "Administrator may");
+  await until(() => dispatched.length === 1);
+  assert.equal((dispatched[0] as CommandEvent).name, "purge");
 });
 
 test("an ephemeral first reply replaces the public 'thinking…' with an ephemeral follow-up", async () => {
@@ -388,4 +444,123 @@ test("slow routing for an ephemeral command: the late (public) deferral is what 
   assert.deepEqual((await post(command("mochi", "whisper"))).body, { type: 5 });
   await until(() => dispatched.length === 1, 5000);
   assert.equal((dispatched[0] as CommandEvent).interaction.ephemeral, false);
+});
+
+// Layout messages (Discord's Components V2) through interactions.
+
+const V2 = 1 << 15;
+const panel = (label: string) => ({
+  layout: [{ type: "container" as const, accentColor: 0x5865f2, components: [
+    { type: "section" as const, text: "## Tickets", accessory: { type: "button" as const, customId: "ticket:open", label } },
+    { type: "row" as const, components: [{ type: "select" as const, customId: "topic", options: [{ label: "Billing", value: "billing" }, { label: "Bug", value: "bug" }] }] },
+  ] }],
+});
+
+test("a command's layout reply becomes its response by editing 'thinking…' (Discord makes a layout response only so)", async () => {
+  await post(command("mochi", "panel"));
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  const h = host(event);
+  await h.reply(event, panel("Open"));
+  await h.reply(event, { layout: [{ type: "text", content: "and a follow-up" }] });
+  const [edit, follow] = fake.requests;
+  assert.equal(`${edit!.method} ${edit!.path}`, `PATCH /webhooks/${APP}/${event.interaction.token}/messages/@original`);
+  assert.deepEqual([edit!.body.flags, edit!.body.content, edit!.body.embeds], [V2, null, []]);
+  assert.equal(edit!.body.components[0].type, 17);
+  assert.equal(edit!.body.components[0].components[0].accessory.custom_id, "b:mochi1:ticket:open");
+  assert.equal(`${follow!.method} ${follow!.path}`, `POST /webhooks/${APP}/${event.interaction.token}`);
+  assert.equal(follow!.body.flags, V2);
+  assert.equal("content" in follow!.body, false);
+});
+
+test("a layout reply's ephemerality: an ephemeral command's stays private by its deferral; an ephemeral one to a public deferral follows up with both flags", async () => {
+  await post(command("mochi", "whisper"));
+  await until(() => dispatched.length === 1);
+  const quiet = dispatched[0] as CommandEvent;
+  await host(quiet).reply(quiet, panel("Open"));
+  assert.equal(fake.requests[0]!.method, "PATCH");
+  assert.equal(fake.requests[0]!.body.flags, V2, "an edit carries no ephemeral flag: the deferral set it");
+
+  fake.requests.length = 0;
+  dispatched = [];
+  await post(command("mochi", "roll"));
+  await until(() => dispatched.length === 1);
+  const loud = dispatched[0] as CommandEvent;
+  await host(loud).reply(loud, { ...panel("Open"), ephemeral: true });
+  assert.deepEqual(fake.requests.map((r) => r.method), ["DELETE", "POST"]);
+  assert.equal(fake.requests[1]!.body.flags, V2 | 64);
+});
+
+test("a button in a container round-trips to its bot, and edits its layout message through the interaction", async () => {
+  const interaction = component("b:mochi1:ticket:open");
+  await post(interaction);
+  await post({ ...component("b:mochi1:topic"), data: { custom_id: "b:mochi1:topic", component_type: 3, values: ["bug"] } });
+  await until(() => dispatched.length === 2);
+  const [click, pick] = dispatched as InteractionEvent[];
+  assert.equal(click!.customId, "ticket:open");
+  assert.deepEqual([pick!.customId, pick!.values], ["topic", ["bug"]]);
+
+  const h = host(click!);
+  await h.edit(CHANNEL, interaction.message.id, panel("Opened ✓"));
+  await h.reply(click!, { layout: [{ type: "text", content: "Ticket #1 opened" }], ephemeral: true });
+  const [edit, follow] = fake.requests;
+  assert.equal(`${edit!.method} ${edit!.path}`, `PATCH /webhooks/${APP}/${interaction.token}/messages/@original`);
+  assert.deepEqual([edit!.body.flags, edit!.body.content], [V2, null]);
+  assert.equal(edit!.body.components[0].components[0].accessory.label, "Opened ✓");
+  assert.equal(follow!.body.flags, V2 | 64);
+});
+
+test("a button that opens a form: the edge answers with the released version's modal, and the submit is the bot's", async () => {
+  const opened = await post(component("f:mochi1:apply:ticket:7"));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "f:mochi1:apply:ticket:7", "its submit names the form and the button");
+  assert.deepEqual(opened.body.data.components.map((c: { type: number; component?: { type: number } }) => c.component?.type ?? c.type), [10, 4, 21, 5, 23]);
+  assert.equal(dispatched.length, 0, "the bot doesn't run to open it");
+  assert.equal(fake.requests.length, 0);
+
+  const message = snowflake();
+  const submitted = await post({
+    ...component("f:mochi1:apply:ticket:7"), type: 5, message: { id: message },
+    data: {
+      custom_id: "f:mochi1:apply:ticket:7",
+      components: [
+        { type: 10, id: 1 },
+        { type: 18, component: { type: 4, custom_id: "why", value: "I like it" } },
+        { type: 18, component: { type: 21, custom_id: "team", value: "mods" } },
+        { type: 18, component: { type: 5, custom_id: "who", values: ["300000000000000002"] } },
+        { type: 18, component: { type: 23, custom_id: "rules", value: true } },
+      ],
+      resolved: { users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo" } } },
+    },
+  });
+  assert.deepEqual(submitted.body, { type: 6 }, "a form from a message's button leaves the message as it is");
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual(
+    { customId: event.customId, modal: event.modal, fields: event.fields, selected: event.selected, checked: event.checked, resolved: event.resolved, message: event.message },
+    {
+      customId: "ticket:7", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { who: ["300000000000000002"] }, checked: { rules: true },
+      resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } }, message: { id: message },
+    },
+  );
+});
+
+test("a form the released version no longer has is gone; another bot's form never routes here; a command opens a form by name", async () => {
+  assert.deepEqual((await post(component("f:mochi1:retired:x"))).body, { type: 4, data: { content: FORM_GONE, flags: 64 } });
+  assert.equal((await post(component("f:away1:apply:x"))).body.data.content, NOT_AVAILABLE, "a bot not in the server");
+  const opened = await post(command("mochi", "apply"));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "m:mochi1:apply");
+  assert.equal(opened.body.data.title, "Apply");
+  assert.equal(dispatched.length, 0);
+});
+
+test("member, role and channel selects: their ids as values, and resolved names them", async () => {
+  await post({
+    ...component("b:mochi1:roles"),
+    data: { custom_id: "b:mochi1:roles", component_type: 6, values: ["400000000000000001"], resolved: { roles: { "400000000000000001": { id: "400000000000000001", name: "Gamer" } } } },
+  });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual([event.customId, event.values, event.resolved], ["roles", ["400000000000000001"], { roles: { "400000000000000001": { id: "400000000000000001", name: "Gamer" } } }]);
 });

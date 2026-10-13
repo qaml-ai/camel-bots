@@ -156,7 +156,7 @@ export function CreateFlow({ me }: { me: Me }) {
         <span className="truncate">Create {name || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
-      go: () => create.mutate({ name, emoji, words: draft.words.trim() }),
+      go: () => create.mutate({ name, emoji, words: draft.words.trim(), look: draft.discordLook ?? true }),
     };
   const back = at > 0 ? () => go(steps[at - 1]) : null;
 
@@ -266,6 +266,8 @@ export function CreateFlow({ me }: { me: Me }) {
               onName={(value) => patch({ name: value })}
               emoji={emoji}
               onEmoji={(value) => patch({ emoji: value })}
+              look={draft.discordLook ?? true}
+              onLook={(value) => patch({ discordLook: value })}
               usedPictures={usedPictures}
               problem={problem}
               refused={refused}
@@ -359,7 +361,7 @@ export interface Refusal {
 }
 
 /** What Create makes: a bot on Camel's app with its name, or one under your own app, with changes to its profile. */
-type NewBotInput = { emoji: string; words: string } & ({ name: string } | { appId: string; changes: { name?: string; avatar?: string } });
+type NewBotInput = { emoji: string; words: string } & ({ name: string; look: boolean } | { appId: string; changes: { name?: string; avatar?: string } });
 
 /**
  * "Create <name>": makes the bot, then opens it with the build kicked off. On Camel's app, a name the server turns down
@@ -375,7 +377,14 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
   const mutation = useMutation({
     mutationFn: async (input: NewBotInput) => {
       const description = shortDescription(input.words);
-      if ("name" in input) return { bot: await api.createBot({ name: input.name, description, avatarEmoji: input.emoji }), words: input.words };
+      if ("name" in input) {
+        const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji });
+        // Its look in Discord: its emoji as its picture (its name is its own). The bot stands without it: Settings has it too.
+        if (input.look) {
+          await api.saveServerProfile(bot.id, { avatar: emojiPicture(input.emoji, PICTURE_COLORS[input.emoji] ?? "#5865f2") }).catch(() => undefined);
+        }
+        return { bot, words: input.words };
+      }
       const changes: AppPatch = {};
       if (input.changes.name !== undefined) changes.name = input.changes.name;
       if (input.changes.avatar !== undefined) changes.avatar = input.changes.avatar;

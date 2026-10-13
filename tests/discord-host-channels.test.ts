@@ -345,6 +345,18 @@ test("rates: creates per minute per bot, live channels per server (less those de
   channels.delete(made[0]!);
   await host(event).createChannel({ name: "one-more" });
   assert.equal(await directory.createdChannel("many1", made[0]!), null);
+  // From 2026-11-16 Discord leaves channels the app can't view out of the server's list (and GET is 403): one it made
+  // that someone hid from it still counts, and is not forgotten.
+  const hiddenMade = made[1]!;
+  override = (req) => {
+    const path = req.path.split("?")[0]!;
+    if (req.method === "GET" && path === `/guilds/${GUILD}/channels`) return { body: [...channels.values()].filter((c) => c.guild_id === GUILD && c.id !== hiddenMade && ![10, 11, 12].includes(c.type)) };
+    if (req.method === "GET" && path === `/channels/${hiddenMade}`) return { status: 403, body: { code: 50001, message: "Missing Access" } };
+    return undefined;
+  };
+  await assert.rejects(host(event).createChannel({ name: "two-more" }), refused(/at most 200 channels it made in a server/));
+  assert.notEqual(await directory.createdChannel("many1", hiddenMade), null);
+  override = null;
 
   // A user who isn't in the server, a channel deleted in Discord: plain words, and a gone channel is forgotten.
   const { id: thread } = await host().createThread(BOUND, { name: "d" });
