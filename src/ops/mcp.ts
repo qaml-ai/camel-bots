@@ -28,8 +28,8 @@ export interface OpsMcpConfig {
   team: string[];
 }
 
-/** Miguel and Illiana, when OPS_MCP_USERS isn't set. */
-export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378"];
+/** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
+export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
 export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
