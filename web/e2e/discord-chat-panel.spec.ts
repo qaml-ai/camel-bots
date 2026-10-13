@@ -208,8 +208,8 @@ test("the test channel's replies come from who Discord shows: the bot's look onc
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await page.getByRole("tab", { name: "Settings" }).click();
   const look = page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" });
-  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
-  await expect(page.getByText("mochi's picture is saved, in Camel and Discord")).toBeVisible();
+  await page.getByRole("tabpanel").locator("input[name=picture]").setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+  await expect(page.getByText("mochi's picture is saved, in Camel")).toBeVisible();
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
   await look.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();

@@ -266,7 +266,8 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   // Its two names and two pictures, each said where it shows.
   await expect(panel).toContainText("Used in its commands (/mochi roll) and here in Camel. Lowercase, because it's also the command. The name people see in its servers is under Look in Discord, below.");
   // #161's words for the picture: one picture, in Camel and in its look.
-  await expect(panel).toContainText("Its picture here in Camel, and in its look in Discord when it has one. To use a picture of your own, upload it under Look in Discord, below.");
+  await expect(panel).toContainText("Its picture here in Camel, and in its look in Discord when it has one.");
+  await expect(panel).not.toContainText("upload it under Look in Discord");
   await expect(panel.getByRole("button", { name: /^More for/ })).toHaveCount(0);
 
   // Name: Save only once it changed; the rules only when one is broken.
@@ -350,10 +351,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await page.keyboard.press("Escape");
   await expect(picker(page, "mochi")).toHaveCount(0);
 
-  // Its emoji as its picture, then a name and an About me.
-  await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
-  await expect(page.getByText("mochi's picture is its 🎲")).toBeVisible();
-  await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  // Its picture has one place, Picture above: Look in Discord has no picture buttons, and says so.
+  await expect(look).toContainText("Uses its picture from above.");
+  await expect(look.getByRole("button", { name: /Upload a picture|picture$|emoji instead/ })).toHaveCount(0);
+  const lookPicture = () => page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile?.avatarUrl ?? null);
   // Blank: its own name.
   await expect(look.getByLabel("Name people see in its servers")).toHaveAccessibleDescription("Leave blank to use mochi.");
   // A known name is said right under the field, with Save off, and the preview never shows it.
@@ -366,6 +367,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("Name people see in its servers")).toHaveAttribute("aria-invalid", "true");
   await expect(look.getByRole("button", { name: "Save" })).toBeDisabled();
   await expect(look.getByLabel("Preview")).not.toContainText("Dank Memer");
+  // Refused: no look made.
+  expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
   // The preview follows the About me as it's typed, before Save, with the line under it.
   await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelBots/);
@@ -382,6 +385,9 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("About me")).toHaveAttribute("maxlength", "150");
   await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
   await expect(look.getByLabel("About me")).toHaveValue("Rolls dice for the table.");
+  // A look made here takes its picture from above (its emoji, drawn on its colour).
+  await expect.poll(lookPicture).toMatch(/^data:image\/png;base64,/);
+  await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
   // Saved: what people see, except where another bot's look shows.
   await expect(look).toContainText(
@@ -391,35 +397,27 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
   await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
 
-  // An uploaded picture is its picture everywhere: in Discord, and in Camel (the rail, and Settings' Picture).
+  // An uploaded picture, in Picture, is its picture everywhere: the rail, Picture, and its look in Discord.
   const rail = page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi,/ });
-  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  const upload = () => panel.locator("input[name=picture]").setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  await upload();
   await expect(page.getByText("mochi's picture is saved, in Camel and Discord")).toBeVisible();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
-  // Its 🎲 again, which reads as going back: in Camel too.
-  await look.getByRole("button", { name: "Use the 🎲 emoji instead" }).click();
-  await expect(page.getByText("mochi's picture is its 🎲, in Camel and Discord").first()).toBeVisible();
-  await expect(rail.locator("img")).toHaveCount(0);
-  await expect(rail).toHaveText("🎲");
-  await expect(look.getByRole("button", { name: "Use mochi's 🎲 picture" })).toBeVisible();
+  const inCamel = await page.evaluate(async () => (await (window as unknown as MockWindow).api.bot("bot_mochi")).picture);
+  await expect.poll(lookPicture).toBe(inCamel);
 
-  // With a look, an emoji picked in Picture is its picture in Discord too (drawn on its colour): one picture.
-  const lookPicture = () => page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile?.avatarUrl ?? null);
-  const before = await lookPicture();
+  // An emoji picked in Picture replaces it, in Discord too (drawn on its colour): one picture, the latest choice.
+  const uploaded = await lookPicture();
   await panel.getByRole("radio", { name: "Picture 🐙" }).locator("xpath=following-sibling::span").click();
   await expect(rail).toHaveText("🐙");
-  await expect.poll(lookPicture).not.toBe(before);
-  expect(await lookPicture()).toMatch(/^data:image\/png;base64,/);
-  await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", (await lookPicture())!);
-  // The latest choice wins: an upload again, then an emoji in Picture, replaces it in Camel and Discord.
-  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
-  await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  const uploaded = await lookPicture();
-  await panel.getByRole("radio", { name: "Picture 🎲" }).locator("xpath=following-sibling::span").click();
   await expect(rail.locator("img")).toHaveCount(0);
   await expect.poll(lookPicture).not.toBe(uploaded);
-  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  expect(await lookPicture()).toMatch(/^data:image\/png;base64,/);
+  await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", (await lookPicture())!);
+  await panel.getByRole("radio", { name: "Picture 🎲" }).locator("xpath=following-sibling::span").click();
+  await expect(rail).toHaveText("🎲");
+  await upload();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
 
   // Back to camelBot's look: in Camel, its emoji again.
@@ -854,8 +852,11 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
 
 test("Switch app with a look: it's kept on its own app, and used again back on Camel's app", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "apps", "Settings");
-  await panel.getByRole("region", { name: "Look in Discord" }).getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
-  await expect(page.getByText("mochi's picture is its 🎲, in Camel and Discord")).toBeVisible();
+  // A look: a name, with its picture from above.
+  const look = panel.getByRole("region", { name: "Look in Discord" });
+  await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
+  await look.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await panel.getByRole("button", { name: "Change" }).click();
   let dialog = picker(page, "mochi");
   await dialog.getByRole("radio", { name: /^Pebble/ }).click();

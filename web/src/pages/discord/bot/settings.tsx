@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type DiscordApp, type PresenceStatus } from "@/api";
+import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type BotPatch, type DiscordApp, type PresenceStatus } from "@/api";
 import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useServerProfile, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
@@ -22,7 +22,7 @@ import { commandText } from "@/lib/commands";
 import { emojiPicture, imageDataUri } from "@/lib/image";
 import { profileImage } from "@/lib/look";
 import { slugName } from "@/lib/naming";
-import { pictureColor, usedPictures, type EmojiPicture } from "@/lib/create-flow";
+import { pictureColor, usedPictures } from "@/lib/create-flow";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
@@ -417,9 +417,10 @@ function useAppUpdate(appId: string, botId: string) {
 }
 
 /**
- * Its picture on Camel's app: an emoji on a colour, or the picture uploaded for it (Look in Discord uploads one), which
- * picking an emoji replaces. Your other bots' pictures can't be picked. It saves on click. One picture: with a look in
- * Discord, the emoji goes there too (drawn on its colour), so Camel and Discord never show different ones.
+ * Its picture on Camel's app, the one place to change it: a picture of your own, or an emoji on a background colour
+ * (picking one replaces an upload, and the other way around). Your other bots' pictures can't be picked. It saves on
+ * click. One picture: with a look in Discord, it goes there too (an emoji drawn on its colour), so Camel and Discord
+ * never show different ones; Look in Discord uses it.
  */
 function PictureRow({ bot }: { bot: Bot }) {
   const client = useQueryClient();
@@ -427,27 +428,31 @@ function PictureRow({ bot }: { bot: Bot }) {
   const bots = useBots();
   const look = useServerProfile(bot.id).data?.profile ?? null;
   const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
-  const pick = (chosen: EmojiPicture) =>
-    update.mutate(
-      { avatarEmoji: chosen.emoji, avatarColor: chosen.color, ...(bot.picture ? { picture: null } : {}) },
-      {
-        onSuccess: () => {
-          if (!look) return;
-          api.saveServerProfile(bot.id, { avatar: emojiPicture(chosen.emoji, chosen.color) }).then(
-            (fresh) => client.setQueryData(keys.serverProfile(bot.id), fresh),
-            (error) => toast.error(`${bot.name}'s picture is saved in Camel, but not in Discord: ${errorText(error)}`),
-          );
-        },
+  // One notice at a time, however many are picked in a row.
+  const saved = (where: string) => toast.success(`${bot.name}'s picture is saved, ${where}`, { id: `picture-${bot.id}` });
+  const choose = (patch: BotPatch, forDiscord: () => string, quiet: boolean) =>
+    update.mutate(patch, {
+      onSuccess: () => {
+        if (!look) return void (quiet || saved("in Camel"));
+        api.saveServerProfile(bot.id, { avatar: forDiscord() }).then(
+          (fresh) => {
+            client.setQueryData(keys.serverProfile(bot.id), fresh);
+            saved("in Camel and Discord");
+          },
+          (error) => toast.error(`${bot.name}'s picture is saved in Camel, but not in Discord: ${errorText(error)}`),
+        );
       },
-    );
+    });
   return (
-    <Row title="Picture" hint="Its picture here in Camel, and in its look in Discord when it has one. To use a picture of your own, upload it under Look in Discord, below." column>
+    <Row title="Picture" hint="Its picture here in Camel, and in its look in Discord when it has one." column>
       <PicturePicker
         label={`Picture for ${bot.name}`}
         value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
         upload={bot.picture}
+        onUpload={(uri) => choose({ picture: uri }, () => uri, false)}
         used={used}
-        onEmoji={pick}
+        // An emoji picked without a look says nothing: it shows at once, here and in the rail.
+        onEmoji={(chosen) => choose({ avatarEmoji: chosen.emoji, avatarColor: chosen.color, ...(bot.picture ? { picture: null } : {}) }, () => emojiPicture(chosen.emoji, chosen.color), true)}
       />
     </Row>
   );
