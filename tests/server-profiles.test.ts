@@ -34,9 +34,9 @@ test("images, names and bios are checked as Discord takes them", () => {
   assert.equal(cleanText("Rolls dice.\n\n\n\nAsk me!", "bio"), "Rolls dice.\n\nAsk me!");
   refused(() => cleanText("x".repeat(33), "displayName"), "invalid_request");
   refused(() => cleanText("x".repeat(191), "bio"), "invalid_request");
-  // Room for the made-with line Discord adds after it: 150 characters, an emoji one.
+  // Room for the made-with line Camel adds at the end: 150 characters, an emoji one.
   assert.equal(cleanText("🎲".repeat(150), "bio"), "🎲".repeat(150));
-  assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `The About me can be at most 150 characters: Discord adds "${MADE_WITH_LINE}" after it` });
+  assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.` });
   for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde"]) refused(() => cleanText(name, "displayName"), "reserved");
   assert.equal(cleanText("camelot", "displayName"), "camelot");
 });
@@ -284,7 +284,7 @@ test("the made-with line: servers whose look was set before it get it once after
     assert.ok([...long].length > 150 && [...long].length <= 190);
     await db.query("update bot_profiles set bio = $2 where bot = $1", [pebble, long]);
     assert.equal((await profiles.save(pebble, ANA, { displayName: "Pebble!", bio: long }))!.bio, long);
-    await assert.rejects(profiles.save(pebble, ANA, { bio: `${long}!` }), (error: unknown) => error instanceof ProfileError && /at most 150 characters: Discord adds/.test(error.message));
+    await assert.rejects(profiles.save(pebble, ANA, { bio: `${long}!` }), (error: unknown) => error instanceof ProfileError && /fits 150 characters, plus the line Camel adds at the end/.test(error.message));
     await dueNow();
     while (await profiles.runDue()) await dueNow();
     const sent = patches(G1).at(-1)!;

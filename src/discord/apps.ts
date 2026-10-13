@@ -23,7 +23,7 @@ import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
-import { ABOUT_ME_MAX, MADE_WITH_LINE, aboutMeForDiscord, aboutMeLength, ownAboutMe } from "./made-with.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeLength, aboutMeTooLong, ownAboutMe } from "./made-with.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -58,7 +58,7 @@ export interface AppProfileInput {
   banner?: string | null;
   /**
    * The application's description ("About me"), as its owner writes it: up to ABOUT_ME_MAX.ownApp (360) characters,
-   * Discord's 400 less the made-with line that Discord gets after it (made-with.ts).
+   * Discord's 400 less the made-with line Camel adds at its end (made-with.ts).
    */
   description?: string;
   /** Its activity's text on Discord (a custom status unless `activityType` says otherwise), or null for none. */
@@ -121,7 +121,7 @@ export interface AppRecord {
   name: string;
   avatar: string | null;
   banner: string | null;
-  /** Its About me as its owner wrote it, without the made-with line Discord shows after it (made-with.ts). */
+  /** Its About me as its owner wrote it, without the made-with line Camel adds at its end in Discord (made-with.ts). */
   description: string;
   publicKey: string;
   flags: number;
@@ -386,7 +386,7 @@ export function checkImage(dataUri: string, field: string): string {
 export function checkDescription(description: string, kept?: string): string {
   const text = description.trim();
   if (aboutMeLength(text) > ABOUT_ME_MAX.ownApp && text !== kept) {
-    throw new AppError("discord", 400, `The About me can be at most ${ABOUT_ME_MAX.ownApp} characters: Discord adds "${MADE_WITH_LINE}" after it`);
+    throw new AppError("discord", 400, aboutMeTooLong("ownApp", text));
   }
   return text;
 }

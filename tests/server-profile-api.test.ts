@@ -102,9 +102,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(await refused({ displayName: "Camel" }), [400, "reserved"]);
   assert.deepEqual(await refused({ bio: `my token ${Buffer.from("700000000000000099").toString("base64url")}.GaBcDe.${"x".repeat(31)}` }), [400, "token_in_text"]);
   assert.deepEqual(await refused({ displayName: "x".repeat(33) }), [400, "invalid_request"]);
-  // 150 characters: Discord adds the made-with line after it.
+  // 150 characters, plus the made-with line Camel adds at the end.
   const long = await api(ana, "PUT", `/api/bots/${dice}/profile`, { bio: "x".repeat(151) });
-  assert.deepEqual([long.status, long.body.error.message], [400, `The About me can be at most 150 characters: Discord adds "${MADE_WITH_LINE}" after it`]);
+  assert.deepEqual([long.status, long.body.error.message], [400, `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.`]);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile, null);
 
   // Saved: its picture is public, by its hash, and cached for good.
@@ -181,7 +181,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
   assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
-    .endsWith(`: The About me can be at most 150 characters: Discord adds "${MADE_WITH_LINE}" after it`));
+    .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151.`));
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);

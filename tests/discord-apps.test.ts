@@ -421,7 +421,7 @@ test("an own app's About me: Discord gets it with the made-with line, it's read 
   await d.updateProfile(ANA, app.id, { description: "x".repeat(360) });
   assert.equal([...app.description].length, 400);
   await assert.rejects(d.updateProfile(ANA, app.id, { description: "x".repeat(361) }),
-    (error: AppError) => error.status === 400 && error.message === `The About me can be at most 360 characters: Discord adds "${MADE_WITH_LINE}" after it`);
+    (error: AppError) => error.status === 400 && error.message === `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361.`);
 
   // Connected before the line: a change to its name or picture adds it (once), the owner's text kept. Its presence
   // alone goes by the gateway, with no call to Discord.
@@ -448,7 +448,7 @@ test("an own app's About me: Discord gets it with the made-with line, it's read 
   assert.equal(await d.addMadeWith(old.id), false, "nothing to send");
   assert.equal((await d.refresh(ANA, old.id)).description, long, "Discord's is what camel sent for it: the whole text stays");
   assert.equal((await d.updateProfile(ANA, old.id, { description: long })).description, long);
-  await assert.rejects(d.updateProfile(ANA, old.id, { description: `${long}y` }), /at most 360 characters/);
+  await assert.rejects(d.updateProfile(ANA, old.id, { description: `${long}y` }), /fits 360 characters, plus the line Camel adds at the end/);
   // Changed in the developer portal: Discord's is taken, without the line.
   old.description = `New from the portal\n\n${MADE_WITH_LINE}`;
   assert.equal((await d.refresh(ANA, old.id)).description, "New from the portal");

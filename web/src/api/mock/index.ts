@@ -9,7 +9,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { ABOUT_ME_MAX, aboutMeLength, MADE_WITH_LINE } from "@made-with";
+import { ABOUT_ME_MAX, aboutMeLength, aboutMeTooLong } from "@made-with";
 import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -501,7 +501,7 @@ export const mockApi: Api = {
       if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
       // As the server: a bio it has already may be longer (from before the made-with line).
       if (patch.bio && aboutMeLength(patch.bio.trim()) > ABOUT_ME_MAX.camelApp && patch.bio.trim() !== entry.profile?.bio) {
-        throw new ApiError(400, "invalid_request", `The About me can be at most ${ABOUT_ME_MAX.camelApp} characters: Discord adds "${MADE_WITH_LINE}" after it`);
+        throw new ApiError(400, "invalid_request", aboutMeTooLong("camelApp", patch.bio));
       }
       for (const image of [patch.avatar, patch.banner]) {
         if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");

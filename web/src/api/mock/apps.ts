@@ -1,5 +1,5 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
-import { ABOUT_ME_MAX, aboutMeLength, MADE_WITH_LINE } from "@made-with";
+import { ABOUT_ME_MAX, aboutMeLength, aboutMeTooLong } from "@made-with";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
 import { appPicture, botView, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
@@ -182,7 +182,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       if (patch.description !== undefined) {
         const description = patch.description.trim();
         if (aboutMeLength(description) > ABOUT_ME_MAX.ownApp && description !== entry.app.description) {
-          throw new ApiError(400, "discord", `The About me can be at most ${ABOUT_ME_MAX.ownApp} characters: Discord adds "${MADE_WITH_LINE}" after it`);
+          throw new ApiError(400, "discord", aboutMeTooLong("ownApp", description));
         }
         entry.app.description = description;
       }

@@ -15,7 +15,7 @@ import { ABOUT_ME_MAX } from "@made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
-/** Discord's limit for a member's nick; a bio's is less the made-with line Discord shows after it (@made-with). */
+/** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@made-with). */
 const NAME_MAX = 32;
 const BIO_MAX = ABOUT_ME_MAX.camelApp;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";

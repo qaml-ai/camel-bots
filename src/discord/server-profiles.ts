@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { ABOUT_ME_MAX, aboutMeForDiscord, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -40,8 +40,6 @@ export const PROFILE_LIMITS = Object.freeze({
  */
 const RESERVED = /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i;
 
-/** Why a bio was refused: too long to fit before the made-with line. */
-const BIO_TOO_LONG = `The About me can be at most ${ABOUT_ME_MAX.camelApp} characters: Discord adds "${MADE_WITH_LINE}" after it`;
 /** How long after a change its server waits before applying it, so changes made together go in one request. */
 const DEBOUNCE = "2 seconds";
 /** How long a claimed server is held by one worker before another may take it again. */
@@ -115,7 +113,7 @@ export function cleanText(value: string | null, field: "displayName" | "bio"): s
   const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
-  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, field === "bio" ? BIO_TOO_LONG : `The display name must be at most ${limit} characters`);
+  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, field === "bio" ? aboutMeTooLong("camelApp", text) : `The display name must be at most ${limit} characters`);
   if (field === "displayName" && RESERVED.test(text)) throw new ProfileError("reserved", 400, `"${text}" is camel's or Discord's own name. Pick another.`);
   return text;
 }

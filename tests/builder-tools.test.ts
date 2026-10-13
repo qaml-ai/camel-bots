@@ -282,7 +282,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.deepEqual([profile.bot, profile.app.description, profile.app.activity], [{ id: pebble, name: "pebble-rock" }, "A pebble that talks", "Rolling along"]);
   // Discord gets the made-with line after it; the tool says the text as written. 360 characters leave room for the line.
   assert.equal(pebbleApp.description, `A pebble that talks\n\n${MADE_WITH_LINE}`);
-  assert.ok(String((await tool("update_app_profile", { app: pebbleApp.id, description: "x".repeat(361) })).value).endsWith(`: The About me can be at most 360 characters: Discord adds "${MADE_WITH_LINE}" after it`));
+  assert.ok(String((await tool("update_app_profile", { app: pebbleApp.id, description: "x".repeat(361) })).value).endsWith(": " + `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361.`));
   assert.equal(pebbleApp.description, `A pebble that talks\n\n${MADE_WITH_LINE}`);
   assert.equal((await tool("update_app_profile", { app: pebbleApp.id, activity: "" })).value.app.activity, null);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id })).value, /Nothing to change/);

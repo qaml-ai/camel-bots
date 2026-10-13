@@ -42,6 +42,14 @@ export function aboutMeMax(app: AboutMeApp, { line = true }: MadeWithOptions = {
 /** How much the person can type on each app with the line: 150 on Camel's app, 360 on an own app. */
 export const ABOUT_ME_MAX = Object.freeze({ camelApp: aboutMeMax("camelApp"), ownApp: aboutMeMax("ownApp") });
 
+/**
+ * Why an About me was refused (to camel-builder, and in Settings): longer than fits before the line. Says "fits", not
+ * "at most": one saved before the line may stay longer.
+ */
+export function aboutMeTooLong(app: AboutMeApp, text: string): string {
+  return `About me fits ${aboutMeMax(app)} characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has ${aboutMeLength(text.trim())}.`;
+}
+
 /** Whether a text is longer than fits before the line, so Discord gets it shortened with "…". */
 export function aboutMeShortened(text: string | null | undefined, app: AboutMeApp, options: MadeWithOptions = {}): boolean {
   return aboutMeLength(text?.trim() ?? "") > aboutMeMax(app, options);
