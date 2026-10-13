@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
 
 /** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
 async function fakeCamelRun() {
@@ -43,13 +43,14 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string } = {}) => new Builder({
+const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking } = {}) => new Builder({
   db: null as never, auth: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
   camelRun: { url: camelRun.url, apiKey: "camelrun-key", ...(options.fetch ? { fetch: options.fetch } : {}) },
   publicUrl: options.publicUrl ?? "https://bots.camelai.com",
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
+  ...(options.thinking ? { thinking: options.thinking } : {}),
 });
 
 test("the definition applies each new revision to live agents itself, and names its tools by this environment's audience", async () => {
@@ -103,6 +104,29 @@ test("each environment has its own definition key; production's is camel-builder
   await builder().definitionId();
   await builder({ publicUrl: "https://dev-tunnel.trycloudflare.com" }).definitionId();
   assert.deepEqual(camelRun.keys, ["camel-builder", "camel-builder-dev-tunnel-trycloudflare-com"]);
+});
+
+test("BUILDER_THINKING sets the definition's thinking level: the upserted body differs, as a model change's does, so camelRun makes a revision", async () => {
+  const sent = async (thinking?: BuilderThinking) => {
+    camelRun.bodies.length = 0;
+    await builder(thinking ? { thinking } : {}).definitionId();
+    assert.equal(camelRun.bodies.length, 1);
+    return camelRun.bodies[0];
+  };
+  // Unset: no level is sent, so the model's own default applies (today's behaviour).
+  const unset = await sent();
+  assert.equal("thinkingLevel" in unset, false);
+  assert.equal(unset.applyOnUpdate, true);
+  // Set: the same body with the level, which camelRun (a definition is revised when its body differs) applies to
+  // the live builders.
+  const low = await sent("low");
+  assert.deepEqual(low, { ...unset, thinkingLevel: "low" });
+  assert.equal((await sent("off")).thinkingLevel, "off");
+
+  assert.equal(builderThinking(undefined), undefined);
+  assert.equal(builderThinking(""), undefined);
+  assert.deepEqual(["off", "minimal", "low", "medium", "high"].map(builderThinking), ["off", "minimal", "low", "medium", "high"]);
+  assert.throws(() => builderThinking("xhigh"), /BUILDER_THINKING is one of off, minimal, low, medium, high: not "xhigh"/);
 });
 
 test("each user's agent key is per environment too: a dev tunnel never shares production's agents", () => {

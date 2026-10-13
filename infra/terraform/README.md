@@ -197,6 +197,11 @@ unset op
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
   Unset, a failed run fails the call. Bots that still pass `ctx.ai({ model })` or a manifest agent `model` release fine:
   check, save and publish warn that it's ignored, and nodes log `ai_model_ignored` once per bot and place.
+- **camel-builder's model**: `BUILDER_MODEL` (`var.app_env`, optional), a camelRun model id for camel-builder and its
+  workers; unset, camelRun's default. `BUILDER_THINKING` (`var.app_env`, optional): how hard that model thinks, one of
+  `off`, `minimal`, `low`, `medium`, `high` (anything else stops the node at start). Unset, no level is sent and the
+  model's own default applies. Either takes a deploy: the first node up makes a new revision of the builder's
+  definition, which camelRun applies to everyone's live builder at once.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.

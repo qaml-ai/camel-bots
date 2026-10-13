@@ -94,6 +94,8 @@ export interface WorkersConfig {
   tenantId: () => Promise<string>;
   call: OperatorCall;
   model?: string;
+  /** camel-builder's thinking level (BUILDER_THINKING), the workers' too. */
+  thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
 }
 
 const CALL_MS = 5_000;
@@ -112,13 +114,14 @@ export class BotWorkers {
   }
 
   private async upsertDefinition(): Promise<string> {
-    const { publicUrl, toolsUrl, model } = this.config;
+    const { publicUrl, toolsUrl, model, thinking } = this.config;
     const body: DefinitionInput & { mcpServers: Array<NonNullable<DefinitionInput["mcpServers"]>[number]> } = {
       name: "camel-bot-worker",
       description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
       systemPrompt: WORKER_INSTRUCTIONS,
       fileTools: true,
       ...(model ? { model } : {}),
+      ...(thinking ? { thinkingLevel: thinking } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, exposure: "direct", audience: workerAudience(await this.config.tenantId(), publicUrl) }],
       applyOnUpdate: true,
     };

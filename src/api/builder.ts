@@ -33,6 +33,16 @@ export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
 
+/** The thinking levels BUILDER_THINKING takes. */
+export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high"] as const;
+export type BuilderThinking = typeof BUILDER_THINKING[number];
+/** BUILDER_THINKING as a level: undefined when unset or empty, an error for anything else. */
+export function builderThinking(value: string | undefined): BuilderThinking | undefined {
+  if (!value) return undefined;
+  if (!(BUILDER_THINKING as readonly string[]).includes(value)) throw new Error(`BUILDER_THINKING is one of ${BUILDER_THINKING.join(", ")}: not "${value}"`);
+  return value as BuilderThinking;
+}
+
 export interface BuilderConfig {
   db: Db;
   bots: Bots;
@@ -46,6 +56,11 @@ export interface BuilderConfig {
    */
   publicAliases?: string[];
   model?: string;
+  /**
+   * How hard its model thinks (BUILDER_THINKING), its workers' too; unset, no level is sent and the model's own
+   * default applies.
+   */
+  thinking?: BuilderThinking;
   /** Bots' source (the node's, shared with Bots); made here when not given. */
   drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
@@ -238,6 +253,7 @@ export class Builder {
     this.workers = new BotWorkers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
+      ...(config.thinking ? { thinking: config.thinking } : {}),
     });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
@@ -317,7 +333,7 @@ export class Builder {
 
   /**
    * The camel-builder definition's id, made or updated once per process. When this upsert changes it (a new revision:
-   * the prompt, model or tools changed), camelRun applies it to the live agents too (`applyOnUpdate`), which otherwise
+   * the prompt, model, thinking level or tools changed), camelRun applies it to the live agents too (`applyOnUpdate`), which otherwise
    * stay on the revision they were made from.
    */
   definitionId(): Promise<string> {
@@ -342,6 +358,7 @@ export class Builder {
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS },
       ...(this.config.model ? { model: this.config.model } : {}),
+      ...(this.config.thinking ? { thinkingLevel: this.config.thinking } : {}),
       mcpServers: [{
         name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct",
         // Tokens name this environment's builder tools, not a URL, so they stay valid when the app moves (toolServer).
