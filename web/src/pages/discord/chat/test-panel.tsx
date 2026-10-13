@@ -119,9 +119,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   };
   const navigate = useNavigate();
   // Its replies come from who Discord shows: its own app; else, on Camel's app, its look there (camelBot taking on
-  // its name, and its picture or camelBot's), or camelBot itself without one.
-  const camel = useCamelBot();
-  const look = useServerProfile(bot.id, !bot.app).data?.profile ?? null;
+  // its name, and its picture or camelBot's), or camelBot itself without one. Asked for once the channel has a message,
+  // so an empty test channel (as on startup) asks for neither.
+  const shown = !bot.app && preview.entries.length > 0;
+  const camel = useCamelBot(shown);
+  const look = useServerProfile(bot.id, shown).data?.profile ?? null;
   const author: PreviewAuthor = bot.app
     ? { name: bot.app.name, avatar: bot.app.avatarUrl ? { url: bot.app.avatarUrl } : { emoji: bot.avatarEmoji } }
     : look
