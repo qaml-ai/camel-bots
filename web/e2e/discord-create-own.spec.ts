@@ -271,10 +271,11 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   await button(page, "Continue").click();
   const about = page.getByRole("textbox", { name: /About me/ });
   const profile = page.getByRole("region", { name: "In Discord" }).getByRole("group", { name: "Its profile in Discord" });
-  // As Discord has them: none yet, so no profile in the preview.
+  // As Discord has them: none yet. Its profile shows its own name and picture, and no banner or About me.
   await expect(about).toHaveValue("");
   await expect(button(page, "Add a banner")).toBeVisible();
-  await expect(profile).toHaveCount(0);
+  await expect(profile).toContainText("Marble");
+  await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
   // camel-builder changes its name and About me, not its picture or banner: the line says only that.
   await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder to change the name or About me.")).toBeVisible();
 

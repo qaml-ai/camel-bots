@@ -13,6 +13,7 @@ import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } fro
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
 import { toolName } from "@/lib/steps";
+import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AppTag } from "../create/discord-bits";
 import { focusComposer } from "./chat-store";
@@ -143,7 +144,7 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
                 }}
                 className="px-3"
               >
-                {bot ? <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" /> : null}
+                {bot ? <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" /> : null}
                 {option.label}
                 {mine ? <Dots /> : null}
               </Button>

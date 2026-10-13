@@ -20,7 +20,9 @@ import {
   STEP_LABEL,
   suggestName,
   suggestPicture,
-  PICTURE_COLORS,
+  pictureColor,
+  usedPictures as usedPicturesOf,
+  type EmojiPicture,
   type AppPicture,
   type FlowDraft,
   type FlowStep,
@@ -72,19 +74,24 @@ export function CreateFlow({ me }: { me: Me }) {
 
   // Suggestions avoid your bots' names and the pictures they show in the rail (a bot on its own app shows the app's).
   const yourNames = useMemo(() => bots.data?.map((bot) => bot.name) ?? [], [bots.data]);
-  const usedPictures = useMemo(() => bots.data?.filter((bot) => !bot.app?.avatarUrl).map((bot) => bot.avatarEmoji) ?? [], [bots.data]);
+  const usedPictures = useMemo(() => usedPicturesOf(bots.data ?? []), [bots.data]);
   const kind = KINDS[kindOf(draft.words)];
   const suggested = useMemo(() => suggestName(draft.words, yourNames), [draft.words, yourNames]);
   const name = draft.name ?? suggested;
-  const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
+  // Its picture: an emoji on a colour (picked together, else the suggestion), or on Camel's app one uploaded.
+  const suggestedPicture = useMemo(() => suggestPicture(draft.words, usedPictures), [draft.words, usedPictures]);
+  const emoji = draft.emoji ?? suggestedPicture.emoji;
+  const color = draft.emoji !== undefined ? (draft.color ?? pictureColor(draft.emoji) ?? GREY) : suggestedPicture.color;
   // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
   const command = slugName(name) || suggested;
   // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
   // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
   const ownName = draft.appName ?? appConnected?.name ?? appName(command);
-  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? emoji : null);
+  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? { emoji, color } : null);
   const ownPicture = draft.appPicture === null ? undefined : (draft.appPicture ?? preset ?? undefined);
   const ownLook = { emoji: ownPicture?.emoji ?? emoji, avatarUrl: ownPicture?.uri ?? appConnected?.avatarUrl };
+  // What its emoji is drawn on for the bot under its own app: its preset's colour.
+  const ownColor = ownPicture?.emoji ? (ownPicture.color ?? pictureColor(ownPicture.emoji) ?? GREY) : color;
 
   // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
   const create = useCreate(
@@ -143,6 +150,7 @@ export function CreateFlow({ me }: { me: Me }) {
           appId: ownApp.id,
           changes: ownLookChanges(ownApp, { name: ownName, avatar: ownPicture?.uri, banner: draft.appBanner, about: draft.appAbout }),
           emoji: ownPicture?.emoji ?? emoji,
+          color: ownColor,
           words: draft.words.trim(),
         }),
     };
@@ -157,7 +165,7 @@ export function CreateFlow({ me }: { me: Me }) {
         <span className="truncate">Create {name || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
-      go: () => create.mutate({ name, emoji, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
+      go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
     };
   const back = at > 0 ? () => go(steps[at - 1]) : null;
 
@@ -271,7 +279,10 @@ export function CreateFlow({ me }: { me: Me }) {
               name={name}
               onName={(value) => patch({ name: value })}
               emoji={emoji}
-              onEmoji={(value) => patch({ emoji: value })}
+              color={color}
+              onEmoji={(value) => patch({ emoji: value.emoji, color: value.color, picture: undefined })}
+              picture={draft.picture}
+              onPicture={(value) => patch({ picture: value })}
               look={draft.discordLook ?? true}
               onLook={(value) => patch({ discordLook: value })}
               banner={draft.banner}
@@ -356,12 +367,16 @@ function useStuck(scroller: RefObject<HTMLDivElement | null>, step: FlowStep) {
 }
 
 /** A preset picture (an emoji on its colour, drawn as the image Discord takes), for `emoji`; null for none. */
-function usePresetPicture(emoji: string | null): AppPicture | null {
-  return useMemo(() => (emoji ? { emoji, uri: emojiPicture(emoji, PICTURE_COLORS[emoji] ?? "#4f545c") } : null), [emoji]);
+function usePresetPicture(picture: EmojiPicture | null): AppPicture | null {
+  const emoji = picture?.emoji;
+  const color = picture?.color;
+  return useMemo(() => (emoji && color ? { emoji, color, uri: emojiPicture(emoji, color) } : null), [emoji, color]);
 }
 
 /** How long Back and Continue ignore clicks after a step changes. */
 const SETTLE_MS = 400;
+/** What an emoji with no colour of its own is drawn on. */
+const GREY = "#4f545c";
 
 /** A name the server turned down, and how many times it has: each one moves focus back to the name. */
 export interface Refusal {
@@ -374,8 +389,8 @@ export interface Refusal {
  * What Create makes: a bot on Camel's app with its name (and its look in Discord, with a banner and an About me), or
  * one under your own app, with changes to its profile.
  */
-type NewBotInput = { emoji: string; words: string } & (
-  | { name: string; look: boolean; banner?: string; about?: string }
+type NewBotInput = { emoji: string; color: string; words: string } & (
+  | { name: string; picture?: string; look: boolean; banner?: string; about?: string }
   | { appId: string; changes: ReturnType<typeof ownLookChanges> }
 );
 
@@ -395,10 +410,18 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
     mutationFn: async (input: NewBotInput) => {
       const description = shortDescription(input.words);
       if ("name" in input) {
-        const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji });
-        // Its look in Discord: its emoji as its picture (its name is its own), with its banner and About me. The bot
-        // stands without it: a notice says it didn't save, and Settings has it too.
-        const lookSaved = input.look ? await api.saveServerProfile(bot.id, camelLook(emojiPicture(input.emoji, PICTURE_COLORS[input.emoji] ?? "#5865f2"), input)).then(() => true, () => false) : true;
+        // Its picture in Camel: its emoji on its colour, or the one uploaded.
+        const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji, avatarColor: input.color, ...(input.picture ? { picture: input.picture } : {}) });
+        // Its look in Discord: the same picture (its name is its own), with its banner and About me, one image a request
+        // (the server takes 1 MB). The bot stands without it: a notice says it didn't save, and Settings has it too.
+        let lookSaved = true;
+        if (input.look) {
+          try {
+            for (const patch of camelLook(input.picture ?? emojiPicture(input.emoji, input.color), input)) await api.saveServerProfile(bot.id, patch);
+          } catch {
+            lookSaved = false;
+          }
+        }
         return { bot, words: input.words, lookSaved };
       }
       // Its name, picture and banner (the bot user's), then its About me (the application's): each one, once Discord
@@ -414,7 +437,7 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
         storeApp(client, pushed);
         onPushed(pushed, { appAbout: undefined });
       }
-      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji }), words: input.words, lookSaved: true };
+      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji, avatarColor: input.color }), words: input.words, lookSaved: true };
     },
     onMutate: () => {
       setRefused(null);

@@ -19,7 +19,10 @@ export interface FlowDraft {
   app: AppChoice;
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;
+  /** Its picture: an emoji on a colour (picked together; unset, the suggestion), or on Camel's app an upload instead. */
   emoji?: string;
+  color?: string;
+  picture?: string;
   /** On Camel's app: camel takes on its name and picture in its servers (its server profile); unset, yes. */
   discordLook?: boolean;
   /** That look's banner (a data: URI) and About me, both optional. */
@@ -41,9 +44,10 @@ export interface FlowDraft {
   appAbout?: string;
 }
 
-/** A new picture for your own app: one of the presets (`emoji`), or an upload, as the image Discord gets. */
+/** A new picture for your own app: an emoji on a colour (`emoji`, `color`), or an upload, as the image Discord gets. */
 export interface AppPicture {
   emoji?: string;
+  color?: string;
   uri: string;
 }
 
@@ -201,13 +205,28 @@ export function suggestName(words: string, yourNames: readonly string[]): string
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
 
-/** The pictures to pick from: an emoji each, as the API stores it (`avatarEmoji`). */
-export const PICTURES = ["🎲", "🧠", "👋", "💡", "🤖", "🐙", "🎵", "💬", "⏰", "🛡️", "📊"];
+/**
+ * The colours an emoji picture is drawn on, to pick from: the presets' colours from the start, so every emoji keeps its
+ * own as its default (and a bot made before colours could be picked looks as it did).
+ */
+export const PICTURE_PALETTE: ReadonlyArray<{ color: string; name: string }> = [
+  { color: "#c0392b", name: "Red" },
+  { color: "#e67e22", name: "Orange" },
+  { color: "#c99a2e", name: "Gold" },
+  { color: "#7cb342", name: "Lime" },
+  { color: "#23a55a", name: "Green" },
+  { color: "#16a085", name: "Teal" },
+  { color: "#2e86c1", name: "Blue" },
+  { color: "#5865f2", name: "Indigo" },
+  { color: "#9b59b6", name: "Purple" },
+  { color: "#e0457b", name: "Pink" },
+  { color: "#4f545c", name: "Grey" },
+];
 
-/** The pictures your other bots don't use, so two bots never look the same in the rail. */
-export const freePictures = (used: readonly string[]): string[] => PICTURES.filter((emoji) => !used.includes(emoji));
-
-/** The colours behind the presets when they become your own app's picture in Discord, which needs an image. */
+/**
+ * Each emoji to pick from (as the API stores it, `avatarEmoji`) and its own colour, the default behind it: what bots are
+ * for first (games, trivia, welcomes, facts, reminders, moderation, polls, tickets, events…), then some fun ones.
+ */
 export const PICTURE_COLORS: Record<string, string> = {
   "🎲": "#5865f2",
   "🧠": "#e67e22",
@@ -220,7 +239,73 @@ export const PICTURE_COLORS: Record<string, string> = {
   "⏰": "#c0392b",
   "🛡️": "#16a085",
   "📊": "#7cb342",
+  "🎮": "#5865f2",
+  "🏆": "#c99a2e",
+  "🎯": "#c0392b",
+  "🎉": "#e0457b",
+  "📅": "#2e86c1",
+  "📢": "#e67e22",
+  "🎫": "#16a085",
+  "✅": "#23a55a",
+  "🔒": "#4f545c",
+  "🗳️": "#2e86c1",
+  "📝": "#16a085",
+  "📚": "#9b59b6",
+  "💰": "#7cb342",
+  "🍕": "#e67e22",
+  "🐱": "#c99a2e",
+  "🐸": "#23a55a",
+  "🦊": "#e67e22",
+  "🚀": "#9b59b6",
+  "✨": "#5865f2",
+  "🔥": "#c0392b",
+  "💜": "#9b59b6",
+  "☀️": "#c99a2e",
+  "🌙": "#2e86c1",
+  "🌵": "#7cb342",
+  "🍄": "#c0392b",
 };
+
+/** The emoji to pick from, in that order. */
+export const PICTURES = Object.keys(PICTURE_COLORS);
+
+/** The colour an emoji picture is drawn on: the one picked, else the emoji's own; null for an emoji with neither. */
+export const pictureColor = (emoji: string, color?: string | null): string | null => color ?? PICTURE_COLORS[emoji] ?? null;
+
+/** A picture as two of your bots must never share it: an emoji on its colour (the same emoji on another is another). */
+export const pictureKey = (emoji: string, color?: string | null) => `${emoji} ${pictureColor(emoji, color) ?? ""}`;
+
+/**
+ * The pictures your bots show in the rail, as `pictureKey`s: their emoji on their colour. One showing an uploaded
+ * picture, or its own app's, never looks like another.
+ */
+export const usedPictures = (bots: ReadonlyArray<{ avatarEmoji: string; avatarColor?: string | null; picture?: string | null; app?: { avatarUrl: string | null } | null }>): string[] =>
+  bots.filter((bot) => !(bot.app ? bot.app.avatarUrl : bot.picture)).map((bot) => pictureKey(bot.avatarEmoji, bot.avatarColor));
+
+/**
+ * The colour picking `emoji` gives: its own when that's free, else the next free one after it (so emoji taken on
+ * their own colours don't all turn the same one); null when it's taken on every colour.
+ */
+export function freeColor(emoji: string, used: readonly string[]): string | null {
+  const own = pictureColor(emoji);
+  if (own && !used.includes(pictureKey(emoji, own))) return own;
+  const from = Math.max(0, PICTURE_PALETTE.findIndex(({ color }) => color === own) + 1);
+  const order = [...PICTURE_PALETTE.slice(from), ...PICTURE_PALETTE.slice(0, from)];
+  return order.find(({ color }) => !used.includes(pictureKey(emoji, color)))?.color ?? null;
+}
+
+/** An emoji on a colour. */
+export interface EmojiPicture {
+  emoji: string;
+  color: string;
+}
+
+/** The pictures to pick, one per emoji, each on the colour picking it gives, so two bots never look the same in the rail. */
+export const freePictures = (used: readonly string[]): EmojiPicture[] =>
+  PICTURES.flatMap((emoji) => {
+    const color = freeColor(emoji, used);
+    return color ? [{ emoji, color }] : [];
+  });
 
 /** What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. */
 export function appNameProblem(name: string): string | null {
@@ -239,8 +324,13 @@ export function readsMessages(words: string): boolean {
   return /\b(chat(s|ting)?|talk(s|ing)? (to|with)|keywords?|(when|whenever|if) (someone|anyone|people|somebody|a member) (says?|types?|writes?|posts?|sends?|asks?|mentions?)|reads? (every|all|the|their|people's|new)?\s?messages|respond(s|ing)? to (messages|people|anyone|everyone|questions)|repl(y|ies|ying) to (messages|people|anyone|everyone|questions)|listens?( for)?|answers? questions)\b/i.test(words);
 }
 
-/** The kind's own picture when it's free, else the first free one (or the kind's own, when all are taken). */
-export function suggestPicture(words: string, used: readonly string[]): string {
+/**
+ * The kind's own picture when it's free (its emoji on its own colour), else the first emoji free on its own colour,
+ * else the kind's emoji on a free colour (or on its own, when everything is taken).
+ */
+export function suggestPicture(words: string, used: readonly string[]): EmojiPicture {
   const own = KINDS[kindOf(words)].emoji;
-  return used.includes(own) ? (freePictures(used)[0] ?? own) : own;
+  const onOwn = (emoji: string) => !used.includes(pictureKey(emoji));
+  const emoji = onOwn(own) ? own : (PICTURES.find(onOwn) ?? own);
+  return { emoji, color: freeColor(emoji, used) ?? pictureColor(emoji) ?? "#4f545c" };
 }

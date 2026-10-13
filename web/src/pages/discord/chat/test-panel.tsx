@@ -14,6 +14,7 @@ import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
 import { isFile } from "@/lib/slash";
 import { statusLine } from "@/lib/status";
+import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
@@ -38,7 +39,7 @@ function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly
         aria-label={`Testing ${bot.name}${pinned ? ", kept here" : ""}. Pick a bot to test`}
         className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-input pr-2 pl-1.5 text-dc-strong outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
       >
-        <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" />
+        <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" />
         <strong className="truncate font-semibold">{bot.name}</strong>
         {pinned ? <Pin aria-hidden className="size-3.5 text-dc-blurple-text" /> : null}
         <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
@@ -46,7 +47,7 @@ function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly
       <DropdownMenuContent align="start" className={menu}>
         {bots.map((other) => (
           <DropdownMenuItem key={other.id} onSelect={() => onShow(other.id)} className={cn("gap-2.5", other.id === bot.id && "bg-white/5")}>
-            <BotPicture picture={other.app?.avatarUrl} emoji={other.avatarEmoji} className="size-[22px] text-[22px]" />
+            <BotPicture {...faceOf(other)} className="size-[22px] text-[22px]" />
             <span className="text-dc-strong">{other.name}</span>
             <span className="ml-auto pl-3 text-xs text-muted-foreground">{statusLine(other).text}</span>
           </DropdownMenuItem>
@@ -160,7 +161,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           <Picker bot={bot} bots={bots} pinned={pinned} onShow={onShow} onPin={onPin} />
         ) : (
           <span className="flex min-w-0 items-center gap-2 text-dc-strong">
-            <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" />
+            <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" />
             <strong className="truncate font-semibold">{bot.name}</strong>
           </span>
         )}
@@ -234,7 +235,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
       <div ref={scroller} role="log" aria-label={`Messages in #${channel}`} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <div className="flex min-h-full flex-col justify-end pb-4">
           <div className="px-4 pt-4 pb-2">
-            <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-14 text-[56px]" />
+            <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
             <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong">Welcome to #{channel}!</h2>
             <p className="max-w-[640px] text-muted-foreground">
               Only you see this.{" "}

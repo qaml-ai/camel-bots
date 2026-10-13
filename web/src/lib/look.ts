@@ -6,8 +6,17 @@ import { imageDataUri } from "./image";
  * Discord"); on its own app, the app's profile (src/discord/apps.ts, PATCH /users/@me and /applications/@me).
  */
 
-/** Discord's limits: a server profile's nick and bio, and an own app's About me (its application's description). */
-export const LOOK_LIMITS = Object.freeze({ name: 32, bio: 190, appAbout: 400 });
+/**
+ * Characters of every About me kept for a line camelBots adds after it in Discord: none yet. (A fixed "Made with
+ * camelBots" line is planned: set its length, and its separator, here, and every About me box takes that much less.)
+ */
+export const ABOUT_ME_RESERVED = 0;
+
+/**
+ * What can be typed: Discord's limits for a server profile's nick and bio (190), and for an own app's About me, its
+ * application's description (400), less what's kept for that line.
+ */
+export const LOOK_LIMITS = Object.freeze({ name: 32, bio: 190 - ABOUT_ME_RESERVED, appAbout: 400 - ABOUT_ME_RESERVED });
 
 /** The sizes pictures and banners are shrunk to: square, and Discord's 5:2 for a banner. */
 const SIZES = { avatar: [512, 512], banner: [960, 384] } as const;
@@ -18,10 +27,13 @@ const SIZES = { avatar: [512, 512], banner: [960, 384] } as const;
  */
 export const profileImage = (file: File, kind: keyof typeof SIZES) => imageDataUri(file, SIZES[kind][0], SIZES[kind][1], 700 * 1024, "image/jpeg");
 
-/** A new bot's look on Camel's app, made at Create: its picture, and the banner and About me when there are any. */
-export function camelLook(avatar: string, extras: { banner?: string; about?: string }): ProfilePatch {
+/**
+ * A new bot's look on Camel's app, made at Create: its picture with its About me, then its banner when there is one,
+ * as separate saves: each carries one image at most, as the server takes 1 MB a request.
+ */
+export function camelLook(avatar: string, extras: { banner?: string; about?: string }): ProfilePatch[] {
   const about = extras.about?.trim();
-  return { avatar, ...(extras.banner ? { banner: extras.banner } : {}), ...(about ? { bio: about } : {}) };
+  return [{ avatar, ...(about ? { bio: about } : {}) }, ...(extras.banner ? [{ banner: extras.banner }] : [])];
 }
 
 /**

@@ -79,7 +79,7 @@ function BotItem({ bot: full, active }: { bot: Bot; active: boolean }) {
   return (
     <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot}>
       <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={bot.label} className={cn(icon, active && "rounded-[14px]")}>
-        <BotPicture picture={bot.picture} emoji={bot.emoji} className="size-full rounded-none bg-transparent" />
+        <BotPicture picture={bot.picture} emoji={bot.emoji} color={bot.color} className="size-full rounded-none bg-transparent" />
       </Link>
     </RailItem>
   );

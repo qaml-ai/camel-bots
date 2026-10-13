@@ -278,10 +278,16 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(page.getByText("Renamed to mochi-two")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "mochi-two" })).toBeVisible();
 
-  // Picture: saves on click.
-  await panel.getByRole("radio", { name: "🧠" }).click();
-  await expect(panel.getByRole("radio", { name: "🧠" })).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi-two,/ })).toHaveText("🧠");
+  // Picture: an emoji on a colour, saved on click. quizzy has 🧠 on its own colour, so mochi gets it on another.
+  const rail = page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi-two,/ });
+  await panel.getByRole("radio", { name: "Picture 🧠" }).click({ force: true });
+  await expect(panel.getByRole("radio", { name: "Picture 🧠" })).toBeChecked();
+  await expect(rail).toHaveText("🧠");
+  await expect(panel.getByRole("radio", { name: /^Orange/ })).toBeDisabled();
+  await panel.getByRole("radio", { name: "Purple" }).click({ force: true });
+  await expect(rail.locator("[data-slot=avatar]")).toHaveCSS("background-color", "rgb(155, 89, 182)");
+  const saved = await page.evaluate(async () => (await (window as unknown as MockWindow).api.bot("bot_mochi")));
+  expect([saved.avatarEmoji, saved.avatarColor]).toEqual(["🧠", "#9b59b6"]);
 
   // Pause, download or delete.
   await panel.getByRole("button", { name: "Pause, download or delete" }).click();
@@ -334,10 +340,25 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
   await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
 
-  // Back to camel's look.
+  // An uploaded picture is its picture everywhere: in Discord, and in Camel (the rail, and Settings' Picture).
+  const rail = page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi,/ });
+  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  await expect(page.getByText("mochi's picture is saved")).toBeVisible();
+  await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
+  // Its 🎲 again: in Camel too.
+  await look.getByRole("button", { name: "Use its 🎲" }).click();
+  await expect(rail.locator("img")).toHaveCount(0);
+  await expect(rail).toHaveText("🎲");
+  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+
+  // Back to camel's look: in Camel, its emoji again.
   await look.getByRole("button", { name: "Use camel's look" }).click();
   await expect(page.getByText("mochi looks like camel again")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
+  await expect(rail.locator("img")).toHaveCount(0);
+  await expect(rail).toHaveText("🎲");
 
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });

@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/camel/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The shared camel app's own profile on Discord (its bot user's name, avatar and banner, and its About me), read from Discord at most every 10 minutes: what a server shows where no camel bot has a look, and behind a look's empty banner and About me. No sign-in needed */
+        get: operations["getApiCamelProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -246,7 +263,7 @@ export interface paths {
         delete: operations["deleteApiBotsBy_id"];
         options?: never;
         head?: never;
-        /** Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name */
+        /** Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name */
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
@@ -262,7 +279,7 @@ export interface paths {
         /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
         post?: never;
-        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        /** Remove its profile: its servers show camel's own (or another camel bot's there), and its uploaded picture goes too (Camel shows its emoji again) */
         delete: operations["deleteApiBotsBy_idProfile"];
         options?: never;
         head?: never;
@@ -902,6 +919,10 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji: string;
+            /** @description The colour behind its emoji (#rrggbb); null: its emoji's own */
+            avatarColor: string | null;
+            /** @description On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its */
+            picture: string | null;
             /**
              * @description draft: never released; paused: by its owner; error: its latest event failed; live otherwise
              * @enum {string}
@@ -935,6 +956,9 @@ export interface components {
             name?: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
+            /** @description On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most) */
+            picture?: string;
             /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
             appId?: string;
         };
@@ -950,6 +974,7 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
         };
         IdeaStarted: {
             bot: components["schemas"]["Bot"];
@@ -962,6 +987,10 @@ export interface components {
             description?: string;
             avatarEmoji?: string;
             paused?: boolean;
+            /** @description The colour behind its emoji; null: its emoji's own */
+            avatarColor?: string | null;
+            /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */
+            picture?: string | null;
         };
         FileEntry: {
             path: string;
@@ -1499,6 +1528,18 @@ export interface components {
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
             banner?: string | null;
         };
+        /** @description The shared camel app's own profile on Discord: what a server shows where no camel bot has a look, and behind a look's empty fields (its banner and About me) */
+        CamelProfile: {
+            /** @description Its display name: camelBot */
+            name: string;
+            username: string;
+            /** @description Its username's number (camelBot#8972); null without one */
+            discriminator: string | null;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description Its About me */
+            bio: string | null;
+        };
         BotProfile: {
             displayName: string | null;
             bio: string | null;
@@ -1621,6 +1662,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiCamelProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CamelProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiMe: {
         parameters: {
             query?: never;

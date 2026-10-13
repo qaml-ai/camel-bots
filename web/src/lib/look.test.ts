@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { camelLook, LOOK_LIMITS, ownLookChanges } from "./look";
+import { ABOUT_ME_RESERVED, camelLook, LOOK_LIMITS, ownLookChanges } from "./look";
 
 describe("a new bot's look on Camel's app", () => {
-  it("is its picture, with a banner and an About me only when there are any", () => {
-    expect(camelLook("data:image/png;base64,AA", {})).toEqual({ avatar: "data:image/png;base64,AA" });
-    expect(camelLook("data:image/png;base64,AA", { banner: "data:image/png;base64,BB", about: "  Rolls dice.  " })).toEqual({
-      avatar: "data:image/png;base64,AA",
-      banner: "data:image/png;base64,BB",
-      bio: "Rolls dice.",
-    });
+  it("is its picture, with a banner and an About me only when there are any, one image a save", () => {
+    expect(camelLook("data:image/png;base64,AA", {})).toEqual([{ avatar: "data:image/png;base64,AA" }]);
+    expect(camelLook("data:image/png;base64,AA", { banner: "data:image/png;base64,BB", about: "  Rolls dice.  " })).toEqual([
+      { avatar: "data:image/png;base64,AA", bio: "Rolls dice." },
+      { banner: "data:image/png;base64,BB" },
+    ]);
     // An About me of only spaces is none.
-    expect(camelLook("data:image/png;base64,AA", { about: "   " })).toEqual({ avatar: "data:image/png;base64,AA" });
+    expect(camelLook("data:image/png;base64,AA", { about: "   " })).toEqual([{ avatar: "data:image/png;base64,AA" }]);
   });
 
-  it("keeps Discord's limits", () => {
+  it("keeps Discord's limits, less what's kept for camelBots' own line (none yet)", () => {
+    expect(ABOUT_ME_RESERVED).toBe(0);
     expect(LOOK_LIMITS).toEqual({ name: 32, bio: 190, appAbout: 400 });
   });
 });

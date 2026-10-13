@@ -1,8 +1,11 @@
 import { useEffect, useId, useRef } from "react";
-import type { Me } from "@/api";
+import { usernameOf, type Me } from "@/api";
+import { useCamelGlobalProfile } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { PicturePicker } from "@/components/discord/picture-picker";
 import { Input } from "@/components/ui/input";
-import { freePictures, PICTURE_COLORS, type KindInfo } from "@/lib/create-flow";
+import type { EmojiPicture, KindInfo } from "@/lib/create-flow";
 import { LOOK_LIMITS } from "@/lib/look";
 import { slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -17,12 +20,16 @@ import { FieldLabel, StepHead } from "./step-head";
  * shows. The rules only show when a name breaks one, with a one-click fix. With its look in Discord on, a banner and an
  * About me can go with it (both optional).
  */
-export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, banner, onBanner, about, onAbout, usedPictures, problem, refused, fix, kind, onEnter }: {
+export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onPicture, look, onLook, banner, onBanner, about, onAbout, usedPictures, problem, refused, fix, kind, onEnter }: {
   me: Me;
   name: string;
   onName: (name: string) => void;
+  /** Its picture: its emoji on its colour, or the picture uploaded (shown in Camel, and in Discord with its look). */
   emoji: string;
-  onEmoji: (emoji: string) => void;
+  color: string;
+  onEmoji: (picture: EmojiPicture) => void;
+  picture: string | undefined;
+  onPicture: (picture: string) => void;
   /** Its look in Discord: camel takes on its name and picture in its servers (made at Create). */
   look: boolean;
   onLook: (look: boolean) => void;
@@ -98,7 +105,14 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, banne
       ) : null}
       <div className="grid gap-1.5">
         <FieldLabel>Picture</FieldLabel>
-        <PicturePicker emoji={emoji} onEmoji={onEmoji} used={usedPictures} label={`Picture for ${shown || "your bot"}`} />
+        <PicturePicker
+          label={`Picture for ${shown || "your bot"}`}
+          value={picture ? null : { emoji, color }}
+          onEmoji={onEmoji}
+          upload={picture}
+          onUpload={onPicture}
+          used={usedPictures}
+        />
       </div>
       <div className="grid rounded-lg border border-input text-sm">
         <label className="flex items-start gap-2.5 px-3 py-2.5">
@@ -106,7 +120,7 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, banne
           <span className="grid gap-0.5">
             <span className="font-semibold text-dc-strong">Use this name and picture in Discord</span>
             <span className="text-[13px] text-muted-foreground">
-              In its servers, camel replies as {slugName(shown) || "your bot"}, with its picture. You can upload your own picture later in Settings.
+              In its servers, camel replies as {slugName(shown) || "your bot"}, with its picture.
             </span>
           </span>
         </label>
@@ -125,7 +139,7 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, banne
           </div>
         ) : null}
       </div>
-      <NamePreviews me={me} name={shown} emoji={emoji} kind={kind} look={look} banner={banner} about={about} />
+      <NamePreviews me={me} name={shown} emoji={emoji} color={color} picture={picture} kind={kind} look={look} banner={banner} about={about} />
       <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">
         {look
           ? "In a server with other camel bots, they share one look: the first one added there with a look."
@@ -135,35 +149,34 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, banne
   );
 }
 
-/** The emoji to pick from, without the ones your other bots use (the one picked now always shows). */
-function PicturePicker({ emoji, onEmoji, used, label }: { emoji: string; onEmoji: (emoji: string) => void; used: readonly string[]; label: string }) {
-  const free = freePictures(used);
-  const choices = free.includes(emoji) ? free : [emoji, ...free];
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2">
-      {choices.map((choice) => (
-        <label key={choice} className="relative">
-          <input type="radio" name="picture" className="peer sr-only" aria-label={`Picture ${choice}`} checked={choice === emoji} onChange={() => onEmoji(choice)} />
-          <span
-            aria-hidden
-            className="grid size-10 cursor-pointer place-items-center rounded-full bg-muted text-xl leading-none outline-2 outline-offset-2 outline-transparent transition-transform select-none peer-checked:outline-white peer-focus-visible:outline-ring hover:-translate-y-px"
-          >
-            {choice}
-          </span>
-        </label>
-      ))}
-    </div>
-  );
-}
+/** BotPicture's sizes in the previews, font size included. */
+const SIZED: Record<number, string> = { 16: "size-4 text-[16px]", 24: "size-6 text-[24px]", 32: "size-8 text-[32px]", 48: "size-12 text-[48px]" };
 
 /**
- * Where the name and picture show, as you type: Discord (the command, how people address it, who replies, and with a
- * banner or an About me, its profile) and Camel.
+ * Where the name and picture show, as you type: Discord (the "/" picker, how people address it, who replies, and its
+ * profile when someone clicks its name) and Camel. In Discord, its look is camelBot's member there (camelBot keeps its
+ * name in the picker's header): with the look, its name and picture, and camelBot's own banner and About me wherever
+ * the look has none; without, camelBot as it is.
  */
-function NamePreviews({ me, name, emoji, kind, look, banner, about }: { me: Me; name: string; emoji: string; kind: KindInfo; look: boolean; banner: string | undefined; about: string }) {
+function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, about }: {
+  me: Me;
+  name: string;
+  emoji: string;
+  color: string;
+  picture: string | undefined;
+  kind: KindInfo;
+  look: boolean;
+  banner: string | undefined;
+  about: string;
+}) {
+  const camel = useCamelGlobalProfile();
   const slug = slugName(name) || "…";
   const command = kind.command.name;
-  const color = PICTURE_COLORS[emoji] ?? "#5865f2";
+  const itsFace = (px: number) => <BotPicture picture={picture} emoji={emoji} color={color} className={SIZED[px]} />;
+  const camelFace = (px: number) =>
+    camel.avatarUrl ? <img src={camel.avatarUrl} alt="" className={cn("flex-none rounded-full object-cover", SIZED[px])} /> : <CamelAvatar style={{ width: px, height: px }} />;
+  const face = look ? itsFace : camelFace;
+  const shownAs = look ? slug : camel.name;
   return (
     <div className="mt-1.5 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-4 max-md:grid-cols-1">
       <section aria-label="In Discord" className="grid content-start gap-2">
@@ -171,18 +184,15 @@ function NamePreviews({ me, name, emoji, kind, look, banner, about }: { me: Me; 
         <div className="grid grid-cols-1 gap-1 rounded-xl border border-dc-window-border bg-dc-window px-3.5 pt-3 pb-3.5 text-[13.5px] select-none">
           <div className="mb-1.5 rounded-lg border border-[#2f3036] bg-[#222327] p-1.5">
             <SlashRow
+              picture={face}
+              header={camel.name}
               command={
                 <>
                   /<Mark>{slug}</Mark> {command}
                 </>
               }
               description={kind.command.description}
-              app={
-                <>
-                  <CamelAvatar className="size-4" />
-                  camel
-                </>
-              }
+              app={shownAs}
             />
           </div>
           <PeekMessage face={<UserFace me={me} className="size-8 text-[32px]" />} name={me.name}>
@@ -191,46 +201,32 @@ function NamePreviews({ me, name, emoji, kind, look, banner, about }: { me: Me; 
             </>
           </PeekMessage>
           <PeekMessage
-            face={
-              look ? (
-                <span aria-hidden className="grid size-8 flex-none place-items-center rounded-full text-lg leading-none" style={{ background: color }}>
-                  {emoji}
-                </span>
-              ) : (
-                <CamelAvatar className="size-8" />
-              )
-            }
+            face={face(32)}
             name={
               <Callout on>
-                <span>{look ? slug : "camel"}</span>
+                <span>{shownAs}</span>
               </Callout>
             }
             app
-            tag={<Tag>{look ? "camel takes on its name and picture" : "replies come from camel"}</Tag>}
+            tag={<Tag>{look ? `${camel.name} takes on its name and picture` : `replies come from ${camel.name}`}</Tag>}
           >
             {kind.reply}
           </PeekMessage>
-          {look && (banner || about.trim()) ? (
-            <PreviewProfile
-              face={
-                <span aria-hidden className="grid size-14 flex-none place-items-center rounded-full border-4 border-[#111214] text-[26px] leading-none" style={{ background: color }}>
-                  {emoji}
-                </span>
-              }
-              name={slug}
-              banner={banner}
-              color={color}
-              about={about}
-            />
-          ) : null}
+          <PreviewProfile
+            label={look ? "its profile" : `${camel.name}'s profile`}
+            face={face(48)}
+            name={shownAs}
+            username={usernameOf(camel)}
+            banner={(look && banner) || camel.bannerUrl}
+            bannerColor={look ? color : "#5865f2"}
+            about={(look && about.trim()) || camel.bio}
+          />
         </div>
       </section>
       <section aria-label="In Camel" className="grid content-start gap-2">
         <FieldLabel>In Camel</FieldLabel>
         <div className="flex items-center gap-3 rounded-xl border border-border bg-background p-3.5">
-          <span aria-hidden className={cn("grid size-12 flex-none place-items-center rounded-2xl bg-muted text-2xl leading-none")}>
-            {emoji}
-          </span>
+          <BotPicture picture={picture} emoji={emoji} color={color} className="size-12 rounded-2xl text-[48px]" />
           <span className="grid min-w-0 gap-0.5">
             <strong className="truncate font-semibold text-dc-strong">{name || "…"}</strong>
             <span className="text-[13px] text-muted-foreground">Your picture</span>

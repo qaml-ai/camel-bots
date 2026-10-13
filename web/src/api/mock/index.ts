@@ -112,6 +112,27 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
     state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
   };
 }
+/**
+ * camelBot's own profile in demo mode: its real name and About me, and a stand-in for its pixel-art banner (pixel
+ * dunes under a sun), drawn here so nothing is fetched from Discord.
+ */
+const MOCK_CAMEL_BANNER = `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 12" shape-rendering="crispEdges">` +
+    `<rect width="30" height="12" fill="#f2a65a"/><rect width="30" height="3" fill="#e9875a"/><rect y="3" width="30" height="2" fill="#efa06a"/>` +
+    `<rect x="21" y="2" width="4" height="4" fill="#ffe08a"/><rect x="20" y="3" width="6" height="2" fill="#ffe08a"/>` +
+    `<path fill="#d98a3d" d="M0 8h4V7h5v1h3v1h4V8h5V7h4v1h5v4H0z"/><path fill="#b8692c" d="M0 10h6V9h6v1h5v1h6v-1h7v2H0z"/>` +
+    `<path fill="#5a3a22" d="M8 6h2v1h1V5h2v1h1v2h-1v1h-1V8h-2v1H9V7H8z"/></svg>`,
+)}`;
+const MOCK_CAMEL_PROFILE = {
+  name: "camelBot", username: "camelBot", discriminator: "8972", avatarUrl: null, bannerUrl: MOCK_CAMEL_BANNER,
+  bio: "The easiest way to build a full scale Discord bot. Get started bots.camelai.com",
+};
+
+/** A bot's uploaded picture, checked as the server checks it: a PNG, JPEG or GIF data: URI. */
+function mockPicture(picture: string) {
+  if (!/^data:image\/(png|jpeg|gif);base64,/.test(picture)) throw new ApiError(400, "invalid_image", "The avatar must be a PNG, JPEG or GIF image");
+}
+
 function serverProfileOf(entry: MockBot): ServerProfile {
   const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
   return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map((guild) => serverIdentity(guild, entry.bot.id)) };
@@ -290,8 +311,10 @@ export const mockApi: Api = {
     await latency();
     return botView(state, find(id).bot);
   },
-  async createBot({ name: picked, description, avatarEmoji, appId }) {
+  async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {
     await latency();
+    if (picture !== undefined && appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
+    if (picture !== undefined) mockPicture(picture);
     // With appId, under that app from the start and named after it (numbered when taken), as the server does.
     const app = appId ? await apps.app(appId) : null;
     if (app && app.status !== "ready") throw new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
@@ -302,7 +325,10 @@ export const mockApi: Api = {
     if (names.includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}`);
     const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const entry: MockBot = {
-      bot: { id, name, description, avatarEmoji: avatarEmoji ?? suggestIdentity(description).emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null },
+      bot: {
+        id, name, description, avatarEmoji: avatarEmoji ?? suggestIdentity(description).emoji, avatarColor: avatarColor ?? null, picture: picture ?? null,
+        status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null,
+      },
       kind: kindOf(description), commands: [], files: sourceFor(name, []), versions: [], testData: {}, events: [], logs: [], turns: [],
     };
     state.bots.push(entry);
@@ -316,11 +342,11 @@ export const mockApi: Api = {
     if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
     return { prompt: idea.prompt, botId: idea.botId && state.bots.some((entry) => entry.bot.id === idea.botId) ? idea.botId : null };
   },
-  async startIdea(id, { name, description, avatarEmoji }) {
+  async startIdea(id, { name, description, avatarEmoji, avatarColor }) {
     const idea = ideas.get(id);
     if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
     if (idea.botId) return { bot: botView(state, find(idea.botId).bot), created: false };
-    const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji });
+    const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji, avatarColor });
     idea.botId = bot.id;
     return { bot, created: true };
   },
@@ -328,6 +354,9 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     const { paused, ...rest } = patch;
+    if (rest.picture !== undefined && entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
+    if (rest.picture) mockPicture(rest.picture);
+    if (rest.avatarColor && !/^#[0-9a-f]{6}$/i.test(rest.avatarColor)) throw new ApiError(400, "invalid_request", "avatarColor: a colour as #rrggbb");
     if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
     if (rest.name !== undefined && rest.name !== entry.bot.name) {
@@ -485,6 +514,10 @@ export const mockApi: Api = {
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
   },
+  async camelProfile() {
+    await latency();
+    return { ...MOCK_CAMEL_PROFILE };
+  },
   async serverProfile(id) {
     await latency();
     return serverProfileOf(find(id));
@@ -493,8 +526,11 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
-    if (patch === null) entry.profile = null;
-    else {
+    if (patch === null) {
+      entry.profile = null;
+      // Back to camel's look, as the server does: in Camel it shows its emoji again.
+      entry.bot.picture = null;
+    } else {
       const name = patch.displayName?.trim();
       if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
       if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");

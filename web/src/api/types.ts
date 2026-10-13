@@ -235,6 +235,10 @@ export const botSchema = z.object({
   name: z.string(),
   description: z.string(),
   avatarEmoji: z.string(),
+  /** The colour behind its emoji; null: its emoji's own (PICTURE_COLORS). Absent from older servers. */
+  avatarColor: z.string().nullable().optional().transform((color) => color ?? null),
+  /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
+  picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
@@ -316,6 +320,25 @@ export type AppGuild = z.infer<typeof appGuildSchema>;
 /** A change to what Discord shows. Images are data: URIs; null removes one. */
 export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null;
   presenceStatus?: PresenceStatus; activityType?: ActivityType; activityUrl?: string | null };
+
+/**
+ * The shared app's own profile on Discord (GET /api/camel/profile): what a server shows where no camel bot has a look,
+ * and behind a look's empty banner and About me. Every field is optional: an API from before it answers without them
+ * (or 404s), and the previews then use CAMEL_PROFILE.
+ */
+export const camelProfileSchema = z.object({
+  name: z.string().optional().catch(undefined),
+  username: z.string().optional().catch(undefined),
+  discriminator: z.string().nullable().optional().catch(undefined),
+  avatarUrl: z.string().nullable().optional().catch(undefined),
+  bannerUrl: z.string().nullable().optional().catch(undefined),
+  bio: z.string().nullable().optional().catch(undefined),
+});
+export type CamelProfile = { name: string; username: string; discriminator: string | null; avatarUrl: string | null; bannerUrl: string | null; bio: string | null };
+/** camelBot as the previews show it until Discord's answer is in, or when there's none. */
+export const CAMEL_PROFILE: Readonly<CamelProfile> = Object.freeze({ name: "camelBot", username: "camelBot", discriminator: null, avatarUrl: null, bannerUrl: null, bio: null });
+/** Its username as Discord writes it under its name: camelBot#8972. */
+export const usernameOf = (profile: Pick<CamelProfile, "username" | "discriminator">) => `${profile.username}${profile.discriminator ? `#${profile.discriminator}` : ""}`;
 
 /** A bot's look in its servers on Camel's app (all its camel bots there share one: the server's identity bot's). */
 export const botProfileSchema = z.object({
@@ -746,11 +769,15 @@ export type Idea = z.output<typeof ideaSchema>;
 /** Its bot: made by this call (`created`), or by an earlier one. */
 export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
 export type IdeaStarted = z.output<typeof ideaStartedSchema>;
-export type StartIdea = { name: string; description: string; avatarEmoji?: string };
+export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
-export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
-/** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
-export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });
+/** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor">> & { paused?: boolean; picture?: string | null };
+/**
+ * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its
+ * picture: its emoji on `avatarColor`, or on Camel's app `picture` (a data: URI).
+ */
+export type NewBot = { description: string; avatarEmoji?: string; avatarColor?: string } & ({ name: string; appId?: never; picture?: string } | { appId: string; name?: never; picture?: never });
 
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {

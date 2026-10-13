@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsSpend, OpsUser,
-  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, CamelProfile, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -91,6 +91,8 @@ export interface Api {
   changes(id: string): Promise<BotChanges>;
   /** Where messages can't reach it (a bot under its own app). */
   reach(id: string): Promise<BotReach>;
+  /** The shared app's own profile on Discord: camelBot, as a server shows it without a look, and behind a look's empty fields. */
+  camelProfile(): Promise<CamelProfile>;
   /** Its look in its servers on Camel's app, and whose look each of them shows. */
   serverProfile(id: string): Promise<ServerProfile>;
   /** Change its look (fields left out stay), or remove it (null). */

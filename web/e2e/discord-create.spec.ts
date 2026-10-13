@@ -10,6 +10,10 @@ const name = (page: Page) => page.getByRole("textbox", { name: "Name" });
 const button = (page: Page, label: string | RegExp) => page.getByRole("button", { name: label, exact: typeof label === "string" });
 const radio = (page: Page, label: RegExp) => page.getByRole("radio", { name: label });
 const footer = (page: Page) => page.locator("main footer");
+/** camelBot's own About me, as demo mode has it. */
+const CAMEL_BIO = "The easiest way to build a full scale Discord bot. Get started bots.camelai.com";
+/** An emoji's choice in the picture picker, as drawn: on the colour picking it gives. */
+const chip = (page: Page, emoji: string) => page.getByRole("radio", { name: `Picture ${emoji}` }).locator("xpath=following-sibling::span");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 /** A bot's look in Discord as the mock server keeps it (null: none). */
 const savedLook = (page: Page, botName: string) =>
@@ -96,9 +100,9 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   // Its look in Discord, from the start: camel takes on its name and picture there. Unticked, replies come from camel.
   const look = page.getByRole("checkbox", { name: /Use this name and picture in Discord/ });
   await expect(look).toBeChecked();
-  await expect(discord).toContainText("camel takes on its name and picture");
+  await expect(discord).toContainText("camelBot takes on its name and picture");
   await look.uncheck();
-  await expect(discord).toContainText("replies come from camel");
+  await expect(discord).toContainText("replies come from camelBot");
   await look.check();
   await expect(page.getByRole("region", { name: "In Camel" })).toContainText("mochi");
 
@@ -194,10 +198,13 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
   await button(page, "Continue").click();
   await button(page, "Continue").click();
 
-  // mochi is taken in seeded mode, so it's the next idea; 🎲 🧠 👋 are mochi's, quizzy's and penny's.
+  // mochi is taken in seeded mode, so it's the next idea; 🎲 🧠 👋 on their own colours are mochi's, quizzy's and
+  // penny's, so they're offered on another colour.
   await expect(name(page)).toHaveValue("clatter");
   await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
-  for (const emoji of ["🎲", "🧠", "👋"]) await expect(page.getByRole("radio", { name: `Picture ${emoji}` })).toHaveCount(0);
+  for (const [emoji, own] of [["🎲", "rgb(88, 101, 242)"], ["🧠", "rgb(230, 126, 34)"], ["👋", "rgb(35, 165, 90)"]]) {
+    await expect(chip(page, emoji)).not.toHaveCSS("background-color", own);
+  }
   await expect(page.getByText(/Use letters|saved for Camel|already have/)).toHaveCount(0);
 
   // Capitals and spaces aren't a problem: as they're typed, capitals become lowercase (a phone capitalizes the first
@@ -323,7 +330,9 @@ test("while your bots are still loading, the flow works and its suggestion moves
   await button(page, "Continue").click();
   await button(page, "Continue").click();
   await expect(name(page)).toHaveValue("brainy", { timeout: 10_000 });
-  await expect(page.getByRole("radio", { name: "Picture 🧠" })).toHaveCount(0);
+  // quizzy's 🧠, on its own colour, isn't suggested.
+  await expect(page.getByRole("radio", { name: "Picture 🧠" })).not.toBeChecked();
+  await expect(chip(page, "🧠")).not.toHaveCSS("background-color", "rgb(230, 126, 34)");
 });
 
 test("when your bots can't be listed, Close still leads out, and the server's word on a name still shows", async ({ page }) => {
@@ -351,31 +360,37 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(button(page, "Add a banner")).toBeVisible();
   await expect(about).toHaveValue("");
   await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder.")).toBeVisible();
-  // Nothing to show in its profile yet: no profile in the preview.
-  await expect(profile).toHaveCount(0);
+  // Its profile, as Discord shows it: its name and picture, camelBot's username, and where the look has no banner or
+  // About me, camelBot's own.
+  const banner = profile.locator("div").first();
+  await expect(profile).toContainText("clatter");
+  await expect(profile).toContainText("camelBot#8972");
+  await expect(profile).toContainText(CAMEL_BIO);
+  await expect(banner).toHaveCSS("background-image", /data:image\/svg\+xml/);
 
-  // A banner, shrunk as Settings does, then an About me: its profile shows both, as Discord's does.
+  // A banner, shrunk as Settings does, then an About me: its profile shows both in camelBot's place.
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
   await expect(button(page, "Change the banner")).toBeVisible();
-  await expect(profile).toBeVisible();
-  await expect(profile.locator("div").first()).toHaveCSS("background-image", /data:image\/png;base64,/);
+  await expect(banner).toHaveCSS("background-image", /data:image\/png;base64,/);
   await about.fill("Rolls dice for the table.");
-  await expect(profile).toContainText("clatter");
   await expect(profile).toContainText("Rolls dice for the table.");
+  await expect(profile).not.toContainText(CAMEL_BIO);
 
-  // They're part of that look: off, they go (and camel's own profile shows in Discord); on again, they're kept.
+  // They're part of that look: off, they go, and camelBot's own profile shows in Discord; on again, they're kept.
   await look.uncheck();
   await expect(about).toHaveCount(0);
   await expect(button(page, /banner/)).toHaveCount(0);
-  await expect(profile).toHaveCount(0);
+  await expect(profile).toContainText("camelBot");
+  await expect(profile).toContainText(CAMEL_BIO);
+  await expect(page.getByRole("region", { name: "In Discord" })).toContainText("camelBot's profile");
   await look.check();
   await expect(about).toHaveValue("Rolls dice for the table.");
   await expect(button(page, "Remove the banner")).toBeVisible();
 
-  // Removed, the banner's colour shows in its place.
+  // Removed, camelBot's banner shows in its place.
   await button(page, "Remove the banner").click();
   await expect(button(page, "Add a banner")).toBeVisible();
-  await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
+  await expect(banner).toHaveCSS("background-image", /data:image\/svg\+xml/);
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
 
   await button(page, "Create clatter").click();
@@ -384,6 +399,53 @@ test("its look in Discord can have a banner and an About me: shown only while it
   expect(saved?.avatarUrl).toMatch(/^data:image\/png;base64,/);
   expect(saved?.bannerUrl).toMatch(/^data:image\/png;base64,/);
   expect(saved?.bio).toBe("Rolls dice for the table.");
+});
+
+test("its picture: an emoji on a colour, more emoji one click away, or one uploaded, which is its picture in Camel and in Discord", async ({ page }) => {
+  await toName(page, "Roll dice for our D&D group");
+  const picker = page.getByRole("radiogroup", { name: "Picture for clatter" });
+  const colors = page.getByRole("radiogroup", { name: /^Colour behind/ });
+  const camelCard = page.getByRole("region", { name: "In Camel" });
+  // Eight emoji first, all of them one click away.
+  await expect(picker.getByRole("radio")).toHaveCount(8);
+  await button(page, "More emoji").click();
+  await expect(picker.getByRole("radio")).toHaveCount(36);
+  await expect(button(page, "Fewer emoji")).toHaveAttribute("aria-expanded", "true");
+  // 🐙 on its own colour, then teal: the previews show it there.
+  await page.getByRole("radio", { name: "Picture 🐙" }).check({ force: true });
+  await expect(colors.getByRole("radio", { name: "Purple" })).toBeChecked();
+  await colors.getByRole("radio", { name: "Teal" }).check({ force: true });
+  await expect(chip(page, "🐙")).toHaveCSS("background-color", "rgb(22, 160, 133)");
+  await expect(camelCard.locator("[data-slot=avatar]")).toHaveCSS("background-color", "rgb(22, 160, 133)");
+  // Another of your bots has 🎲 on its own colour: picked, that colour can't be.
+  await page.getByRole("radio", { name: "Picture 🎲" }).check({ force: true });
+  await expect(colors.getByRole("radio", { name: /^Indigo: another of your bots has this picture/ })).toBeDisabled();
+
+  // Uploaded, it's the picture: the colours go, and Camel and Discord show it.
+  await page.locator("input[name=picture]").setInputFiles({ name: "face.png", mimeType: "image/png", buffer: PNG });
+  await expect(page.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
+  await expect(colors).toHaveCount(0);
+  await expect(camelCard.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(page.getByRole("region", { name: "In Discord" }).getByRole("group", { name: "Its profile in Discord" }).locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await button(page, "Create clatter").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  // Its picture in the rail, and its look's in Discord.
+  await expect(rail(page).getByRole("link", { name: /^clatter,/ }).locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  const made = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.bots()).find((bot) => bot.name === "clatter")))!;
+  expect(made.picture).toMatch(/^data:image\/png;base64,/);
+  expect((await savedLook(page, "clatter"))?.avatarUrl).toBe(made.picture);
+});
+
+test("an emoji on a colour is made with that colour, in Camel and in its look in Discord", async ({ page }) => {
+  await toName(page, "Roll dice for our D&D group");
+  await page.getByRole("radio", { name: "Picture 💡" }).check({ force: true });
+  await page.getByRole("radiogroup", { name: /^Colour behind/ }).getByRole("radio", { name: "Pink" }).check({ force: true });
+  await button(page, "Create clatter").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  await expect(rail(page).getByRole("link", { name: /^clatter,/ }).locator("[data-slot=avatar]")).toHaveCSS("background-color", "rgb(224, 69, 123)");
+  const made = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.bots()).find((bot) => bot.name === "clatter")))!;
+  expect([made.avatarEmoji, made.avatarColor, made.picture]).toEqual(["💡", "#e0457b", null]);
+  expect((await savedLook(page, "clatter"))?.avatarUrl).toMatch(/^data:image\/png;base64,/);
 });
 
 test("without its look in Discord, Create saves none, banner and About me included", async ({ page }) => {

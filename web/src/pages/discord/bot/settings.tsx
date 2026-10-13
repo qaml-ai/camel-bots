@@ -18,8 +18,10 @@ import { Switch } from "@/components/ui/switch";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { imageDataUri } from "@/lib/image";
-import { profileImage } from "@/lib/look";
-import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { LOOK_LIMITS, profileImage } from "@/lib/look";
+import { slugName } from "@/lib/naming";
+import { pictureColor, usedPictures } from "@/lib/create-flow";
+import { PicturePicker } from "@/components/discord/picture-picker";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
@@ -384,29 +386,23 @@ function useAppUpdate(appId: string, botId: string) {
   });
 }
 
-/** Its picture on Camel's app: an emoji, shown in Camel only. It saves on click. */
+/**
+ * Its picture on Camel's app: an emoji on a colour, or the picture uploaded for it (Look in Discord uploads one), which
+ * picking an emoji replaces. Your other bots' pictures can't be picked. It saves on click.
+ */
 function PictureRow({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
+  const bots = useBots();
+  const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
   return (
     <Row title="Picture" hint="Shown in Camel." column>
-      <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
-        {EMOJI_CHOICES.map((emoji) => (
-          <button
-            key={emoji}
-            type="button"
-            role="radio"
-            aria-checked={emoji === bot.avatarEmoji}
-            aria-label={emoji}
-            onClick={() => emoji !== bot.avatarEmoji && update.mutate({ avatarEmoji: emoji })}
-            className={cn(
-              "grid size-10 place-items-center rounded-full bg-muted text-xl transition-colors outline-none hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring",
-              emoji === bot.avatarEmoji && "ring-2 ring-brand",
-            )}
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
+      <PicturePicker
+        label={`Picture for ${bot.name}`}
+        value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
+        upload={bot.picture}
+        used={used}
+        onEmoji={(chosen) => update.mutate({ avatarEmoji: chosen.emoji, avatarColor: chosen.color, ...(bot.picture ? { picture: null } : {}) })}
+      />
     </Row>
   );
 }
@@ -528,7 +524,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
           <textarea
             id={aboutId}
             rows={3}
-            maxLength={400}
+            maxLength={LOOK_LIMITS.appAbout}
             value={about}
             placeholder="What it does, in a line or two."
             onChange={(event) => setAbout(event.target.value)}

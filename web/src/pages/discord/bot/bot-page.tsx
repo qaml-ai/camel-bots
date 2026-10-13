@@ -15,6 +15,7 @@ import { botProblem } from "@/lib/bot-problem";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
 import { picksHere } from "@/lib/errors";
+import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
@@ -97,14 +98,14 @@ function Page({ bot }: { bot: Bot }) {
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-30 flex h-[52px] flex-none items-center gap-2.5 border-b bg-background pr-3 pl-4">
-        <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
+        <BotPicture {...faceOf(bot)} className="size-6 text-[24px]" />
         <h1 className="truncate text-base font-semibold text-dc-strong">{bot.name}</h1>
         <div className="flex-1" />
         <HeaderActions bot={bot} onPick={() => setAdding(true)} />
       </header>
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
         <div className="flex flex-wrap items-center gap-4">
-          <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-16 text-[64px]" />
+          <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
             {/* Each part wraps as a whole, spaced apart rather than with "·". */}

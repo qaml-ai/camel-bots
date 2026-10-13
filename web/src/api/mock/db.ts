@@ -7,7 +7,13 @@ import { usesInLastDay } from "@/lib/activity";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels"> & { bindings: Array<Omit<Binding, "camelInstalled">>; notAddedChannels?: Bot["notAddedChannels"] };
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture"> & {
+  bindings: Array<Omit<Binding, "camelInstalled">>;
+  notAddedChannels?: Bot["notAddedChannels"];
+  /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
+  avatarColor?: string | null;
+  picture?: string | null;
+};
 export interface MockBot {
   bot: StoredBot;
   kind: Kind;
@@ -106,7 +112,7 @@ const camelIn = (state: MockState, guildId: string) => state.installed.includes(
 export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   return structuredClone({
-    ...bot, usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...bot, avatarColor: bot.avatarColor ?? null, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });
 }
