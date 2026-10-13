@@ -86,7 +86,7 @@ export interface InteractionEvent extends EventBase {
   selected?: Record<string, string[]>;
   /** A modal's checkboxes. */
   checked?: Record<string, boolean>;
-  /** A modal's file uploads: the files given. */
+  /** A modal's file uploads: the files given (on Discord's CDN, signed for about a day; in a preview, on our origin). */
   files?: Record<string, Attachment[]>;
   /** Who and what the ids in `values` and `selected` name. */
   resolved?: Resolved;
@@ -263,7 +263,7 @@ export interface ImageRequest {
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
 
-/** An image `ctx.ai`'s model sees, as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
+/** An image a model sees (`ctx.ai`'s, or an agent send's), as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
 export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
@@ -457,6 +457,8 @@ export interface AgentSendOptions {
   data?: Record<string, string>;
   /** Transcribed before the turn starts; the transcripts lead its text. */
   audio?: AudioInput[];
+  /** Its model sees them with the text, or alone: the message's files in camelRun. */
+  images?: AiImage[];
 }
 
 /**

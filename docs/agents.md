@@ -63,8 +63,9 @@ export default {
   characters); `name` picks a manifest agent, and may be left out when the manifest declares one. The camelRun agent
   is made on its first `send`.
 - `agent.send(text, options?) → Promise<{ turn: string }>` starts a turn and returns once camelRun has accepted it
-  (one request, well under a second). It never waits for the answer, so handlers stay inside their 2 s CPU and 30 s
-  wall limits whatever the agent does. Options:
+  (one request, well under a second; longer with images by link, which camelRun fetches before it accepts the turn).
+  It never waits for the answer, so handlers stay inside their 2 s CPU and 30 s wall limits whatever the agent does.
+  Options:
   - `stream`: `true` streams the answer into Discord as the event's reply (below); `{ channel }` streams it as a new
     message in one of the bot's channels; left out, nothing is posted and the bot answers from its `agent` handler.
   - `user`: who is speaking, `{ id, name }`; the event's user by default. The model sees it (several people share a
@@ -78,14 +79,24 @@ export default {
     won't take (over 25 MB or 30 minutes, a format it can't read) fails the send in its words, with no turn started.
     `send` waits for the transcripts (a second or two for a voice note). The audio is transcribed on its own rather
     than attached to the camelRun message, so its cost is checked against and added to the bot's day like ctx.ai's.
+  - `images`: up to 4 pictures the agent sees, as `ctx.ai` takes them: attachments (the event's, or a Discord
+    message's; in a preview, the test channel's) or images made or bytes; PNG, JPEG, GIF or WebP, 5 MiB each, images
+    made or bytes 4 MiB in all. They may come alone (`text` ""): camelRun takes files without text only when it
+    transcribes audio among them, so the turn's text is then "(sent a picture)" or "(sent 2 pictures)" (a stopgap
+    until it takes image-only prompts). They go with the camelRun message as its files (attachments by link, which
+    camelRun fetches before it accepts the turn; bytes inline), which it keeps in the agent's workspace. They stay in
+    the agent's history and are shown to the model again on later turns (camelRun shows a history's files up to 24 MiB
+    and 100 files), so they cost tokens on those turns too, not only the first. camelRun refuses a link it can't fetch
+    (400) and files over its size limits (413): the send fails in its words, with no turn started. An image it can't
+    read is not refused: the model sees it named, with why.
   - Messages sent while the agent's turn runs queue behind it (camelRun's default), and count against the bot's turns.
 - `agent.stop()`: end its running turn (and those queued behind it).
 - `agent.reset()`: delete the camelRun agent: its history and files are gone, and the next `send` starts fresh.
 - `agent.history(limit?)` **later**.
 
 Errors `send` throws, as `Error` with a message the bot can show: today's AI budget is used; the bot has too many turns
-running; the AI service's spending limit is reached; an unknown agent name; a blank or too long text (16,000
-characters); a stream target the bot cannot post in.
+running; the AI service's spending limit is reached; an unknown agent name; a blank text without audio or images, or
+one too long (16,000 characters); images over their limits; a stream target the bot cannot post in.
 
 ### The `agent` event
 
@@ -198,10 +209,10 @@ Discord        edge/owner node                 Postgres              camelRun   
    any text). Made from the bot's definition for that name, with `subject` the bot's owner and `context`
    `{ bot, agent: name, key }`, out of the model's reach;
 3. records the turn (`bot_agent_turns`: running, leased to this node), then prompts with `requestId` = the turn id
-   (so a retry never starts a second run), `from` = the user, and `spendLimit` = the least of the turn's `maxUsd`
-   and what is left of the bot's day;
-4. returns `{ turn }`. A refusal (402: the tenant's cap; 429: camelRun's busy-agent limit) deletes the turn row and
-   throws the bot an error that says which.
+   (so a retry never starts a second run), `from` = the user, `spendLimit` = the least of the turn's `maxUsd`
+   and what is left of the bot's day, and `files` = the send's images;
+4. returns `{ turn }`. A refusal (402: the tenant's cap; 429: camelRun's busy-agent limit; 400, 413 or 415 with
+   images: camelRun's words for them) deletes the turn row and throws the bot an error that says which.
 
 ### Watching and streaming
 

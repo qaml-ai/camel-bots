@@ -541,10 +541,16 @@ declare module "camel-bots" {
     data?: Record<string, string>;
     /** Audio attachments (5 at most), transcribed before the turn starts: the agent reads their transcripts first. */
     audio?: Attachment[];
+    /**
+     * Images the agent sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
+     * attachments, or files. They may come alone (`text` ""), or with words saying what to do with them; they stay in
+     * the conversation.
+     */
+    images?: Array<Attachment | BotFile>;
   }
 
   export interface Agent {
-    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio. */
+    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images. */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;

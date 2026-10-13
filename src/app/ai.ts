@@ -51,18 +51,19 @@ export const imageEstimate = (request: ImageRequest) =>
 const IMAGE_TIMEOUT_MS = 200_000;
 
 /**
- * Images `ctx.ai`'s model sees: 4 a call (as ctx.images takes), and camelRun's limits (docs/guides/files.md): PNG, JPEG,
- * GIF or WebP, 5 MiB each (and 8,000 px a side, which it checks), and bytes sent with the run 4 MiB in all.
+ * Images a model sees (`ctx.ai`'s, or an agent send's): 4 a call (as ctx.images takes), and camelRun's limits
+ * (docs/guides/files.md): PNG, JPEG, GIF or WebP, 5 MiB each (and 8,000 px a side, which it checks), and bytes sent with
+ * the run or message 4 MiB in all.
  */
 const AI_IMAGES = Object.freeze({ images: 4, bytes: 5 * 1024 * 1024, inlineBytes: 4 * 1024 * 1024 });
 const AI_IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
 /**
- * `ctx.ai`'s images as camelRun's files (by URL, for it to fetch, or bytes), refused first when over its limits. Each
- * is named apart: Discord names every pasted image "image.png".
+ * `ctx.ai`'s images (or, `call` "send", an agent send's) as camelRun's files (by URL, for it to fetch, or bytes), refused
+ * first when over its limits. Each is named apart: Discord names every pasted image "image.png".
  */
-function aiFiles(images: AiImage[]) {
-  if (images.length > AI_IMAGES.images) throw new HostError(`ctx.ai takes ${AI_IMAGES.images} images at most`);
+export function aiFiles(images: AiImage[], call = "ctx.ai") {
+  if (images.length > AI_IMAGES.images) throw new HostError(`${call} takes ${AI_IMAGES.images} images at most`);
   let inline = 0;
   const names = new Set<string>();
   return images.map((image, index) => {
@@ -73,9 +74,11 @@ function aiFiles(images: AiImage[]) {
     const type = given && given !== "application/octet-stream" ? given : extension ? AI_IMAGE_TYPES[extension] : undefined;
     if (!type || !Object.values(AI_IMAGE_TYPES).includes(type)) throw new HostError(`${at} is ${type ?? "of no known type"}; the model sees PNG, JPEG, GIF or WebP images`);
     if ("data" in image) {
-      // Bytes go with the run, 4 MiB in all: one over that is too large alone.
-      if (image.data.byteLength > AI_IMAGES.inlineBytes) throw new HostError(`${at} is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment`);
-      if ((inline += image.data.byteLength) > AI_IMAGES.inlineBytes) throw new HostError("ctx.ai's files (images made or bytes) are 4 MiB in all at most: pass fewer, or a message's attachments");
+      // Bytes go with the run, 4 MiB in all: one over that is too large alone. Counted as camelRun counts them, from their
+      // base64 (`floor(length * 3 / 4)`), whose padding puts 4 MiB exactly over.
+      const bytes = Math.ceil(image.data.byteLength / 3) * 3;
+      if (bytes > AI_IMAGES.inlineBytes) throw new HostError(`${at} is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment`);
+      if ((inline += bytes) > AI_IMAGES.inlineBytes) throw new HostError(`${call}'s files (images made or bytes) are 4 MiB in all at most: pass fewer, or a message's attachments`);
     } else if (image.size !== undefined && image.size > AI_IMAGES.bytes) throw new HostError(`${at} is over 5 MiB, the most an image the model sees may be`);
     let name = image.name;
     for (let n = 2; name !== undefined && names.has(name); n++) name = image.name!.replace(/(\.\w+)?$/, `-${n}$1`);

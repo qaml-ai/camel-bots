@@ -237,10 +237,10 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   (25 MB and 30 min at most; billed to the same budget).
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
   at most; `text` may be ""): `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
-- `ctx.ai({ prompt, images })` shows the model pictures: attachments, or images made or bytes (4 at most; PNG, JPEG,
-  GIF or WebP, 5 MiB each; images made or bytes 4 MiB in all), with a prompt (or messages or audio) saying what to do
-  with them:
-  `ctx.ai({ prompt: "Describe this picture", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
+- `ctx.ai({ prompt, images })` and `agent.send(text, { images })` show the model pictures: attachments, images made
+  or bytes (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each; made or bytes 4 MiB in all); `text` may be "", ctx.ai
+  needs words (or audio):
+  `ctx.ai({ prompt: "Describe it", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
 - `ctx.images.generate({ prompt, size?, quality?, images? })`: an image (AI budget; about 10 s and $0.01, or up to a
   minute and $0.05 at `quality: "high"`); `images` (4 at most) to edit or combine. Put it in
   `files` (or edit it again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.

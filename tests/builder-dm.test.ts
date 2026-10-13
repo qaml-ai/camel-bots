@@ -216,6 +216,14 @@ test("a DM from someone who never signed in: they become a user, and their camel
   assert.equal((await turnOf(prompt.requestId)).state, "ended");
 });
 
+test("a picture alone goes to camel-builder with a few words of ours, as camelRun takes no files without text", async () => {
+  dm("fy", "", { attachments: [{ id: "2", filename: "sketch.png", url: "https://cdn.discordapp.com/sketch.png", content_type: "image/png", size: 1000 }] });
+  const prompt = await prompted("fy", "(sent a picture)");
+  assert.deepEqual(prompt.files, [{ url: "https://cdn.discordapp.com/sketch.png", name: "sketch.png", contentType: "image/png" }]);
+  camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "A sketch of a dice bot." });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+});
+
 test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__edit", { path: "/bot/lib/dice.ts" }), "✏️ editing lib/dice.ts");
   assert.equal(builderToolStatus("bot__check", { bot: "dice" }), "🔍 checking the code");

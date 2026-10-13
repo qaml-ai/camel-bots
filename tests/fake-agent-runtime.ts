@@ -4,6 +4,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
+import { promptRefusal } from "./camelrun.ts";
 
 export interface FakeTurn {
   agent: FakeAgent;
@@ -131,6 +132,9 @@ export async function fakeAgentRuntime() {
     }
     if (agent && req.method === "POST" && match![2] === "/prompt") {
       if (state.refusePrompt) return send(state.refusePrompt, { error: "refused", code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
+      // What camelRun refuses of a prompt: text (but for audio it transcribes), its files' shapes and inline bytes.
+      const refused = promptRefusal(body);
+      if (refused) return send(refused.status, { error: refused.error, code: refused.code });
       const requestId = body.requestId;
       if (!requests.has(requestId)) {
         requests.set(requestId, { state: "running" });

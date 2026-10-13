@@ -4,7 +4,7 @@ import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { botDailyUsd, previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { aiFiles, botDailyUsd, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -239,15 +239,19 @@ export class BotAgents {
     if (!key || key.length > TURN_LIMITS.keyCharacters) throw new HostError(`An agent's key is 1-${TURN_LIMITS.keyCharacters} characters`);
   }
 
-  /** What every send is checked for: some text or audio, the text's length, the key, and `data`. */
+  /**
+   * What every send is checked for: some text, audio or images, the text's length, the key, `data`, and its images
+   * within ctx.ai's limits: what it returns, as the message's files.
+   */
   private checkSend(request: { text: string; key: string; options: AgentSendOptions }) {
     const { key, options } = request;
-    if (!request.text.trim() && !options.audio?.length) throw new HostError("send needs some text or audio");
+    if (!request.text.trim() && !options.audio?.length && !options.images?.length) throw new HostError("send needs some text, audio or images");
     if (request.text.length > TURN_LIMITS.textCharacters) throw new HostError(`send takes at most ${TURN_LIMITS.textCharacters} characters`);
     this.checkKey(key);
     if (options.data && (Object.keys(options.data).length > 8 || Object.entries(options.data).some(([k, v]) => k.length > 64 || v.length > 512))) {
       throw new HostError("data has at most 8 keys of 64 characters, with values of at most 512");
     }
+    return aiFiles(options.images ?? [], "send");
   }
 
   /** Where a send's answer streams, and the interaction response it takes over, if any. */
@@ -286,10 +290,10 @@ export class BotAgents {
   private async start(turn: {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
-    preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
+    files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
   }): Promise<string> {
     const { db } = this.options;
-    const { bot, name, key, agentId, origin, target, interaction, preview } = turn;
+    const { bot, name, key, agentId, origin, target, interaction, files, preview } = turn;
     const id = `t${randomBytes(12).toString("hex")}`;
     const spend = Math.max(0.000001, Math.round(turn.budget * 1e6) / 1e6);
     const limit = preview ? TURN_LIMITS.previewPerBot : TURN_LIMITS.perBot;
@@ -308,10 +312,14 @@ export class BotAgents {
     });
     if (busy) throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
 
+    // Pictures alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
+    // them. A stopgap until it takes image-only prompts.
+    const text = turn.text.trim() || !files.length ? turn.text : files.length === 1 ? "(sent a picture)" : `(sent ${files.length} pictures)`;
     try {
+      // Its images are the message's files: camelRun keeps them in the agent's workspace, and its history refers to them.
       await this.camelRun.prompt(agentId, {
-        text: turn.text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id },
-        ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}),
+        text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id },
+        ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}), ...(files.length ? { files } : {}),
       });
     } catch (error) {
       await db.query("delete from bot_agent_turns where id = $1", [id]);
@@ -320,6 +328,8 @@ export class BotAgents {
       await turn.onRefused?.(status);
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
+      // camelRun's own words for images it won't take: a link it can't fetch (400), files over its size limits (413).
+      if (files.length && (status === 400 || status === 413 || status === 415)) throw new HostError(`The agent could not start: ${(error as Error).message}`);
       throw new HostError(status === 404 ? "The agent was gone; send again to start it over" : "The agent could not start; try again");
     }
     this.options.onStarted?.(id);
@@ -353,15 +363,15 @@ export class BotAgents {
 
   /**
    * `agent.send`: start a turn and return its id once camelRun has accepted it. Everything the bot can be refused (its
-   * budget, its turns, its agent's name, the text) is checked first; the turn is recorded (leased to this node) before
-   * camelRun is asked, so whatever happens next some node finds it and ends it.
+   * budget, its turns, its agent's name, the text and images) is checked first; the turn is recorded (leased to this
+   * node) before camelRun is asked, so whatever happens next some node finds it and ends it.
    */
   async send(request: {
     bot: string; event: BotEvent; name: string | null; key: string; text: string; options: AgentSendOptions; stream?: StreamHost;
   }): Promise<{ turn: string }> {
     const { db } = this.options;
     const { bot, event, key, options } = request;
-    this.checkSend(request);
+    const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     const { dailyUsd, left } = await this.today(bot);
     if (left <= 0) throw new HostError(dailyLimit(dailyUsd));
@@ -371,7 +381,7 @@ export class BotAgents {
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
-      bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text,
+      bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
@@ -390,7 +400,7 @@ export class BotAgents {
     const { runs } = this.options;
     if (!runs) throw new HostError("Agents in previews are not set up on this server");
     const { bot, event, key, options, preview } = request;
-    this.checkSend(request);
+    const files = this.checkSend(request);
     const { name, config, manifest } = pickAgent(request.manifest, request.name);
     const left = await request.budget();
     if (left <= 0) throw new HostError(previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd));
@@ -405,7 +415,7 @@ export class BotAgents {
     const run = await runs.start({ bot, owner: preview.owner, actor: preview.actor, code: preview.code, request: { kind: "agent", agent: name, key } });
     try {
       const turn = await this.start({
-        bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text,
+        bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
