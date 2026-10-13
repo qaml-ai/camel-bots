@@ -3,7 +3,7 @@ import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { api, type OpsBot, type OpsHealth, type OpsServer, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  CATEGORIES, botRows, builderRows, categoryLabel, chatty, count, filterBotRows, filterBuilders, insightRollup, languageOf, languages, riskLabel, runsOn, serverKind,
+  CATEGORIES, botRows, builderRows, categoryLabel, chatty, count, filterBotRows, filterBuilders, insightRollup, languageOf, languages, runsOn, serverKind,
   serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, sizeBuckets, untracked7d, when, type BotRow, type BuilderRow, type Sort,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
@@ -11,8 +11,8 @@ import { HBars, SplitBar, Stat } from "./charts";
 import { AppPills, Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, Pill, SectionHead, Table, failedCell, numberCell, opsKey, type ColumnDef, type TableState } from "./parts";
 
 /**
- * Usage: who builds (Top builders), what their bots do (the profiler's categories, tags and features, what needs a
- * look, every bot) and where they run (the Discord servers, each counted once).
+ * Usage: who builds (Top builders), what their bots do (the profiler's categories, tags and features, every bot) and
+ * where they run (the Discord servers, each counted once). What needs a look is on Support.
  */
 
 /** The profiler's pace (src/ops/profiler.ts PROFILER_LIMITS): 20 published bots a round, a round every 15 minutes. */
@@ -248,50 +248,19 @@ export function UsageTab({ users, bots, health, view, setView }: {
             <Empty>Shows once the profiler has looked at published bots. {PROFILER_PACE}</Empty>
           )}
         </Card>
-        <div className="grid min-w-0 gap-4">
-          <Card
-            title="Runs on"
-            note="Live outside bots: on the shared camel app, or on their owner's own Discord app."
-            query={bots}
-            figure={where ? <Figure value={count(where.own + where.shared)}>live bots</Figure> : null}
-          >
-            {where ? (
-              <SplitBar
-                label="Live outside bots by the app they run on" unit="bots"
-                parts={[{ label: "Owner's own Discord app", value: where.own, color: "var(--chart-1)" }, { label: "Shared camel app", value: where.shared, color: "var(--chart-2)" }]}
-              />
-            ) : null}
-          </Card>
-          <Card
-            title="Needs a look"
-            note="Published bots the profiler thinks may be built to harm: a raid tool, an account stealer, spam or a scam. Only the team sees this, and it should stay short. A flag is a reason to look, not proof."
-            query={insights}
-          >
-            {rollup?.review.length ? (
-              <ul className="grid gap-2">
-                {rollup.review.map((row) => (
-                  <li key={row.id} className="grid gap-0.5 rounded-lg border border-dashed border-input px-3 py-2">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[13px]">
-                      <b className="font-semibold text-dc-strong">{row.name ?? "(unnamed)"}</b>
-                      <span className="text-xs text-muted-foreground">by {row.owner ?? "?"}</span>
-                    </div>
-                    <ul className="text-xs text-warning">
-                      {row.risk_reasons.map((reason) => <li key={reason}>{riskLabel(reason)}</li>)}
-                    </ul>
-                    {row.summary ? <p className="text-xs text-foreground">{row.summary}</p> : null}
-                    <p className="text-xs text-dc-faint">
-                      live v{row.live_version}{row.profiled_at ? ` · looked at ${shortAgo(row.profiled_at)}` : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            ) : rollup?.profiled ? (
-              <Empty>Nothing flagged. The profiler has looked at {count(rollup.profiled)} published {rollup.profiled === 1 ? "bot" : "bots"} and none needs a look.</Empty>
-            ) : (
-              <Empty>Nothing flagged yet: the profiler hasn't looked at any published bots so far.</Empty>
-            )}
-          </Card>
-        </div>
+        <Card
+          title="Runs on"
+          note="Live outside bots: on the shared camel app, or on their owner's own Discord app."
+          query={bots}
+          figure={where ? <Figure value={count(where.own + where.shared)}>live bots</Figure> : null}
+        >
+          {where ? (
+            <SplitBar
+              label="Live outside bots by the app they run on" unit="bots"
+              parts={[{ label: "Owner's own Discord app", value: where.own, color: "var(--chart-1)" }, { label: "Shared camel app", value: where.shared, color: "var(--chart-2)" }]}
+            />
+          ) : null}
+        </Card>
       </div>
       <Card
         id="all-bots"

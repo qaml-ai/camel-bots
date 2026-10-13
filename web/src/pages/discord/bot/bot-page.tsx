@@ -137,7 +137,7 @@ function Page({ bot }: { bot: Bot }) {
             </Button>
           </div>
         </div>
-        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
+        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
         {/* Once it's been used, as "Last used" says: never because of what it ignored. */}
         {bot.lastActivityAt ? (

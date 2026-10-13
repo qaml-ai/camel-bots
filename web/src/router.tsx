@@ -156,8 +156,8 @@ const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ de
 const ops = createRoute({
   getParentRoute: () => root,
   path: "/ops",
-  /** `tab`: usage or health, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
-  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "health"]).optional().catch(undefined) }),
+  /** `tab`: usage, support or health, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
+  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "support", "health"]).optional().catch(undefined) }),
   component: function Ops() {
     const { tab } = ops.useSearch();
     const navigate = useNavigate({ from: "/ops" });

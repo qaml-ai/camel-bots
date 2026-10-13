@@ -5,7 +5,7 @@ test("the client secret page: the redirect to add, the secret checked, then save
   await page.goto("/client-secret/s1?mock=apps&fast");
   await expect(page.getByRole("heading", { name: /'s client secret$/ })).toBeVisible();
   await expect(page.getByText("/auth/install/callback")).toBeVisible();
-  await expect(page.getByRole("link", { name: /OAuth2 page/ })).toHaveAttribute("href", /\/oauth2$/);
+  await expect(page.getByRole("link", { name: /page on Discord's developer site/ })).toHaveAttribute("href", /\/oauth2$/);
   const field = page.getByRole("textbox", { name: "Client secret" });
   await field.fill("a-wrong-secret-0123456789");
   await page.getByRole("button", { name: "Save", exact: true }).click();
