@@ -244,7 +244,7 @@ test("publishing an earlier version, rolling back and deleting each say what the
 
   await ask(page, "@mochi go back to v1");
   card = page.getByRole("article", { name: "camel-builder" }).last();
-  await expect(card).toContainText("Go back to v1?");
+  await expect(card).toContainText("Roll back mochi to v1?");
   // The same buttons as its Discord DM card.
   await expect(card.getByRole("button")).toHaveText(["Roll back", "Not now"]);
   await card.getByRole("button", { name: "Not now" }).click();

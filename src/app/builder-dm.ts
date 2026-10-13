@@ -63,10 +63,10 @@ export const resumeId = (request: string) => `resume_${createHash("sha256").upda
 
 /**
  * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
- * the bot's name.
+ * the bot's name and the version the call asks for.
  */
-const APPROVALS: Record<string, { verb: string; yes: string | ((name: string) => string); no: string; danger?: boolean }> = {
-  publish_bot: { verb: "Publish", yes: "Publish", no: "Not now" },
+const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, version?: number) => string); no: string; danger?: boolean }> = {
+  publish_bot: { verb: "Publish", yes: (_, version) => version ? `Publish v${version}` : "Publish", no: "Not now" },
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
   delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
@@ -357,7 +357,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(typeof known?.yes === "function" ? known.yes(name ?? "this bot") : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(known?.no ?? "Not now", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
       };

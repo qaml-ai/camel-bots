@@ -97,15 +97,15 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
     }
     case "rollback_bot":
       return {
-        title: asked === null ? `Go back to an earlier version of ${name}?` : `Go back to v${asked}?`,
+        title: asked === null ? `Roll back ${name} to an earlier version?` : `Roll back ${name} to v${asked}?`,
         detail: `${name} uses ${asked === null ? "it" : `v${asked}`} in Discord right away. Saved data stays as it is; only the code goes back.`,
         confirm: "Roll back",
         tone: "blurple",
         cancel: "Not now",
-        busy: "Going back…",
-        done: asked === null ? "You went back" : made === null ? `You went back to v${asked}` : `You went back to v${asked} (as v${made})`,
+        busy: "Rolling back…",
+        done: asked === null ? "You rolled back" : made === null ? `You rolled back to v${asked}` : `You rolled back to v${asked} (as v${made})`,
         declined: "Kept the current version",
-        failed: "Didn't go back",
+        failed: "Didn't roll back",
       };
     case "uninstall": {
       // The channel by its name: from the bot while it's there, from the result once it's gone.

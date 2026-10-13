@@ -34,9 +34,9 @@ it("words publishing an earlier version as putting it live again", () => {
 
 it("words rolling back and deleting, a deleted bot's name from its result", () => {
   // The same buttons as the Discord DM card's: Roll back / Not now, Delete <name> / Keep it.
-  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Go back to v1?", confirm: "Roll back", cancel: "Not now", done: "You went back to v1", tone: "blurple" });
-  expect(approvalWords("bot__rollback_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Go back to an earlier version of mochi?", confirm: "Roll back", cancel: "Not now" });
-  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi, { version: { version: 5 } }).done).toBe("You went back to v1 (as v5)");
+  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Roll back mochi to v1?", confirm: "Roll back", cancel: "Not now", done: "You rolled back to v1", tone: "blurple" });
+  expect(approvalWords("bot__rollback_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Roll back mochi to an earlier version?", confirm: "Roll back", cancel: "Not now" });
+  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi, { version: { version: 5 } }).done).toBe("You rolled back to v1 (as v5)");
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Delete mochi?", confirm: "Delete mochi", cancel: "Keep it", tone: "danger", done: "You deleted mochi" });
   // delete_bot answers {deleted: {id, name}}, and the bot is gone from the list.
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { deleted: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");
