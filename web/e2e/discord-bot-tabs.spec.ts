@@ -420,13 +420,13 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await upload();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
 
-  // Back to camelBot's look: in Camel, its emoji again.
+  // Back to camelBot's look in Discord: its picture in Camel stays.
   await look.getByRole("button", { name: "Remove mochi's look" }).click();
   // Dice Goblins has goblin-gm too, with a look of its own: camelBot shows there only if goblin-gm's goes too.
   await expect(page.getByText("mochi's look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
-  await expect(rail.locator("img")).toHaveCount(0);
-  await expect(rail).toHaveText("🎲");
+  await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
 
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });

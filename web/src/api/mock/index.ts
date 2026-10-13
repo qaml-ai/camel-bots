@@ -537,8 +537,7 @@ export const mockApi: Api = {
     const entry = find(id);
     if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     if (patch === null) {
-      // Back to camel's look, as the server does: in Camel it shows its emoji again when its picture was the look's.
-      if (entry.bot.picture && entry.bot.picture === entry.profile?.avatarUrl) entry.bot.picture = null;
+      // Its look goes, as the server does: its picture in Camel stays.
       entry.profile = null;
     } else {
       const name = patch.displayName?.trim();

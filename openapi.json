@@ -1011,7 +1011,7 @@
         }
       },
       "delete": {
-        "summary": "Remove its profile: its servers show camel's own (or another camel bot's there), and its uploaded picture goes too (Camel shows its emoji again)",
+        "summary": "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays",
         "operationId": "deleteApiBotsBy_idProfile",
         "parameters": [
           {

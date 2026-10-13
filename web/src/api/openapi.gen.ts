@@ -279,7 +279,7 @@ export interface paths {
         /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
         post?: never;
-        /** Remove its profile: its servers show camel's own (or another camel bot's there), and its uploaded picture goes too (Camel shows its emoji again) */
+        /** Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays */
         delete: operations["deleteApiBotsBy_idProfile"];
         options?: never;
         head?: never;

@@ -522,14 +522,10 @@ export class Bots {
     }
     const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
-    if (input === null) {
-      // Back to camel's look: in Camel it shows its emoji again, so its uploaded picture goes too when it's the look's
-      // (one picked with its look off, which the look never showed, stays).
-      await this.deps.db.query(`
-        update app_bots b set picture = null, picture_type = null, picture_hash = null
-        from bot_profiles p where b.bot = $1 and p.bot = b.bot and p.avatar_hash = b.picture_hash`, [bot]);
-      await this.profiles.clear(bot);
-    } else await this.profiles.save(bot, user, input);
+    // Removing its look is about Discord only: its servers show camelBot, and its picture in Camel (Settings' Picture,
+    // the one place for it) stays as it is.
+    if (input === null) await this.profiles.clear(bot);
+    else await this.profiles.save(bot, user, input);
     void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
     return this.serverProfile(user, bot);
   }

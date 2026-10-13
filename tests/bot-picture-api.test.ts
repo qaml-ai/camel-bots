@@ -1,6 +1,6 @@
 // A bot's own picture in Camel (migrations/072): its emoji on a colour, or an uploaded picture, through the web API and
 // camel-builder's set_bot_profile: checked images, the public picture, a bot on Camel's app only, and removing its look
-// in Discord takes its uploaded picture too. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its
+// in Discord leaves its picture in Camel. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its
 // API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -113,13 +113,16 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG) })).status, 200);
   assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: null })).body.picture, null);
 
-  // Removing its look in Discord ("Use camel's look") takes its uploaded picture too: Camel shows its emoji again.
+  // Removing its look in Discord ("Remove dice's look") is about Discord only: its picture in Camel stays, and is
+  // still served.
   assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG) })).status, 200);
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { avatar: uri(PNG), bio: "Rolls dice." })).status, 200);
   // A look of its own doesn't change the picture in Camel.
-  assert.match((await listed(dice)).picture!, /^\/bot-pictures\//);
+  const before = (await listed(dice)).picture!;
+  assert.match(before, /^\/bot-pictures\//);
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}/profile`)).status, 200);
-  assert.equal((await listed(dice)).picture, null);
+  assert.equal((await listed(dice)).picture, before);
+  assert.equal((await fetch(`${base}${before}`)).status, 200);
   // One picked with its look off isn't the look's: removing a look (of its name only) leaves it.
   assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(JPEG, "image/jpeg") })).status, 200);
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice Goblin" })).status, 200);

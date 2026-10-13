@@ -263,7 +263,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
               className={small}
               disabled={pending}
               onClick={() =>
-                // The server takes its uploaded picture with it when it's the look's: Camel shows its emoji again.
+                // Its look in Discord only: its picture in Camel stays.
                 void send(null, removed).then(() => {
                   void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
                   void client.invalidateQueries({ queryKey: keys.bots, exact: true });
