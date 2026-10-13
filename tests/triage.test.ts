@@ -133,7 +133,7 @@ test("auth: only this app's triage agent is answered, and it fails closed", asyn
   const listed = await w.raw(list, await camelRun.runtime.token(identity, w.audience));
   assert.equal(listed.status, 200);
   const names = (JSON.parse(await listed.text()).result.tools as Array<{ name: string }>).map(entry => entry.name).sort();
-  assert.deepEqual(names, [...READ_TOOLS, "list_problems", "upsert_issue", "comment_issue", "label_issue", "close_issue", "draft_reply", "send_digest", "tick"].sort());
+  assert.deepEqual(names, [...READ_TOOLS, "list_problems", "upsert_issue", "comment_issue", "label_issue", "close_issue", "set_status", "draft_reply", "draft_requester_note", "send_digest", "tick"].sort());
 
   // A token of our tenant for this audience is still not enough: the caller must be the triage agent itself.
   await w.finding("critical");
