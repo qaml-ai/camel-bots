@@ -6,14 +6,15 @@
 // - an issue's `labels` on create or PATCH replace its labels whole; a label that does not exist is made, unless
 //   `lockLabels()` was called: then the App may not make labels (POST /labels is a 403, "Resource not accessible by
 //   integration", as GitHub answers a missing permission) and an issue naming one that does not exist is a 422;
-// - GET /issues filters by label, state and `since`, 100 a page; a closed issue has a `state_reason`;
+// - GET /issues filters by label, state and `since`, 100 a page; a closed issue has a `state_reason` and `closed_at`;
+// - POST /issues/:n/labels adds labels to the issue's;
 // - errors are `{ message }`.
 // Every request is recorded (`calls`), with what it carried as authorization (`bearers`), so tests can say what was
 // written and that no token reached a log or an answer.
 import { createVerify, generateKeyPairSync, randomBytes } from "node:crypto";
 
 export interface FakeIssue {
-  number: number; state: "open" | "closed"; state_reason: string | null; title: string; body: string; labels: string[];
+  number: number; state: "open" | "closed"; state_reason: string | null; closed_at: string | null; title: string; body: string; labels: string[];
   comments: string[]; created_at: string; updated_at: string;
 }
 export interface FakeGitHubCall { method: string; path: string; body: any }
@@ -38,7 +39,7 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
   const view = (issue: FakeIssue) => ({
-    number: issue.number, state: issue.state, state_reason: issue.state_reason, title: issue.title, body: issue.body,
+    number: issue.number, state: issue.state, state_reason: issue.state_reason, closed_at: issue.closed_at, title: issue.title, body: issue.body,
     labels: issue.labels.map(name => ({ name })), html_url: `https://github.com/${repo}/issues/${issue.number}`, created_at: issue.created_at, updated_at: issue.updated_at,
   });
   const appJwt = (jwt: string) => {
@@ -102,9 +103,18 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
     }
     if (rest === "/issues" && method === "POST") {
       if (typeof body?.title !== "string" || !body.title || unknownLabel(body.labels)) return json(422, { message: "Validation Failed" });
-      const issue: FakeIssue = { number: next++, state: "open", state_reason: null, title: body.title, body: body.body ?? "", labels: withLabels(body.labels), comments: [], created_at: now, updated_at: now };
+      const issue: FakeIssue = { number: next++, state: "open", state_reason: null, closed_at: null, title: body.title, body: body.body ?? "", labels: withLabels(body.labels), comments: [], created_at: now, updated_at: now };
       issues.set(issue.number, issue);
       return json(201, view(issue));
+    }
+    const labelled = /^\/issues\/(\d+)\/labels$/.exec(rest);
+    if (labelled && method === "POST") {
+      const issue = issues.get(Number(labelled[1]));
+      if (!issue) return json(404, { message: "Not Found" });
+      if (unknownLabel(body.labels)) return json(422, { message: "Validation Failed" });
+      issue.labels = [...new Set([...issue.labels, ...withLabels(body.labels)])];
+      issue.updated_at = now;
+      return json(200, issue.labels.map(name => ({ name })));
     }
     const one = /^\/issues\/(\d+)(\/comments)?$/.exec(rest);
     const issue = one && issues.get(Number(one[1]));
@@ -120,7 +130,11 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       if (body.title !== undefined) issue.title = body.title;
       if (body.body !== undefined) issue.body = body.body;
       if (body.labels !== undefined) issue.labels = withLabels(body.labels);
-      if (body.state !== undefined) { issue.state = body.state; issue.state_reason = body.state === "closed" ? body.state_reason ?? "completed" : null; }
+      if (body.state !== undefined && body.state !== issue.state) {
+        issue.state = body.state;
+        issue.state_reason = body.state === "closed" ? body.state_reason ?? "completed" : null;
+        issue.closed_at = body.state === "closed" ? now : null;
+      }
       issue.updated_at = now;
       return json(200, view(issue));
     }
@@ -139,7 +153,15 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
     /** The writes so far: every call but GETs and token requests. */
     writes: () => calls.filter(call => call.method !== "GET" && !call.path.startsWith("/app/")),
     /** What a person does on github.com. */
-    closeByHand: (number: number, reason = "completed") => { const issue = issues.get(number)!; issue.state = "closed"; issue.state_reason = reason; issue.updated_at = new Date().toISOString(); },
+    closeByHand: (number: number, reason = "completed", at = new Date()) => { const issue = issues.get(number)!; issue.state = "closed"; issue.state_reason = reason; issue.closed_at = at.toISOString(); issue.updated_at = new Date().toISOString(); },
+    reopenByHand: (number: number) => { const issue = issues.get(number)!; issue.state = "open"; issue.state_reason = null; issue.closed_at = null; issue.updated_at = new Date().toISOString(); },
+    editByHand: (number: number, edit: { title?: string; body?: string }) => { const issue = issues.get(number)!; Object.assign(issue, edit); issue.updated_at = new Date().toISOString(); },
+    labelByHand: (number: number, add: string[], remove: string[] = []) => {
+      const issue = issues.get(number)!;
+      for (const name of add) labels.add(name);
+      issue.labels = [...new Set([...issue.labels.filter(name => !remove.includes(name)), ...add])];
+      issue.updated_at = new Date().toISOString();
+    },
     /** Every installation token it ever gave: none may appear in a log or an answer. */
     secrets: () => [...given, pem],
   };

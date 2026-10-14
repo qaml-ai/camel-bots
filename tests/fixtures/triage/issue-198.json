@@ -1,0 +1,15 @@
+{
+  "_": "The situation behind #198 (2026-10-14, the triage agent's first live hour): one bot on its own Discord app, whose gateway closed with 4004 (Discord refused the bot token) about 17 minutes before; the app went needs_token and offline, and the bot's 5-minute schedule `takt` was then retried 20 times and given up on, every 5 minutes. Made-up ids, owner and times; the bot's name is the real one's (a public bot name). minutesAgo: when each drop was given up on.",
+  "app": {
+    "id": "600000000000000198",
+    "owner": "300000000000000198",
+    "name": "Waves Intime",
+    "botUserId": "600000000000000199",
+    "status": "needs_token",
+    "gatewayState": "offline",
+    "gatewayDetail": "Discord refused the bot token (4004)",
+    "refusedMinutesAgo": 77
+  },
+  "bot": { "id": "b1cf0000000000198", "name": "waves-intime-roleplay" },
+  "drops": { "schedule": "takt", "attempts": 21, "reason": "out of attempts", "minutesAgo": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55] }
+}

@@ -61,6 +61,8 @@ export function checkName(name: unknown): asserts name is string {
 
 /** The schedules and alarms one claim takes at most. */
 const CLAIM_BATCH = 50;
+/** How often an alarm of a bot whose own app is not ready is looked at again (claimDue). */
+export const APP_WAIT_MS = 60_000;
 
 export const next = (schedule: Spec, after = new Date()) => schedule.cron !== null ? nextCron(parseCron(schedule.cron), after) : new Date(after.getTime() + schedule.intervalMs);
 
@@ -81,6 +83,10 @@ export const next = (schedule: Spec, after = new Date()) => schedule.cron !== nu
  * claimed again, up to `alarmAttempts` times; it is then dropped. As with a repeating schedule, a handler that ran and
  * failed is not retried. Alarms due while no node ran fire when one is back, late: the event carries both
  * `scheduledAt` and `firedAt`.
+ *
+ * A bot on its own Discord app that can't be used (Discord refused its token: needs_token; disabled; deleted) is not
+ * dispatched to at all: its repeating schedules skip their times, and its alarms wait, until the app is ready again
+ * (its owner is told it is down: src/ops/owner-notices.ts). Nothing of it is retried, given up on or counted as failed.
  */
 export class Schedules {
   private readonly db: pg.Pool;
@@ -162,13 +168,25 @@ export class Schedules {
     const client = await this.db.connect();
     try {
       await client.query("begin");
+      // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
-        select bot, name, source, cron, interval_ms, next_at, data, fire_at, attempts, taken_at from bot_schedules where next_at <= now() order by next_at limit $1 for update skip locked`, [limit]);
+        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status
+        from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app
+        where s.next_at <= now() order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
+      const waiting: Array<{ bot: string; name: string; status: string }> = [];
       for (const row of rows) {
         const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
-        if (row.source !== "alarm") {
+        // Its own app can't be used (needs a new token, disabled, deleted): nothing could reach Discord, so nothing is
+        // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
+        // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.
+        const appDown = row.app_status !== null && row.app_status !== "ready";
+        if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
+          const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, later]);
+          waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
+        } else if (row.source !== "alarm") {
           const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
           await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, next(schedule, now)]);
           events.push({ ...base, scheduledAt: (row.next_at as Date).getTime() });
@@ -187,6 +205,7 @@ export class Schedules {
         }
       }
       await client.query("commit");
+      if (waiting.length) console.log(JSON.stringify({ type: "schedules_waiting", reason: "the bot's own Discord app is not ready", schedules: waiting.slice(0, 20), count: waiting.length }));
       return events;
     } catch (error) {
       await client.query("rollback").catch(() => {});
