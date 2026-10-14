@@ -168,10 +168,10 @@ test("the builder and its workers are told a bot gets every message in its chann
 test("chat bots skip other camel bots' messages, and a second chatting bot in a server comes with the shared-@ advice", () => {
   // Several camel bots on the shared app are one Discord user (one @camelBot): without forOtherBot two chat bots in a
   // channel both answer everything. Webhook personas (src/discord/personas.ts) make them look distinct, not addressable.
-  const rule = /A bot answering messages starts\s+its `message` handler with this, always \(another may join later\), unless it should see every message \(moderation,\s+logging\)/;
+  const rule = /A bot answering messages starts its\s+`message` handler with this \(another may join later\), unless it must see every message \(moderation, logging\)/;
   assert.match(BUILDER_INSTRUCTIONS, rule);
   assert.match(WORKER_INSTRUCTIONS, rule);
-  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /Adding a bot that answers messages where another camel-app bot does: say briefly they share one @camelBot, so people talk to each by name or by replying; offer its own channel, or its own Discord app for its own @\./);
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: say they share one @camelBot \(people address each by name or reply\); offer its own channel, or its own app for its own @\./);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
