@@ -26,7 +26,7 @@ export const meSchema = z
     /** Where help replies and offline notices go, besides a DM: one they added, else Discord's. */
     email: z.string().nullable().optional(),
     emailSource: z.enum(EMAIL_SOURCES).nullable().optional().catch("added"),
-    /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
+    /** Whether they're told when a bot of theirs has a problem (its own app offline, Missing Permissions); named for going offline only. */
     notifyOffline: z.boolean().optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),

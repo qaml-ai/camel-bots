@@ -320,6 +320,12 @@ test("refusedCall: the channel and the permission a 50013 was for, from Discord'
   assert.deepEqual(refusedCall("Error: Discord POST /channels/1138552250978021447/threads failed: 403 (50013) Missing Permissions"), { channel: "1138552250978021447", permission: "Create Public Threads" });
   assert.deepEqual(refusedCall("Error: Discord PATCH /guilds/1/members/2 failed: 403 (50013) Missing Permissions"), { channel: null, permission: null });
   assert.deepEqual(refusedCall("Error: the bot's Discord app lacks the Manage Roles permission here"), { channel: null, permission: "Manage Roles" });
+  // A reaction or a thread names its own permission; a message send, or a route that says nothing, what goes with sending.
+  const notice = (permission: string | null) => permissionNotice({ bot: "b1", botName: "x", appName: "My App", refused: 3, channels: [{ id: "1", name: "general", guildName: null, permission, refused: 3 }] }, publicUrl).text;
+  assert.match(notice("Add Reactions"), /can't react in #general\. .* needs Add Reactions there\.[\s\S]*allows View Channel and Add Reactions\.\n/);
+  assert.match(notice("Create Public Threads"), /allows View Channel and Create Public Threads\.\n/);
+  for (const permission of ["Send Messages", null]) assert.match(notice(permission), /Adds the My App role \(or picks it\) and allows View Channel and Send Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it posts in threads\.\n/);
+  assert.match(notice(null), /turn off "Tell me when a bot has a problem"\.$/);
 });
 
 test("sends refused for Missing Permissions: its owner gets one DM and one email naming the channel and permission, then quiet", async () => {
@@ -360,7 +366,7 @@ test("sends refused for Missing Permissions: its owner gets one DM and one email
   if (process.env.NOTICE_TEXT) console.log(`Subject: ${expected.subject}\n\n${expected.text}`);
   assert.equal(expected.subject, "@perm1 can't post in #general: it's missing a permission");
   assert.match(dm.body.content, /^Your bot @perm1 can't post in #general \(Camel HQ\)\. Discord blocked it 4 times in the last hour \(Missing Permissions\): its role, camelBot, needs Send Messages there\./);
-  assert.match(dm.body.content, /Adds the camelBot role \(or picks it\) and allows View Channel and Send Messages\./);
+  assert.match(dm.body.content, /Adds the camelBot role \(or picks it\) and allows View Channel and Send Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it posts in threads\./);
   assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], expected.subject]]);
   assert.equal(sent[0].html, expected.html);
   const ledger = async (bot: string) => (await db.query("select via, result, channels, permission from permission_notices where bot = $1 order by id", [bot])).rows;

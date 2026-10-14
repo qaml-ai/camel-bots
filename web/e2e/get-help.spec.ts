@@ -126,7 +126,7 @@ test("with no email: state B still sends, the reply comes in the camel-builder c
 
   await modal.getByRole("button", { name: "Add an email for next time" }).click();
   await expect(modal.getByRole("heading", { name: "Your email" })).toBeVisible();
-  await expect(modal).toContainText("Help replies and offline alerts go to this address.");
+  await expect(modal).toContainText("Help replies and bot alerts go to this address.");
   await expect(modal.getByRole("textbox", { name: "Email address" })).toBeFocused();
   // Cancel goes back to the success screen.
   await modal.getByRole("button", { name: "Cancel" }).click();
@@ -340,7 +340,7 @@ test("the account menu's email: Add email or Email · address, opening Your emai
   await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camelBot");
   await menu.getByRole("menuitem", { name: "Add email" }).click();
   const yours = page.getByRole("dialog", { name: "Your email" });
-  await expect(yours).toContainText("Help replies and offline alerts go to this address.");
+  await expect(yours).toContainText("Help replies and bot alerts go to this address.");
   await expect(yours.getByRole("textbox", { name: "Email address" })).toBeFocused();
   await yours.getByRole("textbox", { name: "Email address" }).fill("pat@example.com");
   await yours.getByRole("button", { name: "Send code" }).click();

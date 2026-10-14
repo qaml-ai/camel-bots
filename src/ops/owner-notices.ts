@@ -72,10 +72,17 @@ export const tokenPageUrl = (publicUrl: string, bot: string) => new URL(`/bots/$
 /** A notice: the same text for a DM and an email, the email's subject, and its HTML (src/api/user-email.ts). */
 export interface Notice { subject: string; text: string; html: string }
 
+/**
+ * The opt-out every notice names: the account menu's "Tell me when a bot has a problem". It is users.notify_offline
+ * (`notifyOffline` in /api/me), named from when it covered going offline only; it covers the moderation breaker's and
+ * Missing Permissions notices too.
+ */
+export const OPT_OUT = "Tell me when a bot has a problem";
+
 /** The email's footer under every notice: why they got it, and how to stop it. */
 const noticeFooter = (botName: string, publicUrl: string): Content[] => [
   `You get this because you run @${botName} on camel bots.`,
-  join("To stop these messages, open ", link(publicUrl, "camel bots"), ", click your avatar, and turn off \u201cTell me when a bot goes offline\u201d."),
+  join("To stop these messages, open ", link(publicUrl, "camel bots"), `, click your avatar, and turn off \u201c${OPT_OUT}\u201d.`),
 ];
 /** The bot's Discord app and how it is: an offline or back-online notice's embed (the headline names the bot). */
 const appFields = (appName: string, status: string): EmbedField[] => [{ name: "Discord app", value: appName }, { name: "Status", value: status }];
@@ -83,7 +90,7 @@ const appFields = (appName: string, status: string): EmbedField[] => [{ name: "D
 /** What the owner is told when the app went down: one text for a DM and an email (the email adds a subject and HTML). */
 export function offlineNotice(down: Pick<DownApp, "app" | "appName" | "bot" | "botName" | "reason" | "detail">, publicUrl: string): Notice {
   const page = new URL(`/bots/${down.bot}`, publicUrl).toString();
-  const footer = `You get this because you run @${down.botName} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`;
+  const footer = `You get this because you run @${down.botName} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   const at = `@${down.botName}`;
   const email = (subject: string, preheader: string, body: string[]) =>
     userEmail({ title: subject, preheader, publicUrl, body: [statusPill("offline"), heading(`${at} is offline`), ...body], footer: noticeFooter(down.botName, publicUrl) });
@@ -156,7 +163,7 @@ export function recoveredNotice(down: { bot: string; botName: string; appName: s
   const page = new URL(`/bots/${down.bot}`, publicUrl).toString();
   return {
     subject,
-    text: `Your bot @${down.botName} is back online (${down.appName}). Nothing more to do.\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,
+    text: `Your bot @${down.botName} is back online (${down.appName}). Nothing more to do.\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
     html: userEmail({
       title: subject, preheader: `It's connected to Discord again through ${down.appName}. Nothing more to do.`, publicUrl,
       body: [
@@ -187,7 +194,7 @@ export function breakerNotice(bot: { id: string; name: string }, trip: Pick<Brea
       "",
       `If a command or a loop went wrong, its logs show each action: ${page} (camel-builder can fix it). If you meant it, it works again after that time.`,
       "",
-      `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,
+      `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
     ].join("\n"),
     html: userEmail({
       title: subject, preheader: `Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`, publicUrl,
@@ -307,6 +314,9 @@ export async function permissionProblems(db: Db): Promise<PermissionProblem[]> {
 export const permissionDue = (problem: PermissionProblem, now = Date.now()) =>
   problem.refused >= PERMISSION_LIMITS.failures && now - problem.firstAt.getTime() >= PERMISSION_LIMITS.persistMin * 60_000;
 
+/** What to allow when a message send was refused (or Discord's route said nothing more specific). */
+export const SEND_ALLOW = "View Channel and Send Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it posts in threads";
+
 /** What a permission's refusal stops the bot doing, for the headline. */
 const BLOCKED: Record<string, string> = { "Send Messages": "post", "Add Reactions": "react", "Create Public Threads": "make threads", "Manage Messages": "delete messages", "Pin Messages": "pin messages" };
 
@@ -323,7 +333,8 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
     ? `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`
     : "a channel";
   const permission = shown.find(channel => channel.permission)?.permission ?? null;
-  const allow = permission === "Send Messages" || !permission ? "View Channel and Send Messages" : `View Channel and ${permission}`;
+  // A message refused may lack more than Send Messages (an embed, a file, a thread): name what goes with it.
+  const allow = permission === "Send Messages" || !permission ? SEND_ALLOW : `View Channel and ${permission}`;
   const verb = (permission && BLOCKED[permission]) || "post";
   const role = problem.appName ?? "camelBot";
   const page = new URL(`/bots/${problem.bot}`, publicUrl).toString();
@@ -331,7 +342,7 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   const first = shown[0] ? (shown[0].name ? `#${shown[0].name}` : "a channel") : "a channel";
   const subject = `${at} can't ${verb} in ${first}: it's missing a permission`;
   const needs = permission ?? "a permission it doesn't have";
-  const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`;
+  const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   return {
     subject,
     text: [
@@ -347,7 +358,7 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
       footer,
     ].join("\n"),
     html: userEmail({
-      title: subject, preheader: `Discord blocked it (Missing Permissions). Allow ${allow} for its role, ${role}.`, publicUrl,
+      title: subject, preheader: `Discord blocked it (Missing Permissions). Allow ${permission ?? "Send Messages"} for its role, ${role}, in that channel.`, publicUrl,
       body: [
         heading(`${at} can't ${verb} in ${first}`),
         paragraph(join("Discord blocked it ", strong(`${problem.refused} times`), " in the last hour (Missing Permissions): its role, ", strong(role), `, needs ${needs.replace("'", "’")} there.`)),

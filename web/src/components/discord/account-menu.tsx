@@ -16,7 +16,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, your email ("Your
- * email": help replies and offline alerts go there), whether you're told when a bot goes offline (PATCH /api/me), the
+ * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), the
  * team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
@@ -64,7 +64,7 @@ export function AccountMenu({ me }: { me: Me }) {
             className="items-start"
           >
             <span className="grid min-w-0">
-              <span>Tell me when a bot goes offline</span>
+              <span>Tell me when a bot has a problem</span>
               <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email.address}` : "A DM from camelBot"}</span>
             </span>
           </DropdownMenuCheckboxItem>

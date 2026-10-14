@@ -29,8 +29,9 @@ Every attempt is a row in `owner_notices` (user, app, incident, kind, channel, r
 `unreachable`, `failed` (tried again next round, three times at most) or `skipped` (opted out, or told about this app's
 going offline in the last 6 hours). A row that isn't `failed` settles that channel for that incident.
 
-Owners turn the notices off in the account menu (click the avatar: "Tell me when a bot goes offline"; `PATCH /api/me`
-`notifyOffline`). The message says so.
+Owners turn the notices off in the account menu (click the avatar: "Tell me when a bot has a problem"; `PATCH /api/me`
+`notifyOffline`, `users.notify_offline`: named from when it covered going offline only; one switch turns off every
+notice here, the moderation breaker's and Missing Permissions' too). The message says so.
 
 The message links to the app's Bot page in the developer portal (to reset the token) and to the bot's page here with
 the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives the same link (`tokenPage`).
@@ -52,11 +53,13 @@ the owner of such a bot (`deliverPermissions`), for bots on the camel app and on
 - **What it says**: which channels (up to 3, by name and server when `bot_channels` knows them, else by id), the
   permission the refused call needs (from Discord's route: a message is Send Messages, a reaction Add Reactions, a
   thread Create Public Threads), its role's name (its own app's name, or camelBot on the camel app), and how to allow
-  it in the channel's settings. Text and the email's look: `permissionNotice`; `scripts/email-preview.ts` renders it.
+  it in the channel's settings. For a message (or a route that says nothing more), it asks for View Channel and Send
+  Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it
+  posts in threads: a refused message can lack any of them. Text and the email's look: `permissionNotice`; `scripts/email-preview.ts` renders it.
 - **How often**: one DM and one email, one try each. An owner hears about one bot at most once in 6 hours, and a
   channel named once isn't named again for 7 days: a bot still refused in the same channel says nothing more that week;
   a new channel is named once the 6 hours are past.
-- Owners who turned the notices off ("Tell me when a bot goes offline") aren't told; a `skipped` row records it.
+- Owners who turned the notices off ("Tell me when a bot has a problem") aren't told; a `skipped` row records it.
 
 Every attempt is a row in `permission_notices` (bot, user, the channel ids it named, the permission, `via` dm or email,
 result: `pending` while it sends, then `sent`, `unreachable` (50007), `failed` or `skipped`). The watcher's

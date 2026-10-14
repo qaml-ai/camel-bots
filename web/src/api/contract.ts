@@ -40,7 +40,7 @@ export interface Api {
   mode: "mock" | "real";
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
-  /** Change the account's settings: whether they're told when a bot goes offline. */
+  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`). */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
