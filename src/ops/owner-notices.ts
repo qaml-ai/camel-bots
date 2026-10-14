@@ -150,10 +150,10 @@ export function offlineNotice(down: Pick<DownApp, "app" | "appName" | "bot" | "b
   };
 }
 
-/** What whoever was told hears once it's back. `bot`: its page is the email's button (else the app's home). */
-export function recoveredNotice(down: { bot?: string; botName: string; appName: string }, publicUrl: string): Notice {
+/** What whoever was told hears once it's back. The email's button opens the bot's page. */
+export function recoveredNotice(down: { bot: string; botName: string; appName: string }, publicUrl: string): Notice {
   const subject = `@${down.botName} is back online`;
-  const page = down.bot ? new URL(`/bots/${down.bot}`, publicUrl).toString() : publicUrl;
+  const page = new URL(`/bots/${down.bot}`, publicUrl).toString();
   return {
     subject,
     text: `Your bot @${down.botName} is back online (${down.appName}). Nothing more to do.\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,

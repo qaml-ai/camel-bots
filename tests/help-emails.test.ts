@@ -111,7 +111,7 @@ test("the confirmation: hello, the summary box, the quote trimmed to 500 charact
   }
   assert.ok(email.html.includes(`href="${CAMELAI_INVITE}"`) && email.html.includes(">Join the camelAI Discord</a>"));
   // In the users' look (src/api/user-email.ts): the blurple embed with the request, the quote kept as written.
-  assert.ok(email.html.includes("border-left:4px solid #5865f2"));
+  assert.match(email.html, /class="ce-embed"[^>]*border-left:[^;"]*#5865f2/);
   assert.ok(email.html.includes(">HR-7KQ2</strong>") && email.html.includes(">What you wrote</p>"));
   assert.ok(email.html.includes("Since this morning it says &quot;The application did not respond&quot;."));
   assert.ok(!email.html.includes("<img"), "no logo without the app's URL");
