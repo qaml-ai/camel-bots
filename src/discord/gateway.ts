@@ -12,10 +12,12 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BotEvent, Snowflake } from "../types.ts";
-import { API_VERSION, isSnowflake, type RawMessage } from "./api.ts";
+import { API_VERSION, Permissions, isSnowflake, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import { guildDetails, type GuildDetails } from "./guilds.ts";
-import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
+import {
+  MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
+} from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
@@ -125,6 +127,8 @@ export class Shard extends EventEmitter {
   #stopped = false;
   #attempts = 0;
   #presence: Presence | undefined;
+  /** A presence set while the session was down, still to send. */
+  #presenceUnsent = false;
   #handshake: NodeJS.Timeout | null = null;
   /** Between READY or RESUMED and the connection's end: events are flowing. */
   #live = false;
@@ -142,10 +146,14 @@ export class Shard extends EventEmitter {
     }
   }
 
-  /** Change what the bot shows: now when connected, and on every later IDENTIFY. */
+  /**
+   * Change what the bot shows: now when the session is up, and on every later IDENTIFY. While it is down (between
+   * connections, or not yet READY or RESUMED on a new one) the change is sent once it is up: a RESUME carries no presence.
+   */
   setPresence(presence: Presence): void {
     this.#presence = presence;
-    this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
+    if (this.#live) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
+    else this.#presenceUnsent = true;
   }
 
   get sessionId() {
@@ -260,6 +268,8 @@ export class Shard extends EventEmitter {
         if (payload.t === "READY" || payload.t === "RESUMED") {
           this.#clearHandshake();
           this.#live = true;
+          if (this.#presenceUnsent && this.#presence) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
+          this.#presenceUnsent = false;
         }
         if (payload.t === "READY") {
           const d = payload.d as { session_id: string; resume_gateway_url: string };
@@ -290,6 +300,8 @@ export class Shard extends EventEmitter {
     }
     this.emit("identifying");
     this.#armHandshake(ws);
+    // The IDENTIFY carries the presence as it is now.
+    this.#presenceUnsent = false;
     this.#send({
       op: GatewayOp.IDENTIFY,
       d: {
@@ -502,6 +514,12 @@ export class Gateway extends EventEmitter {
   }
 }
 
+/** Whether a role's permissions (Discord's decimal string) let a member change its own name. */
+function letsChangeName(permissions: unknown): boolean {
+  if (typeof permissions !== "string" || !/^\d+$/.test(permissions)) return false;
+  return (BigInt(permissions) & (Permissions.CHANGE_NICKNAME | Permissions.ADMINISTRATOR)) !== 0n;
+}
+
 /** What names a dispatch: its shard session's id and its sequence number (gateway events have no id of their own). */
 export interface DispatchMeta { session: string | null; seq: number | null }
 
@@ -518,11 +536,14 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
   meta?.session && meta.seq !== null ? `${type}:${meta.session}:${meta.seq}` : `${type}:${randomUUID()}`;
 
 /**
- * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions and members joining and
- * leaving `ReactionEvent`s and `MemberEvent`s (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
+ * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions, members joining and leaving,
+ * and messages edited and deleted `ReactionEvent`s, `MemberEvent`s and `MessageEditedEvent`s/`MessageDeletedEvent`s
+ * (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
- * (visibility.ts).
+ * (visibility.ts). A role update that could let the app change its name there (Change Nickname or Administrator), the
+ * app's own member update and GUILD_CREATE tell the directory its roles may have changed (`rolesChanged`: a name
+ * Discord refused is tried again).
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;
@@ -548,6 +569,8 @@ export function gatewayHandler(options: {
   let appUserId: Snowflake | null = null;
   let looking: Promise<Snowflake> | null = null;
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
+  const rolesChanged = (guild: Snowflake, change: Parameters<NonNullable<BotDirectory["rolesChanged"]>>[1]) =>
+    Promise.resolve(options.directory.rolesChanged?.(guild, change)).catch(onError);
   /** Bot events from a dispatch: into the inbox under `key`, or claimed and dispatched. */
   const deliver = async (key: string, events: BotEvent[]) => {
     // Only what some bot takes is written or claimed, so other traffic costs no write.
@@ -592,7 +615,8 @@ export function gatewayHandler(options: {
       }
       if (!guild) return Promise.resolve();
       const { id, name, details, visibility } = guild;
-      return installed(id, name, details).then(() => seen(visibility)).catch(onError);
+      // A new session's GUILD_CREATE: role changes made while it was away may never come.
+      return installed(id, name, details).then(() => seen(visibility)).catch(onError).then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined));
     }
     const run = async () => {
       switch (type) {
@@ -602,11 +626,29 @@ export function gatewayHandler(options: {
           if (!self) return;
           return deliver(dispatchKey(type, meta), await routeReaction(options.directory, self, REACTION_TYPES[type], data as RawReaction, options.threads));
         }
+        case "MESSAGE_UPDATE":
+        case "MESSAGE_DELETE":
+        case "MESSAGE_DELETE_BULK": {
+          const self = await me();
+          if (!self) return;
+          return deliver(dispatchKey(type, meta), await routeMessageChange(options.directory, self, type, data as RawMessageUpdate | RawMessageDelete, options.threads));
+        }
         case "GUILD_MEMBER_ADD":
         case "GUILD_MEMBER_REMOVE": {
           const self = await me();
           if (!self) return;
           return deliver(dispatchKey(type, meta), await routeMember(options.directory, self, MEMBER_TYPES[type], data as RawMemberEvent));
+        }
+        case "GUILD_ROLE_UPDATE": {
+          const { guild_id: guild, role } = (data ?? {}) as { guild_id?: unknown; role?: { id?: unknown; permissions?: unknown } };
+          if (isSnowflake(guild) && isSnowflake(role?.id) && letsChangeName(role.permissions)) await rolesChanged(guild, { role: role.id });
+          return;
+        }
+        case "GUILD_MEMBER_UPDATE": {
+          const { guild_id: guild, user, roles } = (data ?? {}) as { guild_id?: unknown; user?: { id?: unknown }; roles?: unknown };
+          if (!options.directory.rolesChanged || !isSnowflake(guild) || !Array.isArray(roles) || !user?.id || user.id !== (await me())) return;
+          await rolesChanged(guild, { roles: roles.filter(isSnowflake) });
+          return;
         }
         case "READY":
           appUserId = (data as { user: { id: Snowflake } }).user.id;

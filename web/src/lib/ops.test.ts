@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsHour, type OpsServer, type OpsUser } from "@/api/types";
 import {
-  ACTIVITY_RANGES, activity, appStatus, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, filterBotRows, filterBots, filterBuilders, filterUsers, firstLive, funnel,
-  growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets,
-  sortRows, spend, takeaway, tokensLine, uniqueServers, untracked7d, usedIn, userRows, weekChange,
+  opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBlocker, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsHour,
+  type OpsServer, type OpsUser,
+} from "@/api/types";
+import {
+  ACTIVITY_RANGES, FAILING, activity, appStatus, blockerTiles, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
+  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, outsideReports, percent, reportKind,
+  runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople, takeaway, tokensLine, uniqueServers, untracked7d,
+  usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -367,13 +371,120 @@ describe("what bots do", () => {
     expect(rollup.tags).toEqual([{ key: "minecraft", label: "Minecraft", value: 2 }, { key: "anime", label: "Anime", value: 1 }]);
     expect(rollup.untagged).toBe(3);
     expect(rollup.features.map((entry) => [entry.label, entry.value])).toEqual([["Slash commands", 60], ["Saves data", 20], ["Moderation", 20], ["Schedules", 20]]);
-    expect(rollup.review.map((row) => row.id)).toEqual(["5", "6"]);
+    const { flagged, refused } = flaggedBots(rows, []);
+    expect([flagged.map((row) => row.id), refused.map((row) => row.id)]).toEqual([["5"], ["6"]]);
   });
   it("gives each bot in the table its kind and line, and filters by kind", () => {
     const table = botRows([bot({ id: "1", name: "dice" }), bot({ id: "7", name: "new" }), bot({ id: "x", name: "draft" })], rows);
     expect(table.map((row) => [row.id, row.kind, row.tags, row.summary])).toEqual([["1", "Games", "Minecraft", "Rolls dice"], ["7", "", "", null], ["x", "", "", null]]);
     expect(filterBotRows(table, "", false, "games").map((row) => row.id)).toEqual(["1"]);
     expect(filterBotRows(table, "minecraft", false).map((row) => row.id)).toEqual(["1"]);
+  });
+});
+
+describe("Support: needs a look", () => {
+  const at = (hours: number) => new Date(Date.parse("2026-10-13T12:00:00Z") - hours * 3_600_000).toISOString();
+  const rows = [
+    insight({ id: "spam-old", name: "blaster", risk: "review", risk_reasons: ["spam"], profiled_at: at(30) }),
+    insight({ id: "refused", name: "locked", category: null, summary: null, risk: "review", risk_reasons: ["model_refused"], status: "refused", profiled_at: at(1) }),
+    insight({ id: "spam-new", name: "dmall", risk: "review", risk_reasons: ["spam"], profiled_at: at(2) }),
+    insight({ id: "logins", name: "freenitro", risk: "review", risk_reasons: ["spam", "steals_logins"], profiled_at: at(50), summary: "Asks members to log in for free perks" }),
+    insight({ id: "raid", name: "nuke", risk: "review", risk_reasons: ["mass_damage"], profiled_at: at(10) }),
+    insight({ id: "adult", name: "late", risk: "review", risk_reasons: ["adult"], profiled_at: at(3) }),
+    insight({ id: "scam", name: "casino", risk: "review", risk_reasons: ["scam"], profiled_at: at(40) }),
+    insight({ id: "fine", risk: "none" }),
+    insight({ id: "team", team: true, risk: "review", risk_reasons: ["steals_logins"] }),
+    // A reason the page doesn't know yet: after the known ones, still in the list.
+    insight({ id: "new", name: "odd", risk: "review", risk_reasons: ["something_new"], profiled_at: at(0) }),
+  ];
+  const { flagged, refused } = flaggedBots(rows, [bot({ id: "logins", owner_id: "u_7" })]);
+  it("puts stealing logins, raid tools and scams first, then the rest by how serious, each the latest looked at first; the team's never", () => {
+    expect(flagged.map((row) => row.id)).toEqual(["logins", "raid", "scam", "spam-new", "spam-old", "adult", "new"]);
+    expect(flagged.find((row) => row.id === "logins")).toMatchObject({ owner_id: "u_7", why: "Spam, Steals logins" });
+    expect(flagged.find((row) => row.id === "raid")!.owner_id).toBeNull();
+  });
+  it("keeps bots flagged only because the AI wouldn't read them out of the list and its count", () => {
+    expect(refused.map((row) => row.id)).toEqual(["refused"]);
+    expect(flagged.some((row) => row.risk_reasons.includes("model_refused"))).toBe(false);
+    // With a reason of its own as well, it is in the list.
+    const both = flaggedBots([insight({ id: "x", risk: "review", risk_reasons: ["model_refused", "scam"] })], []);
+    expect([both.flagged.length, both.refused.length]).toEqual([1, 0]);
+  });
+  it("keeps its order through a sort by Why, and searches by bot, owner, reason or what it does", () => {
+    expect(sortRows(flagged, { key: "serious", dir: -1 }).map((row) => row.id)).toEqual(flagged.map((row) => row.id));
+    expect(filterFlagged(flagged, "log in").map((row) => row.id)).toEqual(["logins"]);
+    expect(filterFlagged(flagged, "spam").map((row) => row.id)).toEqual(["logins", "spam-new", "spam-old"]);
+  });
+});
+
+describe("Support: what blocks builders", () => {
+  const blocker = (patch: Partial<OpsBlocker>): OpsBlocker => ({
+    id: "p", name: "p", budget: 0, budget_days: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0, apps_need_token: 0, apps_turned_off: 0, last_at: null, app_refused_at: null, ...patch,
+  });
+  const people = [
+    blocker({ id: "a", name: "ana", budget: 12, budget_days: 2, tool_errors: 1, last_at: "2026-10-13T10:00:00.000Z" }),
+    blocker({ id: "b", name: "bo", turn_errors: 2, refusals: 3, reports: 1, last_at: "2026-10-12T10:00:00.000Z" }),
+    blocker({ id: "c", name: "cy", apps_need_token: 2, apps_turned_off: 1, app_refused_at: "2026-10-01T00:00:00.000Z" }),
+    blocker({ id: "d", name: "di", apps_need_token: 1 }),
+    // Nothing at all: not stuck.
+    blocker({ id: "e", name: "ed" }),
+  ];
+  it("adds up what got each person stuck: a chip each, times without the apps, the latest or when their app's token was refused", () => {
+    const stuck = stuckPeople(people);
+    expect(stuck.map((row) => [row.id, row.what.map((entry) => `${entry.key}:${entry.times}`), row.times, row.last])).toEqual([
+      ["a", ["budget:12", "errors:1"], 13, "2026-10-13T10:00:00.000Z"],
+      ["b", ["errors:2", "refusals:3", "reports:1"], 6, "2026-10-12T10:00:00.000Z"],
+      ["c", ["token:2", "off:1"], 0, "2026-10-01T00:00:00.000Z"],
+      ["d", ["token:1"], 0, null],
+    ]);
+    expect(stuck[1].happened).toBe("camel-builder hit an error, the AI refused, reported a problem");
+    expect(filterStuck(stuck, "budget").map((row) => row.id)).toEqual(["a"]);
+    expect(filterStuck(stuck, "new token").map((row) => row.id)).toEqual(["c", "d"]);
+    expect(filterStuck(stuck, "bo").map((row) => row.id)).toEqual(["b"]);
+    // Sorted by the latest, an app alone with no time last.
+    expect(sortRows(stuck, { key: "last", dir: -1 }).map((row) => row.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  const failing = (patch: Partial<OpsFailingBot>): OpsFailingBot => ({
+    id: "f", name: "f", owner: "ana", owner_id: "a", events: 100, failed: 0, last_failed_at: null, reason: "code", reason_failed: null, error: null, ...patch,
+  });
+  // What blockers answers: the bots past its line (5 failures on a tenth of their events), and how many others failed.
+  const bots = [
+    failing({ id: "edge", events: 50, failed: 5, reason: "wall" }),
+    failing({ id: "broken", events: 40, failed: 30, reason: "code", reason_failed: 24, error: "TypeError: x is undefined" }),
+    failing({ id: "tiny", events: 5, failed: 5, reason: null }),
+  ];
+  it("shows each bot failing a lot with the share failed and its most common reason's share, the most failed first, then the larger share", () => {
+    expect(FAILING).toEqual({ failed: 5, share: 0.1 });
+    const rows = failingBots(bots);
+    expect(rows.map((row) => [row.id, row.share, row.reason_share])).toEqual([["broken", 0.75, 0.8], ["tiny", 1, null], ["edge", 0.1, null]]);
+    expect(rows.map((row) => row.problem)).toEqual(["Its code threw an error: TypeError: x is undefined", "Failed", "Took too long"]);
+    expect([percent(0.75), percent(0.004), percent(0)]).toEqual(["75%", "under 1%", "0%"]);
+  });
+  it("sums the six figures: people at their budget, errors, refusals, reports, apps to fix now, bots failing a lot", () => {
+    const tiles = blockerTiles({ rows: people, days: [], bots, bots_below: 12 });
+    expect(tiles.map((tile) => [tile.key, tile.value])).toEqual([["budget", 1], ["errors", 3], ["refusals", 3], ["reports", 1], ["apps", 4], ["failing", 3]]);
+    expect(tiles.map((tile) => tile.sub)).toEqual([
+      "turned away 12 times", "for 2 people · 1 in tools, 2 failed replies", "for 1 person", "from 1 person", "right now · 3 need a new token, 1 turned off",
+      "at least 5 failures, 10% of their events",
+    ]);
+    // Stuck people's chips say it as the figures do.
+    expect(stuckPeople(people)[1].happened).toContain("the AI refused");
+  });
+  it("lists the reports the figure counts: its UTC days, outside people still here, newest first", () => {
+    const report = (id: string, user: string | null, at: string) => ({ id, at, kind: "bug", user_id: user, user_name: user, summary: "It broke", emailed: true, replies: 0 });
+    const users = [user({ id: "a" }), user({ id: "t", team: true })];
+    const since = windowStart(7, Date.parse("2026-10-13T09:00:00Z"));
+    expect(since).toBe("2026-10-07T00:00:00.000Z");
+    const reports = [
+      report("1", "a", "2026-10-10T00:00:00Z"), report("2", "t", "2026-10-12T00:00:00Z"), report("3", null, "2026-10-11T00:00:00Z"),
+      // Within 7 × 24 hours, but before the first UTC day the figures count.
+      report("4", "a", "2026-10-06T20:00:00Z"), report("5", "a", "2026-10-07T00:00:00Z"),
+    ];
+    expect(outsideReports(reports, users, since).map((row) => row.id)).toEqual(["1", "5"]);
+  });
+  it("names each report's kind, Get help's requests too", () => {
+    expect(["bug", "feedback", "help", "other"].map(reportKind)).toEqual(["Bug", "Feedback", "Help request", "other"]);
   });
 });
 

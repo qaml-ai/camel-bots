@@ -5,18 +5,36 @@ import { z } from "zod";
 /** The server sends times as ISO 8601; the app uses epoch ms. */
 const time = z.union([z.string(), z.number()]).transform((value) => (typeof value === "number" ? value : Date.parse(value)));
 
-export const meSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  avatarUrl: z.string().nullable().optional(),
-  /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
-  email: z.string().nullable().optional(),
-  /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
-  notifyOffline: z.boolean().optional(),
-  /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
-  ops: z.boolean().optional(),
-});
+/**
+ * The person's email: Discord's verified one (`discord`), or one they added and confirmed with a code (`added`, which
+ * wins, and signing in again never changes it).
+ */
+export const EMAIL_SOURCES = ["discord", "added"] as const;
+export type MeEmail = { address: string; source: (typeof EMAIL_SOURCES)[number] };
+
+/**
+ * The signed-in person (/api/me), their email read as one `MeEmail` (or null). It comes as two fields: `email`, the
+ * address, a string as it always was (a page loaded before `emailSource` reads it as one, and anything else would fail
+ * its whole account), and `emailSource`, where it came from. A node from before `emailSource` sends none: its address
+ * is Discord's. A source this page doesn't know (a later node's) doesn't fail it either: it's not said to be Discord's.
+ */
+export const meSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    avatarUrl: z.string().nullable().optional(),
+    /** Where help replies and offline notices go, besides a DM: one they added, else Discord's. */
+    email: z.string().nullable().optional(),
+    emailSource: z.enum(EMAIL_SOURCES).nullable().optional().catch("added"),
+    /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
+    notifyOffline: z.boolean().optional(),
+    /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
+    ops: z.boolean().optional(),
+  })
+  .transform(({ email, emailSource, ...me }) => ({ ...me, email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null }));
 export type Me = z.infer<typeof meSchema>;
+/** /api/me as the server sends it (the mock answers it so too). */
+export type MeResponse = z.input<typeof meSchema>;
 
 /**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
@@ -133,6 +151,83 @@ export const opsBotInsightsSchema = z.object({
   summary: z.object({ month: z.string(), spent_usd: z.number(), cap_usd: z.number() }),
 });
 export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
+/**
+ * What camelBots' AI cost (`spend`, src/ops/spend.ts), in USD by UTC day (oldest first, today the last): camelRun's
+ * total (null: before its meter was read back to), and what it went to, each dollar in one: camel-builder, test runs,
+ * bots' own AI, the profiler, the team's accounts (when they aren't counted in the rest), and what we can't attribute
+ * (`other_usd`, never below 0; null with no total). `over_usd`: what our records counted past camelRun's total. Beside
+ * them, the top people and bots, and the month against the cap. Fields past the first release's are optional: an
+ * older node's answer still parses (an API from before the tool has no /api/ops/spend: 404).
+ */
+export const opsSpendDaySchema = z.object({
+  day: z.string(), camelrun_usd: z.number().nullable(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), profiler_usd: z.number(),
+  team_usd: z.number().optional(), other_usd: z.number().nullable(), over_usd: z.number().optional(),
+});
+export type OpsSpendDay = z.infer<typeof opsSpendDaySchema>;
+export const opsSpendPersonSchema = z.object({
+  id: z.string(), name: z.string().nullable(), team: z.boolean(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), total_usd: z.number(),
+});
+export type OpsSpendPerson = z.infer<typeof opsSpendPersonSchema>;
+export const opsSpendBotSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string().nullable(), team: z.boolean(), deleted: z.boolean().optional(),
+  usd: z.number(), days: z.number().optional(),
+});
+export type OpsSpendBot = z.infer<typeof opsSpendBotSchema>;
+const money = z.number().nullable().optional();
+export const opsSpendSchema = z.object({
+  rows: z.array(opsSpendDaySchema),
+  people: z.array(opsSpendPersonSchema).optional(),
+  bots: z.array(opsSpendBotSchema).optional(),
+  summary: z.object({
+    month: z.string(), team_included: z.boolean().optional(),
+    month_spent_usd: money, cap_usd: money, cap_share: money, daily_rate_usd: money, rate_days: z.number().optional(), days_left: z.number().optional(), projected_month_usd: money,
+    window: z.object({
+      days: z.number(), camelrun_usd: z.number(), camelrun_days: z.number(), builder_usd: z.number(), previews_usd: z.number(), bots_usd: z.number(), profiler_usd: z.number(),
+      team_usd: z.number().optional(), other_usd: z.number(), over_usd: z.number().optional(),
+    }),
+    active_builders: z.number().optional(), per_active_builder_usd: money, bots_used: z.number().optional(), per_bot_used_usd: money,
+    /** YYYY-MM-DD: camelRun's meter is known from; camel-builder's spend read as it went from; the first day rebuilt from its history. */
+    camelrun_known_from: z.string().nullable().optional(), builder_read_from: z.string().nullable().optional(), builder_rebuilt_from: z.string().nullable().optional(),
+    /** Whether camel-builder's days before builder_read_from are rebuilt from its history yet. */
+    builder_rebuilt: z.enum(["done", "running", "not_started"]).optional(),
+  }),
+});
+export type OpsSpend = z.infer<typeof opsSpendSchema>;
+/**
+ * camel-builder's issue reports (`reports`), newest first: who sent it (null once they're gone), its kind, camel-builder's
+ * one-line summary with emails and keys removed, whether it was emailed, and how many replies the team sent. Never the
+ * report's details, its context or the conversation: the tool doesn't answer them.
+ */
+export const opsReportSchema = z.object({
+  id: z.string(), at, kind: z.string(), user_id: z.string().nullable(), user_name: z.string().nullable(), summary: z.string(), emailed: z.boolean(), replies: z.number(),
+});
+export type OpsReport = z.infer<typeof opsReportSchema>;
+/**
+ * What blocks builders (`blockers`, src/ops/queries.ts), outside people only, the last UTC days: per person, the times
+ * camel-builder turned them away at their daily budget (and on how many days), its tool calls and replies that failed
+ * for them, the replies the AI provider refused, the issue reports camel-builder sent for them (and their Get help requests), and their own apps that
+ * need a fix now; each day's counts; the outside bots failing a lot, with their most common failure. Required:
+ * an API from before the tool has no /api/ops/blockers (404).
+ */
+export const opsBlockerSchema = z.object({
+  id: z.string(), name: z.string(), budget: z.number(), budget_days: z.number(), tool_errors: z.number(), turn_errors: z.number(), refusals: z.number(), reports: z.number(),
+  apps_need_token: z.number(), apps_turned_off: z.number(), last_at: at, app_refused_at: at,
+});
+export type OpsBlocker = z.infer<typeof opsBlockerSchema>;
+export const opsBlockerDaySchema = z.object({
+  day: z.string(), people: z.number(), budget: z.number(), tool_errors: z.number(), turn_errors: z.number(), refusals: z.number(), reports: z.number(),
+});
+export type OpsBlockerDay = z.infer<typeof opsBlockerDaySchema>;
+export const opsFailingBotSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), events: z.number(), failed: z.number(), last_failed_at: at,
+  reason: z.string().nullable(), reason_failed: z.number().nullable(), error: z.string().nullable(),
+});
+export type OpsFailingBot = z.infer<typeof opsFailingBotSchema>;
+/** `bots`: the outside bots failing a lot (at most 50); `bots_below`: how many others failed in the window. */
+export const opsBlockersSchema = z.object({ rows: z.array(opsBlockerSchema), days: z.array(opsBlockerDaySchema), bots: z.array(opsFailingBotSchema), bots_below: z.number() });
+export type OpsBlockers = z.infer<typeof opsBlockersSchema>;
+/** `blockers` with `parts=days`: the days alone, for the chart. */
+export const opsBlockerDaysSchema = z.object({ days: z.array(opsBlockerDaySchema) });
 
 export const guildSchema = z.object({
   id: z.string(),
@@ -142,6 +237,21 @@ export const guildSchema = z.object({
   botInstalled: z.boolean(),
 });
 export type Guild = z.infer<typeof guildSchema>;
+
+/**
+ * camelBot, Camel's app's own Discord user as Discord shows it: in DMs, other servers and Discord's add screen, and in
+ * a look's place for a banner or About me it doesn't have (`GET /api/camel-bot`).
+ */
+export const camelBotSchema = z.object({ name: z.string(), tag: z.string(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(), bio: z.string().nullable() });
+export type CamelBotProfile = z.infer<typeof camelBotSchema>;
+/** What stands in for camelBot when Discord can't say (and in mock mode): its name, tag and About me as they are. */
+export const CAMEL_BOT: CamelBotProfile = {
+  name: "camelBot",
+  tag: "camelBot#8972",
+  avatarUrl: null,
+  bannerUrl: null,
+  bio: "The easiest way to build a full scale Discord bot. Get started bots.camelai.com",
+};
 
 /** In Discord's order: uncategorized first, then by category. */
 export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable() });
@@ -193,6 +303,10 @@ export const botSchema = z.object({
   name: z.string(),
   description: z.string(),
   avatarEmoji: z.string(),
+  /** The colour behind its emoji; null: its emoji's own (PICTURE_COLORS). Absent from older servers. */
+  avatarColor: z.string().nullable().optional().transform((color) => color ?? null),
+  /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
+  picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
@@ -284,7 +398,8 @@ export const botProfileSchema = z.object({
   updatedAt: z.string(),
 });
 export type BotProfile = z.infer<typeof botProfileSchema>;
-const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+/** `picture`: its look's picture, else (yours) its uploaded one; null or absent (an older API): its emoji. */
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean(), picture: z.string().nullable().optional() });
 export const serverIdentitySchema = z.object({
   guildId: z.string(),
   guildName: z.string().nullable(),
@@ -293,14 +408,26 @@ export const serverIdentitySchema = z.object({
   others: z.array(serverBotSchema),
   /** Why: the first bot added there with a look (on `identityAddedAt`), or no bot there has one. */
   reason: z.enum(["first", "none"]),
+  /** null: not known (added before such times were kept), so no date is said. */
   identityAddedAt: z.string().nullable(),
   why: z.string(),
   /** When this bot isn't the one shown: why, and what would change it. */
   notShown: z.string().nullable(),
-  state: z.enum(["applied", "pending", "failed"]),
+  /**
+   * Once this bot has a look of its own, the other bot whose look still shows here (added first, an unknown add time
+   * counting as first); null: its own would show. Optional: an API from before it doesn't send it.
+   */
+  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  /**
+   * partial: everything but the name, which needs Change Nickname there (`grantUrl` grants it). A state this page
+   * doesn't know (from a newer API) reads as pending, whose line shows the API's own words (`error`).
+   */
+  state: z.enum(["applied", "pending", "failed", "partial"]).catch("pending"),
   error: z.string().nullable(),
   appliedAt: z.string().nullable(),
   retryAt: z.string().nullable(),
+  /** Optional: an API from before it (a half-done deploy) doesn't send it. */
+  grantUrl: z.string().nullable().optional(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
@@ -357,7 +484,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -472,7 +599,7 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted"]),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
       action: z.enum(["add", "remove", "join", "leave"]).optional(),
@@ -576,16 +703,21 @@ export const versionSchema = z.object({
 });
 export type Version = z.output<typeof versionSchema>;
 
-/** What publishing now would release: the next version, and the code files changed since the live one. */
+/** What publishing now would release: the next version, and the code files and commands changed since the live one. */
 export const botChangesSchema = z.object({
   live: z.number().nullable(),
   nextVersion: z.number(),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "reactions", "members"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
+  /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */
+  commands: z
+    .object({ added: z.array(z.string()), removed: z.array(z.string()) })
+    .optional()
+    .transform((commands) => commands ?? { added: [], removed: [] }),
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
 
@@ -670,6 +802,24 @@ export type TeamMessage = z.infer<typeof teamMessageSchema>;
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
+/** A code on its way to an address the person wants to add: it works `expiresInSeconds` (900); another after `resendInSeconds` (60). */
+export const emailCodeSentSchema = z.object({ address: z.string(), expiresInSeconds: z.number(), resendInSeconds: z.number() });
+export type EmailCodeSent = z.infer<typeof emailCodeSentSchema>;
+
+/** Get help (POST /api/help): what it's about, and how much it's blocking them (lib/help.ts has their words). */
+export const HELP_TOPICS = ["bot_not_working", "builder_stuck", "adding_to_discord", "account_usage", "feedback", "other"] as const;
+export type HelpTopic = (typeof HELP_TOPICS)[number];
+export const HELP_BLOCKING = ["low", "medium", "high"] as const;
+export type HelpBlocking = (typeof HELP_BLOCKING)[number];
+/**
+ * A help request. `requestId` is one per draft, the same each time it's sent again, so the server stores it once.
+ * `page` and `screen` say where it was sent from (location.href, innerWidth x innerHeight).
+ */
+export type HelpRequest = { requestId: string; topic: HelpTopic; botId: string | null; blocking: HelpBlocking; description: string; page?: string; screen?: string };
+/** Stored as `id` ("HR-7KQ2"). The team replies to `replyEmail`, or in the camel-builder chat when it's null. `created: false`: sent before. */
+export const helpSentSchema = z.object({ id: z.string(), replyEmail: z.string().nullable(), created: z.boolean() });
+export type HelpSent = z.infer<typeof helpSentSchema>;
+
 /**
  * camel-builder asking for a bot token (`GET /api/builder/token-requests/{id}`): the person adds it on a card (or at
  * /connect/<id>), never in the chat. `connect` adds a new app; `replace` gives `app` a new token.
@@ -704,20 +854,27 @@ export type Idea = z.output<typeof ideaSchema>;
 /** Its bot: made by this call (`created`), or by an earlier one. */
 export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
 export type IdeaStarted = z.output<typeof ideaStartedSchema>;
-export type StartIdea = { name: string; description: string; avatarEmoji?: string };
+export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
-export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
-/** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
-export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });
+/** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor">> & { paused?: boolean; picture?: string | null };
+/**
+ * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its
+ * picture: its emoji on `avatarColor`, or on Camel's app `picture` (a data: URI).
+ */
+export type NewBot = { description: string; avatarEmoji?: string; avatarColor?: string } & ({ name: string; appId?: never; picture?: string } | { appId: string; name?: never; picture?: never });
 
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** A 429's whole seconds until asking again works. */
+  readonly retryAfter?: number;
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.status = status;
     this.code = code;
+    if (retryAfter !== undefined) this.retryAfter = retryAfter;
   }
 }
 

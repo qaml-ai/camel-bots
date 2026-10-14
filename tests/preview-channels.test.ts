@@ -109,10 +109,10 @@ test("a preview's send, edit or react in a channel the live bot isn't added to c
   await host.send(LIVE, "bound live");
   const made = await host.createChannel({ name: "made-here" });
   await host.send(made.id, "made in this preview");
-  await host.send(LOGS, "log");
-  await host.edit(LOGS, "900000000000000002", "log, edited");
-  await host.react(LOGS, "900000000000000002", "👍");
-  await host.delete(LOGS, "900000000000000002");
+  const log = await host.send(LOGS, "log");
+  await host.edit(LOGS, log.id, "log, edited");
+  await host.react(LOGS, log.id, "👍");
+  await host.delete(LOGS, log.id);
   const warned = host.actions.filter(action => "warning" in action && action.warning);
   assert.deepEqual(warned.map(action => action.type), ["send", "edit", "react", "delete"]);
   assert.ok(warned.every(action => "channel" in action && action.channel === LOGS && /live bot isn't added to channel 200000000000000202/.test((action as { warning: string }).warning)));
@@ -120,4 +120,105 @@ test("a preview's send, edit or react in a channel the live bot isn't added to c
   const plain = new RecordingDiscordHost(event, { labels });
   await plain.send(LOGS, "log");
   assert.equal("warning" in plain.actions[0]!, false);
+});
+
+test("a preview reads, edits, locks, hides, copies and deletes any channel with manageChannels: it says what the bot did", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { manageChannels: true }, labels });
+  assert.deepEqual(await host.getChannel(TRY), {
+    id: TRY, guild: "100000000000000000", name: "try", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [],
+  });
+  await host.editChannel(TRY, { slowmode: 30, topic: "be nice" }, { reason: "raid" });
+  await host.lockChannel(TRY);
+  await host.unhideChannel(GENERAL, { reason: "over" });
+  await host.setPermissions(GENERAL, { role: "100000000000000000" }, { deny: ["send"] });
+  const copy = await host.cloneChannel(TRY, { reason: "nuke" });
+  await host.deleteChannel(TRY, { reason: "nuke" });
+  await host.editChannel(copy.id, { name: "try" });
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
+    "#try: set its topic “be nice”, slowmode 30 s (reason: raid)",
+    "Locked #try for @everyone",
+    "Unhid #general for @everyone (reason: over)",
+    "Set @everyone's permissions in #general: denied send",
+    "Copied #try as #try, with its settings and permissions (not its messages) (reason: nuke)",
+    "Deleted #try (reason: nuke)",
+    "#try: renamed it #try",
+  ]);
+  // Without it, only what the bot made here, and never @everyone's.
+  const plain = new RecordingDiscordHost(event, { manifest: { channels: true, roles: true }, labels });
+  await assert.rejects(plain.editChannel(TRY, { slowmode: 5 }), refused(/editChannel needs `manageChannels: true`/));
+  await assert.rejects(plain.cloneChannel(TRY), refused(/cloneChannel needs `manageChannels: true`/));
+  await assert.rejects(plain.setPermissions(TRY, { role: PREVIEW_ROLES[1]!.id }, { deny: ["send"] }), refused(/setPermissions takes a channel the bot made .* needs `manageChannels: true`/));
+  await assert.rejects(plain.deleteChannel(TRY), refused(/deleteChannel takes a channel the bot made .* needs `manageChannels: true`/));
+  const made = await plain.createChannel({ name: "ticket" });
+  await assert.rejects(plain.setPermissions(made.id, { role: "100000000000000000" }, { deny: ["send"] }), refused(/@everyone's permissions are the server's/));
+  await plain.lockChannel(made.id);
+  await plain.editChannel(made.id, { topic: "open" });
+  await assert.rejects(host.editChannel(TRY, { slowmode: -1 }), refused(/slowmode must be/));
+});
+
+test("a preview deletes anyone's messages in the test channel, describes DMs and nicknames, as the live host checks them", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { messages: true, moderation: true }, labels });
+  await host.deleteMessage(TRY, "900000000000000001", { reason: "spam" });
+  const fresh = [1n, 2n].map(n => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + n));
+  await host.deleteMessages(GENERAL, fresh, {});
+  const dm = await host.dm("200000000000000101", { content: "You were warned." });
+  await host.setNickname("100000000000000000", "200000000000000101", "calm", { reason: "rude" });
+  await host.setNickname("100000000000000000", "200000000000000101", null, {});
+  assert.deepEqual(host.actions.map(action => action.type === "discord" ? action.note.replace(" (a preview changes nothing in Discord)", "") : [action.type, "channel" in action ? action.channel : null, "messageId" in action ? action.messageId : null]), [
+    ["delete", TRY, "900000000000000001"],
+    ["delete", GENERAL, fresh[0]],
+    ["delete", GENERAL, fresh[1]],
+    "Sent Alex a DM: “You were warned.”",
+    "Renamed Alex “calm” (reason: rude)",
+    "Reset Alex's nickname",
+  ]);
+  assert.match(dm.id, /^\d{17,20}$/);
+  await assert.rejects(new RecordingDiscordHost(event).deleteMessage(TRY, "900000000000000001", {}), refused(/deleteMessage needs `messages: true`/));
+  await assert.rejects(new RecordingDiscordHost(event).dm("200000000000000101", "hi"), refused(/dm needs `messages: true`/));
+  await assert.rejects(new RecordingDiscordHost(event, { manifest: { messages: true } }).setNickname("100000000000000000", "200000000000000101", "x", {}), refused(/setNickname needs `moderation: true`/));
+  await assert.rejects(host.deleteMessages(TRY, [], {}), refused(/non-empty array/));
+  await assert.rejects(host.setNickname("100000000000000000", "200000000000000101", "x".repeat(40), {}), refused(/32 characters/));
+  // `messages` changes nothing for ctx.discord.delete: still the bot's own only, while deleteMessage takes the person's.
+  await assert.rejects(host.delete(TRY, event.message.id), refused(/^a bot can only delete its own messages$/));
+  await host.deleteMessage(TRY, event.message.id, {});
+  assert.deepEqual(host.actions.at(-1), { type: "delete", channel: TRY, messageId: event.message.id });
+});
+
+test("a preview edits and deletes only the bot's own messages, refusing anyone else's with the live host's error", async () => {
+  const earlier = "900000000000000050";
+  const host = new RecordingDiscordHost(event, { labels, sent: async id => id === earlier });
+  // The person's message (the event's), and one the preview never saw: live, neither is in the bot's ledger.
+  await assert.rejects(host.delete(TRY, event.message.id), refused(/^a bot can only delete its own messages$/));
+  await assert.rejects(host.delete(TRY, "900000000000000099"), refused(/^a bot can only delete its own messages$/));
+  await assert.rejects(host.edit(TRY, event.message.id, "x"), refused(/^a bot can only edit its own messages$/));
+  // Its own: this event's reply and send (in their channel), and an earlier run's.
+  const reply = await host.reply(event, "hi");
+  const sent = await host.send(GENERAL, "there");
+  await host.edit(TRY, reply.id!, "hi, edited");
+  await assert.rejects(host.delete(TRY, sent.id), refused(/only delete its own messages/));
+  await host.delete(GENERAL, sent.id);
+  await host.delete(TRY, earlier);
+  assert.deepEqual(host.actions.map(action => action.type), ["reply", "send", "edit", "delete", "delete"]);
+  // A component's message is the bot's, as live.
+  const click = new RecordingDiscordHost({ ...event, kind: "interaction", customId: "close", interaction: { id: "1", token: "preview" }, message: { id: "900000000000000060" } } as never, { labels });
+  await click.delete(TRY, "900000000000000060");
+  await assert.rejects(click.delete(GENERAL, "900000000000000060"), refused(/only delete its own messages/));
+});
+
+test("a preview refuses what live refuses of channels and roles the bot didn't make: the test channels and server roles", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true, roles: true }, labels });
+  await assert.rejects(host.deleteChannel(TRY), refused(/deleteChannel takes a channel the bot made/));
+  await assert.rejects(host.setPermissions(GENERAL, { role: PREVIEW_ROLES[1]!.id }, { deny: ["send"] }), refused(/setPermissions takes a channel the bot made/));
+  await assert.rejects(host.editThread(TRY, { archived: true }), refused(/editThread takes a thread/));
+  await assert.rejects(host.editRole(PREVIEW_ROLES[0]!.id, { name: "Mods" }), refused(/editRole takes a role the bot made/));
+  await assert.rejects(host.deleteRole(PREVIEW_ROLES[1]!.id), refused(/deleteRole takes a role the bot made/));
+  // Its own, made here (or an id the preview doesn't know, which an earlier run may have made), are as before.
+  const made = await host.createChannel({ name: "made" });
+  const role = await host.createRole({ name: "Verified" });
+  await host.setPermissions(made.id, { role: role.id }, { allow: ["view"] });
+  await host.editRole(role.id, { name: "Checked" });
+  await host.deleteRole(role.id);
+  await host.deleteChannel(made.id);
+  await host.deleteChannel("200000000000000301");
+  assert.equal(host.actions.length, 7);
 });

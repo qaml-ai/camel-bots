@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
-import { previewLayout } from "./preview-runs.ts";
+import { previewLayout, previewSent } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_PEOPLE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
@@ -36,8 +36,15 @@ export interface DispatcherOptions {
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
-  /** `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation and role actions. */
-  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
+  /**
+   * `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation
+   * and role actions; `deleteLimiter` and `dmLimiter`, on its deletes of anyone's messages and its DMs; `breaker`: the
+   * moderation breaker's limits (src/discord/breaker.ts).
+   */
+  discord: {
+    rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
+    breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
+  };
   internalSecret: string;
   pool?: CodeExecutor;
   /**
@@ -231,7 +238,10 @@ export class Dispatcher {
   private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]) {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
-    const capabilities = { channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true };
+    const capabilities = {
+      channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
+      manageChannels: manifest.manageChannels === true,
+    };
     const modals = Object.keys(manifest.modals ?? {});
     // Its moderation and role actions go in its logs, with the handler's own.
     const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
@@ -419,6 +429,7 @@ export class Dispatcher {
       manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options),
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
+      sent: messageId => previewSent(this.options.db, bot, messageId),
     });
     const previewLogs: EventOutcome["logs"] = [];
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
@@ -503,7 +514,8 @@ export class Dispatcher {
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked]);
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

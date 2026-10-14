@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
+import { sendHelpRequest } from "@/lib/help";
 import { api } from "./index";
-import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild } from "./types";
+import { ApiError, CAMEL_BOT, type Bot, type BotPatch, type CamelBotProfile, type DiscordApp, type Guild, type HelpRequest } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -27,6 +28,14 @@ export const keys = {
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
+/**
+ * camelBot, Camel's app's own Discord user (`GET /api/camel-bot`): its stand-in (`CAMEL_BOT`: no pictures) until it's
+ * known, and when Discord can't say. `enabled` false: asked for only once something shows it.
+ */
+export function useCamelBot(enabled = true): CamelBotProfile {
+  const query = useQuery({ queryKey: ["camel-bot"], queryFn: () => api.camelBot(), staleTime: 60 * 60_000, retry: false, enabled });
+  return query.data ?? CAMEL_BOT;
+}
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
 const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
 /**
@@ -95,6 +104,25 @@ export function useUpdateMe() {
     onSuccess: (me) => client.setQueryData(keys.me, me),
   });
 }
+
+/** Email a code to an address the person wants to add. */
+export const useRequestEmailCode = () => useMutation({ mutationFn: (address: string) => api.requestEmailCode(address) });
+
+/** Confirm the code: the address is their email now, everywhere it shows (the account menu, Get help). */
+export function useConfirmEmailCode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.confirmEmailCode(code),
+    onSuccess: (me) => client.setQueryData(keys.me, me),
+  });
+}
+
+/**
+ * Send a help request (Get help). One whose requestId the server has with other words is sent again as a new request
+ * (sendHelpRequest), and `renew` hears its new id.
+ */
+export const useSendHelp = (renew: (requestId: string) => void) =>
+  useMutation({ mutationFn: (request: HelpRequest) => sendHelpRequest((next) => api.sendHelp(next), request, renew) });
 
 export function useUpdateBot(id: string) {
   const client = useQueryClient();

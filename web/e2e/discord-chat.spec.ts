@@ -164,6 +164,29 @@ test("publishing waits for the person's click on a card, in plain words", async 
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 });
 
+test("its look in Discord waits for the person's click on a card that says what changes", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi give it a look in Discord");
+  await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking:" })).toHaveText("camel-builder is asking: Change mochi's look in Discord?");
+  const card = page.getByRole("article", { name: "camel-builder" }).filter({ hasText: "Change mochi's look in Discord?" });
+  // mochi's first look: goblin-gm, with a look, was added to Dice Goblins before it (Oct 1, mochi Oct 8), so its look
+  // still shows there, and the card says so.
+  await expect(card).toContainText(
+    "Name in Discord: “Mochi” · About me: “Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.” It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.",
+  );
+  // The new picture itself, from camel-builder's file.
+  await expect(card.getByRole("img", { name: "Its new picture" })).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(card).toContainText("New picture");
+  // Its words say it all: not the generic "Allow …?", and no arguments box; every change card's buttons.
+  await expect(card).not.toContainText("Allow");
+  await expect(card).not.toContainText("/workspace/picture.png");
+  await expect(card.getByRole("button", { name: "Not now" })).toBeVisible();
+  await card.getByRole("button", { name: "Change it" }).click();
+  // Done, it folds into the turn's work line; camel-builder names the server that shows another bot's look, now known.
+  await expect(page.getByRole("button", { name: "Changed its look in Discord" })).toBeVisible();
+  await expect(page.getByText("look is set. In its servers it shows as “Mochi”, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.")).toBeVisible();
+});
+
 test("asks for a bot token on a card with the private token field, never in the chat", async ({ page }) => {
   await open(page);
   await ask(page, "@penny use my own app");
@@ -244,16 +267,34 @@ test("publishing an earlier version, rolling back and deleting each say what the
 
   await ask(page, "@mochi go back to v1");
   card = page.getByRole("article", { name: "camel-builder" }).last();
-  await expect(card).toContainText("Go back to v1?");
-  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(card).toContainText("Roll back mochi to v1?");
+  // The same buttons as its Discord DM card.
+  await expect(card.getByRole("button")).toHaveText(["Roll back", "Not now"]);
+  await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toContainText("Kept the current version");
 
   await ask(page, "@penny delete it");
   card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("Delete penny?");
+  await expect(card.getByRole("button")).toHaveText(["Delete penny", "Keep it"]);
   await card.getByRole("button", { name: "Delete penny" }).click();
   await expect(card).toContainText("You deleted penny");
   await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^penny,/ })).toHaveCount(0);
+});
+
+test("taking a bot out of a channel says where in words, with no ids", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi remove it from #dice-tower");
+  const card = replies(page).last();
+  await expect(card).toContainText("Remove mochi from #dice-tower on Dice Goblins?");
+  await expect(card).toContainText("mochi stops reading and answering in #dice-tower on Dice Goblins.");
+  // Its words say it all: no box of the call's arguments (the bot's, server's and channel's ids).
+  await expect(card).not.toContainText("bot_mochi");
+  await expect(card).not.toContainText("900000000000000002");
+  await expect(card).not.toContainText("920000000000000002");
+  await card.getByRole("button", { name: "Remove it" }).click();
+  await expect(card).toContainText("You removed mochi from #dice-tower on Dice Goblins");
+  await expect(card).toContainText("@mochi is out of #dice-tower.");
 });
 
 test("an approval for a bot that's gone offers nothing", async ({ page }) => {

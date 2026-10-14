@@ -17,8 +17,10 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
 2. Once an incident has lasted **10 minutes**, its owner is told, once per channel:
    - **A DM from the shared camel app.** Discord allows it only when they share a server with camel, or added camel to
      their apps. A 50007 ("Cannot send messages to this user") is recorded as `unreachable` and not tried again.
-   - **An email** (SES, from camel-bots@mail.camelai.com), when Discord gave us a verified address at sign-in. Sign-in asks
-     for the `email` scope from 2026-10-10; people who signed in before have none until they sign in again.
+   - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), when Discord gave us a verified address at
+     sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
+     in again. It has the DM's text, and HTML in the users' email look (src/api/user-email.ts; `scripts/email-preview.ts`
+     renders each one).
 3. When the app is ready and connected again with the same bot, each channel that was told hears it's back, once. An
    incident closed another way (the app removed, its bot moved) closes quietly.
 
@@ -31,6 +33,12 @@ Owners turn the notices off in the account menu (click the avatar: "Tell me when
 
 The message links to the app's Bot page in the developer portal (to reset the token) and to the bot's page here with
 the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives the same link (`tokenPage`).
+
+## A bot stopped by the moderation breaker
+
+The same round tells the owner of a bot whose moderation breaker tripped (docs/operations/moderation-breaker.md): one
+DM and one email per trip, one try each, with what tripped it and until when. `moderation_breakers.notified_at` and
+`notice` record it ("dm: sent; email: sent"). Owners who turned the notices off aren't told.
 
 ## Sending is off by default
 

@@ -5,8 +5,8 @@ import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
 import { builderThinking as thinkingLevel } from "../api/builder.ts";
-import { sesMailer } from "../api/issue-reports.ts";
-import { vaultFromEnv } from "../discord/index.ts";
+import { mailFromEnv } from "../api/mail.ts";
+import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { createNode } from "./node.ts";
@@ -51,9 +51,31 @@ const release = {
 };
 // What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
 // or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars
-// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it, GPT-6 Luna otherwise.
+// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it; else BOT_MODEL when that is GPT-6
+// Luna; else GPT-6 Luna on Azure, OpenAI or OpenRouter, the first listed.
 const profiler = profilerFromEnv(env);
 if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
+// The alert-triage agent's tool server (/ops/triage/mcp, docs/operations/triage-agent.md): only with TRIAGE=on and the
+// camel-triage GitHub App's three credentials. TRIAGE_REPO: where it files issues (qaml-ai/camel-bots). TRIAGE_WRITES:
+// dry-run unless `on` (`off` refuses every write). TRIAGE_DIGEST=email sends the day's digest to OPS_ALERT_TO.
+const triageGitHub = env.GITHUB_APP_ID && env.GITHUB_APP_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY
+  ? { appId: env.GITHUB_APP_ID.trim(), installationId: env.GITHUB_APP_INSTALLATION_ID.trim(), privateKey: env.GITHUB_APP_PRIVATE_KEY.includes("\n") ? env.GITHUB_APP_PRIVATE_KEY : env.GITHUB_APP_PRIVATE_KEY.replace(/\\n/g, "\n"), repo: env.TRIAGE_REPO ?? "qaml-ai/camel-bots" } : undefined;
+// TRIAGE_USER_FAULT_BOTS (3) and TRIAGE_USER_FAULT_HOURS (24): a user's fault gets an issue once that many bots have it,
+// or one has had it that long. Anything but a whole number above zero is ignored.
+const whole = (value: string | undefined) => value && /^[1-9]\d{0,5}$/.test(value.trim()) ? Number(value) : undefined;
+const triageLimits = {
+  ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
+  ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
+  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): an alarm that cleared by itself gets an issue once
+  // it fired that many times in a day, or stayed in ALARM that long.
+  ...(whole(env.TRIAGE_ALARM_BLIP_TIMES) ? { alarmBlipTimes: whole(env.TRIAGE_ALARM_BLIP_TIMES)! } : {}),
+  ...(whole(env.TRIAGE_ALARM_BLIP_MINUTES) ? { alarmBlipMinutes: whole(env.TRIAGE_ALARM_BLIP_MINUTES)! } : {}),
+};
+// TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
+// triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.
+const alarmPrefixes = (env.TRIAGE_ALARM_PREFIXES ?? "").split(",").map(prefix => prefix.trim()).filter(prefix => /^[A-Za-z0-9_.-]{3,100}$/.test(prefix));
+const triageAlarms = alarmPrefixes.length && env.AWS_REGION ? { prefixes: alarmPrefixes, region: env.AWS_REGION } : undefined;
+if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const builderThinking = thinkingLevel(env.BUILDER_THINKING);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
@@ -76,14 +98,16 @@ const node = await createNode({
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
   // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
-  // ISSUE_REPORT_FROM and SES send the watcher's and the owner notices' email.
-  issueReports: {
-    release,
-    ...(env.ISSUE_REPORT_FROM ? { from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
-  },
+  // ISSUE_REPORT_FROM and SES send the watcher's, the owner notices', Get help's and email codes' email, each in the SES
+  // configuration set SES_CONFIGURATION_SET when that is set (its bounces and complaints reach support:
+  // infra/terraform/mail.tf). MAIL=log sends none and logs each one's addresses and subject instead (mail_logged), from
+  // camel-bots@mail.camelai.com by default (src/api/mail.ts, mailFromEnv).
+  issueReports: { release, ...mailFromEnv(env) },
+  // Get help's requests go to HELP_TO (comma separated; support@camelai.com by default).
+  help: { ...(env.HELP_TO ? { to: env.HELP_TO } : {}) },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
-  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel and Illiana by default.
+  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel, Illiana and lettucee by default.
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
@@ -94,6 +118,10 @@ const node = await createNode({
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
+  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
+  // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
+  // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
+  moderationBreaker: breakerLimits(env),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
 });

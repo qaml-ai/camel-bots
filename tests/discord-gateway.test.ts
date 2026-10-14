@@ -32,6 +32,8 @@ function start(options: Partial<ConstructorParameters<typeof Gateway>[0]> = {}) 
 const identifies = () => gw.connections.flatMap((c) => c.received.filter((p) => p.op === 2).map((p) => p.d));
 
 test("identifies every shard with its shard pair and the intents", async () => {
+  // No heartbeats: a shard whose first ack came late (a stalled runner) would identify a second time.
+  gw.heartbeatInterval = 3_600_000;
   const { dispatches, ready } = start();
   await ready;
   await gw.until(() => dispatches.filter((d) => d.t === "READY").length === 2);
@@ -119,6 +121,27 @@ test("a zombie connection (no heartbeat ack) is dropped and resumed", async () =
   gw.ackHeartbeats = true;
   await gw.until(() => resumed);
   assert.ok(gw.connections[1]!.received.some((p) => p.op === 6));
+});
+
+test("a presence set while the session is down is sent once it has resumed", async () => {
+  // No heartbeats: a late ack would have it resume once more, on a third connection.
+  gw.heartbeatInterval = 3_600_000;
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1, presence: { activity: "Counting sheep" } });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  const first = gw.connections[0]!;
+  assert.deepEqual(first.received.find((p) => p.op === 2).d.presence.activities, [{ name: "Custom Status", type: 4, state: "Counting sheep" }]);
+  // Between connections: the old one is closed, the new one not yet opened.
+  gateway.once("reconnecting", () => gateway.setPresence({ activity: "Napping" }));
+  first.ws.terminate();
+  await gw.until(() => gw.connections[1]?.received.some((p) => p.op === 3) ?? false);
+  const second = gw.connections[1]!;
+  assert.deepEqual(second.received.map((p) => p.op).filter((op) => op !== 1), [6, 3], "after the resume, once");
+  assert.deepEqual(second.received.find((p) => p.op === 3).d.activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  assert.equal(first.received.filter((p) => p.op === 3).length, 0);
+  // Up again: a change is sent at once.
+  gateway.setPresence({ activity: "Awake" });
+  await gw.until(() => second.received.filter((p) => p.op === 3).length === 2);
 });
 
 test("a connection that never gets HELLO, or READY after identifying, is dropped and retried", async () => {
@@ -283,6 +306,31 @@ test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failin
   assert.deepEqual(errors.map((error) => (error as Error).message), ["database down"]);
   await handled("MESSAGE_CREATE", { id: snowflake(), channel_id: "200000000000000001", guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content: "hello" });
   assert.deepEqual(events.map((e) => e.bot), ["mochi1"]);
+});
+
+test("a role that could let the app change its name, its own member update and GUILD_CREATE tell the directory (a refused name is tried again)", async () => {
+  const GUILD = "100000000000000001";
+  const SELF = "999000000000000001";
+  const changes: unknown[][] = [];
+  const directory = Object.assign(new MemoryBotDirectory(), { rolesChanged: async (...args: unknown[]) => void changes.push(args) });
+  const handle = gatewayHandler({ directory, self: async () => SELF, dispatch: () => {} });
+  // A role that now has Change Nickname (1 << 26) or Administrator (1 << 3); one with neither can't be what allows it.
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000001", permissions: String((1n << 26n) | (1n << 10n)) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000002", permissions: String(1n << 3n) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000003", permissions: String(1n << 10n) } });
+  await handle("GUILD_ROLE_UPDATE", { guild_id: GUILD, role: { id: "700000000000000004", permissions: "not a number" } });
+  // The app's own member's roles; someone else's member update isn't it.
+  await handle("GUILD_MEMBER_UPDATE", { guild_id: GUILD, user: { id: SELF }, roles: ["700000000000000001", "x"] });
+  await handle("GUILD_MEMBER_UPDATE", { guild_id: GUILD, user: { id: "300000000000000001" }, roles: [] });
+  // A new session's GUILD_CREATE (role changes made while it was away never come); GUILD_UPDATE isn't one.
+  await handle("GUILD_CREATE", { id: GUILD, name: "Cafe" });
+  await handle("GUILD_UPDATE", { id: GUILD, name: "Café" });
+  assert.deepEqual(changes, [
+    [GUILD, { role: "700000000000000001" }],
+    [GUILD, { role: "700000000000000002" }],
+    [GUILD, { roles: ["700000000000000001"] }],
+    [GUILD, null],
+  ]);
 });
 
 test("end to end: a gateway MESSAGE_CREATE becomes a bot's MessageEvent", async () => {

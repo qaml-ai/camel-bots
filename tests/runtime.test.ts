@@ -7,7 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
-import type { BotEvent, BotHost, BotVersion, ScheduleEvent, SqlRow } from "../src/types.ts";
+import type { BotEvent, BotHost, BotVersion, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
@@ -31,6 +33,8 @@ const events = {
   },
   reaction: { ...base, kind: "reaction", action: "add", emoji: "✅", message: { id: "m9", author: "app" } },
   member: { bot: "b1", at: 0, kind: "member", action: "join", guild: "g1", channel: null, user: { id: "u2", name: "bo" }, member: { bot: false, joinedAt: 5 } },
+  messageEdited: { ...base, kind: "messageEdited", message: { id: "m3", content: "fixed", editedAt: 7 } },
+  messageDeleted: { bot: "b1", at: 0, kind: "messageDeleted", guild: "g1", channel: "c1", user: null, messages: ["m4", "m5"] },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -45,6 +49,10 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       send: async (channel, message) => (record("send", channel, message), { id: "s1" }),
       edit: async (channel, id, message) => record("edit", channel, id, message),
       delete: async (channel, id) => record("delete", channel, id),
+      deleteMessage: async (channel, id, options) => record("deleteMessage", channel, id, options),
+      deleteMessages: async (channel, ids, options) => record("deleteMessages", channel, ids, options),
+      dm: async (user, message) => (record("dm", user, message), { id: "d1" }),
+      setNickname: async (guild, user, nick, options) => record("setNickname", guild, user, nick, options),
       react: async (channel, id, emoji) => record("react", channel, id, emoji),
       createThread: async (channel, options) => (record("createThread", channel, options), { id: "t1" }),
       createChannel: async options => (record("createChannel", options), { id: "c9" }),
@@ -54,6 +62,13 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       deleteChannel: async channel => record("deleteChannel", channel),
       fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
       setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
+      getChannel: async channel => (record("getChannel", channel), { id: channel, guild: "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 3, overwrites: [{ role: "g1", allow: [], deny: ["send"] }] }),
+      editChannel: async (channel, edit, options) => record("editChannel", channel, edit, options),
+      lockChannel: async (channel, options) => record("lockChannel", channel, options),
+      unlockChannel: async (channel, options) => record("unlockChannel", channel, options),
+      hideChannel: async (channel, options) => record("hideChannel", channel, options),
+      unhideChannel: async (channel, options) => record("unhideChannel", channel, options),
+      cloneChannel: async (channel, options) => (record("cloneChannel", channel, options), { id: "c10" }),
       kick: async (guild, user, options) => record("kick", guild, user, options),
       ban: async (guild, user, options) => record("ban", guild, user, options),
       unban: async (guild, user, options) => record("unban", guild, user, options),
@@ -258,6 +273,39 @@ test("threads, channels and history cross the bridge to the host; its refusals a
   assert.deepEqual(logs, ["info: caught a bot keeps at most 50 channels"]);
 });
 
+test("a delete of someone else's message fails the same in a preview as live: the bot's catch sees one error, and so does its outcome", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        try { await ctx.discord.delete(event.message.id); } catch (error) { ctx.log("caught", error.name, error.message); }
+        if (event.message.content === "uncaught") await ctx.discord.delete(event.message.id);
+      },
+    };
+  `);
+  const person = (content: string): MessageEvent => ({
+    kind: "message", bot: "b1", guild: "100000000000000001", channel: "200000000000000001", user: { id: "300000000000000001", name: "ada" }, at: 0,
+    message: { id: "900000000000000001", content, mentionsBot: true },
+  });
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "b1", name: "mochi" });
+  // Live refuses before it calls Discord (the ledger says the bot didn't send it), so its REST goes nowhere.
+  const rest = new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" });
+  const hosts = {
+    live: (event: MessageEvent) => new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter(), event }),
+    preview: (event: MessageEvent) => new RecordingDiscordHost(event),
+  };
+  const seen: Record<string, unknown> = {};
+  for (const [name, make] of Object.entries(hosts)) {
+    const deleting = (event: MessageEvent) => { const discord = make(event); return { delete: (channel: string, id: string) => discord.delete(channel, id) }; };
+    const caught = fakeHost({ discord: deleting(person("hi")) });
+    const ok = await run(bot, person("hi"), caught.host);
+    const thrown = await run(bot, person("uncaught"), fakeHost({ discord: deleting(person("uncaught")) }).host);
+    seen[name] = { ok: ok.ok, logs: caught.logs, uncaught: [thrown.ok, thrown.error] };
+  }
+  assert.deepEqual(seen.preview, seen.live);
+  assert.deepEqual((seen.live as { logs: string[] }).logs, ["info: caught Error a bot can only delete its own messages"]);
+});
+
 test("moderation and roles cross the bridge to the host (a Date timeout as an ISO time); its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export const manifest = { moderation: true, roles: true, channels: true };
@@ -339,6 +387,82 @@ test("reactions and members run their handlers; the manifest asks for each exact
   // Both or neither.
   await assert.rejects(bundleBot({ "bot.ts": "export default { reaction() {} };" }, "bot.ts", { pool }), /the reaction handler needs `reactions: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.members: true needs a member handler/);
+});
+
+test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { manageChannels: true };
+    export default {
+      async message(event, ctx) {
+        const channel = await ctx.discord.getChannel(event.channel);
+        await ctx.discord.editChannel(event.channel, { slowmode: 30, topic: null }, { reason: "raid" });
+        await ctx.discord.lockChannel(event.channel, { reason: "raid" });
+        await ctx.discord.unlockChannel(event.channel);
+        await ctx.discord.hideChannel(event.channel);
+        await ctx.discord.unhideChannel(event.channel, { reason: "over" });
+        await ctx.discord.setPermissions(event.channel, { role: event.guild }, { deny: ["send"] }, { reason: "lock" });
+        const copy = await ctx.discord.cloneChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.deleteChannel(event.channel, { reason: "nuke" });
+        await ctx.discord.send(copy.id, channel.name + " " + channel.overwrites[0].deny.join());
+      },
+    };
+  `);
+  assert.equal(bot.manifest.manageChannels, true);
+  const { host, calls } = fakeHost({ discord: { deleteChannel: async (channel, options) => { calls.push(["deleteChannel", channel, options]); } } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["getChannel", "c1"],
+    ["editChannel", "c1", { slowmode: 30, topic: null }, { reason: "raid" }],
+    ["lockChannel", "c1", { reason: "raid" }],
+    ["unlockChannel", "c1", {}],
+    ["hideChannel", "c1", {}],
+    ["unhideChannel", "c1", { reason: "over" }],
+    ["setPermissions", "c1", { role: "g1" }, { deny: ["send"] }],
+    ["cloneChannel", "c1", { reason: "nuke" }],
+    ["deleteChannel", "c1", { reason: "nuke" }],
+    ["send", "c10", "general send"],
+  ]);
+});
+
+test("edits and deletes run their handlers with `edits`; anyone's messages, DMs and nicknames reach the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { edits: true, messages: true, moderation: true };
+    export default {
+      async messageEdited(event, ctx) {
+        await ctx.reply("now: " + event.message.content + " at " + event.message.editedAt);
+        await ctx.discord.deleteMessage(event.message.id, undefined, { reason: "edited into spam" });
+        const { id } = await ctx.discord.dm(event.user.id, "please don't");
+        await ctx.discord.setNickname(event.guild, event.user.id, null);
+        await ctx.discord.setNickname(event.guild, event.user.id, "calm", { reason: "x" });
+        ctx.log("dm", id);
+      },
+      async messageDeleted(event, ctx) {
+        await ctx.discord.deleteMessages(event.messages, "c9");
+        await ctx.discord.send(event.channel, "deleted " + event.messages.join(",") + " " + event.user);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.edits, bot.manifest.messages], [true, true]);
+  const { host, calls, logs } = fakeHost();
+  const edited = await run(bot, events.messageEdited, host);
+  assert.equal(edited.ok, true, edited.error);
+  assert.equal((await run(bot, events.messageDeleted, host)).ok, true);
+  assert.deepEqual(calls, [
+    ["reply", "messageEdited", "now: fixed at 7"],
+    ["deleteMessage", "c1", "m3", { reason: "edited into spam" }],
+    ["dm", "u1", "please don't"],
+    ["setNickname", "g1", "u1", null, {}],
+    ["setNickname", "g1", "u1", "calm", { reason: "x" }],
+    ["deleteMessages", "c9", ["m4", "m5"], {}],
+    ["send", "c1", "deleted m4,m5 null"],
+  ]);
+  assert.deepEqual(logs, ["info: dm d1"]);
+  // `edits` with either handler, or neither.
+  await assert.rejects(bundleBot({ "bot.ts": "export default { messageDeleted() {} };" }, "bot.ts", { pool }), /the messageDeleted handler needs `edits: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { edits: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.edits: true needs a messageEdited or messageDeleted handler/);
+  const one = await bundleBot({ "bot.ts": "export const manifest = { edits: true }; export default { messageEdited() {} };" }, "bot.ts", { pool });
+  assert.deepEqual(one.handlers, ["messageEdited"]);
 });
 
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {
@@ -606,6 +730,23 @@ test("calls a handler did not await still reach the host before the event ends",
   assert.deepEqual(calls, [["reply", "message", "one"], ["react", "c1", "m1", "✅"]]);
 });
 
+test("an image edit a handler did not await: its bytes upload (in chunks), and it is asked, before the event ends; bad input rejects", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        ctx.images.generate({ prompt: "on a beach", images: [{ name: "x.png", data: new Uint8Array(200_000).fill(7) }] });
+        // A rejected promise, not a throw.
+        ctx.images.generate(null).catch(error => ctx.log(error.name));
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["image", { prompt: "on a beach", images: [{ data: new Uint8Array(200_000).fill(7), contentType: "image/png" }] }]]);
+  assert.deepEqual(logs, ["info: TypeError"]);
+});
+
 test("logs are capped by count and size", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`export default { async message(event, ctx) { for (let i = 0; i < 50; i++) ctx.log("line", i, "x".repeat(10000)); } };`);
   const outcome = await run(bot, events.message, fakeHost().host, { logs: 3 });
@@ -847,6 +988,104 @@ test("images for ctx.ai: a message's attachments, images made and bytes, checked
   assert.deepEqual(later.logs.map(line => line.slice("info: ".length)), [
     "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
     "the attachment must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+  ]);
+});
+
+test("images for agents: agent.send takes them as ctx.ai does (attachments, images made, bytes uploaded first, awaited or not), checked", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [photo, kept] = event.message.attachments;
+        const made = await ctx.images.generate({ prompt: "a camel" });
+        await ctx.agent("c1").send("What are these?", { images: [photo, kept, made] });
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        await refuse(() => ctx.agent("c1").send("x", { images: [{ ...kept, url: "https://bots.example/preview-files/pf_other" }] }));
+        await refuse(() => ctx.agent("c1").send("x", { images: photo }));
+        // Not awaited: its bytes upload, and it is sent, before the event ends.
+        ctx.agent("c1").send("And this", { images: [{ name: "x.webp", data: "AQID", contentType: "image/webp" }] });
+      },
+    };
+  `);
+  const photo = { id: "2", name: "image.png", url: "https://cdn.discordapp.com/attachments/c1/2/image.png?ex=1", contentType: "image/png", size: 100 };
+  const kept = { id: "3", name: "image.png", url: `https://bots.example/preview-files/pf_${"a".repeat(32)}`, contentType: "image/jpeg", size: 200 };
+  const event = { ...events.message, message: { ...events.message.message, attachments: [photo, kept] } } satisfies BotEvent;
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.slice(1), [
+    ["agent_send", null, "c1", "What are these?", { images: [
+      { url: photo.url, name: "image.png", contentType: "image/png", size: 100 },
+      { url: kept.url, name: "image.png", contentType: "image/jpeg", size: 200 },
+      { data: new Uint8Array([137, 80, 78, 71, 0]), name: "image-1.png", contentType: "image/png" },
+    ] }],
+    ["agent_send", null, "c1", "And this", { images: [{ data: new Uint8Array([1, 2, 3]), name: "x.webp", contentType: "image/webp" }] }],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "images must be an array of attachments or files",
+  ]);
+});
+
+test("the attachments fetchMessages gave are the event's own from then on (a preview's, on our origin); a link the bot makes up or changes is not", { skip, timeout: 30_000 }, async () => {
+  const picture = { id: "9", name: "cat.png", url: `https://bots.example/preview-files/pf_${"c".repeat(32)}`, contentType: "image/png", size: 4 };
+  const voice = { id: "10", name: "voice-message.ogg", url: `https://bots.example/preview-files/pf_${"d".repeat(32)}`, contentType: "audio/ogg", size: 10, voice: { seconds: 2 } };
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        // Not yet fetched: no attachment of this event.
+        await refuse(() => ctx.ai({ prompt: "Before", images: [${JSON.stringify(picture)}] }));
+        const [message] = await ctx.discord.fetchMessages(event.channel, { limit: 1 });
+        const [picture, voice] = message.attachments;
+        await ctx.ai({ prompt: "Describe it", images: [picture] });
+        await ctx.transcribe(voice);
+        // One made up on our origin, or a fetched one changed, is still refused.
+        await refuse(() => ctx.ai({ prompt: "x", images: [{ ...picture, url: "https://bots.example/preview-files/pf_${"e".repeat(32)}" }] }));
+        message.attachments[0].url = "https://bots.example/preview-files/pf_made_up";
+        await refuse(() => ctx.ai({ prompt: "x", images: [message.attachments[0]] }));
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost({ discord: {
+    fetchMessages: async (channel, options) => {
+      calls.push(["fetchMessages", channel, options]);
+      return [{ id: "8", content: "look", author: { id: "u1", name: "ada", bot: false }, at: 1, attachments: [picture, voice] }];
+    },
+  } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["fetchMessages", "c1", { limit: 1 }],
+    ["ai", { prompt: "Describe it", images: [{ url: picture.url, name: "cat.png", contentType: "image/png", size: 4 }] }],
+    ["transcribe", { url: voice.url, name: "voice-message.ogg", contentType: "audio/ogg", seconds: 2 }, {}],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), Array(3).fill("images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)"));
+});
+
+test("a form's uploads are the event's own (a preview's, on our origin): ctx.ai, ctx.transcribe, ctx.images and agent.send take them", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async interaction(event, ctx) {
+        const [photo] = event.files.photo, [voice] = event.files.voice;
+        await ctx.ai({ prompt: "Describe it", images: [photo] });
+        await ctx.transcribe(voice);
+        await ctx.images.generate({ prompt: "on a beach", images: [photo] });
+        await ctx.agent("c1").send("Look", { images: [photo], audio: [voice] });
+      },
+    };
+  `);
+  const photo = { id: "5", name: "cat.png", url: `https://bots.example/preview-files/pf_${"e".repeat(32)}`, contentType: "image/png", size: 4 };
+  const voice = { id: "6", name: "memo.ogg", url: `https://bots.example/preview-files/pf_${"f".repeat(32)}`, contentType: "audio/ogg", size: 10 };
+  const event = { ...events.interaction, customId: "apply", modal: "apply", fields: {}, files: { photo: [photo], voice: [voice] } } satisfies BotEvent;
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const image = { url: photo.url, name: "cat.png", contentType: "image/png", size: 4 }, audio = { url: voice.url, name: "memo.ogg", contentType: "audio/ogg" };
+  assert.deepEqual(calls, [
+    ["ai", { prompt: "Describe it", images: [image] }],
+    ["transcribe", audio, {}],
+    ["image", { prompt: "on a beach", images: [{ url: photo.url }] }],
+    ["agent_send", null, "c1", "Look", { images: [image], audio: [audio] }],
   ]);
 });
 

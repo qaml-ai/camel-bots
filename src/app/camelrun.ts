@@ -53,8 +53,29 @@ export interface RunResult {
  */
 export interface CamelRunModel { id: string; available?: boolean; reasoning?: boolean; maxTokens?: number; cost?: { input?: number; output?: number } }
 
+/**
+ * One row of camelRun's meter (GET /v1/usage): a UTC day's (YYYY-MM-DD) spend on one model, of one kind (turn: agents'
+ * own responses; compaction: summaries of older context; transcription; image). `cost` is what the monthly cap counts
+ * (provider-reported, or a catalog estimate); `platformCost` the part on camelRun's keys, paid from credit.
+ */
+export interface UsageDay {
+  day: string; model: string; kind: string; cost: number; platformCost?: number;
+  responses?: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
+}
+
+/** The rows' cost in `now`'s UTC month. */
+export const monthTotal = (days: UsageDay[], now = new Date()) => {
+  const month = now.toISOString().slice(0, 7);
+  return days.filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+};
+
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
+
+/** An agent's file path as it may be asked for: under /workspace or /bot, with no empty, "." or ".." segment. */
+export const AGENT_FILE_PATH = /^\/(workspace|bot)(\/(?!\.\.?(\/|$))[^/\0]+)+$/;
+/** `path` when it is one (AGENT_FILE_PATH), else null. */
+export const agentFilePath = (path: unknown): string | null => typeof path === "string" && path.length <= 1024 && AGENT_FILE_PATH.test(path) ? path : null;
 
 export class CamelRun {
   private readonly config: CamelRunConfig;
@@ -80,13 +101,37 @@ export class CamelRun {
 
   /**
    * Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request.
-   * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model).
+   * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model);
+   * bytes go with the message, as base64 (4 MiB across its files).
    */
   prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
-    files?: Array<{ url: string; name?: string; contentType?: string }>;
-  }) {
-    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: input }) as Promise<RequestRecord>;
+    files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
+    /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
+    history?: "none";
+  }, signal?: AbortSignal) {
+    const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
+    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
+  }
+
+  /** The tenant the API key is (GET /v1/me): what tool servers accept identity tokens of. */
+  async tenant(signal?: AbortSignal): Promise<string> {
+    return (await this.call<{ tenant: string }>("GET", "/v1/me", { ...(signal ? { signal } : {}) }))!.tenant;
+  }
+
+  /** The id of the agent made with `key`, or null when there is none. */
+  async agentId(key: string, signal?: AbortSignal): Promise<string | null> {
+    return (await this.call<{ id: string }>("GET", `/v1/agents/${encodeURIComponent(key)}/credentials`, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
+  }
+
+  /** The id of the definition the agent was made from, or null (no agent, or none). */
+  async agentDefinition(agentId: string, signal?: AbortSignal): Promise<string | null> {
+    return (await this.call<{ definition?: { id?: string } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) }))?.definition?.id ?? null;
+  }
+
+  /** Set the agent's spend limit afresh: it counts from zero from now on. */
+  async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
+    await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
@@ -119,16 +164,36 @@ export class CamelRun {
   }
 
   /**
-   * A file the agent presented: through its signed link (`file_presented`'s url), else the agent's files with the
-   * node's key. At most `maxBytes`, or it throws.
+   * A file the agent presented (or a look's card sets): through its signed link (`file_presented`'s url), else (none, or
+   * refused: links last 15 minutes) a link signed for it now with the node's key (POST /v1/agents/:id/links), by the path
+   * the agent sees it at. That path is the model's to give: only one under /workspace or /bot, with no "." or ".."
+   * segment, is asked for (AGENT_FILE_PATH, as Builder.agentFile takes them). At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
-    const response = file.url
-      ? await (this.config.fetch ?? fetch)(new URL(file.url, this.config.url), { signal: AbortSignal.timeout(30_000) })
-      : await (this.config.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(agentId)}/files/${file.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`, this.config.url), {
-        headers: { authorization: `Bearer ${this.config.apiKey}` }, signal: AbortSignal.timeout(30_000),
-      });
-    if (!response.ok) throw new CamelRunError(response.status, `camelRun answered ${response.status} for a presented file`);
+    const doFetch = this.config.fetch ?? fetch;
+    const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
+    const signFor = agentFilePath(file.path);
+    const tries: Array<() => Promise<Response>> = [
+      ...(file.url ? [() => doFetch(new URL(file.url!, this.config.url), { signal: AbortSignal.timeout(30_000) })] : []),
+      ...(signFor ? [async () => {
+        const signed = await doFetch(new URL(`${agent}/links`, this.config.url), {
+          method: "POST", headers: { authorization: `Bearer ${this.config.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ path: signFor }),
+          redirect: "manual", signal: AbortSignal.timeout(15_000),
+        });
+        const link = signed.ok ? await signed.json().catch(() => null) as { url?: unknown } | null : null;
+        if (typeof link?.url !== "string") return signed;
+        // Fetched without the key: a signed link needs none.
+        return doFetch(new URL(link.url, this.config.url), { signal: AbortSignal.timeout(30_000) });
+      }] : []),
+    ];
+    if (!tries.length) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
+    let response: Response | null = null;
+    for (const attempt of tries) {
+      response = await attempt().catch(() => null);
+      if (response?.ok) break;
+      await response?.body?.cancel().catch(() => {});
+    }
+    if (!response?.ok) throw new CamelRunError(response?.status ?? 502, `camelRun answered ${response?.status ?? "nothing"} for a presented file`);
     if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
     const data = new Uint8Array(await response.arrayBuffer());
     if (data.byteLength > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
@@ -145,11 +210,27 @@ export class CamelRun {
     });
   }
 
-  /** The tenant's model spend this UTC month in USD (GET /v1/usage, summed from the month's first day): what its monthly cap counts. */
-  async monthSpend(now = new Date()): Promise<number> {
-    const month = now.toISOString().slice(0, 7);
-    const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
-    return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  /**
+   * The tenant's AI spend per UTC day, model and kind over the last `days` (1 to 365), today's so far included (GET
+   * /v1/usage): what its monthly cap counts (`monthTotal` sums the month's). Per day and model only: camelRun's meter
+   * says nothing of which agent spent it.
+   */
+  async usage(days: number): Promise<UsageDay[]> {
+    const count = Math.min(365, Math.max(1, Math.floor(days)));
+    // A year of it (read once) is a long answer: two minutes, against the usual 40 s.
+    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v1/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
+    return usage?.days ?? [];
+  }
+
+  /**
+   * What the agent's spend limit has counted since it was last set (GET /v1/agents/:id's `spendLimit.spent`): 0 with no
+   * limit, null when camelRun has no such agent. Given up on after 15 s, or on `signal`.
+   */
+  async agentSpent(agentId: string, signal?: AbortSignal): Promise<number | null> {
+    const agent = await this.call<{ spendLimit?: { spent?: number } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, {
+      ok404: true, signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
+    });
+    return agent ? Number(agent.spendLimit?.spent ?? 0) : null;
   }
 
   /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */

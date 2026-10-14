@@ -144,6 +144,16 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.deepEqual([again.searchParams.get("guild_id"), again.searchParams.get("disable_guild_select")], [GUILD, null]);
   const locked = await link(`?guildId=${OTHER_GUILD}`);
   assert.deepEqual([locked.searchParams.get("guild_id"), locked.searchParams.get("disable_guild_select")], [OTHER_GUILD, "true"]);
+  // Another camel bot in that server, a moderation bot: the link asks for its permissions too, since camel is in the
+  // server already and Discord sets its role there to exactly what is ticked. Where that bot isn't, only this one's.
+  const mod = "b00000000000000d1";
+  await pool().query("insert into app_bots (bot, owner) values ($1, $2)", [mod, USERS.bo.id]);
+  await pool().query("insert into discord_bots (bot, name) values ($1, 'mod')", [mod]);
+  await pool().query(`insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{"moderation": true}')`, [mod]);
+  await pool().query("insert into discord_bindings (guild, bot, channels) values ($1, $2, '{}')", [GUILD, mod]);
+  assert.equal((await link()).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS));
+  assert.equal((await link(`?guildId=${OTHER_GUILD}`)).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS));
+  for (const table of ["discord_bindings", "bot_versions", "discord_bots", "app_bots"]) await pool().query(`delete from ${table} where bot = $1`, [mod]);
 
   // Already in the server, the same link only adds a channel: no new release when it's live.
   install = { guild: GUILD, webhook: { id: "700000000000000002", token: "t2", channel_id: PLAYGROUND, guild_id: GUILD } };
@@ -207,7 +217,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
 
   // Remove from a channel, and add it back, from Discord.
   assert.deepEqual((await camel("remove", "", USERS.bo, { type: InteractionType.AUTOCOMPLETE, channel: PLAYGROUND })).choices, [{ name: "counter-bot", value: bot.id }]);
-  assert.equal((await camel("remove", bot.id, USERS.bo, { channel: PLAYGROUND })).content, `counter-bot left <#${PLAYGROUND}>.`);
+  assert.equal((await camel("remove", bot.id, USERS.bo, { channel: PLAYGROUND })).content, `counter-bot left <#${PLAYGROUND}>. It's still in its other channels in this server.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL]);
   assert.equal((await camel("add", bot.id, USERS.ana, { channel: PLAYGROUND })).content, `counter-bot is in <#${PLAYGROUND}> now. Type / here to use its commands.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
@@ -258,4 +268,8 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   ownSecret = "own-client-secret-0123456789";
   await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret });
   assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).body.clientSecret, false);
+
+  // `/camel remove` in its last channel there: it's out of the server, and its own app stays a member.
+  assert.equal((await camel("remove", tally.id, USERS.bo)).content, `${tally.name} left <#${GENERAL}>, its last channel in this server. Its own Discord app, Tally, stays in the server.`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${tally.id}`)).body.bindings, []);
 });

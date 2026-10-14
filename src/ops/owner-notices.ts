@@ -1,5 +1,9 @@
 import type { Db } from "../db.ts";
+import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
+import { camelBotsFrom } from "../api/mail.ts";
+import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
+import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
@@ -10,7 +14,7 @@ import { clip } from "./events.ts";
  * off: disabled; its gateway offline or reconnecting) is an incident (app_incidents) until it is ready and connected
  * again. One deleted on Discord isn't: its owner deleted it, and the bot's page says to remove it (its incident, if
  * one was open, closes quietly). Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
- * have their verified address. When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
+ * have a verified address (their effective email: one they added and confirmed, else Discord's). When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
  *
  * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
  * told now, by which channel (the operator API's /ops/notices; scripts/ops.ts notices).
@@ -65,13 +69,28 @@ export const portalUrl = (app: string) => `https://discord.com/developers/applic
 /** The bot's page on camel bots with its token card open (web/src/router.tsx: `fix=token`). */
 export const tokenPageUrl = (publicUrl: string, bot: string) => new URL(`/bots/${bot}?fix=token`, publicUrl).toString();
 
-/** What the owner is told when the app went down: one text for a DM and an email (the email adds a subject). */
-export function offlineNotice(down: Pick<DownApp, "app" | "appName" | "bot" | "botName" | "reason" | "detail">, publicUrl: string): { subject: string; text: string } {
+/** A notice: the same text for a DM and an email, the email's subject, and its HTML (src/api/user-email.ts). */
+export interface Notice { subject: string; text: string; html: string }
+
+/** The email's footer under every notice: why they got it, and how to stop it. */
+const noticeFooter = (botName: string, publicUrl: string): Content[] => [
+  `You get this because you run @${botName} on camel bots.`,
+  join("To stop these messages, open ", link(publicUrl, "camel bots"), ", click your avatar, and turn off \u201cTell me when a bot goes offline\u201d."),
+];
+/** The bot's Discord app and how it is: an offline or back-online notice's embed (the headline names the bot). */
+const appFields = (appName: string, status: string): EmbedField[] => [{ name: "Discord app", value: appName }, { name: "Status", value: status }];
+
+/** What the owner is told when the app went down: one text for a DM and an email (the email adds a subject and HTML). */
+export function offlineNotice(down: Pick<DownApp, "app" | "appName" | "bot" | "botName" | "reason" | "detail">, publicUrl: string): Notice {
   const page = new URL(`/bots/${down.bot}`, publicUrl).toString();
   const footer = `You get this because you run @${down.botName} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`;
+  const at = `@${down.botName}`;
+  const email = (subject: string, preheader: string, body: string[]) =>
+    userEmail({ title: subject, preheader, publicUrl, body: [statusPill("offline"), heading(`${at} is offline`), ...body], footer: noticeFooter(down.botName, publicUrl) });
   if (down.reason === "needs_token") {
+    const subject = `@${down.botName} is offline: Discord reset ${down.appName}'s token`;
     return {
-      subject: `@${down.botName} is offline: Discord reset ${down.appName}'s token`,
+      subject,
       text: [
         `Your bot @${down.botName} is offline: Discord reset the bot token of your app ${down.appName}. That usually means the token was posted somewhere Discord scans (a Discord message, a public GitHub repo, a paste site), or someone clicked Reset Token.`,
         "",
@@ -83,35 +102,111 @@ export function offlineNotice(down: Pick<DownApp, "app" | "appName" | "bot" | "b
         "",
         footer,
       ].join("\n"),
+      html: email(subject, `Discord reset the bot token of ${down.appName}. Two steps bring it back.`, [
+        paragraph(join("Discord reset the bot token of your app ", strong(down.appName), ". That usually means the token was posted somewhere Discord scans (a Discord message, a public GitHub repo, a paste site), or someone clicked Reset Token.")),
+        embed({ color: COLORS.red, fields: [appFields(down.appName, "Needs a new token")] }, 32),
+        subheading("To bring it back", 14),
+        steps([
+          join(link(portalUrl(down.app), "Reset the token"), " on Discord\u2019s developer site and copy the new one."),
+          "Paste it securely on your bot\u2019s page.",
+        ]),
+        button(tokenPageUrl(publicUrl, down.bot), "Give it a new token"),
+        callout(COLORS.amber, join(strong("Keep it secret."), " Never paste your token in Discord or in a chat.")),
+      ]),
     };
   }
   if (down.reason === "disabled") {
+    const subject = `@${down.botName} is offline: ${down.appName} is turned off`;
     return {
-      subject: `@${down.botName} is offline: ${down.appName} is turned off`,
+      subject,
       text: [
         `Your bot @${down.botName} is offline: its Discord app ${down.appName} is turned off on camel bots.`,
         `Switch it to another app on its page: ${page}`,
         "",
         footer,
       ].join("\n"),
+      html: email(subject, `Its Discord app ${down.appName} is turned off on camel bots.`, [
+        paragraph(join("Its Discord app ", strong(down.appName), " is turned off on camel bots. Switch it to another app on its page.")),
+        embed({ color: COLORS.red, fields: [appFields(down.appName, "Turned off")] }, 32),
+        button(page, `Open ${down.botName}`),
+      ]),
     };
   }
+  const subject = `@${down.botName} is offline`;
   return {
-    subject: `@${down.botName} is offline`,
+    subject,
     text: [
       `Your bot @${down.botName} has been offline for a while: its Discord app ${down.appName} can't connect to Discord${down.detail ? ` (${down.detail})` : ""}. camel bots keeps reconnecting it.`,
       `Its page says what's wrong and what to do: ${page}`,
       "",
       footer,
     ].join("\n"),
+    html: email(subject, `Its Discord app ${down.appName} can't connect to Discord. camel bots keeps reconnecting it.`, [
+      paragraph(join("It has been offline for a while: its Discord app ", strong(down.appName), " can\u2019t connect to Discord. camel bots keeps reconnecting it.")),
+      embed({ color: COLORS.red, fields: [appFields(down.appName, "Can\u2019t connect"), ...(down.detail ? [[{ name: "What Discord said", value: down.detail }]] : [])] }, 32),
+      paragraph("Its page says what\u2019s wrong and what to do."),
+      button(page, `Open ${down.botName}`),
+    ]),
   };
 }
 
-/** What whoever was told hears once it's back. */
-export function recoveredNotice(down: { botName: string; appName: string }, publicUrl: string): { subject: string; text: string } {
+/** What whoever was told hears once it's back. `bot`: its page is the email's button (else the app's home). */
+export function recoveredNotice(down: { bot?: string; botName: string; appName: string }, publicUrl: string): Notice {
+  const subject = `@${down.botName} is back online`;
+  const page = down.bot ? new URL(`/bots/${down.bot}`, publicUrl).toString() : publicUrl;
   return {
-    subject: `@${down.botName} is back online`,
+    subject,
     text: `Your bot @${down.botName} is back online (${down.appName}). Nothing more to do.\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,
+    html: userEmail({
+      title: subject, preheader: `It's connected to Discord again through ${down.appName}. Nothing more to do.`, publicUrl,
+      body: [
+        statusPill("online"),
+        heading(`@${down.botName} is back online`),
+        paragraph(join("It\u2019s connected to Discord again through its app ", strong(down.appName), ". Nothing more to do.")),
+        embed({ color: COLORS.green, fields: [appFields(down.appName, "Online")] }, 32),
+        button(page, `Open ${down.botName}`),
+      ],
+      footer: noticeFooter(down.botName, publicUrl),
+    }),
+  };
+}
+
+/**
+ * What the owner of a bot whose moderation breaker tripped is told (src/discord/breaker.ts): once per trip, by DM and
+ * email, one try each (moderation_breakers.notified_at and notice).
+ */
+export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): Notice {
+  const until = `${trip.until.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const subject = `@${bot.name}: its ${stoppedActions()} are stopped until ${until}`;
+  const page = new URL(`/bots/${bot.id}`, publicUrl).toString();
+  const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+  return {
+    subject,
+    text: [
+      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`,
+      "",
+      `If a command or a loop went wrong, its logs show each action: ${page} (camel-builder can fix it). If you meant it, it works again after that time.`,
+      "",
+      `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,
+    ].join("\n"),
+    html: userEmail({
+      title: subject, preheader: `Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`, publicUrl,
+      body: [
+        statusPill("stopped"),
+        heading(`@${bot.name} went past its limit`),
+        paragraph("camel bots paused some of its actions to protect your server from a runaway bot. Everything else it does still works."),
+        embed({
+          color: COLORS.amber,
+          fields: [
+            [{ name: "Why", value: capital(tripReason(trip, windowMin)) }],
+            [{ name: `Refused until ${until}`, value: capital(stoppedActions()) }],
+          ],
+        }, 32),
+        paragraph("If a command or a loop went wrong, its logs show each action, and camel-builder can fix it. If you meant it, it works again after that time."),
+        button(page, `See ${bot.name}\u2019s logs`),
+      ],
+      footer: noticeFooter(bot.name, publicUrl),
+    }),
   };
 }
 
@@ -147,6 +242,9 @@ export interface PlannedNotice {
 
 /** `ana@example.com` as `a**@example.com`: enough to tell addresses apart, not to read them. */
 export const maskEmail = (address: string) => address.replace(/^(.)([^@]*)@/, (_all, first: string, rest: string) => `${first}${"*".repeat(Math.min(rest.length, 6))}@`);
+
+/** A notice as `plan` shows it: its subject and text. */
+const textOf = ({ subject, text }: Notice) => ({ subject, text });
 
 /** Whether a channel is done with: an attempt that wasn't a failure, or as many failures as are tried. */
 const finished = (results: string[]) => results.some(result => result !== "failed") || results.length >= NOTICE_LIMITS.attempts;
@@ -190,7 +288,7 @@ export class OwnerNotices {
     }
     const { down, opened, resolved } = await this.track();
     let sent = 0;
-    if (this.options.send) sent = await this.deliver();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -224,7 +322,7 @@ export class OwnerNotices {
     const { db, publicUrl } = this.options;
     let sent = 0;
     const { rows: due } = await db.query(`
-      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, u.email, u.notify_offline
+      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.resolved_at is null and i.since < now() - make_interval(mins => $1)`, [NOTICE_LIMITS.downMin]);
     for (const row of due) {
@@ -239,7 +337,7 @@ export class OwnerNotices {
     }
     // Back online: each channel that was told it went offline, once.
     const { rows: back } = await db.query(`
-      select i.id, i.app, i.owner, a.name as app_name, d.name as bot_name, u.email, u.notify_offline
+      select i.id, i.app, i.owner, i.bot, a.name as app_name, d.name as bot_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.recovered and i.resolved_at > now() - interval '1 day'
         and exists (select 1 from owner_notices n where n.incident = i.id and n.kind = 'offline' and n.result = 'sent')`);
@@ -248,8 +346,42 @@ export class OwnerNotices {
       const [told, tried] = await Promise.all([this.tries(row.id, "offline"), this.tries(row.id, "recovered")]);
       for (const channel of ["dm", "email"] as const) {
         if (!told[channel].includes("sent") || finished(tried[channel]) || (channel === "email" && (!row.email || !this.options.mail))) continue;
-        if (await this.attempt(row.id, row.owner, row.app, "recovered", channel, recoveredNotice({ botName: row.bot_name, appName: row.app_name }, publicUrl), row.email)) sent++;
+        if (await this.attempt(row.id, row.owner, row.app, "recovered", channel, recoveredNotice({ bot: row.bot, botName: row.bot_name, appName: row.app_name }, publicUrl), row.email)) sent++;
       }
+    }
+    return sent;
+  }
+
+  /**
+   * Tell the owner of each bot whose moderation breaker tripped (in the last day), once per trip: claimed first, so a
+   * crash never tells them twice, then a DM and an email, one try each. How many went.
+   */
+  async deliverBreakers(): Promise<number> {
+    const { db, publicUrl, mail } = this.options;
+    const { rows } = await db.query(`
+      update moderation_breakers m set notified_at = now()
+      from discord_bots d, app_bots b, users u
+      where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
+      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
+    let sent = 0;
+    for (const row of rows) {
+      const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
+      const results: string[] = [];
+      for (const channel of ["dm", "email"] as const) {
+        if (channel === "email" && (!row.email || !mail)) continue;
+        if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
+        try {
+          if (channel === "dm") await this.dm(row.owner, notice.text);
+          else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
+          results.push(`${channel}: sent`);
+          sent++;
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel }));
+        } catch (error) {
+          results.push(`${channel}: ${clip(error, 120)}`);
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel, error: clip(error, 200) }));
+        }
+      }
+      await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
     }
     return sent;
   }
@@ -274,10 +406,10 @@ export class OwnerNotices {
   }
 
   /** Send one notice and record how it went. Whether it was sent. */
-  private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: { subject: string; text: string }, email: string | null): Promise<boolean> {
+  private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: Notice, email: string | null): Promise<boolean> {
     try {
       if (channel === "dm") await this.dm(user, notice.text);
-      else await this.options.mail!.mailer.send({ to: [email!], from: this.options.mail!.from, subject: notice.subject, text: `${notice.text}\n` }, AbortSignal.timeout(15_000));
+      else await this.options.mail!.mailer.send({ to: [email!], from: camelBotsFrom(this.options.mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
       await this.record(incident, user, app, kind, channel, "sent", null);
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
       return true;
@@ -328,7 +460,7 @@ export class OwnerNotices {
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
     for (const app of down) {
-      const { rows: [user] } = await db.query("select name, email, notify_offline from users where id = $1", [app.owner]);
+      const { rows: [user] } = await db.query(`select u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline from users u where u.id = $1`, [app.owner]);
       const { rows: [incident] } = await db.query("select id, since from app_incidents where app = $1 and resolved_at is null", [app.app]);
       const since: Date = incident?.since ?? app.since;
       const tried = incident ? await this.tries(incident.id, "offline") : { dm: [], email: [] };
@@ -349,7 +481,7 @@ export class OwnerNotices {
           : finished(tried.email) ? { state: "done", result: tried.email.join(", "), address }
           : emailSkip ? { state: "skipped", result: emailSkip, address }
           : { state: "would_send", address },
-        message: offlineNotice(app, publicUrl),
+        message: textOf(offlineNotice(app, publicUrl)),
       });
     }
     return { sending: this.options.send, notices };

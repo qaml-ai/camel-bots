@@ -78,10 +78,12 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const bot = (await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
 
   // What publishing would release: everything, as nothing is live; after a release, nothing.
-  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/changes`)).body, { live: null, nextVersion: 1, files: [{ path: "bot.ts", change: "added" }], capabilities: [] });
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/changes`)).body, {
+    live: null, nextVersion: 1, files: [{ path: "bot.ts", change: "added" }], capabilities: [], commands: { added: ["hello"], removed: [] },
+  });
   assert.equal((await api(bo, "GET", `/api/bots/${bot}/changes`)).status, 404);
   assert.equal((await api(ana, "POST", `/api/bots/${bot}/release`, {})).status, 200);
-  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/changes`)).body, { live: 1, nextVersion: 2, files: [], capabilities: [] });
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/changes`)).body, { live: 1, nextVersion: 2, files: [], capabilities: [], commands: { added: [], removed: [] } });
 
   // GET /bots/:id/add signed out: sign in first, then back to it, then Discord's one screen.
   const signInFirst = await go(`/bots/${bot}/add`);

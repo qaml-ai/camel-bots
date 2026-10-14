@@ -4,6 +4,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
+import { promptRefusal } from "./camelrun.ts";
 
 export interface FakeTurn {
   agent: FakeAgent;
@@ -36,8 +37,9 @@ export async function fakeAgentRuntime() {
   const state = {
     /** What each turn does; by default it answers "ok". */
     script: (async turn => { await turn.say("ok"); return { reply: "ok", costUsd: 0.001 }; }) as Script,
-    /** Answer prompts with this status instead (402, 429…). */
+    /** Answer prompts with this status instead (402, 429…), and these words ("refused" by default). */
     refusePrompt: 0,
+    refuseError: "refused",
     /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
     transcription: null as null | { status: number; body: unknown },
     /** POST /v1/images answers this status and body (a 4-byte "PNG" of the asked size by default). */
@@ -83,6 +85,11 @@ export async function fakeAgentRuntime() {
       if (!file) return send(404, { error: "No such file" });
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(file);
+    }
+    // A link signed now to one of an agent's files, by the path it sees (an operator's call): at /signed<path>.
+    if (req.method === "POST" && /^\/v1\/agents\/[^/]+\/links$/.test(path)) {
+      if (!state.files.has(String(body?.path))) return send(404, { error: "No such file" });
+      return send(201, { url: `/signed${String(body.path).split("/").map(encodeURIComponent).join("/")}`, method: "GET", path: body.path, expiresAt: Date.now() + 900_000 });
     }
     if (req.method === "POST" && path === "/v1/transcriptions") {
       if (state.transcription) return send(state.transcription.status, state.transcription.body);
@@ -130,7 +137,10 @@ export async function fakeAgentRuntime() {
       return send(200, { aborted: true, cancelled: [] });
     }
     if (agent && req.method === "POST" && match![2] === "/prompt") {
-      if (state.refusePrompt) return send(state.refusePrompt, { error: "refused", code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
+      if (state.refusePrompt) return send(state.refusePrompt, { error: state.refuseError, code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
+      // What camelRun refuses of a prompt: text (but for audio it transcribes), its files' shapes and inline bytes.
+      const refused = promptRefusal(body);
+      if (refused) return send(refused.status, { error: refused.error, code: refused.code });
       const requestId = body.requestId;
       if (!requests.has(requestId)) {
         requests.set(requestId, { state: "running" });

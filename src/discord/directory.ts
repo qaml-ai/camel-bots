@@ -7,6 +7,7 @@
 
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
+import type { BreakerTrip } from "./breaker.ts";
 import type { GuildDetails } from "./guilds.ts";
 import { BOT_ID } from "./validate.ts";
 import type { ChannelVisibility } from "./visibility.ts";
@@ -99,6 +100,12 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
   /**
+   * The shared app's roles in a server, or a role's permissions there, may have changed (from the gateway: a role that
+   * now has Change Nickname, its own member's roles, or GUILD_CREATE: `change` null): a name Discord refused there is
+   * tried again (server-profiles.ts, retryRefusedName).
+   */
+  rolesChanged?(guild: Snowflake, change: { role: Snowflake } | { roles: Snowflake[] } | null): Promise<void>;
+  /**
    * Which channels an app's gateway sent obfuscated (it can't view them) and which in full (visibility.ts), for the
    * channels bots are added to: `app` null for the shared app.
    */
@@ -144,6 +151,8 @@ export interface ModerationAction {
   /** Its user, role or channel. */
   target: Snowflake;
   reason: string | null;
+  /** How many things it destroys, for the breaker (breaker.ts): 1 unless said, a bulk delete's messages. */
+  n?: number;
 }
 
 /** The moderation and role actions bots take (migrations/039_discord_moderation.sql): once per key, and their record. */
@@ -153,6 +162,15 @@ export interface ModerationActions {
   finishAction(bot: string, key: string): Promise<void>;
   /** Discord refused it: forget the key while it isn't done. */
   abortAction(bot: string, key: string): Promise<void>;
+  /**
+   * How many things (`n`, summed) a bot's `actions` destroyed in the last `windowMs`, done or under way. Those from
+   * before its breaker last lifted don't count again.
+   */
+  destroyed(bot: string, actions: string[], windowMs: number): Promise<number>;
+  /** A bot's breaker (breaker.ts), while it is tripped. */
+  breaker(bot: string): Promise<BreakerTrip | null>;
+  /** Trip a bot's breaker for `cooloffMs`; one already tripped stays as it is. */
+  tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip>;
 }
 
 export class BindingConflict extends Error {
@@ -222,6 +240,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #created = new Map<string, Map<string, CreatedChannel & { deleted?: true }>>();
   /** bot → key → action taken */
   readonly actions = new Map<string, Map<string, ModerationAction & { done: boolean; at: number }>>();
+  /** bot → its breaker's latest trip */
+  readonly breakers = new Map<string, BreakerTrip>();
   readonly #maxSent: number;
 
   constructor({ maxSent = 10_000 } = {}) {
@@ -419,5 +439,24 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async abortAction(bot: string, key: string) {
     if (this.actions.get(bot)?.get(key)?.done === false) this.actions.get(bot)!.delete(key);
+  }
+
+  async destroyed(bot: string, actions: string[], windowMs: number) {
+    const lifted = this.breakers.get(bot)?.until.getTime() ?? 0;
+    const since = Math.max(Date.now() - windowMs, lifted <= Date.now() ? lifted : 0);
+    return [...(this.actions.get(bot)?.values() ?? [])].filter(row => actions.includes(row.action) && row.at > since).reduce((sum, row) => sum + (row.n ?? 1), 0);
+  }
+
+  async breaker(bot: string) {
+    const trip = this.breakers.get(bot);
+    return trip && trip.until.getTime() > Date.now() ? trip : null;
+  }
+
+  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number) {
+    const open = await this.breaker(bot);
+    if (open) return open;
+    const tripped = { ...trip, until: new Date(Date.now() + cooloffMs) };
+    this.breakers.set(bot, tripped);
+    return tripped;
   }
 }

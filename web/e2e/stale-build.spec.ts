@@ -6,7 +6,9 @@ import { expect, test } from "@playwright/test";
  * for anew; if it still can't show, it says camel bots was just updated instead of the router's bare error.
  */
 
-const chunk = /\/assets\/add-to-discord-[^/]+\.js$/;
+// The bot page's own file, named after its source (router.tsx imports it by name): a file the bundler shares between
+// pages is named by whichever pages share it, and a test that waits on a name no build has passes by showing the page.
+const chunk = /\/assets\/bot-page-[^/]+\.js$/;
 const missing = { status: 404, body: "not found", headers: { "cache-control": "no-store" } };
 
 test("a code file of another build: the page loads again once, then shows or says camel bots was updated", async ({ page, browserName }) => {
@@ -20,6 +22,7 @@ test("a code file of another build: the page loads again once, then shows or say
   const shown = page.getByRole("heading", { level: 2, name: "penny", exact: true });
   const updated = page.getByRole("alert").getByRole("heading", { name: "camel bots was just updated" });
   await expect(browserName === "webkit" ? shown.or(updated) : shown).toBeVisible({ timeout: 15_000 });
+  expect(misses, "the build has no such file: the page was never missing one").toBeLessThan(1);
   // Loaded again once at most (Chrome's own second ask may already find the file), and the address is the page's own
   // again.
   const again = new Set(loads.filter((url) => url.includes("_fresh=")));

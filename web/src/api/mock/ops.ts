@@ -1,18 +1,23 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
+import {
+  ApiError, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsFinding,
+  type OpsHealth, type OpsHour, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
+} from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
  * screenshots and tests see the same page). The mock's person is on the team only with `?mockOps=team` (this page
  * load); without, they aren't (403), as most people aren't. `fail`: on the team, but every tool fails; `slow`: they
  * take a few seconds; `fresh`: just after a release, before the profiler's first rounds and the servers' first count
- * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet).
+ * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet); `busy`: a week like
+ * production's, with many bots flagged by the profiler and many more people stuck.
  */
 export const opsMode = new URLSearchParams(window.location.search).get("mockOps");
 /** Whether the mock's person is on the team (OPS_MCP_USERS). */
-export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old";
+export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy";
 const fresh = opsMode === "fresh";
-/** `old`: a server from before the newest tools (cohorts): they answer 404, as a half-done deploy's would. */
+const busy = opsMode === "busy";
+/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers): they answer 404, as a half-done deploy's would. */
 const old = opsMode === "old";
 
 const HOUR = 3_600_000;
@@ -93,7 +98,10 @@ function insightsOf(bots: OpsBot[], now: number): OpsBotInsights {
     }
     const behind = index % 6 === 5 && live > 1 ? 1 : 0;
     const profiled = { ...base, profiled_version: live - behind, stale: behind > 0, features: take.features, profiled_at: iso(now - (index * 37 + 11) * 60_000) };
-    if (index === 9) return { ...profiled, category: null, tags: [], summary: null, risk: "review", risk_reasons: ["model_refused"], status: "refused" };
+    if (index === 9 || (busy && !bot.team && index % 7 === 2)) return { ...profiled, category: null, tags: [], summary: null, risk: "review", risk_reasons: ["model_refused"], status: "refused" };
+    // A busy week's: most of the rest flagged, for one reason or two.
+    const flagged = busy && !bot.team && index % 7 !== 0 ? BUSY_REASONS[index % BUSY_REASONS.length] : null;
+    if (flagged) return { ...profiled, category: take.category, tags: take.tags, summary: take.summary, risk: "review", risk_reasons: flagged, status: "done" };
     // A failed try keeps the insight before it, a version behind and stale, as the server keeps it.
     if (index === 13) {
       return { ...profiled, profiled_version: Math.max(live - 1, 1), stale: true, category: take.category, tags: take.tags, summary: take.summary, risk: take.review ? "review" : "none", risk_reasons: take.review ?? [], status: "failed" };
@@ -103,6 +111,9 @@ function insightsOf(bots: OpsBot[], now: number): OpsBotInsights {
   rows.sort((a, b) => Number(b.risk === "review") - Number(a.risk === "review") || (b.profiled_at ?? "").localeCompare(a.profiled_at ?? ""));
   return { rows, summary: { month: new Date(now).toISOString().slice(0, 7), spent_usd: 0.3412, cap_usd: 20 } };
 }
+
+/** What a busy week's flagged bots are flagged for, in turn. */
+const BUSY_REASONS = [["spam"], ["steals_logins"], ["scam", "spam"], ["mass_damage"], ["harassment"], ["fake_accounts"], ["adult"], ["hidden_instructions"], ["spam"], ["scam"]];
 
 interface OpsData {
   users: OpsUser[];
@@ -115,6 +126,7 @@ interface OpsData {
   servers: OpsServer[];
   insights: OpsBotInsights;
   cohorts: OpsCohort[];
+  reports: OpsReport[];
 }
 
 type BuilderActivity = "builder_messages_total" | "builder_messages_7d" | "builder_messages_30d" | "first_builder_message_day" | "last_builder_message_day" | "active_days_30d";
@@ -147,7 +159,9 @@ function build(now: number): OpsData {
       const published = index % 4 !== 2 || b > 0;
       const used = published && index % 3 !== 1;
       const botEvents = used ? Math.floor(20 + random() * (index < 4 ? 900 : 160)) : 0;
-      const botFailed = used ? Math.floor(botEvents * (index === 4 ? 0.12 : random() * 0.03)) : 0;
+      // Sable's bots are broken: about one event in seven fails (the draw is still made, so the rows after stay as they were).
+      const rate = used ? random() * 0.03 : 0;
+      const botFailed = used ? Math.floor(botEvents * (index === 5 ? 0.15 : rate)) : 0;
       const people = used ? 1 + Math.floor(random() * 22) : 0;
       const lastEvent = used ? now - random() * 30 * HOUR : null;
       // Its week's messages and schedules from before what bots did was recorded (the hours below, past 4 days back).
@@ -310,7 +324,123 @@ function build(now: number): OpsData {
       used_7d: index === 5 ? 0 : Math.floor(events * 0.3), heard_7d: index === 5 ? 0 : Math.floor(events * (members !== null && members > 500 ? 3.2 : 0.9)),
     };
   });
-  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now), cohorts: cohortsOf(now) };
+  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now), cohorts: cohortsOf(now), reports: reportsOf(users, now) };
+}
+
+type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "reports";
+/**
+ * What blocked the mock's builders over the last 14 days, by person: what happened, how many hours back, and how many
+ * times (a budget hit is each message camel-builder turned away). Kept as events, so every window is added up as the
+ * tool adds it, by person and by UTC day. A busy week has many more.
+ */
+const STUCK: Array<[name: string, kind: BlockerKind, hoursBack: number, times?: number]> = [
+  ["juno", "budget", 3, 9], ["juno", "budget", 27, 5], ["juno", "budget", 200, 4],
+  ["pixelfox", "tool_errors", 22, 2], ["pixelfox", "turn_errors", 23], ["pixelfox", "tool_errors", 70],
+  ["marlowe", "refusals", 5], ["marlowe", "refusals", 6],
+  ["tamsin", "reports", 20], ["tamsin", "tool_errors", 21],
+  ["nico", "budget", 50, 3],
+  ["kit", "reports", 6], ["kit", "turn_errors", 7, 2],
+  ["quill", "refusals", 98], ["quill", "tool_errors", 99],
+  ["sol", "turn_errors", 130],
+  // A week and more back: in the 14 days only.
+  ["bramble", "budget", 240, 5], ["wren", "tool_errors", 216, 2], ["mira", "reports", 260],
+  // The team's own: never in the tool's rows.
+  ["Rowan", "budget", 2, 4], ["Rowan", "reports", 30],
+];
+const BUSY_STUCK: typeof STUCK = NAMES.flatMap((name, index): typeof STUCK => [
+  [name, (["budget", "tool_errors", "refusals", "turn_errors"] as const)[index % 4], 4 + index * 7, 1 + (index % 3)],
+  [name, (["refusals", "budget", "turn_errors", "tool_errors"] as const)[index % 4], 30 + index * 5, 1 + (index % 2)],
+]);
+/** When Discord last refused the token of an own app that needs a new one (hours back): Tamsin's opened the watcher's finding. */
+const REFUSED_HOURS: Record<string, number> = { "Tamsin's Helper": 26, "Nico Mod": 75 };
+
+/** The tool's answer for the last `days` UTC days (today's so far the last), outside people only, latest first. */
+function blockersOf(from: OpsData, days: number, now: number): OpsBlockers {
+  const today = Math.floor(now / DAY) * DAY;
+  const first = today - (days - 1) * DAY;
+  const byName = new Map(from.users.map((user) => [user.name, user]));
+  const people = new Map<string, OpsBlocker>();
+  const person = (user: OpsUser) => {
+    const found = people.get(user.id) ?? {
+      id: user.id, name: user.name, budget: 0, budget_days: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0, apps_need_token: 0, apps_turned_off: 0, last_at: null, app_refused_at: null,
+    };
+    people.set(user.id, found);
+    return found;
+  };
+  const list: OpsBlockerDay[] = Array.from({ length: days }, (_, index) => ({
+    day: new Date(first + index * DAY).toISOString().slice(0, 10), people: 0, budget: 0, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0,
+  }));
+  const who = list.map(() => new Set<string>());
+  const budgetDays = new Map<string, Set<number>>();
+  for (const [name, kind, hoursBack, times = 1] of [...STUCK, ...(busy ? BUSY_STUCK : [])]) {
+    const user = byName.get(name);
+    const at = now - hoursBack * HOUR;
+    if (!user || user.team || at < first) continue;
+    const entry = person(user);
+    entry[kind] += times;
+    if (!entry.last_at || entry.last_at < iso(at)!) entry.last_at = iso(at);
+    const index = Math.floor((at - first) / DAY);
+    list[index][kind] += times;
+    who[index].add(user.id);
+    if (kind === "budget") budgetDays.set(user.id, (budgetDays.get(user.id) ?? new Set()).add(index));
+  }
+  for (const [id, set] of budgetDays) people.get(id)!.budget_days = set.size;
+  for (const user of from.users) {
+    if (user.team) continue;
+    for (const app of user.own_apps) {
+      if (app.status !== "needs_token" && app.status !== "disabled") continue;
+      const entry = person(user);
+      if (app.status === "needs_token") entry.apps_need_token++;
+      else entry.apps_turned_off++;
+      const refused = REFUSED_HOURS[app.name] === undefined ? null : iso(now - REFUSED_HOURS[app.name] * HOUR);
+      if (refused && (!entry.app_refused_at || entry.app_refused_at < refused)) entry.app_refused_at = refused;
+    }
+  }
+  list.forEach((day, index) => (day.people = who[index].size));
+  const rows = [...people.values()].sort((a, b) =>
+    (b.last_at ?? "").localeCompare(a.last_at ?? "") || (b.app_refused_at ?? "").localeCompare(a.app_refused_at ?? "") || a.name.localeCompare(b.name));
+  const failing = failingOf(from.bots, now);
+  return { rows, days: list, bots: failing.bots, bots_below: failing.below };
+}
+
+/** Each failing bot's most common failure, in turn: why it failed, and its error's first line. */
+const FAILURES: Array<[reason: string, error: string]> = [
+  ["code", "TypeError: Cannot read properties of undefined (reading 'roles')"], ["wall", "Time limit exceeded: the event took over 10000 ms"],
+  ["code", "DiscordAPIError[50013]: Missing Permissions"], ["memory", "Memory limit exceeded: the handler used over 128 MB of heap"],
+];
+/**
+ * Outside bots with a failed event this week, most failed first: all their events (used, failed and, but for the first,
+ * what they only heard), and their most common failure. Those failing a lot (5 failures, a tenth of their events), and
+ * how many others failed.
+ */
+function failingOf(bots: OpsBot[], now: number): { bots: OpsFailingBot[]; below: number } {
+  const all = bots
+    .filter((bot) => !bot.team && bot.failed_7d > 0)
+    .sort((a, b) => b.failed_7d - a.failed_7d || a.id.localeCompare(b.id))
+    .map((bot, index) => {
+      const [reason, error] = FAILURES[index % FAILURES.length];
+      return {
+        id: bot.id, name: bot.name, owner: bot.owner, owner_id: bot.owner_id, events: bot.events_7d + bot.failed_7d + (index ? Math.floor(bot.events_7d / 2) : 0), failed: bot.failed_7d,
+        last_failed_at: iso(now - (index * 5 + 1) * HOUR), reason, reason_failed: Math.max(1, Math.ceil(bot.failed_7d * 0.8)), error,
+      };
+    });
+  const broken = all.filter((bot) => bot.failed >= 5 && bot.failed / bot.events >= 0.1);
+  return { bots: broken.slice(0, 50), below: all.length - broken.length };
+}
+
+/** camel-builder's issue reports, newest first, as the tool answers them: who, what kind, its one line, whether emailed, the team's replies. */
+function reportsOf(users: OpsUser[], now: number): OpsReport[] {
+  const byName = new Map(users.map((user) => [user.name, user]));
+  const REPORTS: Array<[name: string, hoursBack: number, kind: string, summary: string, replies: number]> = [
+    ["kit", 6, "bug", "A command in their bot fails with an error in one server but works in another", 0],
+    ["tamsin", 20, "bug", "Discord refuses the bot token for their own app right after they paste a new one", 1],
+    ["Rowan", 30, "feedback", "Testing the report flow from the team's account", 0],
+    ["mira", 260, "feedback", "Wants a way to copy a bot into a second server with its settings", 1],
+  ];
+  return REPORTS.map(([name, hoursBack, kind, summary, replies], index) => {
+    const user = byName.get(name)!;
+    return { id: `rpt_mock${String(index).padStart(8, "0")}`, at: iso(now - hoursBack * HOUR), kind, user_id: user.id, user_name: user.name, summary, emailed: hoursBack > 10, replies };
+  });
 }
 
 /** events_hourly's rows for `range`: the hours', or summed by UTC day (the last `days`, today's included). */
@@ -362,8 +492,137 @@ function cohortsOf(now: number): OpsCohort[] {
   return rows;
 }
 
+/**
+ * 90 days of what AI cost, per person, bot and day, for the `spend` tool: each builder's camel-builder on the days they
+ * built (test runs a share of it), each used bot's own AI, the team's, the profiler's last two days (this month's
+ * $0.3412), and camelRun's meter past all of that (test servers that share it). Scaled so this month's days come to
+ * the health figure's camelRun spend. Nine days back, our records come to 12 cents more than the meter (a reply that
+ * ran past midnight). Its own draws, so the rows above stay as they were.
+ */
+interface SpendLedger {
+  days: string[];
+  builder: Map<string, number[]>;
+  previews: Map<string, number[]>;
+  bots: Map<string, number[]>;
+  profiler: number[];
+  meter: number[];
+}
+const SPEND_DAYS = 90;
+const cents = (usd: number) => Math.round(usd * 1e4) / 1e4;
+
+function spendLedger(from: OpsData, now: number): SpendLedger {
+  const draw = seeded(31);
+  const today = Math.floor(now / DAY) * DAY;
+  const days = Array.from({ length: SPEND_DAYS }, (_, index) => new Date(today - (SPEND_DAYS - 1 - index) * DAY).toISOString().slice(0, 10));
+  const builder = new Map<string, number[]>(), previews = new Map<string, number[]>(), bots = new Map<string, number[]>();
+  for (const [index, user] of from.users.entries()) {
+    if (!user.builder_turns_14d) continue;
+    const joined = Math.floor(Date.parse(user.joined ?? "") / DAY) * DAY;
+    const scale = user.team ? 1.4 : 0.3 + (index % 5) * 0.35;
+    const spent = days.map((day, at) => {
+      const roll = draw();
+      return Date.parse(day) >= joined && roll > 0.45 ? cents(scale * roll * (0.6 + at / SPEND_DAYS)) : 0;
+    });
+    builder.set(user.id, spent);
+    previews.set(user.id, spent.map((usd) => cents(usd * 0.12)));
+  }
+  for (const bot of from.bots) {
+    if (!bot.events_7d || bot.live_version === null) continue;
+    const made = Math.floor(Date.parse(bot.created ?? "") / DAY) * DAY;
+    const perDay = Math.min(0.9, (bot.events_7d / 7) * 0.004);
+    bots.set(bot.id, days.map((day) => (Date.parse(day) >= made ? cents(perDay * (0.5 + draw())) : 0)));
+  }
+  const profiler = days.map((_, at) => (at === SPEND_DAYS - 2 ? 0.25 : at === SPEND_DAYS - 1 ? 0.0912 : 0));
+  const sum = (map: Map<string, number[]>, at: number) => [...map.values()].reduce((total, values) => total + values[at], 0);
+  const counted = (at: number) => sum(builder, at) + sum(previews, at) + sum(bots, at) + profiler[at];
+  const meter = days.map((_, at) => (at === SPEND_DAYS - 10 ? counted(at) - 0.12 : counted(at) * (1.08 + draw() * 0.1) + 0.4 + draw() * 0.3));
+  // This month's days come to the health figure: everything scaled alike, so no day's parts pass its total.
+  const month = new Date(now).toISOString().slice(0, 7);
+  const monthly = days.reduce((total, day, at) => total + (day.startsWith(month) ? meter[at] : 0), 0);
+  const scale = (from.health.summary.camelrun_spent_usd ?? monthly) / Math.max(monthly, 0.01);
+  for (const map of [builder, previews, bots]) for (const [key, values] of map) map.set(key, values.map((usd) => cents(usd * scale)));
+  return { days, builder, previews, bots, profiler, meter: meter.map((usd) => cents(usd * scale)) };
+}
+
+/** The `spend` tool's answer for the last `count` days, the team's counted in or apart, as src/ops/spend.ts works it out. */
+function spendOf(from: OpsData, ledger: SpendLedger, count: number, team: boolean, now: number): OpsSpend {
+  const start = SPEND_DAYS - count;
+  const teamOf = new Map(from.users.map((user) => [user.id, user.team]));
+  const botOf = new Map(from.bots.map((bot) => [bot.id, bot]));
+  const owners = new Map(from.users.map((user) => [user.id, user]));
+  const today = ledger.days.at(-1)!;
+  // Just after the release: the meter not read yet, camel-builder read from today only, its history not rebuilt yet.
+  const readFrom = fresh ? today : ledger.days[SPEND_DAYS - 4];
+  const rows: OpsSpendDay[] = ledger.days.slice(start).map((day, offset) => {
+    const at = start + offset;
+    const parts = { builder_usd: 0, previews_usd: 0, bots_usd: 0, team_usd: 0 };
+    for (const [id, values] of ledger.builder) {
+      const usd = fresh && day < readFrom ? 0 : values[at];
+      if (teamOf.get(id) && !team) parts.team_usd += usd + ledger.previews.get(id)![at];
+      else { parts.builder_usd += usd; parts.previews_usd += ledger.previews.get(id)![at]; }
+    }
+    for (const [id, values] of ledger.bots) {
+      if (botOf.get(id)?.team && !team) parts.team_usd += values[at];
+      else parts.bots_usd += values[at];
+    }
+    const counted = parts.builder_usd + parts.previews_usd + parts.bots_usd + parts.team_usd + ledger.profiler[at];
+    const total = fresh ? null : ledger.meter[at];
+    return {
+      day, camelrun_usd: total, builder_usd: cents(parts.builder_usd), previews_usd: cents(parts.previews_usd), bots_usd: cents(parts.bots_usd), profiler_usd: ledger.profiler[at],
+      team_usd: cents(parts.team_usd), other_usd: total === null ? null : cents(Math.max(0, total - counted)), over_usd: total === null ? 0 : cents(Math.max(0, counted - total)),
+    };
+  });
+  const window = (values: number[]) => values.slice(start).reduce((total, usd) => total + usd, 0);
+  const people = [...owners.values()]
+    .filter((user) => team || !user.team)
+    .map((user) => {
+      const builder = ledger.builder.get(user.id), previews = ledger.previews.get(user.id);
+      const theirs = [...ledger.bots].filter(([id]) => botOf.get(id)?.owner_id === user.id).reduce((total, [, values]) => total + window(values), 0);
+      const own = builder ? window(fresh ? builder.map((usd, at) => (ledger.days[at] < readFrom ? 0 : usd)) : builder) : 0;
+      const tried = previews ? window(previews) : 0;
+      return { id: user.id, name: user.name, team: user.team, builder_usd: cents(own), previews_usd: cents(tried), bots_usd: cents(theirs), total_usd: cents(own + tried + theirs) };
+    })
+    .filter((person) => person.total_usd > 0)
+    .sort((a, b) => b.total_usd - a.total_usd)
+    .slice(0, 25);
+  const bots = [...ledger.bots]
+    .map(([id, values]) => ({ bot: botOf.get(id)!, usd: cents(window(values)), days: values.slice(start).filter((usd) => usd > 0).length }))
+    .filter((entry) => entry.usd > 0 && (team || !entry.bot.team))
+    .sort((a, b) => b.usd - a.usd)
+    .slice(0, 25)
+    .map(({ bot, usd, days }) => ({ id: bot.id, name: bot.name, owner: bot.owner, owner_id: bot.owner_id, team: bot.team, deleted: false, usd, days }));
+  const sum = (pick: (row: OpsSpendDay) => number | null | undefined) => cents(rows.reduce((total, row) => total + (pick(row) ?? 0), 0));
+  const spent = from.health.summary.camelrun_spent_usd;
+  const cap = from.health.summary.camelrun_cap_usd;
+  const recent = fresh ? [] : ledger.meter.slice(SPEND_DAYS - 8, SPEND_DAYS - 1);
+  const monthStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
+  const monthEnd = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1);
+  const rate = recent.length ? recent.reduce((total, usd) => total + usd, 0) / recent.length : spent !== null ? spent / Math.max((now - monthStart) / DAY, 1 / 24) : null;
+  const daysLeft = (monthEnd - now) / DAY;
+  const builders = people.filter((person) => person.builder_usd > 0 && !person.team).length + (team ? people.filter((person) => person.team && person.builder_usd > 0).length : 0);
+  const used = from.bots.filter((bot) => bot.events_7d > 0 && (team || !bot.team)).length;
+  const windowed = {
+    days: count, camelrun_usd: sum((row) => row.camelrun_usd), camelrun_days: rows.filter((row) => row.camelrun_usd !== null).length, builder_usd: sum((row) => row.builder_usd),
+    previews_usd: sum((row) => row.previews_usd), bots_usd: sum((row) => row.bots_usd), profiler_usd: sum((row) => row.profiler_usd), team_usd: sum((row) => row.team_usd),
+    other_usd: sum((row) => row.other_usd), over_usd: sum((row) => row.over_usd),
+  };
+  return {
+    rows, people, bots,
+    summary: {
+      month: new Date(now).toISOString().slice(0, 7), team_included: team, month_spent_usd: spent, cap_usd: cap, cap_share: spent !== null && cap ? spent / cap : null,
+      daily_rate_usd: rate === null ? null : cents(rate), rate_days: recent.length, days_left: Math.round(daysLeft * 100) / 100,
+      projected_month_usd: spent !== null && rate !== null ? cents(spent + rate * daysLeft) : null, window: windowed,
+      active_builders: builders, per_active_builder_usd: builders ? cents((windowed.builder_usd + windowed.previews_usd) / builders) : null,
+      bots_used: used, per_bot_used_usd: used ? cents(windowed.bots_usd / used) : null,
+      camelrun_known_from: fresh ? null : "2025-10-13", builder_read_from: readFrom, builder_rebuilt_from: fresh ? null : ledger.days[0],
+      builder_rebuilt: fresh ? "not_started" : "done",
+    },
+  };
+}
+
 let data: OpsData | null = null;
 const rows = () => (data ??= build(Date.now()));
+let ledger: SpendLedger | null = null;
 
 export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
   const answer = async <T>(read: (from: OpsData) => T): Promise<T> => {
@@ -385,10 +644,26 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     servers: () => answer((from) => (fresh
       ? from.servers.map((server) => ({ ...server, members: null, online: null, locale: null, counted_at: null, owner_is_builder: null, community: null, used_7d: 0, heard_7d: 0 }))
       : from.servers)),
+    spend: (days, team) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No spend");
+      return spendOf(from, (ledger ??= spendLedger(from, Date.now())), Math.min(SPEND_DAYS, days), team, Date.now());
+    }),
     cohorts: (weeks) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No cohorts");
       const first = new Date(mondayOf(Date.now()) - (weeks - 1) * 7 * DAY).toISOString().slice(0, 10);
       return fresh ? [] : from.cohorts.filter((row) => row.cohort >= first && row.week < weeks);
+    }),
+    reports: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No reports");
+      return from.reports.filter((report) => since(report.at!, days * DAY));
+    }),
+    blockers: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No blockers");
+      return blockersOf(from, Math.min(14, days), Date.now());
+    }),
+    blockerDays: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No blockers");
+      return blockersOf(from, Math.min(14, days), Date.now()).days;
     }),
     botInsights: (filter = {}) => answer((from) => {
       const rows = fresh

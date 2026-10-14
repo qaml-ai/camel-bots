@@ -190,7 +190,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const handler = discord.handler;
   discord.handler = req => req.path === "/guilds/100000000000000077/channels" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);
   assert.match(String((await call("add_channel", { bot: tally, guild: "100000000000000077", channel: GENERAL })).value), new RegExp(`isn't in that server: share https://discord\\.com/oauth2/authorize\\?client_id=${own.id}`));
-  assert.match(String((await call("list_channels", { bot: "dice" })).value), /camel app: request_install .* \/camel add bot:dice/);
+  assert.match(String((await call("list_channels", { bot: "dice" })).value), /Camel's app: request_install .* \/camel add bot:dice/);
 
   // Once its owner adds the redirect in the portal, request_install shows Discord's one screen.
   own.redirects = [`${publicUrl}/auth/install/callback`];

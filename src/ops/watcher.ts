@@ -1,12 +1,13 @@
 import type { Db } from "../db.ts";
-import type { CamelRun } from "../app/camelrun.ts";
+import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
-import { backfillBuilderHistory } from "./activity.ts";
+import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
+import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, saveUsage, usageMonthDays } from "./spend.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -47,6 +48,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   app_gateway: "user_fault",
   app_loop: "user_fault",
   mass_moderation: "user_fault",
+  /** On the shared camel app, a platform_fault: what it did was done as camel, which Discord holds the app to. */
+  moderation_breaker: "user_fault",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
   funnel_drop: "product_signal",
@@ -95,8 +98,8 @@ export const THRESHOLDS = Object.freeze({
   signinFailures: { windowMin: 15, failures: 3, rate: 0.5 },
   /** No sign-up in `quietHours`, while those hours of the last `days` days (after the first sign-up; at least `minDays` of them) averaged `expected`. */
   signupsQuiet: { quietHours: 4, expected: 4, days: 7, minDays: 3 },
-  /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
-  massModeration: { windowMin: 10, actions: 50 },
+  /** A bot's mass moderation: `actions` bans, kicks, timeouts and renames, or `dms` DMs, in `windowMin` (told; the moderation breaker is what stops one). */
+  massModeration: { windowMin: 10, actions: 50, dms: 50 },
   /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
   missingPermissions: { windowMin: 60, failures: 3 },
   /** A drain that took longer than this. */
@@ -114,10 +117,13 @@ export const THRESHOLDS = Object.freeze({
 
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
- * this month (every round), and the shared app's reach (once a day).
+ * this month (every round), and the shared app's reach (once a day). With `usage`, camelRun's meter per day and model
+ * (GET /v1/usage), the month so far each round: it gives the month's spend, and is kept for the `spend` tool
+ * (camelrun_usage_daily, src/ops/spend.ts); a year of it is read once apart (OpsWatcher's background reads).
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
+  usage?: (days: number) => Promise<UsageDay[]>;
   appReach?: () => Promise<AppReach>;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
@@ -134,12 +140,29 @@ export interface AppReach {
   userAuthorizations: number | null;
 }
 
-/** Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'); a failed read is logged and skipped. */
+/**
+ * Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'; with `usage`, camelrun_usage_daily too);
+ * a failed read is logged and skipped.
+ */
 export async function refreshExternal(db: Db, reads: ExternalReads, now = new Date()): Promise<void> {
   const save = (key: string, value: unknown) => db.query(`
     insert into ops_state (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
     [key, JSON.stringify(value), now]);
-  if (reads.monthSpend) {
+  if (reads.usage) {
+    // The cap's reading first, on its own (the 50% and 80% findings read it), then the meter's rows for the spend tool:
+    // a failure keeping the rows never keeps the cap's reading stale.
+    const days = usageMonthDays(now);
+    let rows: UsageDay[] | null = null;
+    try {
+      rows = await reads.usage(days);
+      await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: monthTotal(rows, now), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() });
+    }
+    catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
+    if (rows) {
+      try { await saveUsage(db, rows, days, now); }
+      catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_usage_failed", error: clip(error, 200) })); }
+    }
+  } else if (reads.monthSpend) {
     try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
   }
@@ -207,7 +230,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -231,18 +254,41 @@ async function botFailures(db: Db): Promise<Finding[]> {
   });
 }
 
-/** A bot banning, kicking or timing out many members at once (discord_actions): a runaway or a raid, for us to look at. */
+/**
+ * A bot banning, kicking, timing out or renaming many members at once, or DMing many (counted on their own: spam under
+ * the app's name) (discord_actions): a runaway, a raid or spam, for us to look at. Deletes of messages and channels aren't
+ * counted: below the moderation breaker's limits they are ordinary work, and past them the breaker stops the bot and has
+ * its own finding (moderation_breaker).
+ */
+const MASS_ACTIONS = ["ban", "kick", "timeout", "setNickname"] as const;
+
 async function massModeration(db: Db): Promise<Finding[]> {
-  const { windowMin, actions } = THRESHOLDS.massModeration;
+  const { windowMin, actions, dms } = THRESHOLDS.massModeration;
   const { rows } = await db.query(`
-    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout') and at > now() - make_interval(mins => $1))
-    select r.bot, d.name, count(*)::int as n, count(distinct r.guild)::int as guilds,
+    with recent as (select bot, guild, action from discord_actions where done and action in (${[...MASS_ACTIONS, "dm"].map(action => `'${action}'`).join(", ")}) and at > now() - make_interval(mins => $1))
+    select r.bot, d.name, count(*) filter (where r.action <> 'dm')::int as n, count(*) filter (where r.action = 'dm')::int as dms, count(distinct r.guild)::int as guilds,
       (select jsonb_object_agg(action, k) from (select action, count(*)::int as k from recent x where x.bot = r.bot group by action) t) as actions
-    from recent r left join discord_bots d using (bot) group by 1, 2 having count(*) >= $2`, [windowMin, actions]);
+    from recent r left join discord_bots d using (bot) group by 1, 2
+    having count(*) filter (where r.action <> 'dm') >= $2 or count(*) filter (where r.action = 'dm') >= $3`, [windowMin, actions, dms]);
   return rows.map(row => ({
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
-    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
+    summary: `@${row.name ?? row.bot}: ${[row.n ? `${row.n} moderation actions` : "", row.dms ? `${row.dms} DMs` : ""].filter(Boolean).join(" and ")} in ${windowMin} min (${Object.entries(row.actions ?? {}).map(([action, k]) => `${k} ${action}`).join(", ")}; ${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
+  }));
+}
+
+/**
+ * Bots whose moderation breaker is tripped (src/discord/breaker.ts; moderation_breakers): the host is refusing their
+ * destructive actions until it lifts. A runaway, or someone using the bot to wreck a server (a nuke).
+ */
+async function moderationBreakers(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips
+    from moderation_breakers m left join discord_bots d using (bot) where m.until > now()`);
+  return rows.map(row => ({
+    key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips },
   }));
 }
 
@@ -705,7 +751,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_failures": case "silent_bot": case "mass_moderation": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
@@ -808,7 +854,9 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     ].join("\n"));
   }
 
-  const reports = reportRows.rows;
+  // Help requests (Get help, src/api/help.ts) on a line of their own: they aren't camel-builder's feedback.
+  const helps = reportRows.rows.filter(row => row.kind === "help");
+  const reports = reportRows.rows.filter(row => row.kind !== "help");
   const bugs = reports.filter(row => row.kind === "bug");
   const groups = new Map<string, { summary: string; n: number; people: Set<string> }>();
   for (const row of reports.filter(row => row.kind !== "bug")) {
@@ -824,6 +872,9 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     ...[...groups.values()].sort((a, b) => b.people.size - a.people.size || b.n - a.n).slice(0, 10)
       .map(group => `  feedback ${group.n > 1 ? `${group.n}x from ${group.people.size} ${group.people.size === 1 ? "person" : "people"}: ` : ""}${group.summary}`),
     ...(bugs.length > 10 || groups.size > 10 ? ["  more: scripts/ops.ts reports --since 2d"] : []),
+    `Help requests since the last digest: ${helps.length || "none"}`,
+    ...helps.slice(0, 10).map(row => `  help     ${row.name ?? "(gone)"}: ${row.summary} [${row.id}]`),
+    ...(helps.length > 10 ? ["  more: scripts/ops.ts reports --since 2d"] : []),
   ];
 
   const pct = (part: number, whole: number) => whole ? ` (${Math.round((100 * part) / whole)}%)` : "";
@@ -841,7 +892,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     "",
     `More: scripts/ops.ts findings | errors --since 24h | signups | reports${options.publicUrl ? ` · ${options.publicUrl}/ops` : ""}. Each check's first step: docs/operations/observability.md (camel-bots).`,
   ].join("\n");
-  const subject = `[camel-bots ops] daily: ${counts.platform_fault} platform, ${counts.user_fault} user, ${counts.product_signal} product, ${counts.quiet} quiet; ${funnel.signups} signups, ${t.used} used events, ${reports.length} reports`;
+  const subject = `[camel-bots ops] daily: ${counts.platform_fault} platform, ${counts.user_fault} user, ${counts.product_signal} product, ${counts.quiet} quiet; ${funnel.signups} signups, ${t.used} used events, ${reports.length} reports${helps.length ? `, ${helps.length} help` : ""}`;
   return { subject, text: `${text}\n` };
 }
 
@@ -878,9 +929,14 @@ export class OpsWatcher {
   private running?: Promise<unknown>;
   private refreshing?: Promise<boolean>;
   private prunedAt = 0;
-  /** builder_daily's backfill from camelRun's histories (backfillBuilderHistory): running, or done on this node. */
+  /**
+   * The backfills from camelRun's histories, in turn: builder_daily's (backfillBuilderHistory), then camel-builder's spend
+   * (backfillBuilderSpend). The one running, and how many are over on this node.
+   */
   private backfill?: Promise<void>;
-  private backfilled = false;
+  private backfilled = 0;
+  /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
+  private capturing?: Promise<void>;
   private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
@@ -908,9 +964,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh and the backfill under way are done (stopped, after `stop`). */
+  /** Once a servers refresh, the backfill and the spend reads under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill]);
+    await Promise.all([this.refreshing, this.backfill, this.capturing]);
   }
 
   /**
@@ -945,6 +1001,7 @@ export class OpsWatcher {
     }
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
+    this.startSpendCapture();
     const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -965,17 +1022,47 @@ export class OpsWatcher {
   }
 
   /**
-   * Once ever, by the lease holder: builder_daily's days before capture, from camelRun's histories. In the background
-   * (minutes, a person a second), never holding up the checks. Over once it is done, here or before; asked again next
-   * round while people are left to try again, while another node runs it (which may die), and after a failure.
+   * Once ever, by the lease holder: builder_daily's days before capture, then camel-builder's spend before it was read
+   * (src/ops/spend.ts), from camelRun's histories. In the background (minutes, a person a second), never holding up the
+   * checks. Each is over once it is done, here or before; asked again next round while people are left to try again,
+   * while another node runs it (which may die), and after a failure.
    */
   private startBackfill() {
-    const { camelRun } = this.options;
-    if (!camelRun || this.backfilled || this.backfill) return;
-    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal, node: this.options.node ?? null })
-      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled = true; })
-      .catch(error => console.error(JSON.stringify({ type: "builder_backfill_failed", error: (error as Error).message })))
+    const { camelRun, db } = this.options;
+    if (!camelRun || this.backfill) return;
+    const options = { signal: this.stopping.signal, node: this.options.node ?? null };
+    const passes: Array<[failed: string, run: () => Promise<BackfillResult>]> = [
+      ["builder_backfill_failed", () => backfillBuilderHistory(db, camelRun, options)],
+      ["builder_spend_backfill_failed", () => backfillBuilderSpend(db, camelRun, options)],
+    ];
+    const next = passes[this.backfilled];
+    if (!next) return;
+    const [failed, run] = next;
+    this.backfill = run()
+      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
+      .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
       .finally(() => { this.backfill = undefined; });
+  }
+
+  /**
+   * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
+   * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend limits, read before their next
+   * day resets them (captureBuilderSpend), a camelRun read at a time.
+   */
+  private startSpendCapture() {
+    const { camelRun, db } = this.options;
+    const usage = this.options.external?.usage;
+    if ((!camelRun && !usage) || this.capturing) return;
+    this.capturing = (async () => {
+      // Once: camelRun's meter a year back, a long read of its own.
+      if (usage) {
+        await backfillUsage(db, usage).catch(error => console.error(JSON.stringify({ type: "ops_camelrun_usage_backfill_failed", error: clip(error, 200) })));
+      }
+      if (camelRun && !this.stopping.signal.aborted) {
+        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), { signal: this.stopping.signal })
+          .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
+      }
+    })().finally(() => { this.capturing = undefined; });
   }
 }
 

@@ -20,6 +20,9 @@
 //   file that exists is a 412; a snapshot keeps the files as they are, without a new change number, or (given `files`)
 //   holds those, leaving the volume as it is; a pinned snapshot can't be deleted (409) but with force=true; a restore makes the volume's
 //   files a snapshot's, each change a new change number, and keeps every snapshot;
+// - a prompt has some text, unless a file is audio it transcribes; its files are strictly {path}, {name?, data (base64),
+//   contentType?} or {url, name?, contentType?}, 20 at most, their inline bytes 4 MiB in all as camelRun counts them
+//   (`promptRefusal`);
 // - creates answer 201; errors are `{ error, code }`.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
@@ -42,7 +45,7 @@ export interface FakeInput {
 }
 export interface FakePrompt {
   text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
-  files?: Array<{ url?: string; name?: string; contentType?: string }>;
+  files?: Array<{ url?: string; data?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
 export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
@@ -63,6 +66,8 @@ export interface FakeAgent {
   history?: unknown[];
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
   spendLimit?: { usd: number; spent: number };
+  /** Its wake-ups (GET, POST and DELETE /v1/agents/:id/schedules), oldest first. */
+  schedules?: Array<{ id: string; agent: string; text?: string; code?: string; history?: "none"; dueAt: number; everySeconds?: number; createdAt: number }>;
   /** Its runs' records, by request id. */
   requests: Map<string, FakeRequest>;
   /** Its event stream, oldest first: frames as GET /v1/agents/:id/events?poll=1 answers them. */
@@ -89,6 +94,43 @@ const sameMounts = (a: FakeMount[], b: FakeMount[]) =>
 const workspaceOf = (agent: string) => `vol_${createHash("sha256").update(`workspace:${agent}`).digest("hex").slice(0, 24)}`;
 const within = (path: string, parent: string) => path === parent || path.startsWith(`${parent}/`);
 
+const SEND_TEXT = "Send {\"text\": \"...\"}, or attach audio to transcribe";
+const ATTACHED_FILE = "An attached file is {path} (a file in the agent's mounts), {name, data (base64), contentType?} or {url, name?, contentType?}, each with transcribe?";
+const MAX_ATTACHMENTS = 20;
+const INLINE_BYTES = 4 * 1024 * 1024;
+/**
+ * Why camelRun refuses a prompt, if it does (api-schemas.ts PromptInput; client-sessions.ts attach, then submit): at most
+ * 20 files, each exactly {path}, {name?, data (base64), contentType?} or {url, name?, contentType?} (with transcribe?);
+ * inline bytes 4 MiB in all, counted from their base64 as it counts them (413); and some text, unless a file is audio
+ * it transcribes. Shared with tests/fake-agent-runtime.ts.
+ */
+export function promptRefusal(body: any): { status: number; code: string; error: string } | undefined {
+  const invalid = (error: string) => ({ status: 400, code: "invalid_request", error });
+  if (body?.text !== undefined && typeof body.text !== "string") return invalid(SEND_TEXT);
+  const files: unknown = body?.files;
+  if (files !== undefined) {
+    if (!Array.isArray(files)) return invalid("files must be an array");
+    if (files.length > MAX_ATTACHMENTS) return invalid(`At most ${MAX_ATTACHMENTS} files can be attached to a message`);
+    let inline = 0;
+    for (const input of files) {
+      const { transcribe, ...file } = input && typeof input === "object" ? input : {} as Record<string, unknown>;
+      if (transcribe !== undefined && typeof transcribe !== "boolean") return invalid("transcribe is true or false");
+      if (Object.keys(file).length === 1 && typeof file.path === "string") continue;
+      const { name, data, url, contentType, ...rest } = file;
+      if ((typeof data === "string") === (typeof url === "string") || (typeof data === "string" && !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) || Object.keys(rest).length
+        || (name !== undefined && typeof name !== "string") || (contentType !== undefined && typeof contentType !== "string")) return invalid(ATTACHED_FILE);
+      if (typeof url === "string" && !URL.canParse(url)) return invalid("An attached file's url must be an absolute https URL");
+      if (typeof data === "string" && (inline += Math.floor(data.length * 3 / 4)) > INLINE_BYTES) {
+        return { status: 413, code: "too_large", error: `Inline files are limited to ${INLINE_BYTES} bytes in all; upload larger ones first and attach them by path` };
+      }
+    }
+  }
+  // Files alone only when one is audio it transcribes (by default, an audio/* one).
+  const heard = Array.isArray(files) && files.some(file => file?.transcribe ?? String(file?.contentType ?? "").startsWith("audio/"));
+  if (!(typeof body?.text === "string" && body.text.trim()) && !heard) return invalid(SEND_TEXT);
+  return undefined;
+}
+
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
@@ -107,8 +149,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     id, provider: id.split("/")[0], modelId: id.split("/").slice(1).join("/"), name: id, api: "openai-responses", reasoning: true, input: ["text"],
     contextWindow: 272_000, maxTokens: 128_000, toolCallStreaming: true, available, ...(cost ? { cost: { ...cost, cacheRead: 0, cacheWrite: 0 } } : {}),
   });
-  const settings: { runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>> } = {
-    runCostUsd: 0.02, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
+  /** The images asked for on their own (POST /v1/images): each request's body. */
+  const images: any[] = [];
+  const settings: {
+    runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>>;
+    imageBytes: number; imageCostUsd: number; imageReply?: (body: any) => [number, unknown] | undefined;
+  } = {
+    runCostUsd: 0.02, imageBytes: 120 * 1024, imageCostUsd: 0.0132, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
   };
   const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
@@ -120,12 +167,17 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const volumes = new Map<string, FakeVolume>();
   /** Requests to refuse instead of answering (tests of failures): each refuses the first request it matches. */
   const faults: Array<{ method: string; path: RegExp; status: number }> = [];
-  /** The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made). */
-  const workspaces = new Set<string>();
+  /**
+   * The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made): read by id like any
+   * volume, and their files (an attachment, an image it drew) set by tests (`workspace`).
+   */
+  const workspaces = new Map<string, FakeVolume>();
   /** How long each request waits before it is answered (none by default): to widen races, or to be slow. */
   let delayOf: (method: string, path: string, body: any) => number = () => 0;
   /** How long each answer waits once the request has taken effect (none by default): to reorder what callers see. */
   let answerDelayOf: (method: string, path: string, body: any) => number = () => 0;
+  /** Requests held before they take effect until a test lets them go (`hold`). */
+  const holds: Array<{ method: string; path: RegExp; arrived: () => void; released: Promise<void> }> = [];
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
   /** Long polls waiting on an agent's events or a request's end. */
   const waiters = new Set<() => void>();
@@ -213,12 +265,30 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const path = req.url!.split("?")[0];
     const query = new URLSearchParams(req.url!.split("?")[1] ?? "");
     const method = req.method!;
+    // A signed link (a presented file's, `file_presented`'s url): its file, with no key, as a browser would read it.
+    const signed = /^\/signed\/(vol_[0-9a-f]{24})(\/.+)$/.exec(path);
+    if (signed && method === "GET") {
+      const found = (volumes.get(signed[1]!) ?? workspaces.get(signed[1]!))?.files.get(decodeURIComponent(signed[2]!));
+      if (!found) return refuse(404, "not_found", "No such file");
+      return { ...found, contentType: signed[2]!.endsWith(".png") ? "image/png" : "application/octet-stream" };
+    }
     // Every call camel-bots makes is an operator's, with the API key.
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/models" && method === "GET") return [200, settings.models.filter(entry => query.get("available") !== "true" || entry.available)];
+    // An image made on its own (POST /v1/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
+    // `imageReply` says otherwise (a status and body: a refusal).
+    if (path === "/v1/images" && method === "POST") {
+      images.push(body);
+      const refused = settings.imageReply?.(body);
+      if (refused) return refused;
+      const jpeg = body.format === "jpeg";
+      const data = Buffer.concat([Buffer.from(jpeg ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(settings.imageBytes)]);
+      const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
+      return [200, { images: [{ contentType: jpeg ? "image/jpeg" : "image/png", width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
+    }
     // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
       runs.push(body);
@@ -232,6 +302,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const key = String(req.headers["idempotency-key"] ?? randomBytes(8).toString("hex"));
       const now = Date.now();
       const known = definitions.get(key);
+      // A server sent without headers and auth keeps the credentials of the one of the same name and origin
+      // (camelai-run src/tool-sources.ts mcpServersInput); with none to keep and no auth, it has none.
+      for (const server of Array.isArray(body.mcpServers) ? body.mcpServers : []) {
+        const before = (known?.fields.mcpServers ?? []).find((entry: any) => entry.name === server.name && new URL(entry.url).origin === new URL(server.url).origin);
+        if (server.headers === undefined && server.auth === undefined && before?.auth) Object.assign(server, { auth: before.auth, ...(before.headers ? { headers: before.headers } : {}) });
+      }
       // Its id from the tenant and the key, as camelRun makes it (camelai-run src/definitions.ts).
       if (!known) definitions.set(key, { id: `def_${createHash("sha256").update(`${TENANT}:${key}`).digest("hex").slice(0, 20)}`, key, revision: 1, createdAt: now, updatedAt: now, fields: body });
       else if (canonical(known.fields) !== canonical(body)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: body });
@@ -286,10 +362,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const id = `client_${sha1(generation ? `${key}#${generation}` : key)}`;
       let mounts: FakeMount[];
       if (body.mounts === undefined) {
-        workspaces.add(workspaceOf(id));
+        if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
-      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [] };
+      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}) };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }
@@ -309,10 +385,19 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
+      // A link signed now to one of its files, by the path it sees (/workspace/…), as an operator may ask for one.
+      if (rest === "links" && method === "POST") {
+        const wanted = String(body?.path ?? "");
+        const mount = agent.mounts.filter(entry => wanted.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+        const inVolume = mount ? wanted.slice(mount.path.length) : "";
+        if (!mount || !(volumes.get(mount.volumeId) ?? workspaces.get(mount.volumeId))?.files.has(inVolume)) return refuse(404, "not_found", `${wanted}: no such file`);
+        return [201, { url: `${url}/signed/${mount.volumeId}${inVolume.split("/").map(encodeURIComponent).join("/")}`, method: "GET", path: wanted, expiresAt: Date.now() + 900_000 }];
+      }
       // No /files: as on camelRun, an agent's files by path are its own token's route, never an operator's.
       if (rest?.startsWith("files")) return refuse(404, "NOT_FOUND", "Unknown agent route");
       if (rest === undefined && method === "GET") {
-        return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
+        const from = [...definitions.values()].find(entry => entry.id === agent.body?.definition);
+        return [200, { id: agent.id, key: agent.key, ...(from ? { definition: { id: from.id, revision: from.revision } } : {}), spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
       }
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {
@@ -349,12 +434,37 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       if (rest === "mounts" && method === "PUT") return [200, agent.mounts = checkMounts(body?.mounts)];
       if (rest === "browser-tokens" && method === "POST") return [201, { token: `browser-${agent.id}`, expiresAt: Date.now() + 900_000, agentId: agent.id, url: "http://camelrun.test" }];
       if (rest === "prompt" && method === "POST") {
+        const refused = promptRefusal(body);
+        if (refused) refuse(refused.status, refused.code, refused.error);
         const known = agent.prompts.find(prompt => prompt.requestId === body.requestId);
         if (known) return [200, { id: known.requestId, state: "running" }];
         supersede(agent);
         agent.prompts.push(body);
         agent.requests.set(body.requestId, { id: body.requestId, state: "running" });
         return [202, { id: body.requestId, state: "running" }];
+      }
+      // Schedules, as camelRun validates them (camelai-run src/api-schemas.ts ScheduleInput): exactly one of text or
+      // code, history only on a text one, repeats at least a minute apart.
+      if (rest === "schedules" && method === "GET") return [200, agent.schedules ?? []];
+      if (rest === "schedules" && method === "POST") {
+        if ((typeof body?.text === "string") === (typeof body?.code === "string")) refuse(400, "invalid_request", "Give exactly one of text or code");
+        if (body.history !== undefined && (body.code !== undefined || !["full", "none"].includes(body.history))) refuse(400, "invalid_request", "history is full or none, on a text schedule");
+        if (body.everySeconds !== undefined && !(Number.isInteger(body.everySeconds) && body.everySeconds >= 60)) refuse(400, "invalid_request", "everySeconds is at least 60");
+        const dueAt = body.at !== undefined ? new Date(body.at).getTime() : Date.now() + (body.inSeconds ?? body.everySeconds ?? 0) * 1000;
+        if (!Number.isFinite(dueAt)) refuse(400, "invalid_request", "at is an ISO time or epoch milliseconds");
+        const schedule = {
+          id: `sch_${randomBytes(6).toString("hex")}`, agent: agent.id, ...(body.text !== undefined ? { text: body.text } : { code: body.code }),
+          ...(body.history === "none" ? { history: "none" as const } : {}), dueAt, ...(body.everySeconds ? { everySeconds: body.everySeconds } : {}), createdAt: Date.now(),
+        };
+        (agent.schedules ??= []).push(schedule);
+        return [201, schedule];
+      }
+      const scheduled = rest && /^schedules\/([^/]+)$/.exec(rest);
+      if (scheduled && method === "DELETE") {
+        const at = (agent.schedules ?? []).findIndex(entry => entry.id === decodeURIComponent(scheduled[1]!));
+        if (at < 0) return refuse(404, "not_found", "Unknown schedule");
+        agent.schedules!.splice(at, 1);
+        return [200, { deleted: true }];
       }
       if (rest === "inputs" && method === "GET") {
         const state = query.get("state");
@@ -393,7 +503,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       return [201, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
     }
     const [, id, rest, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/(snapshots(?:\/[^/]+)?|restore)|\/files(\/.*)?)?$/.exec(path) ?? [];
-    const volume = id ? volumes.get(id) : undefined;
+    const volume = id ? volumes.get(id) ?? workspaces.get(id) : undefined;
     if (!volume) return refuse(404, "not_found", `fake camelRun has no ${method} ${path}`);
     const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
     const snapshotView = (snapshot: string, value: FakeSnapshot) => ({
@@ -472,6 +582,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     calls.push({ method: req.method!, path: req.url!, body, text: raw.toString(), headers: req.headers });
     const wait = delayOf(req.method!, req.url!.split("?")[0], body);
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    const held = holds.findIndex(entry => entry.method === req.method && entry.path.test(req.url!.split("?")[0]!));
+    if (held >= 0) {
+      const [entry] = holds.splice(held, 1);
+      entry!.arrived();
+      await entry!.released;
+    }
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     try {
       const answer = await route(req, raw, body);
@@ -512,7 +628,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings, model,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, images, settings, model,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */
@@ -532,6 +648,20 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     recorded,
     /** An agent by its id or the key it was made with (for tests; camelRun's own routes take ids). */
     agent: (ref: string) => agents.get(ref) ?? agentById(ref),
+    /**
+     * An agent's own workspace: `put` a file at a path in it (`/tool-outputs/generate_image/c1/x.png`: the agent sees
+     * it under /workspace), and the signed link a `file_presented` event gives for it.
+     */
+    workspace(agentId: string) {
+      const id = workspaceOf(agentId);
+      const volume = workspaces.get(id);
+      if (!volume) throw new Error(`fake camelRun has no workspace for ${agentId}`);
+      return {
+        id, volume,
+        put: (path: string, content: Buffer) => { volume.files.set(path, { content, version: ++volume.seq }); },
+        link: (path: string) => `${url}/signed/${id}${path.split("/").map(encodeURIComponent).join("/")}`,
+      };
+    },
     /**
      * What a tool's `requireUrl` or `ask`, or ask_user, leaves waiting: a pending input on the agent, as camelRun
      * records it. It is for the person whose latest message started the turn (its actor, or sender), unless
@@ -598,6 +728,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     delay: (delay: (method: string, path: string, body: any) => number) => { delayOf = delay; },
     /** Answer each request `delay(method, path, body)` milliseconds after it took effect (0: at once). */
     delayAnswer: (delay: (method: string, path: string, body: any) => number) => { answerDelayOf = delay; },
+    /** Hold the next request of `method` to a path matching `path` until `release()`, before it takes effect (`arrived`: once it came). */
+    hold: (method: string, path: RegExp) => {
+      let release!: () => void;
+      const released = new Promise<void>(resolve => { release = resolve; });
+      const arrived = new Promise<void>(resolve => { holds.push({ method, path, arrived: resolve, released }); });
+      return { arrived, release };
+    },
     /**
      * Whether `text` reached camelRun: in any request camel-bots made to it (path, headers, body), or in any tool call's
      * request or answer through `runtime` (what the model would read).

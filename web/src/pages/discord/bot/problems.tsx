@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { knownNameRefusal } from "@shared/known-names";
 import { api, type Bot, type DiscordApp } from "@/api";
 import { errorText, keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
@@ -36,9 +37,10 @@ export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" |
  * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
  * Discord…" once the app joins, say), so the focus never falls to the page. `openToken` (a link's `fix=token`: the
  * offline notices') opens the token card's field at once. With none of these, `ReachNotice` says why messages may not
- * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off).
+ * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off: not while
+ * `settingsOpen`, where Settings says that).
  */
-export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
+export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false, settingsOpen = false }: {
   bot: Bot;
   servers: string[] | undefined;
   waiting: string[];
@@ -46,6 +48,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   onSwitchApp: () => void;
   onFixed: () => void;
   openToken?: boolean;
+  settingsOpen?: boolean;
 }) {
   const resume = useUpdateBot(bot.id);
   const problem = botProblem(bot, servers);
@@ -71,7 +74,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     toNext();
   });
   // Nothing stops it answering: whether messages reach it where they should.
-  if (!problem) return <ReachNotice bot={bot} />;
+  if (!problem) return <ReachNotice bot={bot} settingsOpen={settingsOpen} />;
 
   let shown: ReactNode;
   if (problem.kind === "deleted")
@@ -191,7 +194,14 @@ function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: s
       client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== appId));
       onRemoved();
       await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true })]);
-      toast.success(`${app} is removed. ${bot.name} is on Camel's app now, in no server yet: add it to Discord to use it again.`);
+      // A name from its app that's a well-known bot's gives way to another on Camel's app, where it's the command: say so.
+      const now = client.getQueryData<Bot>(keys.bot(bot.id))?.name ?? bot.name;
+      const known = now === bot.name ? null : knownNameRefusal(bot.name);
+      toast.success(
+        known
+          ? `${app} is removed. ${bot.name} is ${known.is}, so on Camel's app your bot is now ${now}, and its command is /${now}. You can change it in Settings, and add it to Discord to use it again.`
+          : `${app} is removed. ${now} is on Camel's app now, in no server yet: add it to Discord to use it again.`,
+      );
     },
   });
   return (
@@ -250,7 +260,10 @@ function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId:
     );
   };
   return (
-    <Notice ref={ref} text={soon ?? `Discord stopped accepting ${app}'s token, so it isn't answering. It keeps its channels.`}>
+    <Notice
+      ref={ref}
+      text={soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`}
+    >
       {soon ? (
         <Button asChild variant="grey" className={small}>
           <a href={`https://discord.com/developers/applications/${appId}/bot`} target="_blank" rel="noreferrer">

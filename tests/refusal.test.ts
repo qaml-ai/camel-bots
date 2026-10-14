@@ -17,6 +17,11 @@ test("the provider's refusals are known by their words or stop reason", () => {
     "incomplete: content_filter",
     "Output blocked by content filtering policy",
     "400 {\"stop_reason\":\"refusal\"}",
+    // Azure OpenAI's content filter (camelRun's azure/ models): its words, its codes in an HTTP 400's body, a stream's error event.
+    "Azure OpenAI API error (400): The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+    "Azure OpenAI API error (400): {\"code\":\"content_filter\",\"status\":400,\"innererror\":{\"code\":\"ResponsibleAIPolicyViolation\",\"content_filter_result\":{\"violence\":{\"filtered\":true,\"severity\":\"medium\"}}}}",
+    "400 {\"error\": {\"code\": \"content_filter\", \"param\": \"prompt\"}}",
+    "Azure OpenAI API error: Error Code content_filter: The response was filtered",
   ]) assert.equal(providerRefusal(error), true, error);
   assert.equal(providerRefusal(undefined, "refusal"), true);
 });
@@ -29,6 +34,11 @@ test("anything else is a failure", () => {
     "Response incomplete: max_output_tokens",
     "fetch failed",
     "TypeError: refusal is not defined",
+    // Azure's other failures: rate limited, a deployment missing, a server error whose body lists filter results.
+    "Azure OpenAI API error (429): Requests to the Responses API have exceeded the rate limit.",
+    "Azure OpenAI API error (404): DeploymentNotFound: The API deployment for this resource does not exist.",
+    "No azure deployment is configured for azure/gpt-6-luna on this runtime",
+    "Azure OpenAI API error (500): {\"code\":\"InternalServerError\",\"content_filter_results\":{\"hate\":{\"filtered\":false}}}",
     "",
   ]) assert.equal(providerRefusal(error), false, error);
   assert.equal(providerRefusal(undefined), false);

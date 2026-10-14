@@ -25,7 +25,7 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
   /** reaction: its emoji (`messageId` the message reacted to). */
   emoji?: string;
   /** reaction: add or remove; member: join or leave. */
@@ -105,6 +105,18 @@ export async function previewLayout(db: Db, bot: string, messageId: string): Pro
     select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
     where r.bot = $1 and r.kind = 'run' and a->'message' ? 'layout'
       and ((a->>'type' in ('reply', 'send') and a->>'id' = $2) or (a->>'type' = 'edit' and a->>'messageId' = $2))
+    limit 1`, [bot, messageId]);
+  return rows.length > 0;
+}
+
+/**
+ * Whether a bot's test channel runs posted a message (a reply or a send, its agent turns' too): the preview's ledger
+ * of its own messages, so a preview refuses an edit or delete of anyone else's as the live host does.
+ */
+export async function previewSent(db: Db, bot: string, messageId: string): Promise<boolean> {
+  const { rows } = await db.query(`
+    select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
     limit 1`, [bot, messageId]);
   return rows.length > 0;
 }
@@ -287,6 +299,8 @@ function triggerText(request: PreviewRunRequest): string {
     case "schedule": return request.auto ? `alarm ${request.schedule} went off` : `fired ${request.once ? "alarm" : "schedule"} ${request.schedule}`;
     case "reaction": return `${request.action === "remove" ? "removed the reaction" : "reacted"} ${request.emoji} ${request.action === "remove" ? "from" : "to"} message ${request.messageId}${placeOf(request)}`;
     case "member": return request.action === "leave" ? "left the server" : "joined the server";
+    case "messageEdited": return `edited message ${request.messageId} to ${quote(request.content ?? "")}${placeOf(request)}`;
+    case "messageDeleted": return `deleted message ${request.messageId}${placeOf(request)}`;
   }
 }
 

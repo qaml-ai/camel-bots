@@ -5,8 +5,8 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
-  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
+  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
@@ -16,10 +16,11 @@ import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
+import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
-import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
+import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
@@ -32,7 +33,7 @@ import { USAGE_SQL } from "../ops/queries.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "reactions", "members"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -43,7 +44,7 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave. */
@@ -71,7 +72,7 @@ export interface PreviewInput {
   options?: Record<string, string | number | boolean>;
   customId?: string;
   values?: string[];
-  /** interaction: the message the component is on. */
+  /** interaction: the message the component is on; messageEdited and messageDeleted: the message edited or deleted. */
   messageId?: string;
   tool?: string;
   args?: Record<string, unknown>;
@@ -312,11 +313,14 @@ export class Bots {
   readonly schedules: PreviewSchedules;
   /** Their per-server profiles on the shared app. */
   readonly profiles: ServerProfiles;
+  /** The shared app's own Discord user, camelBot (src/api/camel-bot.ts). */
+  readonly camelBot: CamelBot;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
+    this.camelBot = new CamelBot(deps.rest);
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
@@ -330,7 +334,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -353,7 +357,9 @@ export class Bots {
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids);
     return rows.map(row => ({
-      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji,
+      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
+      picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
       releasedVersion: row.version,
       // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
@@ -415,8 +421,11 @@ export class Bots {
    * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
    * never on Camel's app: its profile is made under the app, so no server's names constrain it.
    */
-  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; appId?: string }) {
+  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; avatarColor?: string; picture?: string; appId?: string }) {
     if (containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    // An uploaded picture is a bot on Camel's app's: under its own app, the app's picture is its picture.
+    if (input.picture !== undefined && input.appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
+    const picture = input.picture === undefined ? null : parseImage(input.picture, "avatar");
     let name: string;
     if (input.appId) {
       const app = await this.apps().owned(user, input.appId).catch(error => { throw this.conflict(error); });
@@ -431,8 +440,11 @@ export class Bots {
     const bot = `b${randomBytes(8).toString("hex")}`;
     // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
     // holds an app without an owner.
-    await this.deps.db.query(input.avatarEmoji ? "insert into app_bots (bot, owner, avatar_emoji) values ($1, $2, $3)" : "insert into app_bots (bot, owner) values ($1, $2)",
-      [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
+    const columns: Record<string, unknown> = {
+      bot, owner: user, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
+      ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
+    };
+    await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
     try {
       // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
       await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
@@ -446,27 +458,51 @@ export class Bots {
         .catch(cleanup => console.error(JSON.stringify({ type: "bot_create_cleanup_failed", bot, error: (cleanup as Error).message })));
       throw this.refused(error, bot);
     }
+    if (input.appId) await this.madeWith(input.appId);
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
   }
 
-  /** A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; paused?: boolean }) {
+  /**
+   * A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. So is an
+   * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
+   * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
+   */
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean }) {
     await this.owned(user, bot);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    if (input.picture !== undefined && (await this.deps.admin.directory.bot(bot))?.app) {
+      throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
+    }
+    const picture = input.picture == null ? null : parseImage(input.picture, "avatar");
+    // An emoji (or its colour) picked now is its picture: an uploaded one goes.
+    const pictureChanges = input.picture !== undefined || input.avatarEmoji !== undefined || input.avatarColor !== undefined;
     if (input.name !== undefined || input.description !== undefined) {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-        await this.nameFree(user, input.name, bot);
+        await this.nameFree(user, input.name, bot, current.name);
       }
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
     }
     await this.deps.db.query(`
-      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused), updated_at = now() where bot = $1`,
-      [bot, input.avatarEmoji ?? null, input.paused ?? null]);
+      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
+        avatar_color = case when $4 then $5 else avatar_color end,
+        picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
+        picture_hash = case when $6 then $9 else picture_hash end, updated_at = now()
+      where bot = $1`,
+      [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null]);
     return this.get(user, bot);
+  }
+
+  /** A bot's public picture by its hash: an image of its server profile, or the picture uploaded for it in Camel. */
+  async pictureFile(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
+    const profile = await this.profiles.picture(bot, hash);
+    if (profile) return profile;
+    const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
+    return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
   }
 
   // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one
@@ -486,6 +522,8 @@ export class Bots {
     }
     const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    // Removing its look is about Discord only: its servers show camelBot, and its picture in Camel (Settings' Picture,
+    // the one place for it) stays as it is.
     if (input === null) await this.profiles.clear(bot);
     else await this.profiles.save(bot, user, input);
     void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
@@ -513,9 +551,22 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
+    const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+    } else {
+      // Back on the camel app, the name it took from its own app becomes its command there: not a known one. What to
+      // do instead: rename the app (its name follows), or, for an app deleted on Discord, remove it (it's renamed).
+      const current = await this.deps.admin.directory.bot(bot);
+      const known = current?.app ? knownNameRefusal(current.name) : null;
+      if (known) {
+        const gone = (await this.apps().get(user, current!.app!))?.status === "deleted";
+        // "Remove app…" is the button on the bot's page while its app is deleted on Discord (web: problems.tsx).
+        throw new ApiError(409, "known_name", gone
+          ? `Your Discord app was deleted. Click Remove app on your bot's page to move it back to Camel's app. ${current!.name} is ${known.is}, so your bot gets a new one, which you can change in Settings.`
+          : `${current!.name} is ${known.is}, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.`);
+      }
     }
     try { await moveBot(this.deps.admin, bot, app); }
     catch (error) {
@@ -526,12 +577,15 @@ export class Bots {
       // change by renaming the app; a prefix overlap or a full server needs it out of that server.
       if (!app && error instanceof BindingConflict && error.collision) {
         const fix = error.collision === "name" ? "Rename its Discord app first (its name follows the app's), or take it out of that server" : "Take it out of that server first";
-        throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. ${fix}, then move it back.`);
+        throw new ApiError(409, "conflict", `It can't go back to Camel's app: ${error.message}. ${fix}, then move it back.`);
       }
       throw this.refused(error, bot);
     }
     // Renamed once it is under the app, where no guild's other bots constrain its name.
     if (app) await this.nameAfterApp(user, bot, app, { keep: false });
+    if (app) await this.madeWith(app);
+    // The app it left runs no camel bot now: its made-with line goes (when its token doesn't work, with the next one).
+    if (left && left !== app) await this.apps().removeMadeWith(left);
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
   }
@@ -543,9 +597,15 @@ export class Bots {
 
   // Names: a bot's name is unique among its owner's bots, and under its own app it is made from the app's name.
 
-  /** 409 name_taken when another of the owner's bots (not `except`) is called `name`; 400 for a name shaped like a bot's id. */
-  private async nameFree(user: string, name: string, except?: string) {
+  /**
+   * A new name for a bot (made, or renamed): 409 name_taken when another of the owner's bots (not `except`) is called
+   * `name`; 409 known_name for a popular bot's name, or Discord's or camel's own (known-names.ts); 400 for a name
+   * shaped like a bot's id. A bot that has a known name already (`current`) keeps it, however it's written.
+   */
+  private async nameFree(user: string, name: string, except?: string, current?: string) {
     if (BOT_ID_SHAPE.test(name)) throw new ApiError(400, "invalid_request", `${name} looks like a bot's id (b and 16 hex digits). Pick another name.`);
+    const known = newNameRefusal(name, current);
+    if (known) throw new ApiError(409, "known_name", known.text);
     if ((await this.otherNames(user, except)).includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
   }
 
@@ -585,6 +645,15 @@ export class Bots {
     return this.deps.admin.apps;
   }
 
+  /**
+   * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/shared/made-with.ts). A
+   * failure doesn't undo anything: it's logged, and the next save of the app's profile adds the line.
+   */
+  private async madeWith(app: string): Promise<void> {
+    await this.apps().addMadeWith(app)
+      .catch(error => console.error(JSON.stringify({ type: "app_made_with_failed", app, error: (error as Error).message })));
+  }
+
   /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */
   private async appNamed(user: string, record: AppRecord): Promise<AppRecord> {
     if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true });
@@ -602,6 +671,8 @@ export class Bots {
     await apps.owned(user, app);
     const record = await apps.connect(user, token, app);
     if (record.bot) await this.resyncCommands(record.bot);
+    // No camel bot runs under it: a made-with line its old token couldn't take off goes now.
+    else await apps.removeMadeWith(app);
     return this.appNamed(user, record);
   }
 
@@ -627,19 +698,33 @@ export class Bots {
    * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
    * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
    */
-  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null }> {
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null; madeWith: MadeWithRemoval }> {
     const apps = this.apps();
     const record = await apps.owned(user, app);
-    let bot: { id: string; name: string } | null = null;
+    let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
       await this.deps.admin.directory.leaveApp(record.bot);
       await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
       bot = { id: record.bot, name: profile?.name ?? record.bot };
+      // Its name came from its app's. On the camel app it's its command, so a known one (a popular bot's: an app
+      // called MEE6) gives way to one made from what it does. It's in no server now, so nothing else changes.
+      const known = profile ? knownNameRefusal(profile.name) : null;
+      const left = known ? await this.deps.admin.directory.bot(record.bot) : null;
+      if (known && left) {
+        const name = uniqueName(nameFromWords(left.description ?? ""), await this.otherNames(user, record.bot));
+        try {
+          await saveBotProfile(this.deps.admin, { ...left, name });
+          // In the same words as the web app's notice (problems.tsx), for camel-builder to pass on.
+          bot = { id: record.bot, name, renamedFrom: left.name, renamed: `${left.name} is ${known.is}, so on Camel's app your bot is now ${name}, and its command is /${name}. You can change it in Settings.` };
+        } catch (error) {
+          console.error(JSON.stringify({ type: "bot_rename_failed", bot: record.bot, error: (error as Error).message }));
+        }
+      }
     }
-    await apps.remove(user, app);
-    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null }));
-    return { bot };
+    const { madeWith } = await apps.remove(user, app);
+    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
+    return { bot, madeWith };
   }
 
   /** Read the app's profile and intents from Discord again. */
@@ -670,9 +755,9 @@ export class Bots {
   }
 
   /**
-   * What publishing now would release: the next version's number, and the code files (notes left out) the saved code
-   * adds, changes or removes since the live version (all of them when nothing is live, or the live one's sources were
-   * not kept).
+   * What publishing now would release: the next version's number, the code files (notes left out) the saved code adds,
+   * changes or removes since the live version (all of them when nothing is live, or the live one's sources were not
+   * kept), and the commands it adds and removes.
    */
   async changes(bot: string) {
     const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select version from bot_releases where bot = $1", [bot])]);
@@ -693,7 +778,14 @@ export class Bots {
     const capabilities = bundled?.ok
       ? CAPABILITIES.filter(name => bundled.manifest[name] === true).map(name => ({ name, added: released?.[name] !== true }))
       : [];
-    return { live: version, nextVersion: next, files, capabilities };
+    // The commands people gain and lose, by the manifests' names: none said when either manifest can't be read.
+    const commands = { added: [] as string[], removed: [] as string[] };
+    if (bundled?.ok && released !== undefined) {
+      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => command.name));
+      commands.added = now.filter(name => !before.includes(name));
+      commands.removed = before.filter(name => !now.includes(name));
+    }
+    return { live: version, nextVersion: next, files, capabilities, commands };
   }
 
   /** The saved code's sources (its notes left out). */
@@ -858,6 +950,20 @@ export class Bots {
         if (!bundled.manifest.members) throw badRequest("The bot hears no members: its manifest needs `members: true` (and a member handler)");
         const now = Date.now();
         return { kind: "member", bot, action, guild: PREVIEW_GUILD, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
+      };
+    } else if (input.kind === "messageEdited" || input.kind === "messageDeleted") {
+      // A message someone edited (to `content`) or deleted: one the preview showed, else one that reads like one.
+      const kind = input.kind;
+      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      const content = input.content ?? "";
+      if (kind === "messageEdited" && !content.trim()) throw badRequest("content: the message's new text");
+      request = { kind, messageId, ...(kind === "messageEdited" ? { content } : {}), ...where };
+      event = bundled => {
+        if (!bundled.manifest.edits) throw badRequest("The bot hears no edits or deletes: its manifest needs `edits: true` (and a messageEdited or messageDeleted handler)");
+        const now = Date.now();
+        return kind === "messageEdited"
+          ? { ...base, kind, message: { id: messageId, content, editedAt: now } }
+          : { kind, bot, guild: PREVIEW_GUILD, channel, user: null, at: now, messages: [messageId] };
       };
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
@@ -1254,11 +1360,21 @@ export class Bots {
     return botPermissions(rows[0]?.manifest, { sharedApp: shared });
   }
 
-  /** The bots in a channel, whoever owns them and whichever app they run under. */
-  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string }>> {
+  /**
+   * What a link that adds the bot to a server on the shared app (or grants it more there) asks for: its permissions and
+   * every other shared-app camel bot's there (sharedAppPermissions). When camel is in that server already, Discord sets
+   * its role to exactly what is ticked, so the bot's alone would take away what the others need.
+   */
+  async serverPermissions(guild: string, bot: string): Promise<bigint> {
+    return (await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, [bot]);
+  }
+
+  /** The bots in a channel, whoever owns them and whichever app they run under (its name, for one of their own). */
+  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string; app: string | null }>> {
     const { rows } = await this.deps.db.query(`
-      select g.bot, d.name from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
-    return rows.map(row => ({ id: row.bot, name: row.name }));
+      select g.bot, d.name, a.name as app from discord_bindings g join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
+      where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
+    return rows.map(row => ({ id: row.bot, name: row.name, app: row.app ?? null }));
   }
 
   /** The server the user last added one of their bots to, to start Discord's picker on. */
@@ -1270,12 +1386,14 @@ export class Bots {
     return rows[0]?.guild ?? null;
   }
 
-  async unbind(bot: string, guild: string, channel: string) {
+  /** Take the bot out of one channel. Returns the server's channels it is still in: with none, it is out of the server. */
+  async unbind(bot: string, guild: string, channel: string): Promise<string[]> {
     const current = await this.deps.admin.directory.channels(bot, guild);
     if (!current?.includes(channel)) throw notFound("The bot is not in that channel");
     const rest = current.filter(entry => entry !== channel);
     if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
     else await unbindBot(this.deps.admin, bot, guild);
+    return rest;
   }
 
   /**

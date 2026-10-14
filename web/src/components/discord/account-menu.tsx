@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, LogOut } from "lucide-react";
+import { ChartColumn, LogOut, Mail } from "lucide-react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
 import { useUpdateMe } from "@/api/queries";
@@ -7,70 +8,94 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { UserAvatar, useSignOut } from "@/components/user-menu";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 
+// "Your email": its code loads when it first opens.
+const EmailDialog = lazy(() => import("./email-dialog").then((module) => ({ default: module.EmailDialog })));
+
 // Your initial, at the size of its avatar (`text-[36px]` on it).
 const initial = "text-[0.42em] font-bold text-white";
 
 /**
- * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, whether you're
- * told when a bot goes offline (PATCH /api/me), the team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the
- * avatar up.
+ * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, your email ("Your
+ * email": help replies and offline alerts go there), whether you're told when a bot goes offline (PATCH /api/me), the
+ * team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
   const signOut = useSignOut();
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
+  // null until it first opens.
+  const [email, setEmail] = useState<boolean | null>(null);
+  const avatar = useRef<HTMLButtonElement>(null);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`${me.name}: your account`}
-        className="rounded-full transition-shadow outline-none hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
-      >
-        <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="end" sideOffset={14} className="max-w-[min(320px,calc(100vw-100px))] min-w-[220px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
-        <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-1.5 font-normal">
-          <UserAvatar me={me} className="size-8 text-[32px]" initialClassName={initial} />
-          <span className="grid min-w-0">
-            <span className="truncate font-semibold text-dc-strong">{me.name}</span>
-            <span className="text-xs text-muted-foreground">Signed in with Discord</span>
-          </span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
-        <DropdownMenuCheckboxItem
-          checked={notify}
-          disabled={update.isPending}
-          // Stays open: what changed shows on the item.
-          onSelect={(event) => event.preventDefault()}
-          onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
-          className="items-start"
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          ref={avatar}
+          aria-label={`${me.name}: your account`}
+          className="rounded-full transition-shadow outline-none hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
         >
-          <span className="grid min-w-0">
-            <span>Tell me when a bot goes offline</span>
-            <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camel, and an email to ${me.email}` : "A DM from camel"}</span>
-          </span>
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
-        {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
-        {me.ops ? (
-          <DropdownMenuItem asChild className="gap-2.5">
-            <Link to="/ops">
-              <ChartColumn />
-              Team dashboard
-            </Link>
+          <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="right" align="end" sideOffset={14} className="max-w-[min(320px,calc(100vw-100px))] min-w-[220px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
+          <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-1.5 font-normal">
+            <UserAvatar me={me} className="size-8 text-[32px]" initialClassName={initial} />
+            <span className="grid min-w-0">
+              <span className="truncate font-semibold text-dc-strong">{me.name}</span>
+              <span className="text-xs text-muted-foreground">Signed in with Discord</span>
+            </span>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+          <DropdownMenuItem onSelect={() => setEmail(true)} className="gap-2.5">
+            <Mail />
+            {me.email ? (
+              <span className="min-w-0">
+                Email · <span className="wrap-anywhere text-muted-foreground">{me.email.address}</span>
+              </span>
+            ) : (
+              "Add email"
+            )}
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem
-          onSelect={() => {
-            // The menu and the rail go away: the sign-in page takes focus, not <body>.
-            focusSignInNext();
-            void signOut();
-          }}
-          className="gap-2.5"
-        >
-          <LogOut />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuCheckboxItem
+            checked={notify}
+            disabled={update.isPending}
+            // Stays open: what changed shows on the item.
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) => update.mutate({ notifyOffline: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            className="items-start"
+          >
+            <span className="grid min-w-0">
+              <span>Tell me when a bot goes offline</span>
+              <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email.address}` : "A DM from camelBot"}</span>
+            </span>
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+          {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
+          {me.ops ? (
+            <DropdownMenuItem asChild className="gap-2.5">
+              <Link to="/ops">
+                <ChartColumn />
+                Team dashboard
+              </Link>
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem
+            onSelect={() => {
+              // The menu and the rail go away: the sign-in page takes focus, not <body>.
+              focusSignInNext();
+              void signOut();
+            }}
+            className="gap-2.5"
+          >
+            <LogOut />
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {email === null ? null : (
+        <Suspense fallback={null}>
+          <EmailDialog open={email} onOpenChange={setEmail} returnFocus={avatar} />
+        </Suspense>
+      )}
+    </>
   );
 }

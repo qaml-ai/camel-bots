@@ -103,6 +103,11 @@ await db.query("insert into bot_releases (bot, version) values ('b00000000000000
 // Its profile (src/ops/profiler.ts): what the team may see, and an error it may not.
 await db.query(`insert into bot_insights (bot, version, input_hash, prompt_version, status, category, tags, summary, features, risk, model, cost_usd, error)
   values ('b00000000000000e1', 1, 'h', 1, 'done', 'games', '{}', 'Rolls dice for the server', '{slash_commands,ai_agents,tools}', 'none', 'openai/gpt-6-luna', 0.003, $1)`, [SECRETS.profileError]);
+// What she and her bot cost (src/ops/spend.ts): money by day, person and bot, never what anyone wrote.
+await db.query("insert into builder_spend_daily (owner, day, agent, usd, source) values ($1, (now() at time zone 'utc')::date - 1, 'agent-eve', 0.42, 'limit')", [EVE.id]);
+await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date - 1, 0.05)", [EVE.id]);
+await db.query("insert into bot_ai_spend (bot, day, usd) values ('b00000000000000e1', (now() at time zone 'utc')::date - 1, 0.3), ('b00000000000000a1', (now() at time zone 'utc')::date - 1, 0.1)");
+await db.query("insert into camelrun_usage_daily (day, model, kind, cost) values ((now() at time zone 'utc')::date - 1, 'anthropic/claude-sonnet-5', 'turn', 1)");
 await db.query("insert into discord_bindings (guild, bot, channels) values ('100000000000000001', 'b00000000000000e1', '{200000000000000001}')");
 // Her app's bot is in her own server; the camel app is in someone else's community, with no bot of ours bound there.
 await db.query("insert into app_guilds (app, guild, name, installed, member_count, locale, owner_id) values ('600000000000000001', '100000000000000001', 'Eve''s place', true, 12, 'en-GB', $1)", [EVE.id]);
@@ -443,6 +448,8 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }],
+    ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
+    ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
@@ -454,7 +461,8 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   }
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
-    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0"]) {
+    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
+    "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people"]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
     assert.equal((await response.json()).error.code, "invalid_request");
@@ -686,4 +694,119 @@ test("quiet use counts once: in daily, events_hourly, servers, users and bots, a
   assert.deepEqual([bot.events_7d, bot.quiet_7d, bot.people_reached_7d], [1, 1, 0]);
   const server = (await call(access_token, "servers")).structuredContent.rows.find((row: any) => row.guild === GUILD);
   assert.deepEqual([server.events_7d, server.used_7d, server.heard_7d, server.people_reached_7d], [1, 1, 0, 0]);
+});
+
+test("blockers: who got stuck and how, by person and UTC day, outside the team only; refusals told apart; failing bots with their most common failure, redacted", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const SAM = "300000000000000061", KIM = "300000000000000062", BOT = "b0000000000000s01", READER = "400000000000000009";
+  const today = "(date_trunc('day', now() at time zone 'utc') at time zone 'utc')";
+  const todayAt = (minutes: number) => `greatest(now() - interval '${minutes} minutes', ${today})`;
+  const yesterday = `(${today} - interval '12 hours')`;
+  await db.query("insert into users (id, name) values ($1, 'Sam'), ($2, 'Kim')", [SAM, KIM]);
+  // Sam: camel-builder turned him away at his budget twice today, once yesterday and once 9 days back; a tool failed for
+  // him; one reply failed, and the provider refused two (one flagged so, an older one known by its words). The team's
+  // own, and a tool error from nobody's chat, count nowhere.
+  await db.query(`insert into ops_events (kind, subject, detail, node, at) values
+    ('builder_budget', $1, '{"dailyUsd":2}', 'n', now()),
+    ('builder_budget', $1, '{"dailyUsd":2}', 'n', ${todayAt(2)}),
+    ('builder_budget', $1, '{"dailyUsd":2}', 'n', ${yesterday}),
+    ('builder_budget', $1, '{"dailyUsd":2}', 'n', now() - interval '9 days'),
+    ('builder_tool_error', 'publish', $2, 'n', ${todayAt(3)}),
+    ('builder_turn_error', $1, $3, 'n', ${todayAt(4)}),
+    ('builder_turn_error', $1, $4, 'n', ${todayAt(5)}),
+    ('builder_turn_error', $1, $5, 'n', ${todayAt(6)}),
+    ('builder_budget', $6, '{"dailyUsd":2}', 'n', now()),
+    ('builder_tool_error', 'deploy', $7, 'n', now()),
+    ('builder_tool_error', 'deploy', '{"owner":null,"error":"no chat"}', 'n', now()),
+    ('builder_turn_error', 'pw_0123456789abcdef', '{"ts":"9","error":"boom"}', 'n', now())`, [
+    SAM, JSON.stringify({ owner: SAM, error: `publish failed for ${SECRETS.email}` }),
+    JSON.stringify({ ts: "2", error: "boom", refusal: false }), JSON.stringify({ ts: "3", error: "x", refusal: true }),
+    JSON.stringify({ ts: "4", error: "This request triggered restrictions on violative cyber content and was blocked" }),
+    MIGUEL.id, JSON.stringify({ owner: MIGUEL.id, error: "team" }),
+  ]);
+  // Sam asked for help himself (Get help): a report too.
+  await db.query(`insert into issue_reports (id, owner, kind, summary, details, context, created_at) values ('HR-S4MX', $1, 'help', 'Stuck at my budget', 'Stuck at my budget', '{}', ${todayAt(7)})`, [SAM]);
+  // Eve's own apps: one needs a new token since two days ago, one is turned off. Kim has only an app to fix.
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, token_refused_at) values
+    ('600000000000000011', $1, '600000000000000012', 'Eve Two', 'ab', $3, 'needs_token', now() - interval '2 days'),
+    ('600000000000000021', $1, '600000000000000022', 'Eve Three', 'ab', $3, 'disabled', null),
+    ('600000000000000031', $2, '600000000000000032', 'Kim App', 'ab', $3, 'needs_token', null),
+    ('600000000000000041', $4, '600000000000000042', 'Team App', 'ab', $3, 'needs_token', now())`, [EVE.id, KIM, SECRETS.sealed, MIGUEL.id]);
+  // Sam's bot fails mostly in its code, an end user's id and a key in the error, and once on time: 5 of its 6 events. A
+  // small bot fails on every one of its 5, with V8's JSON.parse error quoting what someone wrote. Sixty busy bots each
+  // fail 30 times, but on under a tenth of their events: below the line, never crowding the broken ones out. The team's
+  // bot fails too.
+  const TINY = "b0000000000000s02", NOISY = "300000000000000063";
+  await db.query("insert into users (id, name) values ($1, 'Noisy')", [NOISY]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'stuck'), ($2, 'tiny')", [BOT, TINY]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2), ($3, $2)", [BOT, SAM, TINY]);
+  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at) values
+    ($1, 1, 'command', false, 'code', $2, 5, 'n', now() - interval '1 minute'),
+    ($1, 1, 'command', false, 'code', $2, 5, 'n', now() - interval '2 minutes'),
+    ($1, 1, 'command', false, 'code', $2, 5, 'n', now() - interval '3 minutes'),
+    ($1, 1, 'command', false, 'code', $2, 5, 'n', now() - interval '4 minutes'),
+    ($1, 1, 'command', false, 'wall', 'Time limit exceeded', 5, 'n', now() - interval '5 minutes'),
+    ($1, 1, 'command', true, null, null, 5, 'n', now() - interval '6 minutes'),
+    ('b00000000000000a1', 1, 'command', false, 'code', 'team bug', 5, 'n', now())`,
+  [BOT, `Error: member ${READER} not found with ${SECRETS.apiKey}\n    at handler (bot.js:12)`]);
+  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at)
+    select $1, 1, 'message', false, 'code', $2, 5, 'n', now() - make_interval(mins => i) from generate_series(1, 5) i`,
+  [TINY, `SyntaxError: Unexpected token 'm', "meet me at"... is not valid JSON\n    at JSON.parse (<anonymous>)`]);
+  await db.query("insert into discord_bots (bot, name) select 'b00000000000n' || lpad(i::text, 4, '0'), 'noisy' || i from generate_series(1, 60) i");
+  await db.query("insert into app_bots (bot, owner) select 'b00000000000n' || lpad(i::text, 4, '0'), $1 from generate_series(1, 60) i", [NOISY]);
+  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at)
+    select 'b00000000000n' || lpad(i::text, 4, '0'), 1, 'message', j > 30, case when j <= 30 then 'code' end, case when j <= 30 then 'busy bug' end, 5, 'n', now() - interval '1 hour'
+    from generate_series(1, 60) i, generate_series(1, 400) j`);
+
+  const answer = (await call(access_token, "blockers")).structuredContent;
+  assert.deepEqual(Object.keys(answer), ["rows", "days", "bots", "bots_below"]);
+  const person = (id: string) => answer.rows.find((row: any) => row.id === id);
+  const sam = person(SAM);
+  assert.deepEqual({ ...sam, last_at: !!sam.last_at }, {
+    id: SAM, name: "Sam", budget: 3, budget_days: 2, tool_errors: 1, turn_errors: 1, refusals: 2, reports: 1, apps_need_token: 0, apps_turned_off: 0, last_at: true, app_refused_at: null,
+  });
+  // Eve's from the start: a tool error, a failed reply (its words are no refusal) and her report; her apps to fix now.
+  const eveRow = person(EVE.id);
+  assert.deepEqual([eveRow.budget, eveRow.tool_errors, eveRow.turn_errors, eveRow.refusals, eveRow.reports, eveRow.apps_need_token, eveRow.apps_turned_off, !!eveRow.app_refused_at],
+    [0, 1, 1, 0, 1, 1, 1, true]);
+  // Kim has only her app: last, with no time of her own. The latest first.
+  assert.deepEqual([answer.rows.at(-1).id, answer.rows.at(-1).last_at, answer.rows.at(-1).apps_need_token], [KIM, null, 1]);
+  assert.equal(answer.rows[0].id, SAM);
+  // The team's accounts are in no row; every row has the same fields.
+  assert.ok(!answer.rows.some((row: any) => row.id === MIGUEL.id || row.id.startsWith("pw_")));
+  assert.deepEqual(answer.rows.map((row: any) => Object.keys(row)), answer.rows.map(() => [
+    "id", "name", "budget", "budget_days", "tool_errors", "turn_errors", "refusals", "reports", "apps_need_token", "apps_turned_off", "last_at", "app_refused_at",
+  ]));
+  // One row a UTC day, today the last; yesterday's is Sam's one budget hit; today's has none of the team's.
+  assert.deepEqual(answer.days.map((day: any) => day.day), [6, 5, 4, 3, 2, 1, 0].map(dayAgo));
+  assert.deepEqual(answer.days.at(-2), { day: dayAgo(1), people: 1, budget: 1, tool_errors: 0, turn_errors: 0, refusals: 0, reports: 0 });
+  const todays = answer.days.at(-1);
+  assert.deepEqual([todays.budget, todays.refusals, todays.tool_errors, todays.people], [2, 2, 2, 2]);
+  // 14 days take in the one 9 days back; never more than ops_events keep. The days alone, for a chart: the same days.
+  const fortnight = (await call(access_token, "blockers", { days: 14 })).structuredContent;
+  const samLonger = fortnight.rows.find((row: any) => row.id === SAM);
+  assert.deepEqual([fortnight.days.length, samLonger.budget, samLonger.budget_days], [14, 4, 3]);
+  assert.deepEqual((await call(access_token, "blockers", { days: 14, parts: "days" })).structuredContent, { days: fortnight.days });
+  assert.equal((await call(access_token, "blockers", { days: 15 })).isError, true);
+  assert.equal((await call(access_token, "blockers", { days: 0 })).isError, true);
+  assert.equal((await call(access_token, "blockers", { parts: "people" })).isError, true);
+
+  // Bots failing a lot: the threshold before the cap, so the two broken small ones are there and none of the sixty busy
+  // ones (nor Eve's, 2 failures); those are counted below. The most failed first, then the larger share.
+  assert.deepEqual(answer.bots.map((bot: any) => bot.id), [TINY, BOT]);
+  assert.ok(answer.bots_below >= 61, `bots_below ${answer.bots_below}`);
+  // Each with why most of its failures failed, and that reason's latest example: its first line, the key and the end
+  // user's id gone, and nothing in quotes (what someone wrote) left.
+  const stuck = answer.bots.find((bot: any) => bot.id === BOT);
+  assert.deepEqual({ ...stuck, last_failed_at: !!stuck.last_failed_at }, {
+    id: BOT, name: "stuck", owner: "Sam", owner_id: SAM, events: 6, failed: 5, last_failed_at: true, reason: "code", reason_failed: 4, error: "Error: member N not found with [key removed]",
+  });
+  assert.equal(answer.bots[0].error, "SyntaxError: Unexpected token \"…\", \"…\"... is not valid JSON");
+  // Never a message, a turn's error, a tool's error, a bot's end user's words or a secret; the same answer over the
+  // dashboard's route.
+  const text = JSON.stringify(answer) + JSON.stringify(fortnight);
+  for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `blockers leaked ${what}`);
+  for (const words of [READER, "violative", "boom", "publish failed", "no chat", "team bug", "busy bug", "meet me"]) assert.ok(!text.includes(words), `blockers answered ${words}`);
+  assert.deepEqual(await (await page("/api/ops/blockers?days=14", miguel)).json(), fortnight);
+  assert.deepEqual(await (await page("/api/ops/blockers?days=14&parts=days", miguel)).json(), { days: fortnight.days });
 });

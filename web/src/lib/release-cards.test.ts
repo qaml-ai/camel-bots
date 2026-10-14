@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ToolPart } from "@camelai/run/chat";
 import { beforeEach, describe, expect, it } from "vitest";
-import { dismiss, dismissed, releaseAnchors, releaseCard } from "./release-cards";
+import { dismiss, dismissed, publishSummary, releaseAnchors, releaseCard } from "./release-cards";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -38,6 +38,41 @@ describe("the app's cards after saves and releases", () => {
     expect(releaseCard({ releasedVersion: 1, draftChanged: false, bindings: [{}] }, release, open)).toBeNull();
     expect(releaseCard({ releasedVersion: 1, draftChanged: true, bindings: [] }, save, { publish: true, install: false })).toBeNull();
     expect(releaseCard({ releasedVersion: 1, draftChanged: false, bindings: [] }, save, { publish: false, install: true })).toBeNull();
+  });
+
+  describe("Publish's line: what it changes for people using the bot", () => {
+    const penny = { name: "penny", app: null, releasedVersion: null, bindings: [] };
+    const mochi = { name: "mochi", app: null, releasedVersion: 2, bindings: [{}] };
+    const changes = (added: string[], removed: string[] = [], files = [{ path: "bot.ts", change: "changed" as const }]) => ({ nextVersion: 3, files, commands: { added, removed } });
+
+    it("says what it takes before it's live, from its commands", () => {
+      expect(publishSummary(penny, changes(["welcome", "Rules"]))).toBe("It isn't live yet. People will be able to use /penny welcome and /penny rules once you publish it and add it to a server.");
+      expect(publishSummary(penny, changes([]))).toBe("It isn't live yet.");
+    });
+    it("leaves out adding it to a server when it's in a channel already", () => {
+      expect(publishSummary({ ...penny, bindings: [{}] }, changes(["welcome"]))).toBe("It isn't live yet. People will be able to use /penny welcome once you publish it.");
+    });
+    it("names the commands it adds and removes since live", () => {
+      expect(publishSummary(mochi, changes(["help"], ["ping"]))).toBe("Version 2 is live right now. Version 3 adds /mochi help and removes /mochi ping.");
+      expect(publishSummary(mochi, changes(["help"]))).toBe("Version 2 is live right now. Version 3 adds /mochi help.");
+      expect(publishSummary(mochi, changes([], ["ping"]))).toBe("Version 2 is live right now. Version 3 removes /mochi ping.");
+    });
+    it("else says its code changed, or nothing when nothing did", () => {
+      expect(publishSummary(mochi, changes([]))).toBe("Version 2 is live right now. Version 3 updates its code.");
+      expect(publishSummary(mochi, changes([], [], []))).toBe("Version 2 is live right now.");
+    });
+    it("says just what's live while the changes load", () => {
+      expect(publishSummary(mochi, { files: [], commands: { added: [], removed: [] } })).toBe("Version 2 is live right now.");
+    });
+    it("lists a few, then how many more", () => {
+      expect(publishSummary(mochi, changes(["a", "b", "c"]))).toBe("Version 2 is live right now. Version 3 adds /mochi a, /mochi b and /mochi c.");
+      expect(publishSummary(mochi, changes(["a", "b", "c", "d"]))).toBe("Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c and /mochi d.");
+      expect(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"]))).toBe("Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
+    });
+    it("says commands as people type them on its own app", () => {
+      const pebble = { id: "1300000000000000001", name: "Pebble", avatarUrl: null, status: "ready" as const };
+      expect(publishSummary({ ...mochi, name: "pebble", app: pebble }, changes(["Roll"]))).toBe("Version 2 is live right now. Version 3 adds /roll.");
+    });
   });
 
   describe("closed with Not now", () => {

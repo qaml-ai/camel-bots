@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
-  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsUser,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -29,6 +29,8 @@ export interface BuilderChat {
   retry(messageId: string): Promise<void>;
   /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
   loadOlder(): Promise<boolean>;
+  /** A short-lived link to one of camel-builder's files (in its workspace, like a picture the person sent). */
+  fileUrl(path: string): Promise<string>;
   stop(): Promise<void>;
   destroy(): void;
 }
@@ -36,14 +38,22 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
-  /** null when signed out. */
+  /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot goes offline. */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
+  requestEmailCode(address: string): Promise<EmailCodeSent>;
+  /** Confirm the latest code: its address becomes their email (`email.source` "added"). */
+  confirmEmailCode(code: string): Promise<Me>;
+  /** A help request for the camel bots team; again with the same `requestId`, that same request (`created: false`). */
+  sendHelp(request: HelpRequest): Promise<HelpSent>;
   /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
   signIn(): void;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;
+  /** camelBot, Camel's app's own Discord user (`GET /api/camel-bot`). */
+  camelBot(): Promise<CamelBotProfile>;
   /** As `botId`'s own Discord app sees them, when it has one. */
   channels(guildId: string, botId?: string): Promise<Channel[]>;
 
@@ -158,5 +168,13 @@ export interface Api {
     botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
     /** Do people come back: outside sign-ups by week, the last `weeks` (1 to 12), and how many came back each week since. */
     cohorts(weeks: number): Promise<OpsCohort[]>;
+    /** What AI cost the last `days` UTC days (1 to 90), by what it went to, who and which bots; `team`: the team's accounts counted in too. */
+    spend(days: number, team: boolean): Promise<OpsSpend>;
+    /** camel-builder's issue reports of the last `days` (1 to 30), newest first: the tool's one-line summary, never more. */
+    reports(days: number): Promise<OpsReport[]>;
+    /** What blocked outside builders the last `days` UTC days (1 to 14): per person, per day, and the bots that failed. */
+    blockers(days: number): Promise<OpsBlockers>;
+    /** The same days' counts alone, for a chart (`blockers?parts=days`): no people, no bots. */
+    blockerDays(days: number): Promise<OpsBlockerDay[]>;
   };
 }

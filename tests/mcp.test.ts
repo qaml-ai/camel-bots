@@ -247,6 +247,16 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
     assert.match(refused.content[0]!.text, /looks like a Discord bot token/);
   }
   assert.equal(camelRun.agent(agentKey)!.prompts.length, prompted);
+  // A name it makes up from what the bot does is never refused: not giveaway-bot (a popular bot's), the next words.
+  const giving = call("create_bot", { description: "Giveaway bot for our server" });
+  await playTurn(/^@giveaway-server is a new bot\./, (agent, request) => camelRun.end(agent, request, { reply: "Built it." }));
+  const given = await giving;
+  assert.ok(!given.isError, given.content[0].text);
+  assert.equal(given.structuredContent.bot.name, "giveaway-server");
+  // One it's asked for is: in plain words, asking for another.
+  const famous = await call("create_bot", { description: "Levels", name: "MEE6" });
+  assert.equal(famous.isError, true);
+  assert.match(famous.content[0].text, /mee6 is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\./);
 
   // Someone signed in with Discord connects too, and sees only their own bots; the reviewer's request isn't theirs.
   const state = new URL((await fetch(`${base}/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;

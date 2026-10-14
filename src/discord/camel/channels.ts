@@ -18,14 +18,23 @@ export interface ChannelBots {
   owned(user: Snowflake): Promise<Array<{ id: string; name: string; app: { id: Snowflake; name: string } | null }>>;
   /** Add the user's bot to the channel as "Add to Discord" does (releasing it first when it needs it). */
   add(user: Snowflake, bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
-  /** The camel bots in a channel. */
-  inChannel(guild: Snowflake, channel: Snowflake): Promise<Array<{ id: string; name: string }>>;
-  remove(bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
+  /** The camel bots in a channel, with the name of each one's own Discord app (null on the shared one). */
+  inChannel(guild: Snowflake, channel: Snowflake): Promise<Array<{ id: string; name: string; app: string | null }>>;
+  /**
+   * Take the bot out of that channel only. Returns the server's channels it is still in: with none, it is out of the
+   * server (on the shared app, its commands there go), but the app it runs on stays a member there.
+   */
+  remove(bot: string, guild: Snowflake, channel: Snowflake): Promise<Snowflake[]>;
   /** The link that adds a Discord app (a bot's own, or the shared one) to the server, or grants it `permissions` there. */
   appInstallUrl(app: Snowflake, guild: Snowflake, permissions?: bigint): string;
   /** The permissions a bot asks its servers for (its manifest's: botPermissions). */
   /** What the bot asks its servers for, on the app it runs on (or `on` that kind of app). */
   permissions(bot: string, on?: "shared" | "own"): Promise<bigint>;
+  /**
+   * What the shared app's role in a server should allow: every camel bot's there on it, and `bot`'s
+   * (sharedAppPermissions). A grant link asks for all of it: Discord sets the role to exactly what is ticked.
+   */
+  serverPermissions(guild: Snowflake, bot: string): Promise<bigint>;
   /** The shared camel app: `/camel` installed to a user runs in servers it isn't in. */
   sharedAppId: Snowflake;
   /** Where people make bots. */
@@ -94,13 +103,14 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
       const added = `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
       // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and
       // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
-      // Discord's screen (the app's role gets them).
+      // Discord's screen (the app's role gets them). What's missing is this bot's; the link asks for every camel bot's
+      // there, so granting it takes nothing away from the others.
       if (bot.app || invocation.appPermissions === null) return added;
       const needed = await bots.permissions(bot.id);
       if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
       return {
         content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
-        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed) }] }],
+        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
       };
     },
   };
@@ -108,7 +118,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
 
 export function removeCommand(bots: ChannelBots): CamelSubcommand {
   return {
-    def: { type: OptionType.SUB_COMMAND, name: "remove", description: "Remove a camel bot from this channel", options: [botOption("Which bot")] },
+    def: { type: OptionType.SUB_COMMAND, name: "remove", description: "Remove a camel bot from this channel only", options: [botOption("Which bot")] },
     async autocomplete(invocation, focused) {
       if (focused.name !== "bot" || !invocation.guild || !invocation.channel) return [];
       return (await bots.inChannel(invocation.guild, invocation.channel)).filter(bot => match(focused.value, bot.name)).map(bot => ({ name: bot.name, value: bot.id }));
@@ -120,8 +130,12 @@ export function removeCommand(bots: ChannelBots): CamelSubcommand {
       const wanted = String(invocation.options.bot ?? "");
       const bot = here.find(entry => entry.id === wanted) ?? here.find(entry => entry.name === wanted.toLowerCase());
       if (!bot) return here.length ? `There's no camel bot called ${wanted} in this channel.` : "There are no camel bots in this channel.";
-      await bots.remove(bot.id, place.guild, place.channel);
-      return `${bot.name} left <#${place.channel}>.`;
+      const still = await bots.remove(bot.id, place.guild, place.channel);
+      if (still.length) return `${bot.name} left <#${place.channel}>. It's still in its other channels in this server.`;
+      // Its last channel here: the member it shows as stays (camelBot, which every camel bot on the shared app is, or
+      // its own app), since nothing here takes an app out of a server.
+      const member = bot.app ? `Its own Discord app, ${bot.app},` : "camelBot";
+      return `${bot.name} left <#${place.channel}>, its last channel in this server. ${member} stays in the server.`;
     },
   };
 }

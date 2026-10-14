@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { meSchema as productionMeSchema } from "./fixtures/me-8654006";
+import { meSchema } from "./types";
+
+// /api/me across the release that adds `emailSource`: production's page (8654006) and this one, each against
+// production's node and this one. This node's answers are as tests/me-compat.test.ts gets them from a real node (an
+// address or null in `email`, where it came from in `emailSource`); production's node sends the address alone.
+
+const person = { id: "300000000000000031", name: "Ana", avatarUrl: null, notifyOffline: true, ops: false };
+const THIS_NODE = {
+  added: { ...person, email: "ana.added@example.com", emailSource: "added" },
+  discord: { ...person, email: "ana@example.com", emailSource: "discord" },
+  none: { ...person, email: null, emailSource: null },
+};
+const PRODUCTION_NODE = {
+  discord: { ...person, email: "ana@example.com" },
+  none: { ...person, email: null },
+  // As e2e/production/startup.spec.ts answers: no email at all.
+  bare: { id: "300000000000000031", name: "Ana", avatarUrl: null },
+};
+
+describe("this node, production's page", () => {
+  it("reads every answer: the address as before, emailSource dropped", () => {
+    expect(productionMeSchema.parse(THIS_NODE.added)).toEqual({ ...person, email: "ana.added@example.com" });
+    expect(productionMeSchema.parse(THIS_NODE.discord)).toEqual({ ...person, email: "ana@example.com" });
+    expect(productionMeSchema.parse(THIS_NODE.none)).toEqual({ ...person, email: null });
+  });
+
+  it("strips what it doesn't know (a plain z.object); strict, the new field would fail the whole account", () => {
+    expect(productionMeSchema.def.catchall).toBeUndefined();
+    expect(productionMeSchema.strict().safeParse(THIS_NODE.added).error?.issues.map((issue) => issue.code)).toEqual(["unrecognized_keys"]);
+  });
+
+  it("is what an email object broke (the shape this release first sent): never sent now", () => {
+    const read = productionMeSchema.safeParse({ ...person, email: { address: "ana.added@example.com", source: "added" } });
+    expect(read.error?.issues.map((issue) => [issue.path.join("."), issue.code])).toEqual([["email", "invalid_type"]]);
+  });
+});
+
+describe("this node, this page", () => {
+  it("reads the address and where it came from as one email", () => {
+    expect(meSchema.parse(THIS_NODE.added)).toEqual({ ...person, email: { address: "ana.added@example.com", source: "added" } });
+    expect(meSchema.parse(THIS_NODE.discord)).toEqual({ ...person, email: { address: "ana@example.com", source: "discord" } });
+    expect(meSchema.parse(THIS_NODE.none)).toEqual({ ...person, email: null });
+  });
+
+  it("reads a source it doesn't know (a later node's) without failing, and doesn't call it Discord's", () => {
+    expect(meSchema.parse({ ...THIS_NODE.discord, emailSource: "sso" }).email).toEqual({ address: "ana@example.com", source: "added" });
+  });
+});
+
+describe("production's node, this page", () => {
+  it("reads an address without emailSource as Discord's, and none as none", () => {
+    expect(meSchema.parse(PRODUCTION_NODE.discord)).toEqual({ ...person, email: { address: "ana@example.com", source: "discord" } });
+    expect(meSchema.parse(PRODUCTION_NODE.none)).toEqual({ ...person, email: null });
+    expect(meSchema.parse(PRODUCTION_NODE.bare)).toEqual({ id: "300000000000000031", name: "Ana", avatarUrl: null, email: null });
+  });
+});
+
+describe("production's node, production's page (the baseline)", () => {
+  it("reads as it always has", () => {
+    expect(productionMeSchema.parse(PRODUCTION_NODE.discord)).toEqual(PRODUCTION_NODE.discord);
+    expect(productionMeSchema.parse(PRODUCTION_NODE.none)).toEqual(PRODUCTION_NODE.none);
+    expect(productionMeSchema.parse(PRODUCTION_NODE.bare)).toEqual(PRODUCTION_NODE.bare);
+  });
+});

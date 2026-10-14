@@ -1,5 +1,8 @@
 import type { ChatMessage, ToolPart } from "@camelai/run/chat";
+import type { Bot, BotChanges } from "@/api/types";
+import { commandText } from "./commands";
 import { type BotRef, partBot } from "./current-bot";
+import { listed } from "./reach-problem";
 import { toolName } from "./steps";
 
 /**
@@ -40,6 +43,26 @@ export function releaseCard(bot: { releasedVersion: number | null; draftChanged:
   const ahead = bot.releasedVersion === null || bot.draftChanged;
   if (ahead) return anchor.save && !dismissed.publish ? "publish" : null;
   return bot.bindings.length === 0 && !dismissed.install ? "install" : null;
+}
+
+/** Commands as the Publish card lists them: past 4, the first 4 "and 3 more". */
+const someOf = (commands: string[]) => listed(commands.length > 4 ? [...commands.slice(0, 4), `${commands.length - 4} more`] : commands);
+
+/**
+ * What publishing changes for the people using a bot, the Publish card's line (the DM's card says the same,
+ * src/app/builder-dm.ts publishSummary): the version that's live, then what the next one does: the commands it adds
+ * and removes, else that it updates its code (nothing while the changes load, without `nextVersion`). Never live yet,
+ * what it takes for people to use them: publishing, and adding it to a server unless it's in a channel already.
+ */
+export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"> & { bindings: readonly unknown[] }, changes: Pick<BotChanges, "files" | "commands"> & Partial<Pick<BotChanges, "nextVersion">>): string {
+  const added = changes.commands.added.map((name) => commandText(bot, name));
+  const removed = changes.commands.removed.map((name) => commandText(bot, name));
+  if (bot.releasedVersion === null) {
+    return `It isn't live yet.${added.length ? ` People will be able to use ${someOf(added)} once you publish it${bot.bindings.length ? "" : " and add it to a server"}.` : ""}`;
+  }
+  const does = [...(added.length ? [`adds ${someOf(added)}`] : []), ...(removed.length ? [`removes ${someOf(removed)}`] : [])];
+  const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
+  return `Version ${bot.releasedVersion} is live right now.${what && changes.nextVersion !== undefined ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
 }
 
 const KEY = "camel-bots:release-cards";

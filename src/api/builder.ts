@@ -4,7 +4,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -16,10 +16,12 @@ import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, typ
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
-import { previewSpent } from "../app/ai.ts";
+import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
+import { agentFilePath } from "../app/camelrun.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
+import { SPEND_LIMITS, recordBuilderSpend } from "../ops/spend.ts";
 import { tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
@@ -75,7 +77,8 @@ export interface BuilderConfig {
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
 export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 120, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
-export const dailyBuilderLimit = (usd: number) => `You've used today's camel-builder budget ($${usd}). It resets at midnight UTC.`;
+/** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
+export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";
@@ -191,11 +194,33 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+/**
+ * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
+ * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
+ * takes no compression level), where (the agent's own workspace, which set_bot_profile and set_app_pictures read), how many
+ * pictures camel-builder may draw in one turn (since the person's latest message), and how long camelRun is waited
+ * for: as long as it gives the provider (ctx.images waits as long), so a picture it bills is charged.
+ */
+export const DRAW_LIMITS = Object.freeze({
+  perTurn: 4, format: "jpeg", quality: { picture: "medium", banner: "low" }, folder: "drawings", promptCharacters: 4_000, timeoutMs: 200_000,
+  /**
+   * A claim with no answer this old has lost its process (it waits timeoutMs at most): another attempt takes it over. One
+   * drawn and charged but still saving (drawClaimed) this old is answered as not saved instead.
+   */
+  staleMs: 260_000,
+} as const);
+const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
+/** Where the agent's own files are drawn into: its workspace, at /workspace. */
+const WORKSPACE = "/workspace";
+/** A WebP file, by its bytes ("RIFF", its length, "WEBP"): own apps' pictures may be one. */
+const isWebp = (bytes: Uint8Array) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
+/** A size limit as people say it: "20 MB" when it's whole megabytes, else "700 KB". */
+export const sizeText = (bytes: number) => bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0 ? `${bytes / 1024 / 1024} MB` : `${Math.round(bytes / 1024)} KB`;
 
 /** A check's result with at most MAX_PROBLEMS problems and ignored files, and how many more there were. */
 function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T): T & { moreProblems?: number; moreIgnored?: number } {
@@ -238,6 +263,8 @@ export class Builder {
   private prunedAt = 0;
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
+  /** Each owner's turn at claiming a drawing in this process (claimDrawing): the last turn's end. */
+  private readonly claimQueues = new Map<string, Promise<void>>();
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
@@ -351,7 +378,8 @@ export class Builder {
       systemPrompt: BUILDER_INSTRUCTIONS,
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
-      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked.
+      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
+      // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
       builtins: ["ask_user"],
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
@@ -481,7 +509,7 @@ export class Builder {
    * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
    */
   private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
-    if (!/^\/(workspace|bot)\/[^\0]+$/.test(path) || path.split("/").includes("..")) throw new Error(`${path}: attach a file under /workspace or /bot`);
+    if (!agentFilePath(path)) throw new Error(`${path}: attach a file under /workspace or /bot`);
     // The volume mounted there, as camelRun has the agent's mounts now: an agent's own files route is for its token only.
     const mounts = await this.agents.runtime.mounts(agent);
     const mount = mounts.filter(entry => path.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
@@ -492,9 +520,219 @@ export class Builder {
     }).catch(error => { throw new Error(`camelRun didn't answer for ${path} (${(error as Error).message}); try again`); });
     if (response.status === 404) throw new Error(`${path}: no such file`);
     if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
+    // Too large: refused as soon as its length says so, before its bytes are read.
+    const tooLarge = () => Object.assign(new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`), { tooLarge: true });
+    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw tooLarge();
+    }
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
+    if (data.byteLength > maxBytes) throw tooLarge();
     return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
+  }
+
+  /**
+   * One of the agent's files as a look's picture or banner (set_bot_profile, set_app_pictures): a data URI of a PNG,
+   * JPEG or GIF (or WebP, with `own`: own apps take it) of at most `maxBytes`, its type read from its bytes. A larger
+   * file is refused, in words the person can act on: a drawing is drawn again smaller; a file of theirs goes through
+   * the bot's Settings, which shrink a picture to fit. "none" is null, which removes it; undefined leaves it as it is.
+   */
+  private async lookPicture(agent: string, path: string | undefined, kind: "picture" | "banner", maxBytes: number, options: { own?: boolean } = {}): Promise<string | null | undefined> {
+    if (path === undefined) return undefined;
+    if (path === "none") return null;
+    let read: Uint8Array;
+    try { read = (await this.agentFile(agent, path, maxBytes)).data; }
+    catch (error) {
+      if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
+      const limit = `${Math.floor(maxBytes / 1024)} KB`;
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: ${await this.drawnLow(agent, path) ? "draw a simpler one with draw_picture (fewer details come out smaller)" : "draw it again with draw_picture and quality \"low\", which comes out smaller"}`);
+      const what = kind === "picture" ? "That picture" : "That banner";
+      // Settings, which shrink it to fit: on Camel's app, Picture (the one place for its picture) or Look in Discord (its
+      // banner); under its own app, Picture and banner.
+      const where = options.own ? "Picture and banner" : kind === "picture" ? "Picture" : "Look in Discord";
+      throw new Error(`${what} is over ${limit}. Upload it in Settings → ${where} instead: it's shrunk to fit there.`);
+    }
+    const type = imageType(read) ?? (options.own && isWebp(read) ? "image/webp" : null);
+    if (!type) throw new Error(`${path}: a PNG, JPEG${options.own ? ", GIF or WebP" : " or GIF"} image (convert it first)`);
+    return `data:${type};base64,${Buffer.from(read).toString("base64")}`;
+  }
+
+  /**
+   * draw_picture: a bot's picture or banner drawn by camelRun (images.generate) as a JPEG, written into the agent's own
+   * workspace (/workspace/drawings/). Its cost is charged append-only, the moment camelRun answers: added to today's
+   * builder_preview_spend (what the person's day counts besides the agent's own limit; admit sets the limit from it),
+   * never by changing the agent's limit mid-turn, so a turn overshoots the day by its own drawings at most. Each call
+   * claims its slot first, by its call's key (so camelRun's retry of it answers what happened, never draws or bills
+   * again): at most DRAW_LIMITS.perTurn since the person's latest message (resumed runs are the same turn), and only
+   * while the day's budget, less the drawings under way, pays for one more (read before, outside any lock). A drawing
+   * camelRun refused or failed (not billed) gives its slot back; one billed keeps it, whatever happens after.
+   */
+  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
+    const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
+    if (!prompt) throw new Error("Say what to draw: a prompt");
+    const quality = args.quality ?? DRAW_LIMITS.quality[args.kind];
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const estimate = imageEstimate({ prompt, quality });
+    const answered = (done: Record<string, unknown>) => {
+      if (typeof done.error === "string") throw new Error(done.error);
+      return done;
+    };
+    // Waiting on the same call drawing elsewhere: half a second, then longer, up to 3 s between looks.
+    for (let until = Date.now() + ONCE_WAIT_MS * 3, wait = ONCE_POLL_MS * 2; ; await new Promise(resolve => setTimeout(resolve, wait)), wait = Math.min(3_000, wait * 1.5)) {
+      // A retry of a call that has its answer gets it first, without the lock or camelRun's counter (one still saving its
+      // drawing has none yet: claimLocked says).
+      const kept = (await this.config.db.query("select result from builder_calls where key = $1 and result is not null and result->'saving' is null", [key])).rows[0]?.result as Record<string, unknown> | undefined;
+      if (kept) return answered(kept);
+      // What the agent's limit has counted today, read before the claim: camelRun's counter, with no lock or transaction held.
+      const spent = await this.builderSpent(caller.owner);
+      const claim = randomBytes(12).toString("base64url");
+      const got = await this.claimDrawing(caller.owner, key, claim, spent, estimate);
+      if ("done" in got) return answered(got.done);
+      if ("drawing" in got) return this.drawClaimed(caller, { prompt, kind: args.kind, quality }, key, claim, got.drawing, estimate);
+      if (Date.now() > until) throw new Error("This picture is still being drawn: wait for it, then look in /workspace/drawings");
+    }
+  }
+
+  /**
+   * A drawing's slot, claimed in a short transaction holding nothing but the database (no camelRun call while it is
+   * held): the owner's draw lock (transaction-scoped, `lock_timeout` bounded) only around what counts this turn's
+   * drawings, reads what the day spent besides the agent's limit (`spent`, read before), and inserts the claim. A
+   * drawing charged moves from under way to the day's row in one transaction, so each claim sees it once. `done`: the call's own answer from before (a retry); `busy`: it is still being
+   * drawn, or saved (a claim older than DRAW_LIMITS.staleMs, its process gone, is taken over instead, or answers as not
+   * saved).
+   */
+  private claimDrawing(owner: string, key: string, claim: string, spent: number, estimate: number): Promise<{ done: Record<string, unknown> } | { busy: true } | { drawing: number }> {
+    // Callers in this process take their turn in a queue per owner (as forOwner's do), so parallel drawings hold one of
+    // the pool's connections between them, not one each while they wait on the lock.
+    const turn = (this.claimQueues.get(owner) ?? Promise.resolve()).then(() => this.claimLocked(owner, key, claim, spent, estimate));
+    const done = turn.then(() => undefined, () => undefined);
+    this.claimQueues.set(owner, done);
+    void done.then(() => { if (this.claimQueues.get(owner) === done) this.claimQueues.delete(owner); });
+    return turn;
+  }
+
+  private claimLocked(owner: string, key: string, claim: string, spent: number, estimate: number): Promise<{ done: Record<string, unknown> } | { busy: true } | { drawing: number }> {
+    return transaction(this.config.db, async sql => {
+      await sql.query(`set local lock_timeout = '${LOCK_WAIT}'`);
+      try { await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder-draw:' || coalesce(current_schema(), '')), hashtext($1))", [owner]); }
+      catch (error) {
+        if ((error as { code?: string }).code === "55P03") throw new Error("Other pictures are being started right now; try again in a moment");
+        throw error;
+      }
+      const stale = `now() - make_interval(secs => ${DRAW_LIMITS.staleMs / 1000})`;
+      const { rows: [known] } = await sql.query(`select result, claim, created_at < ${stale} as stale from builder_calls where key = $1`, [key]);
+      // Drawn and charged, its save under way (drawClaimed): its answer is the one the save leaves, unless its process is gone.
+      const saving = known?.result?.saving === true && !known.stale;
+      if (known?.result && !saving) return { done: known.result as Record<string, unknown> };
+      if (known && !known.stale) return { busy: true as const };
+      // This turn: since the person's latest message (builder_sends keeps a day; past that, the 48 hours the calls are kept).
+      const { rows: [taken] } = await sql.query(`
+        select count(*)::int as n, count(*) filter (where result is null)::int as drawing from builder_calls
+        where owner = $1 and tool = 'draw_picture' and key <> $2 and (result is not null or created_at >= ${stale})
+          and created_at >= coalesce((select max(at) from builder_sends where owner = $1), now() - interval '${ONCE_KEEP}')`, [owner, key]);
+      if (taken.n >= DRAW_LIMITS.perTurn) throw new Error(`That's ${DRAW_LIMITS.perTurn} pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more.`);
+      const { rows: [outside] } = await sql.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner]);
+      if (this.limits.dailyUsd - spent - Number(outside?.usd ?? 0) - taken.drawing * estimate < estimate) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
+      // A stale claim is taken over only as it was seen: one that answered meanwhile (slow, not gone) keeps its answer.
+      const { rowCount } = await sql.query(`
+        insert into builder_calls (key, owner, tool, claim) values ($1, $2, 'draw_picture', $3)
+        on conflict (key) do update set claim = excluded.claim, created_at = now()
+          where builder_calls.result is null and builder_calls.claim = $4`, [key, owner, claim, known?.claim ?? ""]);
+      if (!rowCount) return { busy: true as const };
+      return { drawing: taken.n + 1 };
+    });
+  }
+
+  /**
+   * A drawing whose slot is claimed (drawPicture): drawn; its cost charged as camelRun answers (one transaction: the
+   * day's row and the call's, before anything else can fail); written into the workspace; kept for its call, as done or
+   * as failed, so a retry gets the same answer.
+   */
+  private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
+    const { db } = this.config;
+    let made;
+    try {
+      made = await this.agents.images.generate(args.prompt, {
+        format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
+        subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+      });
+    } catch (error) {
+      // Not billed: its slot back.
+      await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
+      const { status, code } = error as { status?: number; code?: string };
+      console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
+      // camelRun's words for a refusal name the categories, never the prompt.
+      if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
+      if (code === "IMAGE_UNAVAILABLE" || status === 402) throw new Error("Drawing pictures isn't available right now.");
+      if (status === 429) throw new Error("camelRun is busy; try again in a moment");
+      throw new Error("Drawing the picture failed; try again in a moment");
+    }
+    // What camelRun billed; when it doesn't say (or not as a number), what it can cost at most.
+    const billed = typeof made.costUsd === "number" && Number.isFinite(made.costUsd) ? made.costUsd : Number.NaN;
+    const costUsd = Number.isFinite(billed) ? Math.max(0, billed) : estimate;
+    const kept = (result: Record<string, unknown>) => db.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify(result)]);
+    const failed = "That picture was drawn but not saved: draw it again.";
+    // Billed: charged now, in one transaction with the call's row, which keeps its slot from here on; tried again on a
+    // failure (the database busy), and logged with what it cost if it never goes through. The row answers as not saved,
+    // marked `saving` until the save below answers instead: a retry meanwhile waits for that (claimLocked), and takes this
+    // one only if the process dies first.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await transaction(db, async sql => {
+          if (costUsd > 0) {
+            await sql.query(`
+              insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+              on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [caller.owner, costUsd]);
+          }
+          await sql.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: failed, saving: true })]);
+        });
+        break;
+      } catch (error) {
+        if (attempt >= 3) {
+          console.error(JSON.stringify({ type: "builder_draw_uncharged", owner: caller.owner, costUsd, error: clipError(error, 200) }));
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 200 * attempt));
+      }
+    }
+    try {
+      const image = made.images[0];
+      if (typeof image?.data !== "string") throw new Error("camelRun answered with no picture");
+      const data = Buffer.from(image.data, "base64");
+      // Into its own workspace, where it presents it and the look tools read it.
+      const mount = (await this.agents.runtime.mounts(caller.agent)).find(entry => entry.path === WORKSPACE);
+      if (!mount) throw new Error("No workspace to draw into");
+      const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.jpg`;
+      const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), DRAW_LIMITS.folder, name].join("/");
+      await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType: image.contentType || "image/jpeg" });
+      const fits = data.byteLength <= PROFILE_LIMITS.imageBytes;
+      const result = {
+        path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
+        costUsd, day: new Date().toISOString().slice(0, 10), drawnThisTurn: drawing, perTurn: DRAW_LIMITS.perTurn,
+        ...(fits ? {} : { tooLarge: `Over the ${PROFILE_LIMITS.imageBytes / 1024} KB a look takes: ${args.quality === "low" ? "draw a simpler one (fewer details come out smaller)" : "draw it again with quality \"low\", which comes out smaller"}` }),
+      };
+      await kept(result);
+      this.pruneCalls();
+      return result;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_draw_unsaved", owner: caller.owner, error: clipError(error, 200) }));
+      await kept({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: failed }).catch(() => {});
+      throw new Error(failed);
+    }
+  }
+
+  /** Whether the drawing at `path` (draw_picture's, as its call kept it) was drawn at low quality already. */
+  private async drawnLow(agent: string, path: string): Promise<boolean> {
+    const { rows: [row] } = await this.config.db.query("select result->>'quality' as quality from builder_calls where key like $1 and tool = 'draw_picture' and result->>'path' = $2", [`${agent}:%`, path]).catch(() => ({ rows: [] }));
+    return row?.quality === "low" || (!row && path.endsWith("-banner.jpg"));
+  }
+
+  /** What today's drawings cost the owner (builder_calls: draw_picture's billed calls), which builder_preview_spend holds. */
+  private async drawingsToday(owner: string): Promise<number> {
+    const { rows: [row] } = await this.config.db.query(`
+      select coalesce(sum((result->>'costUsd')::numeric), 0) as usd from builder_calls
+      where owner = $1 and tool = 'draw_picture' and result->>'day' = to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD')`, [owner]);
+    return Number(row?.usd ?? 0);
   }
 
   /**
@@ -517,7 +755,11 @@ export class Builder {
    * own spend limit, set afresh (and so counted from zero) on the first message of each day to what previews left of
    * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. When the budget changed
    * since (a deploy raised or lowered it), the next message sets it again to what is left, keeping what was spent. A
-   * message that is let through counts towards the rate, and for operations by where it came from (`source`).
+   * message that is let through counts towards the rate, and for operations by where it came from (`source`). What the
+   * day's turns spent so far, read here anyway, is kept for the team's dashboard (recordBuilderSpend, not waited for:
+   * it never holds up nor fails the message). A new day's (or a new agent's) first message reads what the limit it is
+   * about to reset counted, alongside the previews' read and before the reset, and closes that day with it: at most
+   * SPEND_LIMITS.closeReadMs, and a read that fails or is late is skipped (the reset goes on; the message never fails).
    */
   async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
     const { db } = this.config;
@@ -527,23 +769,63 @@ export class Builder {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
+    const { rows: [limit] } = await db.query(`
+      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent,
+        spend_usd, spend_before
+      from builder_agents where owner = $1`, [owner, agent]);
+    const closing = limit && !limit.current && limit.spend_agent && limit.spend_day ? this.closeSpendDay(owner, limit) : null;
+    // What the day spent besides the agent's limit: previews, and the pictures it drew (draw_picture), charged as they
+    // were drawn. Rows of their own, which nothing here overwrites.
     const previews = await previewSpent(db, owner);
-    const { rows: [limit] } = await db.query(
-      "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, spend_usd, spend_before from builder_agents where owner = $1", [owner, agent]);
-    // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
+    // Today's spend under earlier limits: kept when the limit is set again mid-day, gone on a new day (or a new agent).
     let before = 0;
+    /** What the limit about to be set again had counted (its counter, read). */
+    let counted = 0;
     if (limit?.current) {
       before = Number(limit.spend_before);
-      const spent = await this.agentSpent(agent);
+      const { usd: room, spent } = await this.agentLimit(agent);
+      void recordBuilderSpend(db, owner, agent, limit.spend_day, before + spent);
       if (before + spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-      if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner, source);
-      // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
+      // As it was (read only), unless the budget changed (a deploy raised or lowered it), or what was spent outside the
+      // limit since it was set (drawings, previews) leaves it more room than the day has: then set again, counting on.
+      const left = dailyUsd - previews - before - spent;
+      // An agent with no limit on camelRun gets one.
+      if (Number(limit.spend_usd) === dailyUsd && room !== null && room - spent <= left + 1e-6) return this.counted(owner, source);
+      counted = spent;
       before += spent;
     } else if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-    // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
-    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
+    // The day before's last reading, before the reset below starts its counter again.
+    await closing;
+    // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's. An answer
+    // lost (late, dropped) may be a limit camelRun set all the same, its counter at zero: the agent is read back, and
+    // the limit taken as set when it is the one asked for, so what it counted (in spend_before now) is never dropped.
+    const usd = Math.round((dailyUsd - previews - before) * 1e6) / 1e6;
+    try {
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd } }, INPUTS_CALL_MS, "set the agent's spend limit");
+    } catch (error) {
+      const back = await this.agentLimit(agent).catch(() => null);
+      if (!back || back.usd === null || Math.abs(back.usd - usd) > 1e-6 || back.spent > Math.max(counted, 0.01)) throw error;
+      console.error(JSON.stringify({ type: "builder_limit_answer_lost", owner, usd, error: clipError(error, 200) }));
+    }
     await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
     return this.counted(owner, source);
+  }
+
+  /**
+   * The day (and agent) a limit about to be reset was set for, closed with what it counted (with that day's earlier
+   * limits'): one read, at most SPEND_LIMITS.closeReadMs and never asked again, then recorded. Never throws: a read that
+   * fails or is late is logged and skipped, and the watcher's reading of that day stands.
+   */
+  private async closeSpendDay(owner: string, limit: { spend_agent: string; spend_day: string; spend_before: unknown }): Promise<void> {
+    let spent: number;
+    try {
+      const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(limit.spend_agent)}`, undefined, SPEND_LIMITS.closeReadMs, "read the agent", 1) as { spendLimit?: { spent: number } | null };
+      spent = Number(found?.spendLimit?.spent ?? 0);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_spend_close_skipped", owner, day: limit.spend_day, error: clipError(error, 200) }));
+      return;
+    }
+    await recordBuilderSpend(this.config.db, owner, limit.spend_agent, limit.spend_day, Number(limit.spend_before) + spent, { closed: true });
   }
 
   /** A message let through: it counts towards the rate. */
@@ -564,6 +846,12 @@ export class Builder {
   }
 
   /** What the agent's turns spent against its spend limit (set afresh each day). */
+  /** The agent's spend limit as camelRun has it: its `usd` (null without one) and what it counted since it was set. */
+  private async agentLimit(agent: string): Promise<{ usd: number | null; spent: number }> {
+    const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, INPUTS_CALL_MS, "read the agent") as { spendLimit?: { usd: number; spent: number } | null };
+    return { usd: found.spendLimit ? Number(found.spendLimit.usd) : null, spent: Number(found.spendLimit?.spent ?? 0) };
+  }
+
   private async agentSpent(agent: string): Promise<number> {
     const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, INPUTS_CALL_MS, "read the agent") as { spendLimit?: { usd: number; spent: number } | null };
     return Number(found.spendLimit?.spent ?? 0);
@@ -571,9 +859,13 @@ export class Builder {
 
   /** What the owner's camel-builder turns spent today: none until its limit is set for the day (admit). */
   private async builderSpent(owner: string): Promise<number> {
-    const { rows: [row] } = await this.config.db.query(
-      "select agent, spend_before from builder_agents where owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date", [owner]);
-    return row ? Number(row.spend_before) + await this.agentSpent(row.agent) : 0;
+    const today = "owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date";
+    const { rows: [row] } = await this.config.db.query(`select agent from builder_agents where ${today}`, [owner]);
+    if (!row) return 0;
+    // The counter first, then what earlier limits counted: a limit set again in between counts twice, never not at all.
+    const spent = await this.agentSpent(row.agent);
+    const { rows: [after] } = await this.config.db.query(`select spend_before from builder_agents where ${today}`, [owner]);
+    return Number(after?.spend_before ?? 0) + spent;
   }
 
   /** The owner's camel-builder budget left today before their previews' own spend: what previews' AI comes out of. */
@@ -593,7 +885,9 @@ export class Builder {
       }),
       previewSpent(this.config.db, owner),
     ]);
-    return { dailyUsd: this.limits.dailyUsd, spentUsd: Math.round((builder + previews) * 1e6) / 1e6, previewsUsd: Math.round(previews * 1e6) / 1e6 };
+    // Previews' own: today's drawings are on the same row (draw_picture charges them there), and are camel-builder's work.
+    const drawings = await this.drawingsToday(owner);
+    return { dailyUsd: this.limits.dailyUsd, spentUsd: Math.round((builder + previews) * 1e6) / 1e6, previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
   }
 
   /** builder_sends kept a day, deleted now and then. */
@@ -1253,7 +1547,7 @@ export class Builder {
     return listed.map(entry => {
       type Server = {
         id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
-        look?: { shows: string; why: string; notShown?: string; state: string; error?: string };
+        look?: { shows: string; why: string; notShown?: string; withLook?: string; state: string; error?: string; grantUrl?: string };
       };
       const servers = new Map<string, Server>();
       const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
@@ -1269,7 +1563,7 @@ export class Builder {
       for (const look of looks.get(entry.id) ?? []) {
         const server = servers.get(look.guildId);
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
-        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}) };
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camelBot's own", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), ...(look.withLook ? { withLook: `@${look.withLook.name}` } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });
@@ -1298,7 +1592,7 @@ export class Builder {
     const found = await this.botFor(owner, ref);
     const listed = await this.config.bots.get(owner, found.id);
     if (!listed.app) {
-      throw new Error(`@${found.name} runs on the camel app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
+      throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
     }
     if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
     return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings };
@@ -1390,19 +1684,20 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
-          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member")]),
+          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted")]),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
           action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave")], { description: "reaction: add (default) or remove; member: join (default) or leave (as: who)" })),
           schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
-          content: schema.Optional(schema.String({ description: "message: its text" })),
+          content: schema.Optional(schema.String({ description: "message: its text; messageEdited: the message's new text" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options" })),
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id)" })),
-          messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id)" })),
+          messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id); messageEdited, messageDeleted: the message edited or deleted" })),
           fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a form, submitted: a command's (customId its name) or a button's (modal its name, customId and messageId the button's); text inputs and radio choices by field id" })),
           selected: schema.Optional(schema.Record(schema.String(), schema.Array(schema.String()), { description: "interaction: a form's selects and checkbox groups by field id (member, role, channel selects: names or ids, as values)" })),
           checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
@@ -1508,7 +1803,7 @@ export class Builder {
 
       // Settings: camel-builder changes them itself, and says what it did.
       create_bot: tool({
-        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
+        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
         input: schema.Object({
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
           name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
@@ -1531,7 +1826,7 @@ export class Builder {
         },
       }),
       update_bot: tool({
-        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows.",
+        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows. A new name can't be a well-known bot's or Discord's own: ask for a different one.",
         input: schema.Object({
           bot,
           name: schema.Optional(schema.String()),
@@ -1543,9 +1838,20 @@ export class Builder {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
           const app = (await db.query("select app from discord_bots where bot = $1", [found.id])).rows[0]?.app as string | null;
-          const patch = parsed(S.UpdateBot, { ...(app ? {} : { name: args.name }), description: args.description, avatarEmoji: args.emoji, paused: args.paused });
+          // A new emoji is its picture (in place of an uploaded one) on its own colour: the colour picked for the old one
+          // could make it another of the person's bots' picture. Its emoji as it is changes nothing.
+          const emojiChanges = args.emoji !== undefined && args.emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
+          const patch = parsed(S.UpdateBot, {
+            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused,
+            ...(emojiChanges ? { avatarEmoji: args.emoji, avatarColor: null } : {}),
+          });
           const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : [])];
           if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description or paused");
+          // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
+          // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
+          if (!app && emojiChanges && await bots.profiles.get(found.id)) {
+            throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings → Picture (that changes both), or to send a picture for set_bot_profile.`);
+          }
           if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
           if (Object.values(patch).some(value => value !== undefined)) {
             try { await bots.update(owner, found.id, patch); }
@@ -1562,15 +1868,27 @@ export class Builder {
           };
         },
       }),
+      draw_picture: tool({
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
+        input: schema.Object({
+          prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
+          kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
+          quality: schema.Optional(schema.Union([schema.Literal("medium"), schema.Literal("low")], { description: "By default medium for a picture, low for a banner" })),
+        }),
+        // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer
+        // (past that, the drawing goes on here and is charged; camelRun's retry of the call answers it).
+        timeoutMs: 120_000,
+        execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
+      }),
       set_bot_profile: tool({
-        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
+        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
         input: schema.Object({
           bot: botId,
-          displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),
+          displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most; not a well-known bot's or Discord's own); \"\" for its own name" })),
           bio: schema.Optional(schema.String({ description: "Its About me in its servers; \"\" for none" })),
           avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…), or \"none\"" })),
           banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide, about 5:2), or \"none\"" })),
-          clear: schema.Optional(schema.Boolean({ description: "true: remove its profile (its servers show camel's look)" })),
+          clear: schema.Optional(schema.Boolean({ description: "true: remove its profile (its servers show camelBot's own look)" })),
         }),
         needsApproval: true,
         execute: async (args, context) => {
@@ -1578,22 +1896,22 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "set_bot_profile", async () => {
             if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
-            const picture = async (path: string | undefined) => {
-              if (path === undefined) return undefined;
-              if (path === "none") return null;
-              const { data } = await this.agentFile(caller.agent, path, PROFILE_LIMITS.imageBytes);
-              const type = imageType(data);
-              if (!type) throw new Error(`${path}: a PNG, JPEG or GIF image (convert it first)`);
-              return `data:${type};base64,${Buffer.from(data).toString("base64")}`;
-            };
+            // No picture would leave camelBot's in Discord and its emoji in Camel: its emoji there is the web app's to draw.
+            if (args.avatar === "none") {
+              throw new Error(`Its picture is one, in Camel and in Discord, and camel-builder can't draw its emoji as its picture there. To go back to its emoji, the person picks it in ${found.name}'s Settings → Picture (that changes both); to change it, send a picture.`);
+            }
+            const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, PROFILE_LIMITS.imageBytes);
             const input = {
               ...(args.displayName !== undefined ? { displayName: args.displayName || null } : {}),
               ...(args.bio !== undefined ? { bio: args.bio || null } : {}),
-              ...(args.avatar !== undefined ? { avatar: await picture(args.avatar) } : {}),
-              ...(args.banner !== undefined ? { banner: await picture(args.banner) } : {}),
+              ...(args.avatar !== undefined ? { avatar: await picture(args.avatar, "picture") } : {}),
+              ...(args.banner !== undefined ? { banner: await picture(args.banner, "banner") } : {}),
             };
             if (!Object.keys(input).length) throw new Error("Nothing to change: pass displayName, bio, avatar, banner or clear");
-            return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, input) };
+            const saved = await bots.saveServerProfile(caller.owner, found.id, input);
+            // Its picture is the bot's everywhere: Camel shows it too, in place of its emoji.
+            if (input.avatar) await bots.update(caller.owner, found.id, { picture: input.avatar });
+            return { bot: found, ...saved };
           }, async kept => kept);
         },
       }),
@@ -1632,7 +1950,7 @@ export class Builder {
         execute: async (args, context) => this.requestToken(await this.caller(context.identity), args, context),
       }),
       list_installs: tool({
-        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, and whether Discord took it). A released bot with no servers isn't in Discord yet: request_install adds it.",
+        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one). A released bot with no servers isn't in Discord yet: request_install adds it.",
         input: schema.Object({ bot: schema.Optional(bot) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -1736,31 +2054,31 @@ export class Builder {
         },
       }),
       enable_message_content: tool({
-        description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself while it is in fewer than 100 servers. Bots on the camel app have it already.",
+        description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself until it needs Discord's privileged-intent review; then the person applies in the Developer Portal. Bots on the camel app have it already.",
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const target = await this.appFor(owner, args, name => `${name} runs on the camel app, which has Message Content already: nothing to switch on`);
+          const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
       }),
       enable_server_members: tool({
-        description: "Switch on the Server Members intent of a bot's own Discord app, so it hears members join and leave (a bot with `members: true` and a member handler: welcomes, auto-roles). It lets the app see who is in its servers, so the person approves it in a card that shows this call; call it rather than asking in words, and don't call it again after a decline. Discord lets an app do it itself while it is in fewer than 100 servers; past that, the person asks Discord (the app's Bot page). Bots on the camel app can't: it has the intent only while Discord allows it. Takes the bot's id (list_bots).",
+        description: "Switch on the Server Members intent of a bot's own Discord app, so it hears members join and leave (a bot with `members: true` and a member handler: welcomes, auto-roles). It lets the app see who is in its servers, so the person approves it in a card that shows this call; call it rather than asking in words, and don't call it again after a decline. Discord lets an app do it itself until it needs Discord's privileged-intent review; then the person applies in the Developer Portal. Bots on the camel app can't: it has the intent only while Discord allows it. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId }),
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
           return this.once(context, caller, "enable_server_members", async () => {
             const found = await this.botById(caller.owner, args.bot);
-            const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on the camel app, whose Server Members intent is camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
+            const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
             const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
         },
       }),
       update_app_profile: tool({
-        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its presence: `status` (online, idle, dnd, invisible), `activity` (its text, 128 at most, empty to clear), `activityType` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and `url` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot.",
+        description: `Change what Discord shows for a bot's own Discord app (or \`app\`'s): its About me (\`description\`: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me: never write that line; too long, shorten it and show the person) and its presence: \`status\` (online, idle, dnd, invisible), \`activity\` (its text, 128 at most, empty to clear), \`activityType\` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and \`url\` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.`,
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
@@ -1773,7 +2091,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile and presence on Discord are camel's own: only a bot under its own Discord app has one to change`);
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
             ...(args.status !== undefined ? { presenceStatus: args.status } : {}), ...(args.activityType !== undefined ? { activityType: args.activityType } : {}),
@@ -1783,6 +2101,33 @@ export class Builder {
             ...(target.bot ? { bot: target.bot } : {}),
             app: { ...this.appBrief(app), description: app.description, activity: app.activity, status: app.presenceStatus, activityType: app.activityType, url: app.activityUrl },
           };
+        },
+      }),
+      set_app_pictures: tool({
+        description: "Set the picture (`avatar`) and `banner` of a bot's own Discord app (`bot`: its id, list_bots; or `app`: one of the person's apps, list_apps): Discord shows them for the app everywhere. Each from a file: a PNG, JPEG, GIF or WebP under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; \"none\" removes it. The person approves it in a card that shows this call; don't call it again after a decline. A bot on the camel app: set_bot_profile.",
+        input: schema.Object({
+          bot: schema.Optional(botId),
+          app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
+          avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…; square), or \"none\"" })),
+          banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide: Discord shows about 5:2), or \"none\"" })),
+        }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          if (args.avatar === undefined && args.banner === undefined) throw new Error("Nothing to change: pass avatar or banner");
+          return this.once(context, caller, "set_app_pictures", async () => {
+            // A bot by its id only, as the approved tools take it.
+            const bot = args.bot === undefined ? undefined : (await this.botById(caller.owner, args.bot)).id;
+            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on Camel's app, whose picture in Discord is camelBot's: set_bot_profile gives it a look in its servers`);
+            const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, MAX_IMAGE_BYTES, { own: true });
+            const [avatar, banner] = [await picture(args.avatar, "picture"), await picture(args.banner, "banner")];
+            const app = await bots.updateApp(caller.owner, target.app.applicationId, { ...(avatar !== undefined ? { avatar } : {}), ...(banner !== undefined ? { banner } : {}) });
+            const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
+            return {
+              ...(target.bot ? { bot: target.bot } : {}), changed: [...(avatar !== undefined ? ["avatar"] : []), ...(banner !== undefined ? ["banner"] : [])],
+              app: { ...this.appBrief(app), avatarUrl: view.avatarUrl, bannerUrl: view.bannerUrl },
+            };
+          }, async kept => kept);
         },
       }),
 
@@ -1867,7 +2212,7 @@ export class Builder {
         },
       }),
       remove_app: tool({
-        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
+        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         needsApproval: true,
         execute: async (args, context) => {
@@ -1876,10 +2221,12 @@ export class Builder {
           return this.once(context, caller, "remove_app", async () => {
             const app = /^\d{15,21}$/.test(args.app) ? await this.appsOn().get(caller.owner, args.app) : null;
             if (!app) throw new Error(`No Discord app ${args.app.slice(0, 40)} among this person's apps (list_apps lists them)`);
-            const { bot } = await bots.removeApp(caller.owner, app.applicationId);
+            const { bot, madeWith } = await bots.removeApp(caller.owner, app.applicationId);
             return {
               removed: { id: app.applicationId, name: app.name, status: app.status },
-              ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on the camel app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
+              // Its token didn't work, so the line Camel added may still be on the app: the person can take it off.
+              ...(madeWith === "unreachable" ? { aboutMe: `Camel couldn't reach ${app.name} to take "${MADE_WITH_LINE}" off its About me. Tell the person: if it's still there, they can delete it in Discord's developer portal, on the app's General Information page.` } : {}),
+              ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on Camel's app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
             };
           }, async kept => ({ ...kept, counted: await this.appsOn().counted(caller.owner), max: MAX_APPS_PER_OWNER }));
         },

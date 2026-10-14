@@ -1,7 +1,7 @@
-import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
+import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
 import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
 import { CARDS } from "./cards";
 import { ReleaseCard } from "./release-card";
+import { useFileUrl } from "./use-file-url";
 
 const initial = "text-[0.42em] font-bold text-white";
 
@@ -241,9 +242,9 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
 }
 
 /**
- * A message from the camel team (the people who run camel bots), usually a reply to a report: never camel-builder's
- * words, so never in its style. It waits in the chat until the person's next message, which takes it to camel-builder;
- * after that it shows just before that message.
+ * A message from the camel team (the people who run camel bots), usually a reply to a report or a help request (HR-…):
+ * never camel-builder's words, so never in its style. It waits in the chat until the person's next message, which
+ * takes it to camel-builder; after that it shows just before that message.
  */
 export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
   return (
@@ -262,7 +263,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (
             <p className="mb-1 text-xs text-muted-foreground">
-              About your report <code className="font-mono">{note.report.id}</code>
+              {/^HR-/i.test(note.report.id) ? "About your help request" : "About your report"} <code className="font-mono">{note.report.id}</code>
               {note.report.summary ? `: ${note.report.summary}` : null}
             </p>
           ) : null}
@@ -300,6 +301,44 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
   );
 }
 
+/** An image camel-builder showed you (one it drew, say), as Discord shows one: it opens full size in a new tab. */
+function PresentedImage({ part, chat }: { part: FilePart; chat: BuilderChat }) {
+  const { url, state, broken, again, fresh } = useFileUrl(chat, part.path, part.url);
+  if (state === "gone") return <p className="mt-1 text-sm text-muted-foreground">This image isn't available any more. Ask camel-builder to draw a new one.</p>;
+  if (state === "failed")
+    return (
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+        The image didn't load.
+        <button type="button" onClick={again} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          Try again
+        </button>
+      </p>
+    );
+  const alt = part.caption || "Image from camel-builder";
+  // Full size in a new tab, by a link asked for now: the one shown may have run out (links last 15 minutes).
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+    fresh().then(
+      (link) => (tab ? tab.location.replace(link) : window.open(link, "_blank", "noopener")),
+      () => tab?.close(),
+    );
+  };
+  return (
+    <div className="mt-1">
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" onClick={open} className="inline-block max-w-[min(100%,400px)] rounded-lg align-top focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <img src={url} alt={alt} onError={broken} className="block h-auto max-h-[320px] w-auto max-w-full rounded-lg object-contain" />
+        </a>
+      ) : (
+        <div role="img" aria-label={alt} className="size-[200px] rounded-lg bg-dc-embed" />
+      )}
+    </div>
+  );
+}
+
 function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block; chat: BuilderChat; bots: readonly Bot[]; mentions: ReturnType<typeof withMentions>; onMention: (bot: Bot) => void }) {
   if (block.kind === "text")
     return (
@@ -307,6 +346,7 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
         <Markdown blocks text={block.streaming ? settle(block.text) : block.text} plain={mentions} />
       </div>
     );
+  if (block.kind === "image") return <PresentedImage part={block.part} chat={chat} />;
   const Card = CARDS[block.card];
   return <Card part={block.part as ToolPart} chat={chat} bots={bots} onMention={onMention} />;
 }

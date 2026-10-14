@@ -22,6 +22,74 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/camel-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say */
+        get: operations["getApiCamelbot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/email/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a 6-digit code to an address the user wants to add (it works 15 minutes; once sent, it replaces the user's older ones). An address counts as its mailbox for the limits (any case, any +tag). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour or 10 a day for the address (whoever asked), or 10 an hour for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent (an older code still works); 503 email_unavailable when this server sends no email */
+        post: operations["postApiMeEmailCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/email/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the latest code: its address becomes the user's email (emailSource added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries */
+        post: operations["postApiMeEmailConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the camel bots team a help request, with what the app knows about the user and the bot attached for the team. 201 with created true; again with the same requestId and the same request, 200 with that request; 409 request_changed when that requestId was sent with another topic, bot, blocking or description (send a changed request with a new requestId). The team is emailed; the user is CC'd on a confirmation when they have an email (replyEmail). 429 help_rate_limited past 5 an hour (with retryAfter) */
+        post: operations["postApiHelp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/{tool}": {
         parameters: {
             query?: never;
@@ -29,7 +97,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend and blockers): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -123,7 +191,7 @@ export interface paths {
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
-        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name */
+        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name (400 known_name for a popular bot's or Discord's own) */
         patch: operations["patchApiAppsBy_appId"];
         trace?: never;
     };
@@ -188,7 +256,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch the Message Content intent on (apps in fewer than 100 servers) */
+        /** Switch the Message Content intent on (until the app needs Discord's privileged-intent review) */
         post: operations["postApiAppsBy_appIdMessagecontent"];
         delete?: never;
         options?: never;
@@ -223,7 +291,7 @@ export interface paths {
         /** The user's bots */
         get: operations["getApiBots"];
         put?: never;
-        /** Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off) */
+        /** Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off) */
         post: operations["postApiBots"];
         delete?: never;
         options?: never;
@@ -246,7 +314,7 @@ export interface paths {
         delete: operations["deleteApiBotsBy_id"];
         options?: never;
         head?: never;
-        /** Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name */
+        /** Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own */
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
@@ -257,12 +325,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own) */
         get: operations["getApiBotsBy_idProfile"];
-        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
+        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
         post?: never;
-        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        /** Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays */
         delete: operations["deleteApiBotsBy_idProfile"];
         options?: never;
         head?: never;
@@ -277,7 +345,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands) */
+        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands) */
         put: operations["putApiBotsBy_idApp"];
         post?: never;
         delete?: never;
@@ -551,7 +619,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What publishing now would release: the next version and the code files changed since the live one */
+        /** What publishing now would release: the next version, and the code files and commands changed since the live one */
         get: operations["getApiBotsBy_idChanges"];
         put?: never;
         post?: never;
@@ -816,31 +884,98 @@ export interface components {
                 message: string;
                 /** @description draft_invalid: what check found */
                 problems?: components["schemas"]["Problem"][];
+                /** @description A 429: whole seconds until asking again works (also the Retry-After header) */
+                retryAfter?: number;
             };
         };
         Me: {
             id: string;
             name: string;
             avatarUrl: string | null;
-            /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
+            /** @description The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it */
             email: string | null;
-            /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
+            /**
+             * @description Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's
+             * @enum {string|null}
+             */
+            emailSource?: "discord" | "added" | null;
+            /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
         };
         OpsRows: {
-            /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed */
+            /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy */
+            /** @description health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used */
             summary?: {
                 [key: string]: unknown;
             };
+            /** @description spend only: who drove the most, with their camel-builder, previews and bots' AI */
+            people?: {
+                [key: string]: unknown;
+            }[];
+            /** @description spend only: the bots whose own AI cost the most */
+            bots?: {
+                [key: string]: unknown;
+            }[];
         };
         UpdateMe: {
             notifyOffline?: boolean;
+        };
+        CamelBot: {
+            /** @description Its name as Discord shows it: camelBot */
+            name: string;
+            /** @description Its username as profiles show it in small print: camelBot#8972 */
+            tag: string;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description Its About me */
+            bio: string | null;
+        };
+        EmailCodeRequest: {
+            address: string;
+        };
+        EmailCodeSent: {
+            address: string;
+            /** @description How long the code works (900) */
+            expiresInSeconds: number;
+            /** @description When another code for this address can be asked for (60) */
+            resendInSeconds: number;
+        };
+        EmailConfirm: {
+            code: string;
+        };
+        HelpRequest: {
+            /**
+             * Format: uuid
+             * @description One per draft, reused when it is sent again unchanged: a request is stored once per requestId (sent again changed: 409 request_changed)
+             */
+            requestId: string;
+            /** @enum {string} */
+            topic: "bot_not_working" | "builder_stuck" | "adding_to_discord" | "account_usage" | "feedback" | "other";
+            /** @description The bot it's about; one that isn't the user's (or was deleted) counts as null */
+            botId: string | null;
+            /**
+             * @description low: Just a question; medium: It's slowing me down; high: I'm blocked
+             * @enum {string}
+             */
+            blocking: "low" | "medium" | "high";
+            description: string;
+            /** @description The page's location.href; kept as origin and path, and only when it is this app's */
+            page?: string;
+            /** @description innerWidth x innerHeight */
+            screen?: string;
+        };
+        HelpSent: {
+            /** @description The request's id, HR- and 4 characters (HR-7KQ2) */
+            id: string;
+            /** @description Where the team replies (CC'd on the confirmation); null: in the camel-builder chat */
+            replyEmail: string | null;
+            /** @description false: an earlier call with this requestId stored it, and this is that request */
+            created: boolean;
         };
         Guild: {
             id: string;
@@ -894,6 +1029,10 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji: string;
+            /** @description The colour behind its emoji (#rrggbb); null: its emoji's own */
+            avatarColor: string | null;
+            /** @description On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its */
+            picture: string | null;
             /**
              * @description draft: never released; paused: by its owner; error: its latest event failed; live otherwise
              * @enum {string}
@@ -927,6 +1066,9 @@ export interface components {
             name?: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
+            /** @description On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most) */
+            picture?: string;
             /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
             appId?: string;
         };
@@ -942,6 +1084,7 @@ export interface components {
             name: string;
             description: string;
             avatarEmoji?: string;
+            avatarColor?: string;
         };
         IdeaStarted: {
             bot: components["schemas"]["Bot"];
@@ -954,6 +1097,10 @@ export interface components {
             description?: string;
             avatarEmoji?: string;
             paused?: boolean;
+            /** @description The colour behind its emoji; null: its emoji's own */
+            avatarColor?: string | null;
+            /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */
+            picture?: string | null;
         };
         FileEntry: {
             path: string;
@@ -978,14 +1125,14 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
@@ -995,7 +1142,7 @@ export interface components {
             action?: "add" | "remove" | "join" | "leave";
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text */
+            /** @description message: the message's text; messageEdited: its new text */
             content?: string;
             /** @description command: the subcommand's name */
             command?: string;
@@ -1007,7 +1154,7 @@ export interface components {
             customId?: string;
             /** @description interaction: a select's values */
             values?: string[];
-            /** @description interaction: the id of the message the component is on; reaction: the message reacted to */
+            /** @description interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted */
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
@@ -1100,7 +1247,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -1355,7 +1502,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             bannerUrl: string | null;
-            /** @description The application's description (its About me) */
+            /** @description The application's description (its About me), as its owner wrote it: Camel adds "Made with camelAI · bots.camelai.com" at its end in Discord */
             description: string;
             /** @description Its activity's text on Discord: a custom status, or what activityType says it is doing */
             activity: string | null;
@@ -1428,13 +1575,18 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "reactions" | "members";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits";
                 /** @description Not in the live version */
                 added: boolean;
             }[];
+            /** @description Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept */
+            commands: {
+                added: string[];
+                removed: string[];
+            };
         };
         /** @description Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready */
         BotReach: {
@@ -1465,6 +1617,7 @@ export interface components {
             /** @description A data: URI (PNG, JPEG, GIF or WebP), or null */
             avatar?: string | null;
             banner?: string | null;
+            /** @description Its About me: it fits 360 characters, plus "Made with camelAI · bots.camelai.com", which Camel adds at the end */
             description?: string;
             activity?: string | null;
             /**
@@ -1484,9 +1637,9 @@ export interface components {
         UpdateBotProfile: {
             /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
             displayName?: string | null;
-            /** @description Its About me in its servers: 190 characters at most */
+            /** @description Its About me in its servers: it fits 150 characters, plus "Made with camelAI · bots.camelai.com", which Camel adds at the end */
             bio?: string | null;
-            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camelBot's */
             avatar?: string | null;
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
             banner?: string | null;
@@ -1502,13 +1655,15 @@ export interface components {
         ServerIdentity: {
             guildId: string;
             guildName: string | null;
-            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camelBot's own look */
             identity: {
                 id: string;
                 name: string;
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             } | null;
             /** @description The other camel bots there: they reply with the identity's name and picture */
             others: {
@@ -1517,30 +1672,39 @@ export interface components {
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             }[];
             /**
-             * @description Why: the first bot added there with a look, or none there has one (camel's own)
+             * @description Why: the first bot added there with a look, or none there has one (camelBot's own look)
              * @enum {string}
              */
             reason: "first" | "none";
-            /** @description ISO 8601: when the identity bot was added to the server */
+            /** @description ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept) */
             identityAddedAt: string | null;
             /** @description The reason in words */
             why: string;
             /** @description When this bot isn't the one shown: why, and what would change it, in words */
             notShown: string | null;
+            /** @description Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show */
+            withLook?: {
+                id: string;
+                name: string;
+            } | null;
             /**
-             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)
              * @enum {string}
              */
-            state: "applied" | "pending" | "failed";
+            state: "applied" | "pending" | "failed" | "partial";
             error: string | null;
             appliedAt: string | null;
             /** @description When Discord asked to wait: when it's tried again */
             retryAt: string | null;
+            /** @description partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server */
+            grantUrl: string | null;
         };
         ServerProfile: {
-            /** @description null: none, so its servers show camel's name and picture */
+            /** @description null: none, so its servers show camelBot's name and picture */
             profile: components["schemas"]["BotProfile"] | null;
             /** @description Each server it's in on the camel app */
             servers: components["schemas"]["ServerIdentity"][];
@@ -1675,10 +1839,138 @@ export interface operations {
             };
         };
     };
+    getApiCamelbot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CamelBot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeEmailCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCodeSent"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeEmailConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailConfirm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelpRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpSent"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
+                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
                 /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
@@ -1690,6 +1982,8 @@ export interface operations {
                 category?: string;
                 /** @description bot_insights: review, only bots that need a look */
                 risk?: string;
+                /** @description spend: true to count the team's accounts in with everyone's and list them (false by default) */
+                team?: string;
             };
             header?: never;
             path: {

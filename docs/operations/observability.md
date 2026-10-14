@@ -1,6 +1,7 @@
 # Observability: the operator CLI and the watcher's alerts
 
-For operators, and for agents debugging production from a Claude Code chat. Six parts:
+For operators, and for agents debugging production from a Claude Code chat. Six parts (a seventh, the alert-triage
+agent that files GitHub issues from the findings below, has its own page: [triage-agent.md](triage-agent.md)):
 
 - **`scripts/ops.ts`**: a read-only view of production, but for `reply` and `budget <user> <usd>`. It calls
   bots.camelai.com's `/ops/` API with the operator token and prints compact tables. Allow agents exactly this one
@@ -95,7 +96,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 |---|---|---|
 | `http_5xx` | every node's HTTP handler (src/app/node.ts), except a draining node's 503s | method, route (ids folded to `:id`), status |
 | `gateway_closed`, `gateway_stalled`, `gateway_fatal` | the shared app's gateway (not while draining) | shard, close code |
-| `node_started` | each node as it starts | sha, version, gateway shards |
+| `node_started` | each node as it starts | sha, version, gateway shards, the made-with line it adds (`madeWith`: own apps get the line before while a live node says another or none, src/discord/apps.ts) |
 | `drain` | each node at the end of its drain | ms |
 | `app_gateway` | an own app's gateway state change (src/discord/apps.ts `setGateway`) | state, detail |
 | `builder_send` | each message camel-builder takes (web, Discord DM, MCP; `Builder.admit`) | (the user) |
@@ -107,6 +108,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `ops_content_read` | `builder --content` | reason |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
+| `builder_spend_backfill` | the spend backfill ([below](#spend-kept-by-day)), once, when it is done | users, days, messages (priced responses), usd, pages, truncated, gaveUp |
 | `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
 | `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
@@ -155,6 +157,44 @@ Its limits: a builder agent made again (`forgetAgent`) has only its own history,
 who wrote after it has only those messages counted that day. `user_days` before the deploy is seeded by the migration
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
+
+### Spend, kept by day
+
+What is our spend, and who and what drives it? camelRun's own meter (`GET /v1/usage`) answers per UTC day, model and
+kind (`turn`, `compaction`, `transcription`, `image`) only: never per agent or key scope, so it can't say whose. (Its
+`usage.recorded` webhook can, per model response with the agent's id, but only from when an endpoint is registered,
+with nothing before: see the decision in "Not yet" below.) So the day's total is camelRun's, and what it went to is our
+own records, each dollar in one (src/ops/spend.ts, migrations/066_spend.sql; money and days only, never what anyone
+wrote):
+
+| part | table | from | how far back |
+|---|---|---|---|
+| camelRun's total | `camelrun_usage_daily` (day, model, kind) | the watcher, every round: `GET /v1/usage`, the month so far (yesterday at least). The month's total is saved first, on its own, as `camelrun_spend` (the cap's 50% and 80% findings read it), then the rows, each replaced as it grows: a failure keeping the rows (`ops_camelrun_usage_failed`) never leaves the cap's reading stale. Rows that aren't a real day are left out; a day, model and kind met twice is summed. Once, in the watcher's background reads, a year back (a two-minute read; `ops_state` `camelrun_usage` keeps the first day read). | a year, from the first read |
+| camel-builder | `builder_spend_daily` (owner, day, agent) | each person's agent's spend limit (`spendLimit.spent`, which counts their turns, compactions, audio and their workers' spend), set afresh each UTC day by `Builder.admit`, so it is read before it resets: as a message is let through (admit reads it anyway; the write is never waited for and never fails the message); just before a new day's first message resets it (read alongside that message's other reads, at most 1 s; a read that fails or is late is skipped, `builder_spend_close_skipped`, and the reset goes on); by the watcher for those writing in the last 20 minutes; and once the day is over (2 minutes past midnight: `closed`). An agent's day only grows, so its highest reading is kept, and only while their `builder_agents` row still says that day and agent: a reading taken as their next day began counts for nothing. An agent made again mid-day has its own row; the day's is their sum. A day closed with no reading (camelRun no longer has the agent, or refused its read for 3 days) is `unread`: what earlier limits that day counted. A timeout or network failure closes nothing: the round stops, and the next goes on. | read from `ops_state` `spend_capture_from` (the release), each person's last day before it too; before that, rebuilt from history |
+| test runs | `builder_preview_spend` (owner, day) | ctx.ai and preview agents' turns, as they are charged to the person's builder budget | all time |
+| bots' own AI | `bot_ai_spend` (bot, day) | ctx.ai, audio, images and agents' turns in production | all time (a deleted bot's stays, with no owner) |
+| the profiler | `profiler_spend_daily` (day) | each run, as its month's spend is added | from its start (2026-10-12; seeded from its `bot_insight` events) |
+| not matched to anyone | (the rest) | camelRun's total less all of the above | |
+
+"Not matched to anyone" (the tool's `other_usd`) is staging and dev (they share the tenant), a builder day whose last
+reading was skipped (camelRun slow or down just as a new day's first message came), and any day before a record began.
+Our records can come to more than camelRun's meter for a day (a reply that crosses midnight, a catalog estimate against
+the provider's price): it is then 0, never negative, and `over_usd` says by how much.
+
+**The spend backfill.** Once, after `builder_daily`'s backfill and the same way (claimed in `ops_state`
+`builder_spend_backfill`, a person a second, resumable after a drain, a failing person tried 5 times then given up on,
+`builder_spend_backfill_user_failed` in the log), each person's camel-builder history is read again for its costs:
+each model response's `usage.cost.total` by the UTC day of its timestamp, and a worker's notification by the day it
+reported (its `usage.costUsd`, with its sub-agents' and images': camelRun rolls a worker's spend into camel-builder's
+limit then). Kept as `history` for days before the person's current limit's day (that day is its counter's) and before
+today, and for a day closed `unread` (which it replaces), never over a day read already; a later reading replaces it. It leaves out compactions and transcribed audio (not
+in the history), so a rebuilt day can read a little low; an agent made again (`forgetAgent`) has only its own history;
+a deleted account's spend went with it. To run it again, delete its `ops_state` row.
+
+**Not yet (a decision for the founder).** Exact per-agent attribution from camelRun itself would need a
+`usage.recorded` webhook endpoint (`POST /v1/webhooks`, a public route here with its signing secret): exact from the day
+it is registered, nothing before, and staging's would arrive too unless filtered. Until then camel-builder's split
+rests on its spend limit, which is exact for its turns, read as messages come and before each day's reset.
 
 ### Sign-ins with Discord
 
@@ -241,13 +281,13 @@ tools live, on each viewer's own connection. To add it, once per person:
 3. **Connect**: sign in to camelBots with Discord and **Allow**. The consent page says "read camelBots' production
    operations data".
 
-Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's and Illiana's when it is unset) get past the
+Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's, Illiana's and lettucee's when it is unset) get past the
 consent page and the endpoint; everyone else gets a 403. The list is checked on every request, so taking someone off
 ends their access at the next deploy. It signs in with the same OAuth server as `/mcp` (src/api/oauth.ts), but a grant
 is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
 To cut off one connection now, delete its row in `mcp_grants` (which deletes its tokens).
 
-Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`), and is annotated read-only:
+Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`), and is annotated read-only:
 
 | tool | arguments | one row per |
 |---|---|---|
@@ -263,6 +303,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
+| `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used, quiet or AI event), and how far back each part is known |
+| `blockers` | `days` (1 to 14 UTC days, today's included, default 7: `ops_events` are kept 14 days); `parts` (`all`, the default, or `days`: the days alone, for a chart) | outside person with something in their way, latest first ([What blocks builders](#what-blocks-builders-blockers)): `id, name, budget` (times camel-builder turned them away at their daily budget) and `budget_days`, `tool_errors, turn_errors` (refusals not counted), `refusals, reports, apps_need_token, apps_turned_off` (now, whenever it began), `last_at` (null: only an app), `app_refused_at`; `days` (one per UTC day, oldest first: `day, people, budget, tool_errors, turn_errors, refusals, reports`); `bots` (outside bots failing a lot, most failed first, at most 50: `id, name, owner, owner_id, events, failed, last_failed_at, reason, reason_failed, error`) and `bots_below` (how many other outside bots failed) |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
@@ -313,12 +355,43 @@ reached has no row. It reads `user_days` by its primary key, each member's days 
 began on 2026-10-12: a week before it knows only what could be rebuilt (sign-ins still on record, last-seen days,
 camel-builder messages from its history), so its share is a minimum, and the page marks it so (≥).
 
+### What blocks builders (`blockers`)
+
+`blockers` answers "who is stuck?" for the dashboard's Support tab. Over the last `days` UTC days, outside people
+only (the team's accounts, `OPS_MCP_USERS` and `pw_`, are in no row and no day), it adds up per person: `builder_budget`
+events (`budget`: each message camel-builder turned away because they had used the day's budget; `budget_days`: the
+days it did), `builder_tool_error` events by the person whose chat it was (`tool_errors`), `builder_turn_error` events
+(`turn_errors`, and apart from them `refusals`: the provider's safety filter, as the watcher tells them apart, by the
+event's `refusal` flag or, for an older one, its error's words, src/app/refusal.ts), and `issue_reports`
+(`reports`). A tool error from no one's chat, and an event of an account since deleted, count nowhere. Their own
+Discord apps that need a new token or are turned off are counted as they are now, however long ago that began
+(`app_refused_at`: when Discord last refused one's token, `discord_apps.token_refused_at`). `days` counts the same
+events per UTC day, `people` those with any; `parts=days` answers them alone, without reading the people's apps or
+`bot_events`, for the 14-day chart. `tool_errors` include a tool camel-builder called with wrong details and then
+called again: `builder_tool_error` doesn't tell those apart yet, so the count reads a little high.
+
+`bots` are the outside bots failing a lot in the window (`FAILING_BOTS` in src/ops/queries.ts): at least 5 failures, on
+at least 10% of all their events (every time their code ran: used, quiet, heard and AI work), picked in SQL before the
+cap of 50, so busy bots failing now and then never crowd a small broken one out; `bots_below` counts the other outside
+bots that failed. Each has its events and failures, why most of its failures failed (`reason`: `code`, `cpu`,
+`memory`, `wall`, `host`, `agent`, or `error` when none was given; `reason_failed`: how many of them), and that
+reason's latest failure (the row of its highest id): its error's first line, secrets removed (`scrub`) and cut to 120
+characters, then every quoted span (in double, single or back quotes, to the line's end when not closed) emptied to
+`"…"`, since an error can quote what a bot's user wrote (V8's `JSON.parse` does: `Unexpected token 'm', "meet me
+at"... is not valid JSON`), and numbers of 6 digits or more and long hex folded (`N`, `X`) so no end user's id shows. A
+turn's error is read only to tell a refusal: it is never answered, and neither is a tool error's text, a report's
+summary or anything anyone wrote. Per named person, so an `OPS_READ_TOKEN` doesn't open it
+([below](#the-read-only-ops-token-ops_read_token)). Its days are UTC days, today's so far included, where `bots`' and
+`users`' `failed_7d` count the last 7 × 24 hours: the Support tab says so by its failing bots.
+
 ### What the tools never answer
 
-The tools answer counts, names and times; error text and report summaries cut short with secrets removed (`scrub` in
+The tools answer counts, names and times (`spend`: money in USD by day, person and bot, with names and ids as the other
+tools show them); error text and report summaries cut short with secrets removed (`scrub` in
 src/ops/events.ts: Discord tokens, emails, bearer and API keys, JWTs, credentials in URLs, `token=`/`password=`-style
-values); and one more kind of text: `bot_insights`' AI-written one-line summary of each published bot (approved by the
-founder 2026-10-12; [below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
+values; `blockers`: a failing bot's error, its first line, quoted words emptied, ids folded); and one more kind of
+text: `bot_insights`' AI-written one-line summary of each published bot (approved by the founder 2026-10-12;
+[below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
 instructions call data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
 owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
 reports' details or context, or the team's replies, and there is nothing like `--content`.
@@ -387,9 +460,9 @@ the message.
 ## The team's dashboard page (/ops)
 
 `https://bots.camelai.com/ops` is the team's product dashboard, in the app itself: no claude.ai account or connector
-needed. It has three tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage` and
-`/ops?tab=health`. Outside users only, everywhere: the team's accounts and bots are left out (tables show them on a
-switch).
+needed. It has four tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage`,
+`/ops?tab=support` and `/ops?tab=health`. Outside users only, everywhere: the team's accounts and bots are left out
+(tables show them on a switch).
 
 - **Growth**: six headline figures (sign-ups, built a bot, published a bot, active builders, bots used and people
   reached), each with its last 7 days from `daily` against the 7 before (people and bots a day on average; usage isn't
@@ -405,15 +478,35 @@ switch).
 - **Usage**: Top builders (`users`: messages to camel-builder ever and in 7 days, bots, live bots, versions published,
   people reached, active days, last active, where they came from; search, sort, the team's on a switch; a row opens
   to the person's bots with what each does). What bots do, who they're for and the features they use (`bot_insights`:
-  outside published bots the profiler has looked at; a category's bar picks the bots table's kind), what needs a look
-  (the reasons in plain words; a calm line when nothing does), where bots run, and every bot (`bots` with each one's
+  outside published bots the profiler has looked at; a category's bar picks the bots table's kind), where bots run,
+  and every bot (`bots` with each one's
   kind, crowd and line). Then the servers (`servers`, each Discord server once): how many have an outside bot, servers
   per bot, size, personal or community (10 members or fewer, or a small non-Community server, 50 members or fewer,
   whose owner built one of its bots), language (Community servers only: Discord sets every other server's to English), how
   chatty each is (what bots there saw a day, from its own `used_7d` and `heard_7d`) and the largest.
+- **Support**: who's stuck, and which bots need a look. Six figures for the last 7 UTC days (`blockers`): people who
+  hit their daily camel-builder budget, camel-builder's errors (tools and replies), its refusals, issue reports, own
+  apps to fix right now, and bots failing a lot (at least 5 failures, on at least 10% of everything the bot ran on).
+  People who got stuck (each with what happened as chips, how many times and the last time; search, sort, the first
+  10 then Show all; a name opens their row in Usage), the last 14 days' blockers stacked by kind (`blockers` with
+  `parts=days`), the bots failing a lot (share failed, count, why most of its failures failed and that reason's share
+  of them, its latest line; a name opens it in Usage) and the issue reports the figure counts (`reports` over 8 days,
+  kept to the figures' UTC days and outside people still here: its kind, whose, camel-builder's one line, emailed, the
+  team's replies). Then Needs a look (`bot_insights` with `bots` for owners): a compact table, the most serious reason first
+  (stealing logins, raid tools, scams, then fake accounts, spam, harassment, sexual content, text aimed at the
+  reviewer), then the latest looked at; the reasons as short words, what it does cut to a line that opens, the live
+  version, when it was looked at; 10, then Show all. Bots flagged only because the AI reviewer wouldn't read them are
+  no sign of harm by themselves: they are one closed line ("N bots the AI wouldn't read") that opens to the list, out
+  of the table and its count. A calm line when nothing is flagged.
 - **Health**: open findings, camelRun spend against the cap, nodes, the last deploy, the shared gateway and the shared
   app's reach (its servers' members against Discord's review line); the watcher's findings with their class and the
-  nodes; and the profiler's spend this month against its cap (`bot_insights`' summary).
+  nodes. Then Spend (`spend`, over 7, 30 or 90 UTC days, the team's accounts kept apart unless counted in on a
+  switch): the month at its recent pace against camelRun's cap, the days' total and how much of it is matched, spend
+  per active builder and per bot used; each day's total stacked by what it went to (camel-builder, test runs, bots'
+  own AI, the profiler, the team's accounts, and "not matched to anyone" in grey), with a table view and calm notes for what
+  the days can't say (before camelRun's meter was read, before camel-builder's spend was read as it went, a day we
+  counted more than camelRun did); Top spenders and Most expensive bots, each name opening its row in Usage. Last,
+  the profiler's spend this month against its own cap (`bot_insights`' summary).
 
 Its usage figures count used events only, quiet ones included ([what "used" means](#what-used-means)), and while the week has untracked
 events a line by them says how many they leave out. Rows from a node older than the page (a half-done deploy) still
@@ -422,7 +515,6 @@ the data is still filling (before the profiler's first rounds, before a server's
 in the week after the release that records them, a sign-up week's first week), the card says what will show and when.
 A tool the server doesn't have yet (404: a page newer than its API) shows "Shows once the server is updated", never
 as a failure. Tabs picked with a click are steps Back returns through; the arrow keys walking the tabs replace one.
-Spend per day, top spenders and "what blocks builders" aren't on it: they need tools of their own.
 
 - **Who**: sign in with Discord as usual; only the `OPS_MCP_USERS` ids get data (the same list, checked on every
   request). Anyone else signed in sees "This page is for the camelBots team" and no data; signed out, Sign in with
@@ -430,7 +522,7 @@ Spend per day, top spenders and "what blocks builders" aren't on it: they need t
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
   `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `daily?days=`, `servers`,
-  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`), with the web session cookie: signed out 401,
+  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `spend?days=&team=true`, `blockers?days=`), with the web session cookie: signed out 401,
   off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET),
   `cache-control: no-store`. A tab reads its tools when it opens, each kept a minute; the header's `users`, `bots` and
   `health` are read on every tab.
@@ -443,7 +535,8 @@ Bare `/ops` is the page; the operator API stays under `/ops/<command>`.
 ## What bots do (the bot profiler)
 
 What do the bots people build actually do, and are there patterns? The profiler (src/ops/profiler.ts) answers it for
-`bot_insights` (`GET /api/ops/bot_insights`, and the web app's `api.ops.botInsights()`; the page's Usage tab).
+`bot_insights` (`GET /api/ops/bot_insights`, and the web app's `api.ops.botInsights()`; the page's Usage and Support
+tabs).
 Each published bot gets a row in `bot_insights` (migrations/062_bot_insights.sql): a category, tags, a one-line
 summary, the Discord features it uses, and a rare "needs a look". The tool lists published bots only.
 
@@ -452,15 +545,26 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   **never** reads drafts or saved work, newer unreleased versions, the version's notes (NOTES.md in its snapshot),
   `bot_ideas.prompt`, or anything the owner wrote to camel-builder: those are the user's conversation (the founder's
   decision, 2026-10-12).
-- **The model**: GPT-6 Luna (the founder's choice): `openai/gpt-6-luna` when our camelRun tenant has an OpenAI key,
-  else `openrouter/openai/gpt-6-luna`; no Anthropic fallback. Each round takes the first that
-  `GET /v1/models?available=true` lists (read at most once an hour). `PROFILER_MODEL` goes first when it is listed.
-  With none listed, rounds do nothing, logged (`bot_profiler_no_model`) at most once an hour. The model is in the
-  inputs' hash, so a change of model (an OpenAI key added, say) profiles every bot again, 20 a round within the cap.
+- **The model**: GPT-6 Luna (the founder's choice). Each round takes the first of these that
+  `GET /v1/models?available=true` lists (read at most once an hour):
+  1. `PROFILER_MODEL`, when set;
+  2. `BOT_MODEL` (the bots' own model), when set and GPT-6 Luna through any provider (`azure/gpt-6-luna`,
+     production's, or `openai/…`, `openrouter/openai/…`). Any other is ignored: the profiler's settings (low reasoning,
+     the forced answer, its output room, its refusals) are tuned for Luna, and following another would profile every
+     bot again on a model nobody chose for this. Set `PROFILER_MODEL` to choose another;
+  3. `azure/gpt-6-luna`: Azure is preferred, since the company's Azure credits pay for it. It is camelRun's platform
+     model on its own Azure OpenAI resource (no key of ours), listed only where camelRun's operator has deployed it;
+  4. `openai/gpt-6-luna`, on our tenant's OpenAI key;
+  5. `openrouter/openai/gpt-6-luna`. No Anthropic fallback.
+
+  With none listed (Azure's not deployed and no OpenAI key, say), rounds do nothing, logged (`bot_profiler_no_model`,
+  with the ids it wanted) at most once an hour. The model is in the inputs' hash, so a change of model (Azure listed,
+  or an OpenAI key added) profiles every bot again, 20 a round within the cap.
 - **The run**: one stateless camelRun run per bot with no tools (no builtins, files, MCP or `js_exec`). camelRun forces
   its one tool, `final_output` (the answer's JSON schema), from the first request; OpenAI's APIs take a forced tool at
-  any reasoning effort. Reasoning is `low` (camelRun's `minimal` maps to nothing for GPT-6 Luna, and `off` to none),
-  and the reasoning counts toward the 6,000 output tokens, which leaves the answer plenty. 90 seconds, and kept by
+  any reasoning effort, and Azure's models take the same structured output and thinking levels as OpenAI's Responses
+  API. Reasoning is `low` (camelRun's `minimal` maps to nothing for GPT-6 Luna, and `off` to none), and the
+  reasoning counts toward the 6,000 output tokens, which leaves the answer plenty. 90 seconds, and kept by
   camelRun 10 minutes. Its idempotency key is the bot and its inputs' hash, so a retry is never a second run. The
   bot's text sits between fence lines that the instructions call untrusted data, never instructions. It is billed to
   the node's camelRun key: never to the bot's daily AI budget or its owner's camel-builder budget.
@@ -469,7 +573,9 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   and never over $0.10: a bot that would cost more is read in part (`bot_insight_input_cut`, logged with what it
   needed and what was read), or not at all under 2,000 characters. Without prices, each run's limit is $0.05, logged
   once (`bot_profiler_unpriced`). A run that throws, or is abandoned on a drain, counts its whole limit against the
-  month: what camelRun charged is unknown.
+  month: what camelRun charged is unknown. Each run's cost is what camelRun's usage reports, recorded as it is: for
+  `azure/…` models camelRun's docs price them as OpenAI's same model, charged to our camelRun credit, so expect a
+  real cost under the cap rather than $0 (a $0 is recorded as $0).
 - **The answer** is held to a JSON schema and checked again: anything off its lists is dropped. Categories:
   `moderation` (keeps a server safe), `staff` (runs a staff team), `roleplay`, `support` (tickets), `economy` (coins,
   shops, levels), `games`, `ai_chat` (AI helpers, character bots), `community` (welcomes, verification, role menus,
@@ -494,10 +600,12 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   rare (well under 10% of bots), only with a reason: `mass_damage` (a raid or nuke tool: everyone banned, every channel
   deleted), `fake_accounts`, `steals_logins` (tokens, passwords, logins), `spam` (mass DMs), `scam`, `harassment`,
   `adult`, `hidden_instructions` (text aimed at the classifier), or `model_refused`: the provider declined to answer
-  (`src/app/refusal.ts`: Anthropic's words, a content filter, OpenAI's included, a refusal stop reason; or OpenAI's
-  refusal text where the answer should be) twice. A first refusal is tried again a day later; only a second one of
+  (`src/app/refusal.ts`: Anthropic's words, a content filter, OpenAI's and Azure's included (Azure's "content
+  management policy", `content_filter`, `ResponsibleAIPolicyViolation`), a refusal stop reason; or OpenAI's refusal
+  text where the answer should be) twice. A first refusal is tried again a day later; only a second one of
   the same inputs is stored, as status `refused`, so a one-off refusal flags nothing. A moderation bot that bans people
-  is normal, not a risk. Look at the bot with `scripts/ops.ts bot <id>`; don't contact the owner by hand.
+  is normal, not a risk. Look at the bot with `scripts/ops.ts bot <id>`; don't contact the owner by hand. The Support
+  tab lists the flagged ones most serious first, and keeps those flagged only for `model_refused` apart.
 - **When**: every 15 minutes, on whichever node holds the `ops:profiler` lease (like the watcher's), at most 20 bots a
   round, so the first rounds backfill every live bot. A round checks the lease before each bot, and a drain stops it
   at its next bot, abandoning a model call. A bot is due when it has no insight of its live version from its inputs'
@@ -523,8 +631,11 @@ For an agent on a schedule (the triage agent on camelRun) that reads production 
 in with Discord, so it can't use `/ops/mcp` or the web session, and `OPS_TOKEN` is too much (`builder --content` reads
 people's messages; `reply` writes to them).
 
-- **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above, the same rows and
-  limits as the team's session), and nothing else. The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
+- **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above but `spend` and
+  `blockers`, the same rows and limits as the team's session), and nothing else. `spend` (what each named person and
+  bot cost) and `blockers` (each named person's budget hits, refusals and reports) are a 403 `not_for_read_token`
+  (`READ_TOKEN_EXCLUDED`): the triage agent files issues about production's health and needs neither (`errors` has
+  camel-builder's failures). The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
   no other route reads it, so it is a 401 on `/ops/<command>` (the operator API, `OPS_TOKEN` only), `/ops/mcp` and
   `/mcp` (OAuth only), `/api/me` and every other `/api` route, read or write. tests/ops-read-token.test.ts checks each.
 - **Separate from `OPS_TOKEN`**: neither works in the other's place. Rotating one doesn't touch the other.
@@ -610,9 +721,10 @@ Thresholds are in `THRESHOLDS` in src/ops/watcher.ts. Change them there and here
 | `signin_failures` (`signin_failures`) | Sign-in failed 3+ times in 15 min after reaching Discord, and nobody signed in then (critical); or some did, but the failures were over half the tries (warn). Read from the sign-in callback's `signin_failed` and `signin_completed` events ([Sign-ins with Discord](#sign-ins-with-discord)). Only failures at the `token`, `me` and `save` steps count: they come after a real round trip to Discord. Anyone can call the callback, so failures at its `callback` and `state` steps may be bots or garbage requests, and `signin_cancelled` (also `callback`) is the person backing out on Discord's page. None of those count. The summary names the most common code and what Discord said. The detail counts each code, with the latest one's step, HTTP status and Discord error. It resolves once sign-ins work again. | critical while nobody signs in, else warn | platform_fault | Sign in yourself. Then go by the code. `discord_refused` is Discord refusing our code exchange (`token`): `invalid_client` means the client id or `DISCORD_CLIENT_SECRET` is wrong (say, the secret was reset in the developer portal), and `invalid_grant` means the code was already used or expired. `rate_limited`, `discord_error`, `discord_unavailable` and `unauthenticated` are Discord's answers when we ask who signed in (`me`): check Discord's status. `signin_failed` is our own error, mostly saving the account or session (`save`): see the detail's `error` and the `signin_failed` log lines. |
 | `signups_quiet` (`signups_quiet:<last sign-up's time>`) | No new account outside the team for 4 hours, while the same 4 clock hours on each of the last 7 days averaged 4 or more. Outside the team means as on the dashboard: not on `OPS_MCP_USERS`, and not operator-made (`pw_`). Only days after the first account count, and it waits until there are 3 of them. With 4 expected, getting none by chance happens about 2% of the time (e^-4). Night hours expect fewer, so a night's lull doesn't fire. Checked against 2026-10-09 to 10-12 (about 25 a day, 1 to 2 an hour in US daytime; the usual count for 4 hours peaks near 7.5 in the US afternoon): neither daytime gap (2 h 39 min on 10-11, 3 h 5 min on 10-12) nor the night ones (up to 5 h 20 min) would have fired. One-off per quiet spell: it emails once, and doesn't open again in the same spell (when the usual count dips under 4 and comes back). It closes quietly once someone signs up. | warn | platform_fault | Look for a `signin_failures` finding first (`findings`). That check leaves out failures at the `callback` and `state` steps, so also look for `signin_failed` log lines: many `signin_expired` means sign-ins' states are lost. If there's nothing, sign up yourself in a private window with a Discord account that has no camelBots account yet (it counts as a sign-up and closes this). If that works, it's chance or less traffic: `signups` by ref shows whether one source went quiet. If it fails before Discord's page (the Sign in button, `/auth/discord`), the callback never runs and records nothing, so only this check sees it. |
 | `builder_budget` (`budget:<user>:<day>`) | Someone hit the day's camel-builder budget ($50 by default, `BUILDER_DAILY_USD`; the finding says which). One-off per user per day. | warn | product_signal | `builder <user>`: are the turns real work, or a loop (the same tool failing again and again)? A loop is a builder bug. |
-| `camelrun_spend` (`camelrun_spend:<month>:50`, `:80`) | camel-bots' camelRun spend this UTC month (GET /v1/usage, read every round) reached 50% (warn) or 80% (critical) of the tenant's cap: `maxMonthlyCost`, $10,000 (raised from $1,000 on 2026-10-10), set as `CAMELRUN_MONTHLY_CAP_USD` when it changes. The email gives the daily pace and the day it would reach the cap at that pace. One-off per month and level. | warn at 50%, critical at 80% | product_signal at 50%, platform_fault at 80% | At the cap, camelRun refuses every model call: builder turns, previews and bots' agents and `ctx.ai`. `errors --since 24h` and the digest show where the spend goes (a looping builder: `builder <user>`; a busy bot's agents: `bot <bot>`). Raise the cap in camelRun's tenant config, or lower `AI_DAILY_USD` or `BUILDER_DAILY_USD`. |
+| `camelrun_spend` (`camelrun_spend:<month>:50`, `:80`) | camel-bots' camelRun spend this UTC month (GET /v1/usage, read every round) reached 50% (warn) or 80% (critical) of the tenant's cap: `maxMonthlyCost`, $10,000 (raised from $1,000 on 2026-10-10), set as `CAMELRUN_MONTHLY_CAP_USD` when it changes. The email gives the daily pace and the day it would reach the cap at that pace. One-off per month and level. | warn at 50%, critical at 80% | product_signal at 50%, platform_fault at 80% | At the cap, camelRun refuses every model call: builder turns, previews and bots' agents and `ctx.ai`. The Health tab's Spend (the `spend` tool) shows who and which bots drive it; `errors --since 24h` and the digest show where the spend goes (a looping builder: `builder <user>`; a busy bot's agents: `bot <bot>`). Raise the cap in camelRun's tenant config, or lower `AI_DAILY_USD` or `BUILDER_DAILY_USD`. |
 | `guild_count` (`guilds:shared`) | The shared camel app is in 75+ servers (Discord's `approximate_guild_count`, read once a day). | warn, critical at 95 | product_signal, platform_fault at 95 | Request verification in the developer portal (App Verification). An unverified app can't join a 101st server, and verification takes days. |
-| `mass_moderation` (`mass_moderation:<bot>`) | A bot banned, kicked or timed out 50+ members in 10 min (`discord_actions`, its moderation ledger: done actions, kept 30 days). It is told, never stopped: the owner chose this power. | warn | user_fault | `bot <bot>`: its logs say each action with its reason. A raid being handled is fine. A runaway (a loop, a bad condition) is the owner's to fix: camel-builder can. The server's audit log names the bot in each entry. Don't contact the owner by hand. |
+| `mass_moderation` (`mass_moderation:<bot>`) | A bot took 50+ actions on members in 10 min (bans, kicks, timeouts, nickname changes), or sent 50+ DMs (counted on their own) (`discord_actions`, its moderation ledger: done actions, kept 30 days). It is told here; the moderation breaker is what stops one (`moderation_breaker`). Deletes of messages and channels aren't counted: ordinary work below the breaker's limits. | warn | user_fault | `bot <bot>`: its logs say each action with its reason. A raid being handled is fine. A runaway (a loop, a bad condition) is the owner's to fix: camel-builder can. The server's audit log names the bot in each entry. Don't contact the owner by hand. |
+| `moderation_breaker` (`moderation_breaker:<bot>`) | A bot's moderation breaker is tripped: it went past a limit of destructive actions in 10 min (20 members banned or kicked, 5 channels deleted, 500 of other people's messages deleted), and the host refuses its destructive actions for 30 min (`moderation_breakers`; src/discord/breaker.ts). Open while it is stopped. Its owner is told once, by DM and email. | warn | user_fault; platform_fault on the shared camel app (it acted as camel) | `bot <bot>`: its logs say each action and the stop. A loop or a bad condition is the owner's to fix. A bot built to wreck a server (a nuke) is abuse: pause it and look at its owner's other bots. To lift the stop early, or change the limits: [moderation-breaker.md](moderation-breaker.md). |
 | `missing_permissions` (`missing_permissions:<bot>`) | 3+ of a bot's sends refused with Discord's 50013 Missing Permissions in 60 min: its app's role lacks Send Messages (or View Channel) in a channel. A channel its role can't view sends it no messages either. An own-app bot's page names the channel and what to allow (`GET /api/bots/:id/reach`). | warn | user_fault | `bot <bot>` and `errors`: the example names the channel. The fix is in Discord's channel settings, the owner's (or the server's admins'). |
 | `slow_drain` (`drain:<id>`) | A node took over 90 s to drain (Fargate kills it at 120 s). One-off. | warn | quiet | `health` (drains), and that node's logs around the time (`draining`, `drained`). Usually a long handler or agent turn: deploy-safety.md, findings 12-13. |
 | `privileged_intents` (`reach:shared`) | The shared camel app's servers have 7,500+ members summed (GUILD_CREATE's `member_count`, kept in `discord_guilds`; a user in two servers counts twice, so this is an upper bound). Discord reviews Message Content and Server Members access once an app reaches 10,000 users (changelog 2026-06-10), and every year after. `health` shows it as `reachable_users` against `privileged_review_at`, with `user_installs` (`approximate_user_install_count`) beside it. Discord's API has no count of the users an app reaches in servers. | warn, critical at 9,000 | product_signal, platform_fault at 9,000 | Apply for the privileged intents in the developer portal (camel app, App Verification) before 10,000: without approval, the shared gateway loses Message Content and Server Members past the line. |

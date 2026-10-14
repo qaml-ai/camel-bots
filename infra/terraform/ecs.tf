@@ -25,7 +25,7 @@ locals {
     gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = "all", count = var.gateway_count }
   }
 
-  app_environment = merge(var.app_env, local.mail_environment, {
+  app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, {
     PUBLIC_URL = "https://${var.hostname}"
     # The builder's tools accept agents' identity tokens for these too (an agent on an older definition revision).
     PUBLIC_ALIASES = join(",", [for alias in var.aliases : "https://${alias}"])
@@ -120,7 +120,7 @@ resource "aws_iam_role_policy" "task" {
   role = aws_iam_role.task.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.snapshot_statements, local.app_token_statements, local.mail_statements, [
+    Statement = concat(local.snapshot_statements, local.app_token_statements, local.mail_statements, local.triage_alarm_statements, [
       {
         Sid    = "EcsExec"
         Effect = "Allow"

@@ -6,12 +6,17 @@
  *   bots can't loop each other (a bot's own ctx.discord.react never comes back to it).
  * - GUILD_MEMBER_ADD and _REMOVE reach the bots bound in that guild (the shared app's gateway asks for them only while
  *   Discord lets it have the Server Members intent: sharedIntents in apps.ts).
+ * - MESSAGE_UPDATE, MESSAGE_DELETE and _DELETE_BULK (GUILD_MESSAGES, which every gateway has) reach the bots bound to
+ *   its channel with `edits`, as `MessageEditedEvent`s and `MessageDeletedEvent`s. Nothing keeps messages, so an edit
+ *   carries its new text only and a delete its ids only. Edits by bots and webhooks are ignored (no loops), as are
+ *   updates that aren't edits (an embed unfolding, a pin): only an update edited in the last EDIT_FRESH_MS counts.
  * On a bring-your-own app's gateway they reach its one bot, the same way.
  */
 
-import type { BotManifest, MemberEvent, ReactionEvent, Snowflake } from "../types.ts";
-import { displayName, type RawMember, type RawUser } from "./api.ts";
+import type { BotManifest, MemberEvent, MessageDeletedEvent, MessageEditedEvent, ReactionEvent, Snowflake } from "../types.ts";
+import { displayName, type RawMember, type RawMessage, type RawUser } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
+import { attachmentsOf } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -32,6 +37,15 @@ export interface RawMemberEvent extends RawMember {
   user: RawUser;
   joined_at?: string;
 }
+
+/** MESSAGE_UPDATE's data (the whole message since 2024), and MESSAGE_DELETE's and _DELETE_BULK's. */
+export interface RawMessageUpdate extends Partial<RawMessage> { id: Snowflake; channel_id: Snowflake; edited_timestamp?: string | null }
+export interface RawMessageDelete { id?: Snowflake; ids?: Snowflake[]; channel_id: Snowflake; guild_id?: Snowflake }
+
+export const MESSAGE_CHANGE_TYPES = { MESSAGE_UPDATE: "edited", MESSAGE_DELETE: "deleted", MESSAGE_DELETE_BULK: "deleted" } as const;
+
+/** How recently an update's message must have been edited to be an edit (and not an embed unfolding, or a pin). */
+export const EDIT_FRESH_MS = 5 * 60_000;
 
 export const REACTION_TYPES = { MESSAGE_REACTION_ADD: "add", MESSAGE_REACTION_REMOVE: "remove" } as const;
 export const MEMBER_TYPES = { GUILD_MEMBER_ADD: "join", GUILD_MEMBER_REMOVE: "leave" } as const;
@@ -61,6 +75,27 @@ function memberEvent(bot: string, action: MemberEvent["action"], raw: RawMemberE
   };
 }
 
+/**
+ * A message change → the event for one bot, or null when no bot hears it: an update that is a person's fresh edit, or
+ * a delete (one message, or a bulk delete's).
+ */
+function changeEvent(bot: string, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: RawMessageUpdate | RawMessageDelete, appUserId: Snowflake, now = Date.now()): MessageEditedEvent | MessageDeletedEvent | null {
+  if (!raw.guild_id) return null;
+  if (type === "MESSAGE_UPDATE") {
+    const message = raw as RawMessageUpdate;
+    const edited = message.edited_timestamp ? Date.parse(message.edited_timestamp) : NaN;
+    if (!message.author || message.author.bot || message.webhook_id || message.author.id === appUserId || !(Math.abs(now - edited) <= EDIT_FRESH_MS)) return null;
+    const attachments = attachmentsOf(message);
+    return {
+      kind: "messageEdited", bot, guild: raw.guild_id, channel: raw.channel_id, user: { id: message.author.id, name: displayName(message.author, message.member) }, at: now,
+      message: { id: message.id, content: message.content ?? "", editedAt: edited, ...(attachments.length ? { attachments } : {}) },
+    };
+  }
+  const deleted = raw as RawMessageDelete;
+  const messages = deleted.ids ?? (deleted.id ? [deleted.id] : []);
+  return messages.length ? { kind: "messageDeleted", bot, guild: raw.guild_id, channel: raw.channel_id, user: null, at: now, messages } : null;
+}
+
 /** Whether a reaction is a person's: not the app's own (a bot's react), nor another bot's. */
 const byPerson = (raw: RawReaction, appUserId: Snowflake) => raw.user_id !== appUserId && raw.member?.user?.bot !== true;
 
@@ -82,6 +117,16 @@ export async function routeMember(directory: BotDirectory, appUserId: Snowflake,
   if (!raw.guild_id || !raw.user || raw.user.id === appUserId) return [];
   const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.members === true);
   return bots.map((b) => memberEvent(b.bot.id, action, raw));
+}
+
+export async function routeMessageChange(directory: BotDirectory, appUserId: Snowflake, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: RawMessageUpdate | RawMessageDelete, threads?: ThreadMap): Promise<Array<MessageEditedEvent | MessageDeletedEvent>> {
+  if (!raw.guild_id || !changeEvent("", type, raw, appUserId)) return [];
+  const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.edits === true);
+  if (!bots.length) return [];
+  const direct = bots.some((b) => b.channels.includes(raw.channel_id));
+  const parent = !direct && threads ? await threads.parentOf(raw.channel_id) : null;
+  return bots.filter((b) => b.channels.includes(raw.channel_id) || (parent !== null && b.channels.includes(parent)))
+    .map((b) => changeEvent(b.bot.id, type, raw, appUserId)!);
 }
 
 /** A bring-your-own app's bot: its manifest, when it is bound in `guild`. */
@@ -110,4 +155,14 @@ export async function routeAppMember(directory: BotDirectory, bot: BotProfile, a
   if (!raw.guild_id || !raw.user || raw.user.id === appUserId) return [];
   const manifest = await appBotIn(directory, bot, raw.guild_id);
   return manifest?.members === true ? [memberEvent(bot.id, action, raw)] : [];
+}
+
+/** A message change on a bring-your-own app's gateway → its bot's event, in its bound channels (and their threads). */
+export async function routeAppMessageChange(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: RawMessageUpdate | RawMessageDelete, threads?: ThreadMap, rest?: DiscordRest): Promise<Array<MessageEditedEvent | MessageDeletedEvent>> {
+  const event = raw.guild_id ? changeEvent(bot.id, type, raw, appUserId) : null;
+  if (!event || (await appBotIn(directory, bot, raw.guild_id!))?.edits !== true) return [];
+  const channels = await directory.channels(bot.id, raw.guild_id!);
+  if (channels.includes(raw.channel_id)) return [event];
+  const parent = threads ? await threads.parentOf(raw.channel_id, rest ?? null) : null;
+  return parent && channels.includes(parent) ? [event] : [];
 }

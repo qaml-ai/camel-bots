@@ -1,0 +1,180 @@
+{
+  "_": "The shape of production's open findings on 2026-10-13, when the triage agent first ran: nine user faults, seven app_status in two causes and two hidden_channels. Made-up ids, owners and ages; the bot names of the first five are the real ones' (public bot names), the rest invented. hoursOpen: how long ago each opened.",
+  "findings": [
+    {
+      "key": "app_status:500000000000000700",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 50,
+      "bot": {
+        "id": "b7a0000000000001",
+        "name": "krishn",
+        "owner": "300000000000000200"
+      },
+      "summary": "Own app krishn (@krishn) was deleted on Discord; its owner removes it",
+      "detail": {
+        "app": "500000000000000700",
+        "bot": "b7a0000000000001",
+        "status": "deleted",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000701",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 49,
+      "bot": {
+        "id": "b7a0000000000002",
+        "name": "universebot",
+        "owner": "300000000000000201"
+      },
+      "summary": "Own app universebot (@universebot) was deleted on Discord; its owner removes it",
+      "detail": {
+        "app": "500000000000000701",
+        "bot": "b7a0000000000002",
+        "status": "deleted",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000702",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 3,
+      "bot": {
+        "id": "b7a0000000000003",
+        "name": "zyvex",
+        "owner": "300000000000000202"
+      },
+      "summary": "Own app zyvex (@zyvex) is needs_token",
+      "detail": {
+        "app": "500000000000000702",
+        "bot": "b7a0000000000003",
+        "status": "needs_token",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000703",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 3,
+      "bot": {
+        "id": "b7a0000000000004",
+        "name": "umsr",
+        "owner": "300000000000000203"
+      },
+      "summary": "Own app umsr (@umsr) is needs_token",
+      "detail": {
+        "app": "500000000000000703",
+        "bot": "b7a0000000000004",
+        "status": "needs_token",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000704",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 2,
+      "bot": {
+        "id": "b7a0000000000005",
+        "name": "apocalypse-onetab",
+        "owner": "300000000000000204"
+      },
+      "summary": "Own app apocalypse-onetab (@apocalypse-onetab) is needs_token",
+      "detail": {
+        "app": "500000000000000704",
+        "bot": "b7a0000000000005",
+        "status": "needs_token",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000705",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 2,
+      "bot": {
+        "id": "b7a0000000000006",
+        "name": "lorekeeper",
+        "owner": "300000000000000205"
+      },
+      "summary": "Own app lorekeeper (@lorekeeper) is needs_token",
+      "detail": {
+        "app": "500000000000000705",
+        "bot": "b7a0000000000006",
+        "status": "needs_token",
+        "why": null
+      }
+    },
+    {
+      "key": "app_status:500000000000000706",
+      "check": "app_status",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 1,
+      "bot": {
+        "id": "b7a0000000000007",
+        "name": "dice|roller `x` @everyone",
+        "owner": "300000000000000206"
+      },
+      "summary": "Own app dice|roller `x` @everyone (@dice|roller `x` @everyone) is needs_token",
+      "detail": {
+        "app": "500000000000000706",
+        "bot": "b7a0000000000007",
+        "status": "needs_token",
+        "why": null
+      }
+    },
+    {
+      "key": "hidden_channels:b7a0000000000008",
+      "check": "hidden_channels",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 2,
+      "bot": {
+        "id": "b7a0000000000008",
+        "name": "welcomer",
+        "owner": "300000000000000300"
+      },
+      "summary": "@welcomer: added to 1 channel the camel app can't view (private), so it hears nothing there: allow View Channel there for the app",
+      "detail": {
+        "bot": "b7a0000000000008",
+        "app": null,
+        "channels": [
+          "900000000000000001"
+        ],
+        "since": "2026-10-13T12:00:00.000Z"
+      }
+    },
+    {
+      "key": "hidden_channels:b7a0000000000009",
+      "check": "hidden_channels",
+      "severity": "warn",
+      "class": "user_fault",
+      "hoursOpen": 2,
+      "bot": {
+        "id": "b7a0000000000009",
+        "name": "modlog",
+        "owner": "300000000000000301"
+      },
+      "summary": "@modlog: added to 1 channel the camel app can't view (private), so it hears nothing there: allow View Channel there for the app",
+      "detail": {
+        "bot": "b7a0000000000009",
+        "app": null,
+        "channels": [
+          "900000000000000001"
+        ],
+        "since": "2026-10-13T12:00:00.000Z"
+      }
+    }
+  ]
+}

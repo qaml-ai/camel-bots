@@ -41,6 +41,12 @@ describe("eventLine", () => {
     expect(eventLine(mochi, event({ kind: "member", name: "join", channelName: null }))).toEqual({ who: "kit", action: "joined the server", code: null, forWhom: null, where: null });
     expect(eventLine(mochi, event({ kind: "member", name: "leave", ok: false }))).toMatchObject({ action: "Failed on", code: "someone leaving" });
   });
+  it("reads messages edited and deleted", () => {
+    expect(eventLine(mochi, event({ kind: "messageEdited", name: null }))).toEqual({ who: "kit", action: "edited a message", code: null, forWhom: null, where: "#dice-tower" });
+    expect(eventLine(mochi, event({ kind: "messageDeleted", name: "1", user: null }))).toMatchObject({ who: null, action: "A message was deleted" });
+    expect(eventLine(mochi, event({ kind: "messageDeleted", name: "12", user: null }))).toMatchObject({ action: "12 messages were deleted", where: "#dice-tower" });
+    expect(eventLine(mochi, event({ kind: "messageEdited", name: null, ok: false }))).toMatchObject({ action: "Failed on", code: "an edited message" });
+  });
 });
 
 describe("what it ignored", () => {

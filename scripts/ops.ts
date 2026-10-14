@@ -17,6 +17,7 @@
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
+//   scripts/ops.ts triage [--since 24h]        the alert-triage agent: its problems and their issues, draft replies, and what it wrote or would have
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
 //                                              there as the camel team's, and given to camel-builder with their next message
@@ -248,6 +249,37 @@ const commands: Record<string, () => Promise<void> | void> = {
       shown.add(notice.reason);
       console.log(`\n--- message (${notice.reason}, for @${notice.bot.name}) ---\nSubject (email): ${notice.message.subject}\n\n${notice.message.text}`);
     }
+  },
+  async triage() {
+    const body = await get(`triage?since=${encodeURIComponent(since || "24h")}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    kv({
+      mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": ago(body.state.tickedAt), "spend day": body.state.spendDay?.slice(0, 10),
+      breaker: body.state.breakerUntil ? `OPEN until ${body.state.breakerUntil} (${body.state.githubFailures} GitHub failures)` : "closed", issues: `${body.state.openIssues} open of ${body.state.issues}`,
+      "issue line": `a user's fault: ${body.thresholds.userFaultBots} bots, or one for ${body.thresholds.userFaultHours} h; reopens within ${body.thresholds.recurDays} d`,
+    });
+    const issueOf = (issue: any) => issue ? `${issue.state}${issue.number ? ` #${issue.number}` : body.mode === "on" ? "" : " (dry)"}: ${issue.title}${issue.recurrences ? ` (recurred ${issue.recurrences}x)` : ""}` : "-";
+    table(`${body.problems.length} problems (issues are problems; findings are occurrences)`, body.problems.map((problem: any) => ({
+      problem: problem.key, class: problem.class, open: problem.open, bots: problem.affected, all: problem.occurrences, oldest: ago(problem.oldest_open), issue: issueOf(problem.issue), next: problem.next,
+    })), 70);
+    if (body.others.length) table("feature themes and other issues", body.others.map((other: any) => ({ key: other.key, requesters: other.requesters, issue: issueOf(other.issue) })), 90);
+    for (const entry of [...body.problems, ...body.others].filter((entry: any) => entry.issue?.status)) {
+      console.log(`\nstatus of ${entry.key}: ${entry.issue.status}${entry.issue.status_paths?.length ? ` (${entry.issue.status_paths.join(", ")})` : ""}${entry.issue.status_note ? `: ${entry.issue.status_note}` : ""}`);
+    }
+    for (const note of body.notes ?? []) {
+      console.log(`\n--- note for the ${note.requesters.length} who asked for ${note.key} (${note.requesters.join(", ")}); kept here only, nothing is sent ---\n${note.note}`);
+    }
+    table(`${body.occurrences.length} open occurrences of users' faults (a draft is kept here only: nothing is sent)`, body.occurrences.map((occurrence: any) => ({
+      problem: occurrence.problem, bot: occurrence.bot_name ? `@${occurrence.bot_name}` : occurrence.bot ?? occurrence.finding, owner: occurrence.owner, since: ago(occurrence.opened_at), times: occurrence.count,
+      draft: occurrence.draft ? `yes, ${ago(occurrence.drafted_at)}` : "none",
+    })), 60);
+    for (const occurrence of body.occurrences.filter((entry: any) => entry.draft)) {
+      console.log(`\n--- draft reply for ${occurrence.bot_name ? `@${occurrence.bot_name}` : occurrence.finding}'s owner (${occurrence.owner ?? "?"}; ${occurrence.problem}) ---\n${occurrence.draft}`);
+    }
+    table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
+      at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",
+      what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? write.detail?.note ?? (write.detail?.status ? `${write.detail.status}${write.detail.pr ? ` in #${write.detail.pr}` : ""} ${(write.detail.paths ?? []).join(", ")}` : undefined) ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
+    })), 90);
   },
   async reports() {
     const { reports } = await get(`reports?since=${encodeURIComponent(since || "7d")}`);

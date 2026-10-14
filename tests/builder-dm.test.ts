@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, publishSummary } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -23,10 +23,11 @@ const USERS = {
   di: { id: "300000000000000004", username: "di", global_name: "Di", avatar: null },
   ed: { id: "300000000000000005", username: "ed", global_name: "Ed", avatar: null },
   fy: { id: "300000000000000006", username: "fy", global_name: "Fy", avatar: null },
+  gu: { id: "300000000000000007", username: "gu", global_name: "Gu", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006" };
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007" };
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -216,6 +217,14 @@ test("a DM from someone who never signed in: they become a user, and their camel
   assert.equal((await turnOf(prompt.requestId)).state, "ended");
 });
 
+test("a picture alone goes to camel-builder with a few words of ours, as camelRun takes no files without text", async () => {
+  dm("fy", "", { attachments: [{ id: "2", filename: "sketch.png", url: "https://cdn.discordapp.com/sketch.png", content_type: "image/png", size: 1000 }] });
+  const prompt = await prompted("fy", "(sent a picture)");
+  assert.deepEqual(prompt.files, [{ url: "https://cdn.discordapp.com/sketch.png", name: "sketch.png", contentType: "image/png" }]);
+  camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "A sketch of a dice bot." });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+});
+
 test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__edit", { path: "/bot/lib/dice.ts" }), "✏️ editing lib/dice.ts");
   assert.equal(builderToolStatus("bot__check", { bot: "dice" }), "🔍 checking the code");
@@ -224,6 +233,181 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");
   assert.equal(builderToolStatus("bot__preview_transcript", { bot: "dice" }), "📋 reading the test channel");
   assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
+  assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef" }, "dice"), "🖼 changing @dice's look");
+  assert.equal(builderToolStatus("bot__set_bot_profile", { bot: "b0123456789abcdef", clear: true }), "🖼 removing its look");
+  assert.equal(builderToolStatus("generate_image", { prompt: "a pebble" }), "🎨 drawing an image");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", avatar: "/workspace/a.png" }), "🖼 changing its picture");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", banner: "/workspace/b.png" }, "pebble"), "🖼 changing @pebble's banner");
+  assert.equal(builderToolStatus("bot__set_app_pictures", { bot: "b0123456789abcdef", avatar: "none", banner: "none" }), "🖼 removing its picture and banner");
+  // What an own app's picture card names: the picture, the banner or both, and whether it only removes them.
+  assert.deepEqual(pictureWords({ avatar: "/workspace/a.png" }), { what: "picture", removes: false });
+  assert.deepEqual(pictureWords({ banner: "/workspace/b.png" }), { what: "banner", removes: false });
+  assert.deepEqual(pictureWords({ avatar: "none", banner: "/workspace/b.png" }), { what: "picture and banner", removes: false });
+  assert.deepEqual(pictureWords({ avatar: "none", banner: "none" }), { what: "picture and banner", removes: true });
+});
+
+test("a call that asks first shows its status line only once its card was answered yes", () => {
+  const args = { bot: "b0123456789abcdef", displayName: "Dice" };
+  // Its card not posted or not answered yet, or declined: no line, so it never looks as if it acts unasked.
+  assert.equal(callStatus("bot__set_bot_profile", args, []), "");
+  assert.equal(callStatus("bot__set_bot_profile", args, [{ tool: "set_bot_profile", bot: "dice" }]), "");
+  assert.equal(callStatus("bot__set_bot_profile", args, [{ tool: "set_bot_profile", bot: "dice", state: "declined" }]), "");
+  assert.equal(callStatus("bot__publish_bot", { bot: "b0123456789abcdef" }, [{ tool: "set_bot_profile", bot: "dice", state: "answered" }]), "");
+  // Answered yes: named, from its card.
+  assert.equal(callStatus("bot__set_bot_profile", args, [{ tool: "set_bot_profile", bot: "dice", state: "answered" }]), "🖼 changing @dice's look");
+  assert.equal(callStatus("bot__publish_bot", { bot: "b0123456789abcdef" }, [{ tool: "publish_bot", bot: "dice", state: "answered" }]), "🚀 publishing");
+  // A call that asks nothing: at once, as ever.
+  assert.equal(callStatus("bot__check", { bot: "dice" }, []), "🔍 checking the code");
+});
+
+test("set_bot_profile's card says what its look becomes, the person's words on one line and unformatted, with every change card's buttons", () => {
+  const card = lookCard({ bot: "b1", displayName: "Dice *Goblin*", bio: "Rolls dice\nfor <@1>.", avatar: "/workspace/dice.png", banner: "none" }, "dice");
+  assert.equal(card.title, "**Change @dice's look in Discord?**");
+  assert.deepEqual(card.lines, ["-# Name in Discord: “Dice \\*Goblin\\*” · About me: “Rolls dice for \\<@1\\>.” · Picture: a new one · Banner: removed", "-# It shows in its servers. DMs still show camelBot."]);
+  assert.deepEqual([card.yes, card.no], ["Change it", "Not now"]);
+  assert.deepEqual(lookCard({ bot: "b1", displayName: "", avatar: "none" }, "dice").lines[0], "-# Name in Discord: back to dice · Picture: removed, so camelBot's picture shows");
+  // Removing it: one result, camelBot, with the "unless" only when a server has another Camel bot (or its servers are unknown).
+  assert.deepEqual(lookCard({ bot: "b1", clear: true }, undefined), {
+    title: "**Remove this bot's look in Discord?**", lines: ["-# Its servers show camelBot again, unless another Camel bot there has a look."], yes: "Remove it", no: "Keep it",
+  });
+  const look = { displayName: "Dice Goblin", bio: null, avatarUrl: null, bannerUrl: null };
+  const goblin = { id: "b2", name: "goblin-gm", emoji: "🧌", mine: false };
+  const dice = { id: "b1", name: "dice", emoji: "🎲", mine: true };
+  const alone = [{ guildName: "Cozy Corner", identity: dice, others: [] }];
+  assert.deepEqual(lookCard({ bot: "b1", clear: true }, "dice", lookContext(alone, "b1", look)).lines, ["-# Its servers show camelBot again."]);
+  // Another bot's look in one of its servers: said only then, and only for a bot with a look already (one without may
+  // have been added there first: nothing is said).
+  const servers = [{ guildName: "Cozy Corner", identity: null, others: [dice] }, { guildName: "Dice Goblins", identity: goblin, others: [dice] }];
+  assert.deepEqual(lookContext([servers[0]!], "b1", look), { shared: false, current: look });
+  assert.deepEqual(lookContext(servers, "b1", null), { shared: true, current: null });
+  // Its first look: a server where another bot with a look counts as added first says so (withLook); one where its
+  // own would show, nothing.
+  const ahead = [{ ...servers[1]!, withLook: { id: "b2", name: "goblin-gm" } }, { ...servers[0]!, withLook: null }];
+  assert.deepEqual(lookContext(ahead, "b1", null), { elsewhere: "Dice Goblins, where goblin-gm's look shows", shared: true, current: null });
+  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookContext(ahead, "b1", null)).lines[1], "-# It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
+  assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookContext(servers, "b1", look)).lines[1], "-# It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
+  // Removing what its look doesn't have isn't a change: no line for it.
+  const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
+  assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", look)).lines, ["-# Name in Discord: back to dice", "-# It shows in its servers. DMs still show camelBot."]);
+  assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", null)).lines, ["-# It shows in its servers. DMs still show camelBot."]);
+});
+
+test("a picture camel-builder draws in a DM is attached to its answer, before the card that sets it; what it cost is the person's day", async () => {
+  dm("gu", "draw pebble a picture");
+  const prompt = await prompted("gu", "draw pebble a picture");
+  const agent = agentOf("gu")!;
+  await db.query("insert into app_bots (bot, owner) values ('b00000000000000a7', $1)", [USERS.gu.id]);
+  await db.query("insert into discord_bots (bot, name) values ('b00000000000000a7', 'pebble')");
+  // What draw_picture drew, in its workspace; present_file shows it, by a signed link that has run out by the time
+  // the answer is written: the operator's own link is asked for instead.
+  const drawn = "/drawings/0a1b2c3d4e5f-picture.jpg";
+  const png = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(300)]);
+  camelRun.workspace(agent.id).put(drawn, png);
+  const before = rest.requests.length;
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "g1", toolName: "bot__draw_picture", args: { prompt: "a round grey pebble with a smile", kind: "picture" } });
+  await until(() => posts("gu").some(request => request.body.content === "-# 🎨 drawing an image"), 8000);
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_end", toolCallId: "g1", toolName: "bot__draw_picture", result: {}, isError: false });
+  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: `/workspace${drawn}`, size: png.length, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/workspace${drawn}`, expiresAt: Date.now() - 1000 });
+  await camelRun.say(agent.id, prompt.requestId, "Here's a picture for pebble. Want it as its picture in Discord?");
+  // The call that sets it asks first: no line says it's changing anything while the card waits.
+  const asks = { bot: "b00000000000000a7", avatar: `/workspace${drawn}` };
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__set_app_pictures to run?", detail: { tool: "bot__set_app_pictures", source: "bot", arguments: asks } }]);
+  await until(() => posts("gu").some(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")), 8000);
+  const card = posts("gu").find(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**"))!;
+  assert.equal(card.body.content, "**Change @pebble's picture in Discord?**\n-# Everyone sees the change on Discord, in every server @pebble is in.");
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Change it", `cb:a:${input.id}:y`], ["Not now", `cb:a:${input.id}:n`]]);
+  // The answer has the picture, attached before the card was posted.
+  const answer = posts("gu").find(request => request.at >= rest.requests[before]!.at)!;
+  const texts = [answer, ...edits("gu").filter(edit => edit.path.endsWith(`/${idOf(answer)}`) && !edit.files)];
+  assert.equal(texts.at(-1)!.body.content, "Here's a picture for pebble. Want it as its picture in Discord?");
+  const attached = rest.requests.findIndex(request => request.method === "PATCH" && request.path === `/channels/${DMS.gu}/messages/${idOf(answer)}` && request.files);
+  assert.ok(attached >= 0 && attached < rest.requests.indexOf(card), "attached before the card");
+  assert.deepEqual(rest.requests[attached]!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["0a1b2c3d4e5f-picture.jpg", "image/jpeg", true]]);
+  // It was shown here already: the card doesn't show it again.
+  assert.equal(card.files, undefined);
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "waiting");
+  const lines = () => [...posts("gu"), ...edits("gu")].map(request => String(request.body.content ?? ""));
+  assert.ok(!lines().some(line => line.includes("🖼")), JSON.stringify(lines()));
+
+  // Once they said yes, the run that resumes it sets it: then its line says so, naming the bot.
+  await carded(prompt.requestId, input.id);
+  await interact("gu", `cb:a:${input.id}:y`);
+  await until(() => input.state === "answered");
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
+  await until(() => lines().includes("-# 🖼 changing @pebble's picture"), 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
+  camelRun.end(agent.id, resumed, { reply: "Done: pebble has its new picture." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+
+  // A picture not shown in this turn (one they sent earlier): the card shows it, so they see what they approve.
+  camelRun.workspace(agent.id).put("/uploads/r0/me.jpg", png);
+  dm("gu", "use the photo I sent as its picture");
+  const upload = await prompted("gu", "use the photo I sent as its picture");
+  camelRun.suspend(agent.id, upload.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "/workspace/uploads/r0/me.jpg" } } }]);
+  const latestCard = () => posts("gu").filter(request => request.body.content?.startsWith("**Change @pebble's picture in Discord?**")).at(-1);
+  await until(() => latestCard() !== card, 8000);
+  assert.deepEqual(latestCard()!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["new-picture.jpg", "image/jpeg", true]]);
+  assert.deepEqual(latestCard()!.body.attachments, [{ id: 0, filename: "new-picture.jpg" }]);
+
+  // A picture too large for a look (refused when the call runs) and a path out of the agent's files: the card posts,
+  // with neither, and nothing outside the agent's files is asked for.
+  camelRun.workspace(agent.id).put("/uploads/r0/huge.jpg", Buffer.concat([png, randomBytes(800 * 1024)]));
+  dm("gu", "use the big one");
+  const big = await prompted("gu", "use the big one");
+  const asked = camelRun.calls.length;
+  camelRun.suspend(agent.id, big.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "/workspace/uploads/r0/huge.jpg", banner: "/workspace/../../v1/volumes/vol_x/files/a.png" } } }]);
+  const bigCard = () => posts("gu").find(request => request.body.content?.startsWith("**Change @pebble's picture and banner in Discord?**"));
+  const quiet = console.error;
+  console.error = () => {};
+  try { await until(() => !!bigCard(), 8000); }
+  finally { console.error = quiet; }
+  assert.equal(bigCard()!.files, undefined);
+  assert.ok(!camelRun.calls.slice(asked).some(entry => entry.text.includes("..") || entry.path.includes("..")), "nothing outside the agent's files is asked for");
+
+  // An answer that was only an image, which couldn't be fetched at all: it says so.
+  dm("gu", "show me the old one");
+  const lost = await prompted("gu", "show me the old one");
+  camelRun.emit(agent.id, lost.requestId, { type: "file_presented", file: { type: "file", path: "/workspace/drawings/gone.jpg", size: 10, contentType: "image/jpeg" }, url: `${camelRun.url}/expired/gone.jpg` });
+  camelRun.end(agent.id, lost.requestId, { reply: "" });
+  await until(() => posts("gu").some(request => request.body.content === "-# The image couldn't be shown."), 8000);
+  await eventually(async () => (await turnOf(lost.requestId)).state === "ended", 8000);
+
+  // Taking them off asks as plainly, with the other pair of buttons.
+  dm("gu", "take its picture and banner off");
+  const removal = await prompted("gu", "take its picture and banner off");
+  const [off] = camelRun.suspend(agent.id, removal.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "none", banner: "none" } } }]);
+  await until(() => posts("gu").some(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**")), 8000);
+  const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
+  assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
+
+  // What the drawing cost, camelRun counts on the agent's spend limit with its model calls: the person's day.
+  agent.spendLimit!.spent = 0.0062 + 0.0132;
+  const gu = await signIn("gu");
+  assert.equal((await call(gu, "GET", "/api/builder/budget")).body.spentUsd, 0.0194);
+  dm("gu", "never mind");
+  await prompted("gu", "never mind");
+});
+
+test("a Publish card says what it changes for people using the bot, as the web chat's does", () => {
+  const changes = (added: string[], removed: string[] = [], files = [{}]) => ({ nextVersion: 3, files, commands: { added, removed } });
+  const penny = { name: "penny", app: null, releasedVersion: null, bindings: [] };
+  const mochi = { name: "mochi", app: null, releasedVersion: 2, bindings: [{}] };
+  assert.equal(publishSummary(penny, changes(["welcome", "Rules"])), "It isn't live yet. People will be able to use /penny welcome and /penny rules once you publish it and add it to a server.");
+  // Already in a channel though never published: publishing is all it takes.
+  assert.equal(publishSummary({ ...penny, bindings: [{}] }, changes(["welcome"])), "It isn't live yet. People will be able to use /penny welcome once you publish it.");
+  assert.equal(publishSummary(penny, changes([])), "It isn't live yet.");
+  assert.equal(publishSummary(mochi, changes(["help"], ["ping"])), "Version 2 is live right now. Version 3 adds /mochi help and removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes(["help"])), "Version 2 is live right now. Version 3 adds /mochi help.");
+  assert.equal(publishSummary(mochi, changes([], ["ping"])), "Version 2 is live right now. Version 3 removes /mochi ping.");
+  assert.equal(publishSummary(mochi, changes([])), "Version 2 is live right now. Version 3 updates its code.");
+  assert.equal(publishSummary(mochi, changes([], [], [])), "Version 2 is live right now.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b and /mochi c.");
+  assert.equal(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
+  // On its own app, its commands are top-level.
+  assert.equal(publishSummary({ ...mochi, app: { id: "1" } }, changes(["Roll"])), "Version 2 is live right now. Version 3 adds /roll.");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {
@@ -277,13 +461,15 @@ test("publishing waits on the person's click in the DM: a card, approved as them
 });
 
 test("a decline goes through the same path; a card answered in the web chat says so here", async () => {
+  // Its buttons are the web card's: Delete <its name> / Keep it.
+  const dice = (await db.query("select b.bot from app_bots b join discord_bots d using (bot) where d.name = 'dice'")).rows[0].bot as string;
   dm("ana", "delete dice");
   const prompt = await prompted("ana", "delete dice");
   const agent = agentOf("ana")!;
-  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: "b0000000000000000" } } }]);
-  await until(() => posts("ana").some(request => request.body.content?.startsWith("**Delete this bot?**")), 8000);
-  const card = posts("ana").find(request => request.body.content?.startsWith("**Delete this bot?**"))!;
-  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.style]), [["Delete it", 4], ["Keep it", 2]]);
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: dice } } }]);
+  await until(() => posts("ana").some(request => request.body.content?.startsWith("**Delete @dice?**")), 8000);
+  const card = posts("ana").find(request => request.body.content?.startsWith("**Delete @dice?**"))!;
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.style]), [["Delete dice", 4], ["Keep it", 2]]);
   await carded(prompt.requestId, input.id);
   await interact("ana", `cb:a:${input.id}:n`);
   await until(() => input.state === "declined" && contentOf("ana", card).content.endsWith("❌ Declined by Ana"));
@@ -298,6 +484,7 @@ test("a decline goes through the same path; a card answered in the web chat says
   const [other] = camelRun.suspend(agent.id, again.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__rollback_bot", arguments: { bot: "b0000000000000000", version: 1 } } }]);
   await until(() => posts("ana").some(request => request.body.content === "**Roll back this bot to version 1?**"), 8000);
   const card2 = posts("ana").find(request => request.body.content === "**Roll back this bot to version 1?**")!;
+  assert.deepEqual(card2.body.components[0].components.map((button: any) => [button.label, button.style]), [["Roll back", 3], ["Not now", 2]]);
   const answered = await fetch(`${camelRun.url}/v1/agents/${agent.id}/inputs/${other.id}`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ action: "accept", from: { id: USERS.ana.id } }) });
   assert.equal(answered.status, 202);
   await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);
@@ -320,7 +507,7 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   const isCard = (request: { body: { content?: string } }) => request.body.content?.startsWith("**Publish @tally as version 1?**");
   await until(() => posts("ana").some(isCard), 8000);
   const card = posts("ana").find(isCard)!;
-  assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# Changed: `bot.ts` added");
+  assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# It isn't live yet. People will be able to use /tally hello once you publish it and add it to a server.\n-# Details: ||`bot.ts` added||");
   assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Publish v1", style: 3, custom_id: `cb:p:${bot.id}` }]);
 
   // Not someone else's to publish.
@@ -345,19 +532,26 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   await call(ana, "DELETE", `/api/bots/${bot.id}`);
 });
 
-test("a page to open (a token's, an install's, a client secret's) is a link button, named for what it does; uninstall asks first", async () => {
+test("a page to open (a token's, an install's, a client secret's) is a link button, named for what it does; uninstall, publishing an earlier version and any other tool ask first", async () => {
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, uninstall] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
     // A client secret: its page, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__uninstall", arguments: { bot: "b0000000000000001", guild: "100000000000000002", channel: "200000000000000002" } } },
+    // Its look: its own card, not "Allow set_bot_profile to run?".
+    { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
+    { kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b0000000000000001", version: 1 } } },
+    { kind: "approval", message: "Allow?", detail: { tool: "bot__switch_app", arguments: { bot: "b0000000000000001", app: "1300000000000000077" } } },
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
   await carded(prompt.requestId, uninstall.id);
+  await carded(prompt.requestId, look.id);
+  await carded(prompt.requestId, again.id);
+  await carded(prompt.requestId, other.id);
   const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   const secretCard = posts("ed").find(request => request.body.content?.startsWith("**Add Tally's client secret**"))!;
@@ -365,6 +559,14 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   const uninstallCard = posts("ed").find(request => request.body.content?.startsWith("**Remove this bot?**"))!;
   assert.match(uninstallCard.body.content, /From <#200000000000000002>: it stops reading and answering there\./);
   assert.deepEqual(uninstallCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Remove it", 4], ["Keep it", 2]]);
+  // The bot isn't ed's, so the card can't name it.
+  const lookCardPost = posts("ed").find(request => request.body.content?.startsWith("**Change this bot's look in Discord?**"))!;
+  assert.equal(lookCardPost.body.content, "**Change this bot's look in Discord?**\n-# Name in Discord: “Dice Goblin” · Banner: removed\n-# It shows in its servers. DMs still show camelBot.");
+  assert.deepEqual(lookCardPost.body.components[0].components.map((button: any) => [button.label, button.style]), [["Change it", 3], ["Not now", 2]]);
+  const againCard = posts("ed").find(request => request.body.content === "**Publish this bot?**\n-# Version 1 again")!;
+  assert.deepEqual(againCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Publish v1", 3], ["Not now", 2]]);
+  const otherCard = posts("ed").find(request => request.body.content === "**Allow switch_app to run?**")!;
+  assert.deepEqual(otherCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Allow", 3], ["Not now", 2]]);
   dm("ed", "never mind");
   const next = await prompted("ed", "never mind");
   camelRun.end(agent.id, next.requestId, { reply: "OK." });
@@ -502,7 +704,7 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await prompted("di", "hello");
   agentOf("di")!.spendLimit!.spent = 5;
   dm("di", "hello again");
-  await until(() => posts("di").some(request => request.body.content === "You've used today's camel-builder budget ($5). It resets at midnight UTC."), 5000);
+  await until(() => posts("di").some(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
   const refused = await call(di, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
   assert.equal(refused.status, 429);
@@ -584,7 +786,7 @@ test("a worker's status line says how it ended", () => {
   const ended = (result: Record<string, unknown>, extra: Record<string, unknown> = {}) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "completed", outcome: { result }, ...extra });
   assert.equal(ended({ output: { checks: "failed", saved: false } }), "⚠️ **@dice** updated · checks failed");
   assert.equal(ended({ code: "aborted" }), "⏹ **@dice**: stopped");
-  assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, today's camel-builder budget is used");
+  assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
   assert.equal(ended({ error: "boom" }, { status: "failed" }), "❌ **@dice**: couldn't finish");
   assert.equal(builderToolStatus("bot__work_on_bot", { bot: "dice" }), "🧑‍🔧 handing @dice to its worker");
 });

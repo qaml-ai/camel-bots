@@ -5,14 +5,15 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler, sharedIntents,
-  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents,
+  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
 import { recordUnheard } from "../discord/reach.ts";
+import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
@@ -37,6 +38,8 @@ import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
+import { ContactEmails } from "../api/contact-email.ts";
+import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
@@ -46,6 +49,11 @@ import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { Triage, type TriageWrites } from "../ops/triage.ts";
+import { GITHUB_TOKEN_PATH, TRIAGE_PATH } from "../ops/triage-agent.ts";
+import { GitHubApp } from "../ops/triage-github.ts";
+import { cloudWatch } from "../ops/triage-alarms.ts";
+import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -118,6 +126,13 @@ export interface NodeConfig {
    */
   issueReports?: { to?: string; from?: string; mailer?: Mailer; release?: { version: string; sha: string | null }; retryMs?: number };
   /**
+   * Get help (src/api/help.ts), with the web API: requests are stored, and emailed `to` the team (HELP_TO;
+   * support@camelai.com by default) through issueReports' mailer and sender, as are the codes that confirm an email a
+   * person adds (src/api/contact-email.ts). `retryMs`: the wait after each failed email, the last repeating; `intervalMs`:
+   * how often the node looks for unsent ones (and as it starts), whichever node stored them.
+   */
+  help?: { to?: string; retryMs?: number[]; intervalMs?: number };
+  /**
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
@@ -126,7 +141,7 @@ export interface NodeConfig {
    * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
    * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
    * `watch: false` turns the watcher off (tests run it by hand). With `web`, the team's read-only MCP endpoint at
-   * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel and Illiana by default).
+   * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel, Illiana and lettucee by default).
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
@@ -134,7 +149,8 @@ export interface NodeConfig {
   /**
    * What published bots do, for the team's dashboard (src/ops/profiler.ts): every 15 minutes on the node holding
    * `ops:profiler`, a model run per changed live bot on the node's camelRun key, under `monthlyUsd` (PROFILER_MONTHLY_USD,
-   * $20). Off without it, so tests never run it; main.ts sets it unless PROFILER=off. `model`: PROFILER_MODEL.
+   * $20). Off without it, so tests never run it; main.ts sets it unless PROFILER=off. `model`: PROFILER_MODEL, used
+   * first when listed; then `camelRun.botModel` when it is GPT-6 Luna, then Azure's, OpenAI's and OpenRouter's.
    */
   profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
   /**
@@ -143,6 +159,21 @@ export interface NodeConfig {
    * false` turns its rounds off (tests run them by hand).
    */
   ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
+  /**
+   * The alert-triage agent's tool server at /ops/triage/mcp (src/ops/triage.ts; docs/operations/triage-agent.md), with
+   * `web`: off without it, and then the route is a 404. `github`: the camel-triage GitHub App's credentials and the one
+   * repository it files issues in. `writes` is dry-run unless set (TRIAGE_WRITES): nothing reaches GitHub. `digest`:
+   * true emails the day's digest to the watcher's address (through issueReports' mailer and sender), else it is
+   * recorded only. `spend: false` leaves the agent's daily spend limit to tests.
+   */
+  triage?: {
+    github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
+    writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
+    /** AWS alarms as occurrences: the name prefixes of the CloudWatch alarms read on each tick, in `region` (tests give `list`; else DescribeAlarms with the task's role). */
+    alarms?: { prefixes: string[]; region: string; list?: AlarmLister; history?: AlarmHistory };
+  };
+  /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
+  moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -175,6 +206,8 @@ export interface BotsNode {
   readonly ownerNotices?: OwnerNotices;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
+  /** Get help's requests, with the web API. */
+  readonly help?: Help;
   /** camel-builder in Discord DMs, with the web API. */
   readonly builderDm?: BuilderDm;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
@@ -212,7 +245,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
@@ -251,7 +284,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
     agents,
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), threads, ...(apps ? { apps } : {}) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
@@ -335,6 +368,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
   let reports: IssueReports | undefined;
+  let help: Help | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
@@ -403,7 +437,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
-      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
+      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
+      sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
     camel = createCamelHandler({ subcommands, rest });
@@ -416,7 +451,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
     opsMcp = createOpsMcp({ db, oauth, team });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
+    const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
+    const emails = new ContactEmails({ db, secret: config.web.sessionSecret, publicUrl, ...mail });
+    help = new Help({
+      db, bots, builder, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
+      ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
+      ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
+    });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -427,10 +470,30 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}) });
+  // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
+  let triage: Triage | undefined;
+  if (config.triage && config.web) {
+    try {
+      const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
+      triage = new Triage({
+        db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
+        runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
+        ...(config.triage.writes ? { writes: config.triage.writes } : {}), ...(config.triage.limits ? { limits: config.triage.limits } : {}),
+        ...(config.triage.alarms ? { alarms: { ...cloudWatch(), ...config.triage.alarms } as NonNullable<ConstructorParameters<typeof Triage>[0]["alarms"]> } : {}),
+        ...(config.triage.digest && mailer && from && alertTo.length ? { digest: { mailer, from, to: alertTo } } : {}),
+      });
+      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from), alarms: config.triage.alarms?.prefixes ?? [] }));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
+    }
+  }
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
+    // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
+    if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === GITHUB_TOKEN_PATH) return triage ? triage.exchange(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);
@@ -530,7 +593,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   turns.start();
   builderDm?.start();
   const gatewayShards = config.discord.gateway === false ? "none" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
-  await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways) }, config.node);
+  // `madeWith`: the made-with line this release adds; while a live node says another (or none: a release from before
+  // it said), own apps get the line before (DiscordApps' #madeWithLine).
+  await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways), madeWith: MADE_WITH_LINE }, config.node);
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
@@ -538,7 +603,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
-      monthSpend: () => opsCamelRun.monthSpend(),
+      // camelRun's meter per day and model, kept for the spend tool; the month's spend is summed from it.
+      usage: days => opsCamelRun.usage(days),
       appReach: async () => {
         const app = await rest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number }>("/applications/@me");
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
@@ -551,9 +617,16 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   });
   if (config.ops?.watch !== false) watcher.start();
   // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.
-  const profiler = config.profiler ? new BotProfiler({ db, ownership, ...camelRunConfig, ...config.profiler }) : undefined;
+  // The bots' model too (BOT_MODEL): the profiler uses it when it is GPT-6 Luna (src/ops/profiler.ts `wantedModels`).
+  const profiler = config.profiler
+    ? new BotProfiler({ db, ownership, ...camelRunConfig, ...(config.camelRun.botModel ? { botModel: config.camelRun.botModel } : {}), ...config.profiler })
+    : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
+  // a timer; each email is claimed, so one node sends it.
+  help?.start();
+  if (config.triage?.spend !== false) triage?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -581,6 +654,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    triage?.stop();
     accepting = false;
     clearInterval(prune);
     clearInterval(previewAlarms);
@@ -589,7 +663,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       const started = Date.now();
       stopTaking();
@@ -614,7 +688,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await store.close();
       await ownership.close();
       reports?.close();
+      help?.close();
       await reports?.settled();
+      await help?.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();
       if (ownsPool) await db.end();
@@ -627,6 +703,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       appGateways?.stop();
       ownership.stop();
       reports?.close();
+      help?.close();
       await closeServer();
       if (!config.pool) (pool as V8Exec).close();
     },

@@ -29,7 +29,8 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
       <DiscordLayout>
         <Outlet />
       </DiscordLayout>
-      <Toaster position="bottom-right" />
+      {/* A notice at the top (the create flow's "didn't save") sits under the headers, clear of their buttons. */}
+      <Toaster position="bottom-right" offset={{ top: 100 }} />
     </TooltipProvider>
   ),
   notFoundComponent: () => (
@@ -104,6 +105,8 @@ const botSearch = z.object({
   pick: z.string().optional(),
   /** `token`: its app's token card open, ready for a new token (the offline notices' link, src/ops/owner-notices.ts). */
   fix: z.string().optional(),
+  /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
+  tab: z.enum(["activity", "versions", "channels", "settings"]).optional().catch(undefined),
 });
 export const botRoute = createRoute({
   getParentRoute: () => root,
@@ -154,8 +157,8 @@ const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ de
 const ops = createRoute({
   getParentRoute: () => root,
   path: "/ops",
-  /** `tab`: usage or health, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
-  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "health"]).optional().catch(undefined) }),
+  /** `tab`: usage, support or health, so a tab can be linked; growth (the default) has none. Anything else is growth. Other keys stay (mock mode's). */
+  validateSearch: z.looseObject({ tab: z.enum(["growth", "usage", "support", "health"]).optional().catch(undefined) }),
   component: function Ops() {
     const { tab } = ops.useSearch();
     const navigate = useNavigate({ from: "/ops" });

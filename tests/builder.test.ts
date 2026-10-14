@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
+import { PROFILE_LIMITS } from "../src/discord/index.ts";
 
 /** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
 async function fakeCamelRun() {
@@ -125,8 +127,10 @@ test("BUILDER_THINKING sets the definition's thinking level: the upserted body d
 
   assert.equal(builderThinking(undefined), undefined);
   assert.equal(builderThinking(""), undefined);
-  assert.deepEqual(["off", "minimal", "low", "medium", "high"].map(builderThinking), ["off", "minimal", "low", "medium", "high"]);
-  assert.throws(() => builderThinking("xhigh"), /BUILDER_THINKING is one of off, minimal, low, medium, high: not "xhigh"/);
+  const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(levels.map(builderThinking), levels);
+  assert.throws(() => builderThinking("HIGH"), /BUILDER_THINKING is one of off, minimal, low, medium, high, xhigh, max: not "HIGH"/);
+  assert.throws(() => builderThinking("medium-high"), /not "medium-high"/);
 });
 
 test("each user's agent key is per environment too: a dev tunnel never shares production's agents", () => {
@@ -140,23 +144,29 @@ test("each user's agent key is per environment too: a dev tunnel never shares pr
   assert.throws(() => userAgentKey("https://bots.camelai.com", "a/b"));
 });
 
+test("a file's size limit reads as people say it: KB, or MB when it's whole megabytes", () => {
+  assert.equal(sizeText(PROFILE_LIMITS.imageBytes), "700 KB");
+  assert.equal(sizeText(PREVIEW_FILE_LIMITS.bytes), "20 MB");
+  assert.equal(sizeText(1536 * 1024), "1536 KB");
+});
+
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
-  assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
+  assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
   // BYOB apps had their tokens reset minutes after connecting: a token posted where Discord scans gets reset.
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
   assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
-  assert.match(prompt, /If they paste a token anyway .*never repeat it; tell them at once that Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
-  assert.match(prompt, /An app that `needs_token`: explain the likely reason \(its token was posted somewhere Discord scans.*\), then send the card/);
+  assert.match(prompt, /A token pasted anyway .*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
+  assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
   // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
-  assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. A channel it isn't in: say so, and offer to add it\s+\(`add_channel`; on the camel app, `request_install`\)/);
+  assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. Not in it: say so; offer to add it \(`add_channel`;\s+on the camel app, `request_install`\)/);
   assert.match(BUILDER_INSTRUCTIONS, /View Channel/);
 });

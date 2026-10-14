@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -35,6 +35,19 @@ it("shows preview messages it can't draw as a note instead of failing", () => {
   expect(previewRunSchema.parse({ seq: 2, rev: 3, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: { kind: "command", command: "roll" }, outcome: null, actions: null, costUsd: 0 }).outcome).toBeNull();
 });
 
+it("reads a server's look from an API older or newer than the page (a deploy runs both for a while)", () => {
+  const server = {
+    guildId: "900000000000000001", guildName: "Cozy Corner", identity: null, others: [], reason: "none", identityAddedAt: null,
+    why: "camelBot's own look: no bot here has one yet", notShown: null, state: "partial", error: "About me updated here, name not yet.", appliedAt: null, retryAt: null,
+    grantUrl: "https://discord.com/oauth2/authorize?client_id=1",
+  };
+  expect(serverIdentitySchema.parse(server).state).toBe("partial");
+  // An older API: no grantUrl. A newer one: a state this page doesn't know reads as pending, with the API's words.
+  const { grantUrl: _, ...older } = server;
+  expect(serverIdentitySchema.parse({ ...older, state: "applied" }).grantUrl).toBeUndefined();
+  expect(serverIdentitySchema.parse({ ...server, state: "something_new" })).toMatchObject({ state: "pending", error: "About me updated here, name not yet." });
+});
+
 it("reads versions, events and logs", () => {
   expect(versionSchema.parse({ version: 3, createdAt: "2026-10-07T12:00:00Z", released: true, manifest: { commands: ["roll"], schedules: [] } }).createdAt).toBeTypeOf("number");
   const event = activitySchema.parse({ id: "7", version: 3, kind: "command", ok: false, reason: "code", error: "TypeError: x", wallMs: 20, cpuMs: 3, at: "2026-10-07T12:00:00Z", name: "roll", user: { id: "1", name: "kit" }, channelName: null });
@@ -43,4 +56,11 @@ it("reads versions, events and logs", () => {
   expect(event.ignored).toBeUndefined();
   expect(activitySchema.parse({ id: "8", kind: "message", ok: true, wallMs: 3, at: "2026-10-07T12:00:00Z", name: null, user: null, channelName: null, ignored: true }).ignored).toBe(true);
   expect(logSchema.parse({ id: "1", eventId: "7", level: "debug", message: "m", at: "2026-10-07T12:00:00Z" }).level).toBe("info");
+});
+
+it("reads a code on its way and a help request sent, and keeps a 429's wait", () => {
+  expect(emailCodeSentSchema.parse({ address: "pat@example.com", expiresInSeconds: 900, resendInSeconds: 60 }).resendInSeconds).toBe(60);
+  expect(helpSentSchema.parse({ id: "HR-7KQ2", replyEmail: null, created: true })).toEqual({ id: "HR-7KQ2", replyEmail: null, created: true });
+  expect(new ApiError(429, "code_cooldown", "You can ask for another code in 42 s.", 42).retryAfter).toBe(42);
+  expect(new ApiError(400, "code_wrong", "That code isn't right.").retryAfter).toBeUndefined();
 });
