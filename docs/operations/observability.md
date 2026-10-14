@@ -96,7 +96,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 |---|---|---|
 | `http_5xx` | every node's HTTP handler (src/app/node.ts), except a draining node's 503s | method, route (ids folded to `:id`), status |
 | `gateway_closed`, `gateway_stalled`, `gateway_fatal` | the shared app's gateway (not while draining) | shard, close code |
-| `node_started` | each node as it starts | sha, version, gateway shards |
+| `node_started` | each node as it starts | sha, version, gateway shards, the made-with line it adds (`madeWith`: own apps get the line before while a live node says another or none, src/discord/apps.ts) |
 | `drain` | each node at the end of its drain | ms |
 | `app_gateway` | an own app's gateway state change (src/discord/apps.ts `setGateway`) | state, detail |
 | `builder_send` | each message camel-builder takes (web, Discord DM, MCP; `Builder.admit`) | (the user) |

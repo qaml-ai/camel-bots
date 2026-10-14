@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LEGACY_MADE_WITH_LINES, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -417,9 +417,9 @@ test("an own app's About me: Discord gets it with the made-with line, it's read 
   await d.updateProfile(ANA, app.id, { description: "" });
   assert.equal(app.description, MADE_WITH_LINE);
   assert.equal((await d.refresh(ANA, app.id)).description, "");
-  // 360 characters, so the line fits in Discord's 400.
+  // 360 characters, so the line fits in Discord's 400 (the room is 40: the first line's, 2 longer than this one).
   await d.updateProfile(ANA, app.id, { description: "x".repeat(360) });
-  assert.equal([...app.description].length, 400);
+  assert.equal([...app.description].length, 398);
   await assert.rejects(d.updateProfile(ANA, app.id, { description: "x".repeat(361) }),
     (error: AppError) => error.status === 400 && error.message === `About me fits 360 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 361: cut 1.`);
 
@@ -461,6 +461,91 @@ test("an own app's About me: Discord gets it with the made-with line, it's read 
   assert.deepEqual(await d.remove(ANA, old.id), { madeWith: "unreachable" });
   assert.equal(old.description, `Short now\n\n${MADE_WITH_LINE}`);
   assert.equal(await d.find(old.id), null, "removed all the same");
+});
+
+test("an own app with the line from before (camelBots) gets the new one at its next save, never in a batch; while a node of a release from before runs, the old one", { skip }, async () => {
+  const d = apps();
+  const OLD = LEGACY_MADE_WITH_LINES[0]!;
+  const descriptions = (of: { token: string }) =>
+    rest.requests.filter(req => req.method === "PATCH" && req.path === "/applications/@me" && req.body.description !== undefined && req.headers.authorization === `Bot ${of.token}`).length;
+  const node = async (name: string, detail: Record<string, unknown> | null, live = true) => {
+    await pg!.db.query("insert into nodes (node, session, expires_at) values ($1, 's', now() + make_interval(secs => $2))", [name, live ? 60 : -60]);
+    if (detail) await pg!.db.query("insert into ops_events (kind, node, detail) values ('node_started', $1, $2)", [name, JSON.stringify(detail)]);
+  };
+  try {
+    // As a release before the change left it on Discord. Read back (connect, refresh, a record), it's the text alone.
+    const app = fakes.add({ owner: ANA, description: `Purrs on command.\n\n${OLD}` });
+    assert.equal((await d.connect(ANA, app.token)).description, "Purrs on command.");
+    assert.equal((await d.refresh(ANA, app.id)).description, "Purrs on command.");
+    // Saved by a release before as it read it back (the line in the text): read as the text alone all the same.
+    await pg!.db.query("update discord_apps set description = $2 where application_id = $1", [app.id, `Purrs on command.\n\n${OLD}`]);
+    assert.equal((await d.owned(ANA, app.id)).description, "Purrs on command.");
+    // Nothing changes on Discord until its owner saves: not on connecting, nor its presence alone.
+    await d.updateProfile(ANA, app.id, { activity: "Napping" });
+    assert.deepEqual([app.description, descriptions(app)], [`Purrs on command.\n\n${OLD}`, 0]);
+    // A new name: the old line goes, the new one comes, once.
+    await d.updateProfile(ANA, app.id, { name: "purr" });
+    assert.equal(app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
+    await d.updateProfile(ANA, app.id, { name: "purr-two" });
+    assert.equal(descriptions(app), 1);
+    // A camel bot moving onto one that has the old line alone: the new one.
+    const moved = fakes.add({ owner: ANA, description: OLD });
+    await d.connect(ANA, moved.token);
+    assert.equal(await d.addMadeWith(moved.id), true);
+    assert.equal(moved.description, MADE_WITH_LINE);
+    // Its About me saved, the old line typed or pasted with it: one line, the new one.
+    const typed = fakes.add({ owner: ANA, description: `Old\n\n${OLD}` });
+    await d.connect(ANA, typed.token);
+    const saved = await d.updateProfile(ANA, typed.id, { description: `Rolls dice.\n\n${OLD}\n${MADE_WITH_LINE}` });
+    assert.deepEqual([typed.description, saved.description], [`Rolls dice.\n\n${MADE_WITH_LINE}`, "Rolls dice."]);
+    // Doubled by a release before (its line after the new one): read as the text alone, and the next save mends it.
+    typed.description = `Rolls dice.\n\n${MADE_WITH_LINE}\n\n${OLD}`;
+    assert.equal((await d.refresh(ANA, typed.id)).description, "Rolls dice.");
+    await d.updateProfile(ANA, typed.id, { name: "dicey" });
+    assert.equal(typed.description, `Rolls dice.\n\n${MADE_WITH_LINE}`);
+
+    // A live node of a release from before the change (its start says no line, or another): saves send the old line,
+    // which that release takes off when it reads one back, and the first save after it has stopped, the new one. A
+    // node that says this line, one that hasn't said yet, and one that has stopped don't hold it back.
+    await node("new-node", { sha: "new", madeWith: MADE_WITH_LINE });
+    await node("starting-node", null);
+    await node("gone-node", { sha: "older" }, false);
+    await d.updateProfile(ANA, typed.id, { description: "Rolls two dice." });
+    assert.equal(typed.description, `Rolls two dice.\n\n${MADE_WITH_LINE}`);
+    await node("old-node", { sha: "before" });
+    const later = fakes.add({ owner: ANA, description: "Later" });
+    await d.connect(ANA, later.token);
+    const logged: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { logged.push(line); };
+    try {
+      await d.updateProfile(ANA, typed.id, { description: "Rolls three dice." });
+      assert.equal(typed.description, `Rolls three dice.\n\n${OLD}`);
+      assert.equal((await d.owned(ANA, typed.id)).description, "Rolls three dice.");
+      assert.equal(await d.addMadeWith(later.id), true);
+      assert.equal(later.description, `Later\n\n${OLD}`);
+      // An app with the old line already is left as it is meanwhile: no call for it.
+      await d.updateProfile(ANA, typed.id, { name: "dicey-two" });
+      assert.equal(descriptions(typed), 4);
+      // A node that says another line (a release after this one changed it again) holds it back too.
+      await pg!.db.query(`update ops_events set detail = jsonb_set(detail, '{madeWith}', '"Made with something else"') where node = 'old-node'`);
+      await d.updateProfile(ANA, typed.id, { description: "Rolls four dice." });
+      assert.equal(typed.description, `Rolls four dice.\n\n${OLD}`);
+    } finally {
+      console.log = log;
+    }
+    assert.ok(logged.some(line => /"type":"app_made_with_previous_line"/.test(line)), logged.join("\n"));
+    // It stopped (its drain leaves the cluster): the next save sends the new line.
+    await pg!.db.query("delete from nodes where node = 'old-node'");
+    await d.updateProfile(ANA, typed.id, { name: "dicey-three" });
+    assert.equal(typed.description, `Rolls four dice.\n\n${MADE_WITH_LINE}`);
+    // Removed from camel: the line goes, whichever it is; the owner's text stays.
+    assert.deepEqual(await d.remove(ANA, later.id), { madeWith: "removed" });
+    assert.equal(later.description, "Later");
+  } finally {
+    await pg!.db.query("delete from nodes");
+    await pg!.db.query("delete from ops_events where kind = 'node_started'");
+  }
 });
 
 test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {

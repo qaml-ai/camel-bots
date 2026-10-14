@@ -22,7 +22,8 @@
  * said. created_at itself is never null, so code from before that migration reads it as it did.
  *
  * The bio Discord gets ends with the made-with line (src/shared/made-with.ts), added when it is sent: a profile keeps the bio as
- * its owner wrote it. A server whose look was set before the line is queued once when a node starts (`backfill`).
+ * its owner wrote it. A server whose look was set before the line, or that shows an earlier line, is queued once when a
+ * node starts (`backfill`).
  */
 
 import { createHash } from "node:crypto";
@@ -49,6 +50,8 @@ const LEASE = "2 minutes";
 /** Retries after a 5xx or a timeout, backing off from 30 s. */
 const MAX_ATTEMPTS = 6;
 const BACKOFF_MS = 30_000;
+/** When a node's backfill looks again, after the one at its start: the release before has stopped by then. */
+const SECOND_LOOK_MS = 10 * 60_000;
 
 export type ImageKind = "avatar" | "banner";
 const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", gif: "image/gif" };
@@ -301,6 +304,7 @@ export class ServerProfiles {
   readonly #tickMs: number;
   readonly #batch: number;
   #timer: ReturnType<typeof setInterval> | undefined;
+  #secondLook: ReturnType<typeof setTimeout> | undefined;
   #running: Promise<number> | null = null;
 
   constructor(options: ServerProfilesOptions) {
@@ -313,7 +317,13 @@ export class ServerProfiles {
 
   start(): void {
     if (!this.#timer) {
-      void this.backfill().catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
+      const backfill = (options?: { delayMs?: number }) =>
+        void this.backfill(options).catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
+      backfill();
+      // And once more, after the deploy's overlap: a server a node of the release before applied meanwhile (a change
+      // there then) shows the line that release added. Due at once; a settled server isn't queued again.
+      this.#secondLook = setTimeout(() => backfill({ delayMs: 0 }), SECOND_LOOK_MS);
+      this.#secondLook.unref();
     }
     this.#timer ??= setInterval(() => {
       void this.runDue().catch(error => console.error(JSON.stringify({ type: "server_profiles_failed", error: (error as Error).message })));
@@ -323,6 +333,7 @@ export class ServerProfiles {
 
   stop(): void {
     clearInterval(this.#timer);
+    clearTimeout(this.#secondLook);
     this.#timer = undefined;
   }
 
@@ -425,8 +436,8 @@ export class ServerProfiles {
       const shown = identity && bots.find(entry => entry.bot === identity.bot)!;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
-      // With or without the made-with line, the bio is the same: one applied by a release before the line (or after
-      // a rollback to one) isn't left showing as on its way.
+      // With or without the made-with line, or with an earlier one, the bio is the same: one applied by a release
+      // before the line or before it changed (or after a rollback to one) isn't left showing as on its way.
       const same = (field: typeof FIELDS[number]) => field === "bio" ? (ownAboutMe(applied.bio) || null) === (ownAboutMe(member.bio) || null) : applied[field] === member[field];
       const done = FIELDS.every(same);
       // Discord refused the name, everything else is as it should be, nothing more is on its way, and nothing failed
@@ -461,9 +472,10 @@ export class ServerProfiles {
 
   /**
    * Queue the servers whose look Discord shows without the made-with line: those camel is in with a bot's look whose
-   * bio, as applied, doesn't end with it (set before the line, or never applied) and that differ from what they should
-   * show now. Not one already due or held, nor one that refused (tried again at its next change). Run when a node
-   * starts, so they're all sent once after the deploy that brought the line; after that it finds none. Due in `delayMs`
+   * bio, as applied, doesn't end with it (set before the line, never applied, or ending with an earlier line) and that
+   * differ from what they should show now. Not one already due or held, nor one that refused (tried again at its next
+   * change). Run when a node starts (and once more 10 minutes later), so they're all sent once after the deploy that
+   * brought the line or changed it; after that it finds none: what's applied then ends with the line. Due in `delayMs`
    * (5 minutes): by then a node still running the code before this one has stopped (a deploy starts the new task
    * first), so this code applies them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
    *

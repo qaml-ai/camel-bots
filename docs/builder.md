@@ -90,7 +90,7 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
     (its result's `servers`, `notShown`).
   - The name needs Change Nickname there (server admins can change it too); the rest needs none.
   - A DM to camelBot goes to the Camel bot whose message it replies to, else the one they used last, else to you.
-- Camel adds "Made with camelBots · bots.camelai.com" at the end of every bot's About me, on either app: never write it.
+- Camel adds "Made with camelAI · bots.camelai.com" at the end of every bot's About me, on either app: never write it.
   So `bio` fits 150 characters and `description` 360; too long, shorten it yourself and show them. An own app's About
   me written longer in Discord's developer portal gets the line once it's 360 or less. It can't be turned off.
 - Who can add a bot: on the camel app, its owner only (no public listing or App Directory: a listing is per app, and

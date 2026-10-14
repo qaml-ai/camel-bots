@@ -449,7 +449,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.equal((await api(ana, "POST", "/api/apps", { token: stale.token })).status, 200);
   await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [stale.id]);
   const unreachable = (await tool("remove_app", { app: stale.id }, { key: "rm-3", approvedBy: byAna })).value;
-  assert.match(unreachable.aboutMe, /^Camel couldn't reach Stale App to take "Made with camelBots · bots\.camelai\.com" off its About me\. Tell the person/);
+  assert.match(unreachable.aboutMe, /^Camel couldn't reach Stale App to take "Made with camelAI · bots\.camelai\.com" off its About me\. Tell the person/);
 });
 
 test("a known name a bot has already (its app's, Automod): update_bot keeps it with the rest; remove_app renames it, and says so", async () => {

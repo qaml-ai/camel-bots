@@ -275,10 +275,10 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   // line Camel adds alone.
   await expect(about).toHaveValue("");
   await expect(about).toHaveAttribute("maxlength", "360");
-  await expect(about).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  await expect(about).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
   await expect(button(page, "Add a banner")).toBeVisible();
   await expect(profile).toContainText("Marble");
-  await expect(profile).toContainText("Made with camelBots · bots.camelai.com");
+  await expect(profile).toContainText("Made with camelAI · bots.camelai.com");
   await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
   // camel-builder changes all of these on its own app too, and can draw a picture or banner.
   await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder: it can draw a picture or banner too.")).toBeVisible();
@@ -286,7 +286,7 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
   await about.fill("Rolls marbles for you.");
   await expect(profile).toContainText("Marble");
-  await expect(profile).toContainText(/Rolls marbles for you\.\s+Made with camelBots/);
+  await expect(profile).toContainText(/Rolls marbles for you\.\s+Made with camelAI/);
   await expect(profile.locator("div").first()).toHaveCSS("background-image", /data:image\/png;base64,/);
   // Nothing goes to Discord until Create.
   const before = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.apps()).find((app) => app.id === "1300000000000000101")))!;

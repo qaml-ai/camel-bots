@@ -12,14 +12,31 @@
  *
  * It can't be turned off for now. Each function takes `{ line }` (on by default), so that it can be later, per bot.
  *
+ * It names the company, camelAI, since 2026-10-14 (it said camelBots before: LEGACY_MADE_WITH_LINES). Reading an About
+ * me back takes off any of the lines, so one sent before the change never shows inside the person's text and never
+ * gets a second line. Camel's app's servers get the new line once after that deploy (ServerProfiles.backfill); an own
+ * app gets it at its next save, never in a batch (apps.ts).
+ *
  * No imports: the web app imports this file too, as `@shared/made-with` (web/vite.config.ts; the Dockerfile copies
  * src/shared into the web stage).
  */
 
-export const MADE_WITH_LINE = "Made with camelBots · bots.camelai.com";
+export const MADE_WITH_LINE = "Made with camelAI · bots.camelai.com";
+
+/** The lines earlier releases added, newest first: still taken off when an About me is read back (ownAboutMe). */
+export const LEGACY_MADE_WITH_LINES: readonly string[] = Object.freeze(["Made with camelBots · bots.camelai.com"]);
+
+/** Every line an About me may end with: the current one, then the earlier ones. */
+const LINES: readonly string[] = [MADE_WITH_LINE, ...LEGACY_MADE_WITH_LINES];
 
 /** Between the person's text and the line: a blank line, which Discord's profile shows as one. */
 export const MADE_WITH_SEPARATOR = "\n\n";
+
+/**
+ * The room kept for the separator and the line: 40 characters, as when the line came in (its first wording was 38
+ * long). The line is 2 shorter now, and the room stays, so a text that fit then still fits, whichever line goes out.
+ */
+export const MADE_WITH_ROOM = 40;
 
 /** Discord's own limits: a server member's bio (Camel's app) and an application's description (an own app). */
 export const DISCORD_ABOUT_ME_MAX = Object.freeze({ camelApp: 190, ownApp: 400 });
@@ -29,16 +46,19 @@ export type AboutMeApp = keyof typeof DISCORD_ABOUT_ME_MAX;
 /** Whether the line is added; on for every bot for now. */
 export interface MadeWithOptions {
   line?: boolean;
+  /**
+   * Which line: MADE_WITH_LINE, or an earlier one (LEGACY_MADE_WITH_LINES) while a node of a release that knows only
+   * that one still runs (apps.ts). Either fits the same room.
+   */
+  madeWith?: string;
 }
 
 /** A text's length, by code point (an emoji is one), as the bio's check has always counted it. */
 export const aboutMeLength = (text: string): number => [...text].length;
 
-const SUFFIX = MADE_WITH_SEPARATOR + MADE_WITH_LINE;
-
-/** How much the person can type: Discord's limit, less the line and the separator before it. */
+/** How much the person can type: Discord's limit, less the room for the line and the separator before it. */
 export function aboutMeMax(app: AboutMeApp, { line = true }: MadeWithOptions = {}): number {
-  return DISCORD_ABOUT_ME_MAX[app] - (line ? aboutMeLength(SUFFIX) : 0);
+  return DISCORD_ABOUT_ME_MAX[app] - (line ? MADE_WITH_ROOM : 0);
 }
 
 /** How much the person can type on each app with the line: 150 on Camel's app, 360 on an own app. */
@@ -86,20 +106,22 @@ export function fitAboutMe(text: string | null | undefined, app: AboutMeApp, opt
 export function aboutMeForDiscord(text: string | null | undefined, app: AboutMeApp, options: MadeWithOptions = {}): string {
   const fitted = fitAboutMe(text, app, options);
   if (options.line === false) return fitted;
-  return fitted ? fitted + SUFFIX : MADE_WITH_LINE;
+  const line = options.madeWith ?? MADE_WITH_LINE;
+  return fitted ? fitted + MADE_WITH_SEPARATOR + line : line;
 }
 
 /**
- * The person's own text from an About me: every copy of the line at its end taken off, with the line breaks before
- * each. Discord's has one; one the person typed (or pasted from Discord) may add more.
+ * The person's own text from an About me: every copy of a line at its end taken off (the current one or an earlier
+ * one, in any order), with the line breaks before each. Discord's has one; one the person typed (or pasted from
+ * Discord) may add more.
  */
 export function ownAboutMe(text: string | null | undefined): string {
   let shown = text?.trimEnd() ?? "";
-  while (shown.endsWith(MADE_WITH_LINE)) {
-    const before = shown.slice(0, -MADE_WITH_LINE.length);
-    // Only the line on a line of its own, not text that happens to end the same way.
-    if (before !== "" && !/\n\s*$/.test(before)) break;
+  for (;;) {
+    // Only a line on a line of its own, not text that happens to end the same way.
+    const before = LINES.filter(line => shown.endsWith(line)).map(line => shown.slice(0, -line.length))
+      .find(rest => rest === "" || /\n\s*$/.test(rest));
+    if (before === undefined) return shown;
     shown = before.trimEnd();
   }
-  return shown;
 }
