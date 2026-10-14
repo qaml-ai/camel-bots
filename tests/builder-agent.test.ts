@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -475,4 +475,25 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.equal((await send(ana, CHAT_PATH, "lowered")).status, 200);
   assert.deepEqual(agent.spendLimit, { usd: 4.66, spent: 0 });
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
+});
+
+test("a node started with BUILDER_THINKING revises the builder's definition, as one started with another BUILDER_MODEL does", async () => {
+  const definition = () => camelRun.definitions.get(definitionKey(publicUrl))!;
+  // What a later process (a deploy with the variable changed) upserts when it first needs the definition.
+  const started = (config: { thinking?: "low"; model?: string }) => new Builder({
+    db: null as never, auth: null as never, bots: null as never, publicUrl, ...config,
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  }).definitionId();
+  const { revision } = definition();
+  assert.equal("thinkingLevel" in definition().fields, false);
+  await started({});
+  assert.equal(definition().revision, revision, "unchanged, no revision");
+  await started({ thinking: "low" });
+  assert.deepEqual([definition().revision, definition().fields.thinkingLevel, definition().fields.applyOnUpdate], [revision + 1, "low", true]);
+  await started({ thinking: "low" });
+  assert.equal(definition().revision, revision + 1);
+  await started({ model: "azure/gpt-6.1-sol" });
+  assert.deepEqual([definition().revision, definition().fields.model, "thinkingLevel" in definition().fields], [revision + 2, "azure/gpt-6.1-sol", false]);
+  await started({});
+  assert.equal(definition().revision, revision + 3);
 });

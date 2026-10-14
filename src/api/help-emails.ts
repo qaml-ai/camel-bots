@@ -108,14 +108,14 @@ const list = (items: Cell[], mono = false): Cell => ({
 });
 
 const textRows = (rows: Rows) => present(rows).map(([label, value]) => `${label}: ${cellText(value)}`).join("\n");
-const htmlRows = (rows: Rows, labelWidth = 128, labelColor = "#6b7280") => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;font-family:${FONT};font-size:13px;line-height:19px">${present(rows).map(([label, value]) =>
-  `<tr><td style="padding:3px 12px 3px 0;width:${labelWidth}px;color:${labelColor};vertical-align:top">${escapeHtml(label)}</td><td style="padding:3px 0;color:#1f2328;vertical-align:top;word-break:break-word">${cellHtml(value)}</td></tr>`).join("")}</table>`;
+const htmlRows = (rows: Rows) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;font-family:${FONT};font-size:13px;line-height:19px">${present(rows).map(([label, value]) =>
+  `<tr><td style="padding:3px 12px 3px 0;width:128px;color:#6b7280;vertical-align:top">${escapeHtml(label)}</td><td style="padding:3px 0;color:#1f2328;vertical-align:top;word-break:break-word">${cellHtml(value)}</td></tr>`).join("")}</table>`;
 
-function page(title: string, preheader: string, background: string, body: string) {
+function page(title: string, preheader: string, body: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(title)}</title></head>
-<body style="margin:0;padding:0;background-color:${background}">
+<body style="margin:0;padding:0;background-color:#ffffff">
 <div style="display:none;max-height:0;overflow:hidden">${escapeHtml(preheader)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${background}"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff"><tr><td align="center" style="padding:24px 12px">
 ${body}
 </td></tr></table></body></html>`;
 }
@@ -209,7 +209,7 @@ export function helpInternalEmail(row: HelpRow): Email {
     ? `<tr><td style="padding:10px 14px;background-color:#da373c;color:#ffffff;font-weight:700">NO EMAIL ON FILE: this user can't get an email reply.</td></tr>
 <tr><td style="padding:10px 14px 12px;background-color:#fdf1f1;border-bottom:1px solid #f2d3d4">${stepsHtml([ways.ops, ways.discord])}</td></tr>`
     : `<tr><td style="padding:10px 14px;background-color:#e7e9ed;color:#2b3038;font-weight:600">${escapeHtml(ways.thread)}</td></tr>`;
-  const html = page(subject, `${TOPIC_LABELS[context.topic]} from ${handleOf(who)}: ${row.summary}`, "#ffffff", `
+  const html = page(subject, `${TOPIC_LABELS[context.topic]} from ${handleOf(who)}: ${row.summary}`, `
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;border:1px solid #e3e6ea;border-radius:8px;border-collapse:separate;font-family:${FONT};font-size:14px;line-height:21px;color:#1f2328;text-align:left">
 ${banner}
 ${section("WHO", htmlRows(whoRows))}
