@@ -17,6 +17,7 @@ import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fake
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
 const CHANNEL = "200000000000000001";
+const OTHER_CHANNEL = "200000000000000002";
 const THREAD = "200000000000000099";
 const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BO: { id: string; username: string; global_name: string | null } = { id: "300000000000000002", username: "bo", global_name: null };
@@ -54,10 +55,12 @@ function fakeBots() {
     permissions: async bot => bot === "ticket1" ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS : BOT_PERMISSIONS,
     // Another camel bot in the server needs Manage Messages: a grant link keeps it.
     serverPermissions: async () => BOT_PERMISSIONS | MESSAGE_PERMISSIONS,
-    inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)! })),
+    inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)!, app: id === "rex1" ? "Rex" : null })),
     async remove(bot, guild, channel) {
       calls.push(`remove ${bot} ${guild} ${channel}`);
       bindings.get(channel)?.delete(bot);
+      // The channels it is still in (every channel here is GUILD's).
+      return [...bindings].filter(([, here]) => here.has(bot)).map(([id]) => id);
     },
     appInstallUrl: (app, guild, permissions) => `https://discord.com/oauth2/authorize?client_id=${app}&guild_id=${guild}${permissions !== undefined && permissions !== BOT_PERMISSIONS ? `&permissions=${permissions}` : ""}`,
     sharedAppId: APP,
@@ -180,14 +183,23 @@ test("/camel add: a bot that makes channels and moderates, where the camel app l
 });
 
 test("/camel remove: any camel bot in the channel, for a manager", async () => {
-  const { bots, calls } = fakeBots();
+  const { bots, calls, bindings } = fakeBots();
   const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
+  const remove = async (value: string) => (await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value }], { user: BO }))).data.content;
   // Bo owns no bots but manages the channel: the channel's bots are offered, and removable.
   const listed = await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "remove", [{ name: "bot", value: "", focused: true }], { user: BO }));
   assert.deepEqual(listed.data.choices, [{ name: "mochi", value: "mochi1" }]);
   assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }], { user: BO, permissions: SEND_MESSAGES }))).data.content, NOT_A_MANAGER);
-  assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }], { user: BO }))).data.content, `mochi left <#${CHANNEL}>.`);
+  // In another channel of the server too: it leaves this one only.
+  bindings.set(OTHER_CHANNEL, new Set(["mochi1"]));
+  assert.equal(await remove("mochi1"), `mochi left <#${CHANNEL}>. It's still in its other channels in this server.`);
   assert.deepEqual(calls, [`remove mochi1 ${GUILD} ${CHANNEL}`]);
+  assert.ok(bindings.get(OTHER_CHANNEL)!.has("mochi1"));
+  // Its last channel there: the member it shows as stays, camelBot on Camel's app, else its own app.
+  bindings.delete(OTHER_CHANNEL);
+  bindings.set(CHANNEL, new Set(["mochi1", "rex1"]));
+  assert.equal(await remove("mochi1"), `mochi left <#${CHANNEL}>, its last channel in this server. camelBot stays in the server.`);
+  assert.equal(await remove("rex1"), `rex left <#${CHANNEL}>, its last channel in this server. Its own Discord app, Rex, stays in the server.`);
   assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }]))).data.content, "There are no camel bots in this channel.");
 });
 

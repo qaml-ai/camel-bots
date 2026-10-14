@@ -1369,11 +1369,12 @@ export class Bots {
     return (await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, [bot]);
   }
 
-  /** The bots in a channel, whoever owns them and whichever app they run under. */
-  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string }>> {
+  /** The bots in a channel, whoever owns them and whichever app they run under (its name, for one of their own). */
+  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string; app: string | null }>> {
     const { rows } = await this.deps.db.query(`
-      select g.bot, d.name from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
-    return rows.map(row => ({ id: row.bot, name: row.name }));
+      select g.bot, d.name, a.name as app from discord_bindings g join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
+      where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
+    return rows.map(row => ({ id: row.bot, name: row.name, app: row.app ?? null }));
   }
 
   /** The server the user last added one of their bots to, to start Discord's picker on. */
@@ -1385,12 +1386,14 @@ export class Bots {
     return rows[0]?.guild ?? null;
   }
 
-  async unbind(bot: string, guild: string, channel: string) {
+  /** Take the bot out of one channel. Returns the server's channels it is still in: with none, it is out of the server. */
+  async unbind(bot: string, guild: string, channel: string): Promise<string[]> {
     const current = await this.deps.admin.directory.channels(bot, guild);
     if (!current?.includes(channel)) throw notFound("The bot is not in that channel");
     const rest = current.filter(entry => entry !== channel);
     if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
     else await unbindBot(this.deps.admin, bot, guild);
+    return rest;
   }
 
   /**
