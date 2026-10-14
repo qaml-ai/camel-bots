@@ -35,8 +35,8 @@ export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
 
-/** The thinking levels BUILDER_THINKING takes. */
-export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high"] as const;
+/** The thinking levels BUILDER_THINKING takes: camelRun's (a model's catalog entry says which of them it has). */
+export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type BuilderThinking = typeof BUILDER_THINKING[number];
 /** BUILDER_THINKING as a level: undefined when unset or empty, an error for anything else. */
 export function builderThinking(value: string | undefined): BuilderThinking | undefined {

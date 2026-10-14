@@ -128,6 +128,8 @@ variable "app_env" {
     AI_DAILY_USD       = "1"
     BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
+    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash"
+    BUILDER_THINKING   = "high"
   }
 }
 
