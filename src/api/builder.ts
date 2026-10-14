@@ -8,7 +8,7 @@ import { ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, a
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, guideOpening, guideSections, workerAudience, workerName } from "./bot-workers.ts";
 import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
@@ -30,10 +30,42 @@ import { tokenPageUrl } from "../ops/owner-notices.ts";
  * checks it), so the bot SDK's types, which `check` typechecks against, are not in it: the agent reads them
  * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
+const BUILDER_GUIDE = readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8");
+const DELEGATE_GUIDE = readFileSync(new URL("../../docs/builder-delegate.md", import.meta.url), "utf8");
 export const BUILDER_INSTRUCTIONS = [
-  readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
+  BUILDER_GUIDE,
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
+
+/**
+ * Which work on a bot camel-builder hands to the bot's worker (work_on_bot; src/api/bot-workers.ts): `multi`, a request
+ * about 2 or more bots, one worker each, and camel-builder writes one bot's code itself; `always`, all of it, so
+ * camel-builder talks with the person, decides, and keeps what isn't code (settings, installs, releases, tokens).
+ */
+export const BUILDER_DELEGATE = ["multi", "always"] as const;
+export type BuilderDelegate = typeof BUILDER_DELEGATE[number];
+/** BUILDER_DELEGATE as a mode: `multi` when unset or empty, an error for anything else. */
+export function builderDelegate(value: string | undefined): BuilderDelegate {
+  if (!value) return "multi";
+  if (!(BUILDER_DELEGATE as readonly string[]).includes(value)) throw new Error(`BUILDER_DELEGATE is one of ${BUILDER_DELEGATE.join(", ")}: not "${value}"`);
+  return value as BuilderDelegate;
+}
+
+/**
+ * camel-builder's guide's sections in `always` mode, in order: docs/builder.md's that aren't about writing code (the
+ * workers have those: WORKER_INSTRUCTIONS), and docs/builder-delegate.md's (handing code to the workers, and what bots
+ * can do), under the latter's opening.
+ */
+export const DELEGATE_SECTIONS = [
+  "Which bot", "Each bot's worker writes its code", "Build first, ask little", "Settings", "Drawing a bot's picture or banner",
+  "Releases wait for the person's click", "Tokens and other people's text", "Problems with camel-bots itself", "What bots can do",
+] as const;
+
+/** What camel-builder is told in each BUILDER_DELEGATE mode: `multi`'s is BUILDER_INSTRUCTIONS. */
+export const BUILDER_PROMPTS: Readonly<Record<BuilderDelegate, string>> = Object.freeze({
+  multi: BUILDER_INSTRUCTIONS,
+  always: `${guideOpening(DELEGATE_GUIDE)}\n\n${guideSections([BUILDER_GUIDE, DELEGATE_GUIDE], DELEGATE_SECTIONS)}\n`,
+});
 
 /** The thinking levels BUILDER_THINKING takes: camelRun's (a model's catalog entry says which of them it has). */
 export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -63,6 +95,8 @@ export interface BuilderConfig {
    * default applies.
    */
   thinking?: BuilderThinking;
+  /** Which work on bots camel-builder hands to their workers (BUILDER_DELEGATE): `multi` by default. */
+  delegate?: BuilderDelegate;
   /** Bots' source (the node's, shared with Bots); made here when not given. */
   drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
@@ -266,6 +300,8 @@ export class Builder {
   /** Each owner's turn at claiming a drawing in this process (claimDrawing): the last turn's end. */
   private readonly claimQueues = new Map<string, Promise<void>>();
   readonly limits: Readonly<BuilderLimits>;
+  /** Which work on bots camel-builder hands to their workers (BUILDER_DELEGATE). */
+  readonly delegate: BuilderDelegate;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
 
@@ -275,6 +311,7 @@ export class Builder {
   constructor(config: BuilderConfig) {
     this.config = config;
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
+    this.delegate = config.delegate ?? "multi";
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
     this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
     this.workers = new BotWorkers({
@@ -375,7 +412,9 @@ export class Builder {
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      systemPrompt: BUILDER_INSTRUCTIONS,
+      // Each BUILDER_DELEGATE mode's own: a node started with another makes a new revision, which reaches the live
+      // builders (applyOnUpdate) with their conversations; the workers' definition is the same in both.
+      systemPrompt: BUILDER_PROMPTS[this.delegate],
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -430,7 +469,7 @@ export class Builder {
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
-      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
+      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false, mode: this.draftMode });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
@@ -1212,6 +1251,11 @@ export class Builder {
     return found;
   }
 
+  /** How camel-builder has its open bot's draft at /bot: read-only when the workers write every bot's code (`always`). */
+  private get draftMode(): "rw" | "ro" {
+    return this.delegate === "always" ? "ro" : "rw";
+  }
+
   /**
    * camel-builder's own work on a bot's draft waits while a worker holds it (work_on_bot): the two would edit one
    * draft, which the worker's tools can't see. Not for a worker's own calls.
@@ -1268,6 +1312,7 @@ export class Builder {
    */
   private async openDraft(identity: RuntimeIdentity): Promise<DraftProject> {
     const actor = await this.actor(identity);
+    if (actor.bot === undefined && this.delegate === "always") throw new Error("A bot's code is its worker's to change and save: hand it the change with work_on_bot");
     const open = await this.mounted(actor.owner, actor.agent);
     if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
     if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
@@ -1285,7 +1330,7 @@ export class Builder {
     await this.forOwner(owner, async sql => {
       // Its turn came after camelRun gave up on the call: nothing is changed for it.
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
-      await mountDraft(this.lockedMounts, agent, volume);
+      await mountDraft(this.lockedMounts, agent, volume, { mode: this.draftMode });
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
     const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
@@ -1295,9 +1340,13 @@ export class Builder {
   /**
    * work_on_bot: hand a task on one of the owner's bots to its worker (src/api/bot-workers.ts), which camelRun starts as
    * a background sub-agent of this camel-builder (the spawn directive answered here); its answer comes back as a
-   * notification. Under the owner's lock: one worker per bot at a time, MAX_WORKERS at once per person, and the bot
-   * leaves camel-builder's /bot, so only the worker edits its draft. Made again (the same call's key), the call is the
-   * same task, not a second.
+   * notification. Under the owner's lock: one worker per bot, MAX_WORKERS at once per person. `multi`: a busy worker is
+   * refused another task, and the bot leaves camel-builder's /bot, so only the worker edits its draft. `always`: a task
+   * for a busy worker queues behind its own (camelRun runs a worker's tasks one at a time, each notifying), so what the
+   * person adds mid-task reaches the same worker; MAX_WORKERS counts tasks then, queued ones too (each holds a share of
+   * camel-builder's budget), and the bot stays at camel-builder's /bot, read-only there. Made again (the same call's
+   * key), the call is the same task, not a second. Each task is recorded with camel-builder's run that handed it
+   * (builder_worker_tasks), for those following that run on to the worker's answer (the ChatGPT app's).
    */
   private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string }, context: ToolContext) {
     const task = args.task.trim();
@@ -1305,25 +1354,49 @@ export class Builder {
     const found = await this.botFor(caller.owner, args.bot);
     const draft = await this.drafts.volume(found.id);
     const worker = await this.workers.ensure(caller.owner, found.id, draft);
-    const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
+    const stable = context.idempotencyKey !== context.callId;
+    const key = stable ? `${caller.agent}:${context.idempotencyKey}` : null;
+    const queues = this.delegate === "always";
     await this.forOwner(caller.owner, async sql => {
       if (context.signal?.aborted) throw new Error("The call was cancelled before the task was handed over");
       const { rows } = await sql.query(`
         select bot, agent, call_key, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers
         where owner = $1 and started_at > now() - interval '1 day'`, [caller.owner, STARTING_SECONDS]);
       if (key && rows.some(row => row.bot === found.id && row.call_key === key)) return;
-      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, live: await this.workers.busy(row.agent, row.starting ? row.started_at : undefined) })));
-      if (live.some(row => row.bot === found.id && row.live)) throw new Error(`A worker is working on ${found.name} already: wait for its notification, then hand it the next task`);
-      if (live.filter(row => row.live).length >= MAX_WORKERS) throw new Error(`${MAX_WORKERS} workers are busy on this person's bots, the most at once: wait for a notification, or do this one yourself`);
-      // Out of camel-builder's /bot, so only the worker edits the draft.
-      if (await unmountDraft(this.lockedMounts, caller.agent, draft.id)) await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [caller.owner, found.id]);
+      if (stable && (await sql.query("select 1 from builder_worker_tasks where request = $1 and owner = $2", [`spawn_${context.idempotencyKey}`, caller.owner])).rowCount) return;
+      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, tasks: await this.workers.tasks(row.agent, row.starting ? row.started_at : undefined) })));
+      if (queues) {
+        const tasks = live.reduce((sum, row) => sum + row.tasks, 0);
+        if (tasks >= MAX_WORKERS) throw new Error(`${tasks} tasks are under way on this person's bots (queued ones too), the most at once: wait for a notification, then hand this one over`);
+      } else {
+        if (live.some(row => row.bot === found.id && row.tasks > 0)) throw new Error(`A worker is working on ${found.name} already: wait for its notification, then hand it the next task`);
+        if (live.filter(row => row.tasks > 0).length >= MAX_WORKERS) throw new Error(`${MAX_WORKERS} workers are busy on this person's bots, the most at once: wait for a notification, or do this one yourself`);
+        // Out of camel-builder's /bot, so only the worker edits the draft.
+        if (await unmountDraft(this.lockedMounts, caller.agent, draft.id)) await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [caller.owner, found.id]);
+      }
       await sql.query(`
         insert into bot_workers (bot, owner, agent, call_key, started_at) values ($1, $2, $3, $4, now())
         on conflict (bot) do update set owner = excluded.owner, agent = excluded.agent, call_key = excluded.call_key, started_at = excluded.started_at`,
         [found.id, caller.owner, worker, key]);
+      // camelRun's request for the task is spawn_<the call's key>, and its notification to camel-builder child_<that>.
+      if (stable && context.identity?.requestId) {
+        await sql.query(`
+          insert into builder_worker_tasks (request, owner, builder_request, bot, agent) values ($1, $2, $3, $4, $5)
+          on conflict (request) do nothing`, [`spawn_${context.idempotencyKey}`, caller.owner, context.identity.requestId, found.id, worker]);
+        await sql.query("delete from builder_worker_tasks where owner = $1 and created_at < now() - interval '7 days'", [caller.owner]);
+      }
     });
     // The worker's tools take its bot by name, as camel-builder's do: the task says which it is.
     return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.name}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
+  }
+
+  /**
+   * The tasks camel-builder's run `request` handed to workers (work_on_bot), in order: each worker's run, and so the
+   * notification camel-builder gets when it ends (`child_<run>`).
+   */
+  async handedTasks(request: string): Promise<Array<{ request: string; agent: string; bot: string; createdAt: Date }>> {
+    const { rows } = await this.config.db.query("select request, agent, bot, created_at from builder_worker_tasks where builder_request = $1 order by created_at, request", [request]);
+    return rows.map(row => ({ request: row.request, agent: row.agent, bot: row.bot, createdAt: row.created_at }));
   }
 
   /**
@@ -1637,12 +1710,15 @@ export class Builder {
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await this.notHeld({}, found);
+          // Read-only at its /bot when the workers write the code (`always`): it may read a bot its worker holds.
+          if (this.delegate !== "always") await this.notHeld({}, found);
           return this.open(owner, agent, found, context.signal);
         },
       }),
       work_on_bot: tool({
-        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after).`,
+        description: this.delegate === "always"
+          ? `Hand a task on one bot's code to that bot's worker, the same one each time, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). A task for a worker that is busy queues behind its own; ${MAX_WORKERS} tasks at once in all. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can open and read it, not check, save or preview it.`
+          : `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after).`,
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),

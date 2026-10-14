@@ -52,6 +52,8 @@ const INSTALL_MINUTES = 30;
 const TRANSCRIPT_LINES = 6;
 const TRANSCRIPT_CHARS = 240;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** How long a task handed to a worker may take to show as its run before it is taken as never started. */
+const WORKER_START_MS = 60_000;
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID",
@@ -79,6 +81,79 @@ class ToolError extends Error {}
 
 const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+/** What following a camel-builder turn reads: camelRun's runs, camel-builder's inputs and tasks, and how an input is told. */
+export interface FollowDeps {
+  camelRun: Pick<CamelRun, "request" | "requestOrNull">;
+  builder: Pick<Builder, "delegate" | "handedTasks" | "pendingInputs">;
+  asked(input: AgentInput): Promise<unknown>;
+}
+
+/**
+ * Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. With
+ * BUILDER_DELEGATE `always`, camel-builder hands a bot's code to its worker and ends its turn: the turn is followed on,
+ * through each task its runs handed over (builder_worker_tasks), to camel-builder's run for the worker's notification,
+ * and its reply is all of theirs.
+ */
+export async function followTurn(deps: FollowDeps, agent: string, requestId: string, deadline: number) {
+  const { camelRun, builder } = deps;
+  let current = requestId;
+  const replies: string[] = [];
+  const said = (reply?: string) => [...replies, ...(reply ? [reply] : [])].join("\n\n") || undefined;
+  const tasks: Array<{ request: string; agent: string; createdAt: Date }> = [];
+  const seen = new Set<string>();
+  // Each run's reply is the turn's so far only when it goes on to the workers' answers (`always`); else a run's own.
+  const chained = builder.delegate === "always";
+  for (;;) {
+    const left = deadline - Date.now();
+    const record = await camelRun.request(agent, current, Math.max(0, Math.min(25, Math.floor(left / 1000))));
+    const own = typeof record.outcome?.result?.reply === "string" && record.outcome.result.reply.trim() ? record.outcome.result.reply : undefined;
+    if (record.state === "running") {
+      if (deadline - Date.now() < 1000) return { requestId, status: "working", ...(said() ? { reply: said() } : {}), next: "camel-builder is still working: call get_builder_reply with this requestId." };
+      continue;
+    }
+    const reply = said(own);
+    if (chained) {
+      for (const task of await builder.handedTasks(current)) if (!seen.has(task.request)) { seen.add(task.request); tasks.push(task); }
+    }
+    if (record.status === "input_required") {
+      const pending = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
+      if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), asks: await Promise.all(pending.map(input => deps.asked(input))) };
+      const resumed = await camelRun.requestOrNull(agent, resumeId(current));
+      if (resumed) { if (own && chained) replies.push(own); current = resumed.id; continue; }
+      if (!tasks.length) return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
+    }
+    const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
+    if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
+    if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
+    if (!chained) return { requestId, status: "done", reply: reply ?? "" };
+    if (own) replies.push(own);
+    const notice = await workerNotice(camelRun, agent, tasks, deadline);
+    if (notice === "working") return { requestId, status: "working", ...(said() ? { reply: said() } : {}), next: "The bot's worker is still on it: call get_builder_reply with this requestId." };
+    if (!notice) return { requestId, status: "done", reply: said() ?? "" };
+    current = notice;
+  }
+}
+
+/**
+ * camel-builder's run for the first of `tasks`' notifications (taken off the list), once it is there; null when there
+ * are none left (a task whose worker never started it is let go a minute on); "working" when `deadline` comes first.
+ */
+async function workerNotice(camelRun: FollowDeps["camelRun"], agent: string, tasks: Array<{ request: string; agent: string; createdAt: Date }>, deadline: number): Promise<string | null | "working"> {
+  while (tasks.length) {
+    const [task] = tasks;
+    const notice = await camelRun.requestOrNull(agent, `child_${task.request}`);
+    if (notice) { tasks.shift(); return notice.id; }
+    const run = await camelRun.requestOrNull(task.agent, task.request);
+    if (!run && Date.now() - task.createdAt.getTime() > WORKER_START_MS) { tasks.shift(); continue; }
+    const left = deadline - Date.now();
+    if (left < 1000) return "working";
+    // The worker's run settling (its notification follows at once), or a moment.
+    if (run?.state === "running") await camelRun.request(task.agent, task.request, Math.min(20, Math.floor(left / 1000))).catch(() => {});
+    else await new Promise(resolve => setTimeout(resolve, Math.min(1000, left)));
+  }
+  return null;
+}
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, bots, builder, camelRun, publicUrl } = config;
@@ -144,30 +219,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     return { kind: input.kind, message: input.message, next: `Answer it in camelBots: ${origin}` };
   };
 
-  /** Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. */
-  const follow = async (owner: Owner, agent: string, requestId: string, deadline: number) => {
-    let current = requestId;
-    for (;;) {
-      const left = deadline - Date.now();
-      const record = await camelRun.request(agent, current, Math.max(0, Math.min(25, Math.floor(left / 1000))));
-      const reply = typeof record.outcome?.result?.reply === "string" && record.outcome.result.reply.trim() ? record.outcome.result.reply : undefined;
-      if (record.state === "running") {
-        if (deadline - Date.now() < 1000) return { requestId, status: "working", next: "camel-builder is still working: call get_builder_reply with this requestId." };
-        continue;
-      }
-      if (record.status === "input_required") {
-        const pending = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
-        if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), asks: await Promise.all(pending.map(input => asked(owner, input))) };
-        const resumed = await camelRun.requestOrNull(agent, resumeId(current));
-        if (resumed) { current = resumed.id; continue; }
-        return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
-      }
-      const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
-      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
-      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
-      return { requestId, status: "done", reply: reply ?? "" };
-    }
-  };
+  const follow = (owner: Owner, agent: string, requestId: string, deadline: number) =>
+    followTurn({ camelRun, builder, asked: input => asked(owner, input) }, agent, requestId, deadline);
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
   const send = async (owner: Owner, text: string) => {

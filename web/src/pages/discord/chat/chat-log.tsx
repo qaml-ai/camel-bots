@@ -171,8 +171,8 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
   const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
   const settled = workerLine(row.part, row.notice, name, words).state !== "live";
-  const watched = useWorkerMessages(row.agentId, !settled);
-  const line = workerLine(row.part, row.notice, name, words, watched);
+  const watched = useWorkerMessages(row.agentId, !settled && !row.queued);
+  const line = workerLine(row.part, row.notice, name, words, watched, row.queued);
   const live = line.state === "live";
   const stop = async () => {
     if (!row.agentId) return;

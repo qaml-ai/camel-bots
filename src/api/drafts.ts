@@ -31,16 +31,17 @@ export const DRAFT_MOUNT = "/bot";
 export type MountsApi = Pick<AgentRuntime, "mounts" | "setMounts">;
 /**
  * Mount a draft volume in a builder agent at /bot, in place of the one there (or, with `replace: false`, only when
- * nothing is), unless it is already: first, so relative paths are the draft's; the agent's other mounts (its own
- * workspace, for the runtime's uploads and scratch) stay. Set apart from the agent's upsert, which refuses mounts that
- * differ from an existing agent's and keeps them when given none. Read, then written: callers keep one agent's mount
- * changes from interleaving (Builder.forOwner).
+ * nothing is, or the same volume in another mode), unless it is already, in `mode` (`rw` by default; `ro`: camel-builder
+ * reads drafts only, when its workers write them: BUILDER_DELEGATE `always`): first, so relative paths are the draft's;
+ * the agent's other mounts (its own workspace, for the runtime's uploads and scratch) stay. Set apart from the agent's
+ * upsert, which refuses mounts that differ from an existing agent's and keeps them when given none. Read, then written:
+ * callers keep one agent's mount changes from interleaving (Builder.forOwner).
  */
-export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true }: { replace?: boolean } = {}): Promise<boolean> {
+export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true, mode = "rw" }: { replace?: boolean; mode?: "rw" | "ro" } = {}): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   const current = mounts.find(mount => mount.path === DRAFT_MOUNT);
-  if (current && (!replace || (current.volumeId === volume.id && current.mode === "rw"))) return false;
-  await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
+  if (current && (current.volumeId === volume.id ? current.mode === mode : !replace)) return false;
+  await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
   return true;
 }
 

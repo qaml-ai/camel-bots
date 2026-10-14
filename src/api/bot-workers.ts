@@ -40,12 +40,24 @@ export function workerAudience(tenant: string, publicUrl: string): string {
 /** camel-builder's guide's sections a worker needs too: how a draft is worked on, and what a bot is. */
 const WORKER_SECTIONS = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
 
-/** `names`' sections of a markdown guide (`## name` to the next `## `), in its order; a missing one is an error. */
-export function guideSections(markdown: string, names: readonly string[]): string {
-  const sections = markdown.split(/^(?=## )/m).filter(section => section.startsWith("## "));
-  const kept = sections.filter(section => names.includes(section.slice(3, section.indexOf("\n")).trim()));
-  if (kept.length !== names.length) throw new Error(`The guide lacks a section of ${names.join(", ")}`);
-  return kept.join("").trimEnd();
+/**
+ * `names`' sections of markdown guides (`## name` to the next `## `), in `names`' order; a missing one is an error, and
+ * so is a name two of them have.
+ */
+export function guideSections(markdown: string | readonly string[], names: readonly string[]): string {
+  const sections = [markdown].flat().flatMap(doc => doc.split(/^(?=## )/m).filter(section => section.startsWith("## ")));
+  const named = (name: string) => sections.filter(section => section.slice(3, section.indexOf("\n")).trim() === name);
+  return names.map(name => {
+    const found = named(name);
+    if (found.length !== 1) throw new Error(`The guides have ${found.length ? "more than one" : "no"} section "${name}"`);
+    // Each ends with one blank line before the next.
+    return `${found[0].trimEnd()}\n`;
+  }).join("\n").trimEnd();
+}
+
+/** A markdown guide's opening: what comes before its first `## ` section (its title, and who the agent is). */
+export function guideOpening(markdown: string): string {
+  return markdown.split(/^(?=## )/m)[0].trimEnd();
 }
 
 /** What a worker is told: docs/bot-worker.md, then camel-builder's sections that are its too, then docs/bot-authoring.md. */
@@ -58,7 +70,11 @@ export const WORKER_INSTRUCTIONS = [
 /** The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks. */
 export const WORKER_TOOLS = ["read_sdk_reference", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
 
-/** Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. */
+/**
+ * Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. With
+ * BUILDER_DELEGATE `always` it counts tasks, queued ones too: camelRun gives each its share of camel-builder's budget
+ * when it is handed over, of what the others don't hold, split among the MAX_WORKERS slots.
+ */
 export const MAX_WORKERS = 3;
 
 /** What a worker answers with (its notification's output), as docs/bot-worker.md asks it. */
@@ -146,14 +162,23 @@ export class BotWorkers {
    * ended. One camelRun no longer has holds nothing.
    */
   async busy(agent: string, handed?: Date): Promise<boolean> {
+    return await this.tasks(agent, handed) > 0;
+  }
+
+  /**
+   * How many tasks a worker has, as camelRun says: the one it runs and those queued behind it, or (just handed one, as
+   * `busy`) at least that one.
+   */
+  async tasks(agent: string, handed?: Date): Promise<number> {
     try {
       const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "read the worker") as
         { busy?: boolean; queuedRuns?: number; requests?: Array<{ method?: string; startedAt?: number }> };
-      if (found.busy === true || (found.queuedRuns ?? 0) > 0) return true;
+      const tasks = (found.busy === true ? 1 : 0) + Math.max(0, found.queuedRuns ?? 0);
+      if (tasks > 0) return tasks;
       // A few seconds' leeway for the clocks of this database and camelRun.
-      return !!handed && !(found.requests ?? []).some(request => request.method === "prompt" && (request.startedAt ?? 0) >= handed.getTime() - 5_000);
+      return handed && !(found.requests ?? []).some(request => request.method === "prompt" && (request.startedAt ?? 0) >= handed.getTime() - 5_000) ? 1 : 0;
     } catch (error) {
-      if ((error as { status?: number }).status === 404) return false;
+      if ((error as { status?: number }).status === 404) return 0;
       throw error;
     }
   }

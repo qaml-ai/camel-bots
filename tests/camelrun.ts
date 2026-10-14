@@ -59,6 +59,8 @@ export interface FakeAgent {
   inputs: FakeInput[];
   /** As GET /v1/agents reports them: mid-turn, or with a live connection (tests set them). */
   running?: boolean;
+  /** Runs queued behind its running one, as GET /v1/agents/:id says (tests set them). */
+  queuedRuns?: number;
   connected?: boolean;
   /** How many times POST /v1/agents/:id/abort stopped it. */
   aborts?: number;
@@ -397,7 +399,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       if (rest?.startsWith("files")) return refuse(404, "NOT_FOUND", "Unknown agent route");
       if (rest === undefined && method === "GET") {
         const from = [...definitions.values()].find(entry => entry.id === agent.body?.definition);
-        return [200, { id: agent.id, key: agent.key, ...(from ? { definition: { id: from.id, revision: from.revision } } : {}), spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
+        return [200, { id: agent.id, key: agent.key, ...(from ? { definition: { id: from.id, revision: from.revision } } : {}), spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: agent.queuedRuns ?? 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
       }
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {

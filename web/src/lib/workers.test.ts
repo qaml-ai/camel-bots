@@ -29,6 +29,25 @@ describe("workers in the chat", () => {
     expect(rows.filter((row) => row.kind === "work")).toHaveLength(1);
   });
 
+  it("queue a task handed to a worker that is busy: it waits for the one before, and each notification ends the first still going", () => {
+    // BUILDER_DELEGATE always: "also make it blue" mid-task goes to the same worker, behind the task under way.
+    const first = handed("t1", "mochi", "w1");
+    const second = handed("t2", "mochi", "w1");
+    const going = chatRows([builder("a1", [first], at), builder("a2", [second], at + 10_000)], bots).filter((row) => row.kind === "worker");
+    expect(going.map((row) => [row.key, row.queued])).toEqual([["t1", false], ["t2", true]]);
+    expect(workerLine(second, null, "mochi", {}, null, true)).toMatchObject({ state: "live", text: "Queued for mochi…" });
+    const one = chatRows([
+      builder("a1", [first], at), builder("a2", [second], at + 10_000),
+      notice("n1", "w1", "completed", { summary: "Added /roll", checks: "passed", saved: true, questions: [] }, at + 60_000),
+    ], bots).filter((row) => row.kind === "worker");
+    expect(one.map((row) => [row.key, row.notice?.id ?? null, row.queued])).toEqual([["t1", "n1", false], ["t2", null, false]]);
+    const both = chatRows([
+      builder("a1", [first], at), builder("a2", [second], at + 10_000),
+      notice("n1", "w1", "completed", {}, at + 60_000), notice("n2", "w1", "completed", {}, at + 90_000),
+    ], bots).filter((row) => row.kind === "worker");
+    expect(both.map((row) => [row.key, row.notice?.id])).toEqual([["t1", "n1"], ["t2", "n2"]]);
+  });
+
   it("show a notification no line is for on its own", () => {
     const rows = chatRows([notice("n1", "w9", "aborted", {}, at)], bots);
     expect(rows.map((row) => row.kind)).toEqual(["day", "notice"]);
