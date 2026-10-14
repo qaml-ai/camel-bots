@@ -281,6 +281,9 @@ export const mockApi: Api = {
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     return mockMe(state, { ops: onTeam });
   },
+  async createFlowStep() {
+    await latency();
+  },
   signIn() {
     state.signedIn = true;
     save(state);

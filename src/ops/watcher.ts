@@ -9,6 +9,7 @@ import { prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, saveUsage, usageMonthDays } from "./spend.ts";
+import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -527,18 +528,20 @@ async function http5xx(db: Db): Promise<Finding[]> {
 async function funnel(db: Db): Promise<Finding[]> {
   const { afterMin, untilMin } = THRESHOLDS.funnel;
   const { rows } = await db.query(`
-    select u.id, u.name, u.created_at, u.signup_ref from users u
+    select u.id, u.name, u.created_at, u.signup_ref, ${Q.flowStepSql("$3")} as flow_step from users u
     where u.created_at < now() - make_interval(mins => $1) and u.created_at > now() - make_interval(mins => $2)
       -- camel-builder from anywhere: the web, Discord DMs (builder_dm_turns) or the ChatGPT app (MCP); builder_sends
       -- holds every message let through (Builder.admit) for a day, and predates ops_events' builder_send.
       and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = u.id)
       and not exists (select 1 from builder_sends s where s.owner = u.id)
       and not exists (select 1 from builder_dm_turns t where t.owner = u.id)
-      and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin]);
+      and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin, [...CREATE_FLOW_STEPS]]);
   return rows.map(row => ({
     key: `funnel:${row.id}`, check: "funnel_drop", severity: "warn", once: true,
-    summary: `New user ${row.name} has not built anything ${afterMin} min after signing up${row.signup_ref ? ` (ref ${row.signup_ref})` : ""}`,
-    detail: { user: row.id, signedUpAt: (row.created_at as Date).toISOString(), ref: row.signup_ref },
+    summary: `New user ${row.name} has not built anything ${afterMin} min after signing up${row.signup_ref ? ` (ref ${row.signup_ref})` : ""}`
+      + `; ${row.flow_step ? `stopped at the create flow's ${row.flow_step} step` : "no create-flow step recorded"}`,
+    // flowStep: the furthest create-flow step they reached (src/shared/create-flow-steps.ts); null: the page never said.
+    detail: { user: row.id, signedUpAt: (row.created_at as Date).toISOString(), ref: row.signup_ref, flowStep: row.flow_step ?? null },
   }));
 }
 

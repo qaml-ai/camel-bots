@@ -70,6 +70,37 @@
         }
       }
     },
+    "/api/me/create-flow": {
+      "post": {
+        "summary": "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204",
+        "operationId": "postApiMeCreateflow",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFlowStep"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/camel-bot": {
       "get": {
         "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
@@ -2827,6 +2858,24 @@
             "type": "boolean"
           }
         }
+      },
+      "CreateFlowStep": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "describe",
+              "app",
+              "connect",
+              "name"
+            ],
+            "description": "The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"
+          }
+        },
+        "required": [
+          "step"
+        ]
       },
       "CamelBot": {
         "type": "object",

@@ -171,6 +171,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     table("new users", body.users.map((user: any) => ({
       user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
       published: ago(user.firstPublishAt), installed: user.firstInstallAt ? ago(user.firstInstallAt) : user.installed ? "yes" : "-",
+      // Without the builder: the furthest create-flow step they reached (an older node's answer has none).
+      "flow step": user.builder ? "" : user.flowStep ?? "-",
     })));
   },
   async builder() {

@@ -5,6 +5,7 @@ import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
 import { clip, opsEvent } from "../ops/events.ts";
+import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -221,6 +222,14 @@ export class Auth {
   signinCompleted(user: string, isNew: boolean, ref: string | null) {
     console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref }));
     void opsEvent(this.config.db, "signin_completed", user, { isNew, ref });
+  }
+
+  /**
+   * The create flow's step a user with no bots yet reached (POST /api/me/create-flow): an ops event, never waited for,
+   * so a sign-up who leaves before making a bot shows where they stopped. No log line: it is not a failure.
+   */
+  createFlowStep(user: string, step: CreateFlowStep) {
+    void opsEvent(this.config.db, "create_flow_step", user, { step });
   }
 
   signinFailed(failure: SigninError) {

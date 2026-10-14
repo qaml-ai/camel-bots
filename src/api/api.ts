@@ -358,6 +358,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
+  // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts), for operations.
+  route("POST", "/api/me/create-flow", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    auth.createFlowStep(user.id, (await body(request, S.CreateFlowStep)).step);
+    return new Response(null, { status: 204 });
+  });
   // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).
   route("GET", "/api/camel-bot", async (_request, _params, context) => {
     signedIn(context);
@@ -696,6 +702,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {
     method: "POST", path: "/api/me/email/code", body: S.EmailCodeRequest, response: S.EmailCodeSent,

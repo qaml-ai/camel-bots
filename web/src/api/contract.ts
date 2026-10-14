@@ -1,4 +1,5 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
+import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type {
   OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
@@ -42,6 +43,8 @@ export interface Api {
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`). */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), for operations. */
+  createFlowStep(step: CreateFlowStep): Promise<void>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
   /** Confirm the latest code: its address becomes their email (`email.source` "added"). */

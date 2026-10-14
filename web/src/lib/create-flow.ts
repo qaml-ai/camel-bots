@@ -1,6 +1,7 @@
 import { knownName, knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { slugName, uniqueName } from "./naming";
 import { looksLikeToken } from "./token";
+import type { CreateFlowStep } from "@shared/create-flow-steps";
 
 /** A bot token typed or pasted where a name goes: a name is public, so it's never sent. */
 const TOKEN_AS_NAME = "That looks like a bot token, not a name. Names are public, so clear it (and reset the token on Discord if it's real).";
@@ -10,7 +11,8 @@ const TOKEN_AS_NAME = "That looks like a bot token, not a name. Names are public
  * suggests from "What should your bot do?". Pure, so it's tested without a browser.
  */
 
-export type FlowStep = "describe" | "app" | "connect" | "name";
+/** The steps, as the server records which one a new user reached (src/shared/create-flow-steps.ts). */
+export type FlowStep = CreateFlowStep;
 /** How the bot appears in Discord: as camel (Camel's shared app), or as its own Discord app. */
 export type AppChoice = "camel" | "own";
 

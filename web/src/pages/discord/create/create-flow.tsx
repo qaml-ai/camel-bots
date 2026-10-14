@@ -200,6 +200,14 @@ export function CreateFlow({ me }: { me: Me }) {
     </>
   );
   const brandNew = bots.data?.length === 0;
+  // While they have no bots, the server is told each step they reach (once a step a visit), so a sign-up who leaves
+  // before making one shows where they stopped (scripts/ops.ts signups, the watcher's funnel_drop). A failure is ignored.
+  const told = useRef(new Set<FlowStep>());
+  useEffect(() => {
+    if (!brandNew || told.current.has(step)) return;
+    told.current.add(step);
+    api.createFlowStep(step).catch(() => {});
+  }, [brandNew, step]);
   // Step 2 is two columns from 1100 px: a wider column.
   const wide = step === "app";
 

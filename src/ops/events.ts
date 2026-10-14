@@ -12,7 +12,9 @@ export type OpsEventKind =
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"
   | "ai_budget_set" | "builder_backfill" | "builder_spend_backfill" | "bot_insight" | "signin_failed" | "signin_completed"
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
-  | "bot_profile_set";
+  | "bot_profile_set"
+  // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
+  | "create_flow_step";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
@@ -28,8 +30,13 @@ let count = 0;
  * other kinds (a 5xx, a builder message) out of the minute. Each failure's log line is still written (Auth.signinFailed).
  */
 export const SIGNIN_FAILED_PER_MINUTE = 30;
+/**
+ * The create flow's steps' own limit a minute on a node: any signed-in user can send them (POST /api/me/create-flow),
+ * so a page sending them in a loop can't crowd out the other kinds. About 25 people sign up a day.
+ */
+export const CREATE_FLOW_STEP_PER_MINUTE = 30;
 /** The kinds with a limit of their own, and each one's count this minute. */
-const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE };
+const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE };
 const kindCount = new Map<OpsEventKind, number>();
 
 export function clip(error: unknown, chars = ERROR_CHARS): string {

@@ -48,6 +48,9 @@ export const realApi: Api = {
   updateMe(patch) {
     return json(meSchema, "PATCH", "/api/me", patch);
   },
+  async createFlowStep(step) {
+    await request("POST", "/api/me/create-flow", { step });
+  },
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
   sendHelp: (request) => json(helpSentSchema, "POST", "/api/help", request),
