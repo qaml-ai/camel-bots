@@ -139,6 +139,9 @@ From a push to the deploy finishing, as medians of recent main runs:
 - tests/app-alarms.test.ts, "date was set for 3153 ms" (one PR run): the alarms' times were checked against the moment
   before the command was sent, with 1.5 s to spare for it to run. They are set while the command runs, so the window is
   now from before it to after it. With the command held 1.7 s it failed 3 of 3 before and passes 3 of 3 now.
+- tests/runtime.test.ts, "wall: a handler waiting past its time ends" (one PR run, 399 ms): it required the measured
+  wall time to reach the 400 ms limit, but Node's timers keep a cached whole-millisecond clock and can fire a fraction
+  of a millisecond early. The test now allows that millisecond.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
