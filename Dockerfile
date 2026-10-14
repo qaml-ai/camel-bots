@@ -42,7 +42,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
 # What the server and the web app share (web/vite.config.ts, "@shared/*"): the names a bot can't newly take, the
-# made-with line and the About me limits, and the create flow's steps. Files without imports, so they build in either.
+# made-with line and the About me limits, the create flow's steps, files attached for camel-builder, typed answers to
+# its cards and secret hiding. Files without imports, so they build in either.
 COPY src/shared /app/src/shared
 RUN npm run build
 
