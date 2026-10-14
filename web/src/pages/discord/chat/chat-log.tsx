@@ -85,7 +85,10 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
   );
 }
 
-/** camel-builder's work, folded into one line ("Updated mochi · checks passed"), live while it works; its steps inside. */
+/**
+ * camel-builder's work, folded into one line ("Updated mochi · checks passed"), live while it works; its steps inside,
+ * with what it wrote on its way to them.
+ */
 function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: readonly Bot[] }) {
   const [open, setOpen] = useState(false);
   const bot = bots.find((candidate) => candidate.name === row.bot);
@@ -109,7 +112,13 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
         </button>
         {open ? (
           <ul className="mt-1.5 mb-0.5 grid max-w-[420px] gap-0.5 rounded-md border bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
-            {row.parts.map((part) => (
+            {row.parts.map((part, index) => [
+              // What it wrote on its way to this step, quietly, among the steps.
+              ...row.notes.filter((note) => note.before === index).map((note, at) => (
+                <li key={`${part.id}-note-${at}`} className="py-0.5 text-muted-foreground italic">
+                  <Markdown text={note.text} />
+                </li>
+              )),
               <li key={part.id} className="flex items-center gap-1.5">
                 {part.state === "running" ? (
                   <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin text-muted-foreground" />
@@ -119,8 +128,8 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
                   <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />
                 )}
                 {stepLabel(part, words)}
-              </li>
-            ))}
+              </li>,
+            ])}
           </ul>
         ) : null}
       </div>

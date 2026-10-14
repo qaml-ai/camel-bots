@@ -9,7 +9,9 @@
 //   scripts/ops.ts errors [--since 1h]         failures by bot and kind, builder tool errors and failed turns, 5xx, gateway
 //   scripts/ops.ts apps                        own Discord apps: status, gateway state, last gateway event
 //   scripts/ops.ts signups [--since 24h]       the funnel: ideas by ref, signups, builder, publish, install
-//   scripts/ops.ts builder <user> [--content --reason "<why>"]   recent camel-builder turns (messages only with --content, which is recorded)
+//   scripts/ops.ts builder <user> [--content --reason "<why>"] [--turns 15] [--messages 60]   recent camel-builder turns (messages only
+//                                              with --content, which is recorded); --turns shows more (latest first), --messages reads
+//                                              more history (10-300 entries) for them to come from
 //   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; AI_DAILY_USD
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's
@@ -45,6 +47,8 @@ const content = flag("content") !== undefined;
 const reason = flag("reason");
 const as = flag("as");
 const dry = flag("dry") !== undefined;
+const turns = flag("turns");
+const messages = flag("messages");
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -176,8 +180,14 @@ const commands: Record<string, () => Promise<void> | void> = {
     })));
   },
   async builder() {
-    if (!rest[0]) die("usage: scripts/ops.ts builder <user id|name> [--content --reason \"<why>\"]");
-    const query = new URLSearchParams(content ? { content: "1", ...(reason ? { reason } : {}) } : {});
+    if (!rest[0]) die("usage: scripts/ops.ts builder <user id|name> [--content --reason \"<why>\"] [--turns <n>] [--messages <10-300>]");
+    for (const [name, value] of [["turns", turns], ["messages", messages]] as const) {
+      if (value !== undefined && !/^[1-9]\d*$/.test(value)) die(`--${name} takes a whole number: not "${value}"`);
+    }
+    const query = new URLSearchParams({
+      ...content ? { content: "1", ...(reason ? { reason } : {}) } : {},
+      ...turns ? { turns } : {}, ...messages ? { messages } : {},
+    });
     const body = await get(`builder/${encodeURIComponent(rest[0])}${query.size ? `?${query}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
     kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${body.sends.lastAt ? ago(body.sends.lastAt) : body.sends.lastDay ?? "-"}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });

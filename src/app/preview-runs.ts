@@ -210,6 +210,24 @@ export class PreviewRuns {
     }
   }
 
+  /**
+   * What a preview's agent turn (agent.send's, by its turn) answered: its messages' text, once its run ended or `waitMs`
+   * passed (`done` false: still answering), and its error. Null when there is no such run.
+   */
+  async agentAnswer(bot: string, turn: string, waitMs: number, signal?: AbortSignal): Promise<{ text: string; done: boolean; error?: string } | null> {
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and kind = 'run' and request->>'turn' = $2 limit 1`, [bot, turn]);
+      const run = rows[0] ? runOf(rows[0]) : null;
+      if (!run || run.outcome || Date.now() >= deadline || signal?.aborted) {
+        if (!run) return null;
+        const text = (run.actions ?? []).flatMap(action => (action.type === "reply" || action.type === "send") && action.message.content ? [action.message.content] : []).join("\n");
+        return { text, done: !!run.outcome, ...(run.outcome && !run.outcome.ok ? { error: run.outcome.error ?? run.outcome.reason } : {}) };
+      }
+      await this.sleep(bot, Math.min(POLL_MS, deadline - Date.now()), signal);
+    }
+  }
+
   /** The bot's newest runs, oldest first. */
   async recent(bot: string, limit: number, before?: number): Promise<PreviewRun[]> {
     const { rows } = await this.db.query(

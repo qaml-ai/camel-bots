@@ -1,6 +1,7 @@
 import type { ChatMessage, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
-import { REFUSAL_MESSAGE, providerRefusal } from "./refusal";
+import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal";
+import { shownReply } from "./reply-text";
 import { toolName } from "./steps";
 import { isWorkerCall, workerAgent } from "./workers";
 
@@ -76,8 +77,11 @@ export type Row =
   | { kind: "day"; key: string; at: number }
   | { kind: "user"; key: string; at: number; grouped: boolean; message: UserChatMessage }
   | { kind: "builder"; key: string; at: number; grouped: boolean; blocks: Block[] }
-  /** A run of the builder's steps: `bot`, the one they're about (its name); `live` while it's the newest thing still going. */
-  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean }
+  /**
+   * A run of the builder's steps: `bot`, the one they're about (its name); `live` while it's the newest thing still
+   * going; `notes`, what it wrote while working ("Let me check the SDK…"), each before the step at `before`.
+   */
+  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean; notes: Array<{ before: number; text: string }> }
   /**
    * A bot handed to its worker (work_on_bot): `bot`, its name; `agentId`, the worker; `notice`, its notification once it
    * ended (folded in here, not a row of its own).
@@ -90,8 +94,54 @@ export type Row =
 const GROUP_MS = 7 * 60_000;
 const day = (at: number) => new Date(at).toDateString();
 
+/** A call that folds into a work row: not a card, nor a worker's. */
+const isStep = (part: ToolPart) => !isWorkerCall(part) && !cardKind(part);
+
+/**
+ * What each of camel-builder's turns (its messages between two of the person's) shows of its text, by text part id:
+ * `working`, written on its way to a step (narration: "Let me check…", "Now wiring the commands"), which folds into the
+ * steps; the rest is its answer, as shownReply shows it (without a closing "publish it?" in a turn that saved, as the
+ * Publish card follows). A finished turn whose only text was working text shows its last as the answer; one with nothing
+ * to show at all gets NO_ANSWER_MESSAGE (`empty`, by its last message's id).
+ */
+function turnTexts(messages: readonly ChatMessage[]): { working: Set<string>; shown: Map<string, string>; empty: Set<string> } {
+  const working = new Set<string>(), shown = new Map<string, string>(), empty = new Set<string>();
+  let turn: Extract<ChatMessage, { role: "assistant" }>[] = [];
+  const close = () => {
+    if (!turn.length) return;
+    const parts = turn.flatMap((message) => message.parts);
+    const last = turn.at(-1)!;
+    const texts = parts.filter((part) => part.type === "text" && part.text.trim()) as Array<Extract<(typeof parts)[number], { type: "text" }>>;
+    const mine = new Set<string>();
+    for (const [index, part] of parts.entries()) {
+      if (part.type !== "text" || !part.text.trim()) continue;
+      const next = parts.slice(index + 1).find((after) => after.type !== "text" || after.text.trim());
+      if (next?.type === "tool" && isStep(next)) mine.add(part.id);
+    }
+    const shows = parts.some((part) => part.type === "file" || (part.type === "tool" && !isStep(part)));
+    const answers = texts.filter((part) => !mine.has(part.id));
+    // Finished with nothing but working text: its last is the answer it has.
+    if (!last.streaming && !answers.length && !shows && texts.length) mine.delete(texts.at(-1)!.id);
+    for (const id of mine) working.add(id);
+    const saved = parts.some((part) => part.type === "tool" && part.state === "done" && part.name === "bot__save");
+    const reply = texts.filter((part) => !mine.has(part.id)).at(-1);
+    for (const part of texts) if (!mine.has(part.id)) shown.set(part.id, shownReply(part.text, { publishCard: saved && part === reply }));
+    if (!last.streaming && !texts.length && !shows && last.stopReason !== "error" && last.stopReason !== "aborted") empty.add(last.id);
+    turn = [];
+  };
+  for (const message of messages) {
+    if (message.role === "assistant") turn.push(message);
+    else close();
+  }
+  close();
+  return { working, shown, empty };
+}
+
 export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[]): Row[] {
   const rows: Row[] = [];
+  const texts = turnTexts(messages);
+  /** Working text waiting for the step it leads to (in the turn's next message, maybe). */
+  let notes: string[] = [];
   let lastAt: number | null = null;
   // The bot the builder's steps are about so far: its file tools don't say, but its own calls do.
   let current: string | null = null;
@@ -130,7 +180,8 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     };
     for (const part of message.parts) {
       if (part.type === "text") {
-        if (part.text.trim()) builder().blocks.push({ kind: "text", key: part.id, text: part.text, streaming: part.streaming });
+        if (texts.working.has(part.id)) notes.push(part.text.trim());
+        else if (part.text.trim()) builder().blocks.push({ kind: "text", key: part.id, text: texts.shown.get(part.id) ?? part.text, streaming: part.streaming });
         continue;
       }
       if (part.type === "file") {
@@ -154,14 +205,23 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
       }
       open = null;
       if (!work) {
-        work = { kind: "work", key: part.id, at, parts: [], bot: null, live: false };
-        rows.push(work);
+        // Steps right after steps (the turn's next message, with only working text between) are one row.
+        const last = rows.at(-1);
+        if (last?.kind === "work") work = last;
+        else {
+          work = { kind: "work", key: part.id, at, parts: [], bot: null, live: false, notes: [] };
+          rows.push(work);
+        }
       }
+      for (const text of notes) work.notes.push({ before: work.parts.length, text });
+      notes = [];
       work.parts.push(part);
       work.bot = nameOf(current);
     }
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
+    // Ended with nothing to show (a model declining in silence, say): said so, never a blank.
+    else if (texts.empty.has(message.id)) builder().blocks.push({ kind: "text", key: `${message.id}-empty`, text: NO_ANSWER_MESSAGE, streaming: false });
     // Still going: its last run of steps is live until something comes after it.
     const last = rows.at(-1);
     if (newest && last?.kind === "work") last.live = true;

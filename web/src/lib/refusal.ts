@@ -39,3 +39,6 @@ export function providerRefusal(error: unknown, stopReason?: unknown): boolean {
  */
 export const REFUSAL_MESSAGE =
   "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words.";
+
+/** What the person sees for a turn that ended with nothing to show (the server's twin: src/app/refusal.ts). */
+export const NO_ANSWER_MESSAGE = "camel-builder didn't answer that. Try again, or say it another way.";

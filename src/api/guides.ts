@@ -69,8 +69,8 @@ const EVENTS = "How events and your writes fit together";
 
 /** Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts). */
 export const TOPICS = {
-  drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options (as, channel, replyTo, forms), preview_data, logs, versions", code: true, parts: [B("How you work")] },
-  conversation: { when: "which bot a message means, ask_user and unanswered cards, replies in DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), B("Several bots at once: workers")] },
+  drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options, preview_data, logs, versions", code: true, parts: [B("How you work")] },
+  conversation: { when: "which bot a message means, ask_user and unanswered cards, DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), B("Several bots at once: workers")] },
   module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), B("ctx", { bullets: ["`ctx.log("] })] },
   messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
   replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "A message is", "Forms:", "Build panels", "`files:"] })] },
@@ -81,10 +81,11 @@ export const TOPICS = {
   channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [B("ctx", { bullets: ["Threads, channels, history"] }), A("Threads, channels and history")] },
   moderation: { when: "before kicks, bans, timeouts, roles, reactions, member joins or purges", code: true, parts: [A("Moderation, roles, reactions and members")] },
   settings: { when: "before create_bot, update_bot or set_bot_profile: names, descriptions, looks, the made-with line", code: false, parts: [B("Settings", { intro: true, bullets: ["`create_bot`", "`update_bot`", "A new name", "`set_bot_profile`", "Camel adds", "`reset_test_data`"] })] },
-  installs: { when: "where a bot is and isn't: adding it to servers and channels, \"it doesn't get my messages\", who can add it", code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },
+  installs: { when: "where a bot is: adding it to servers and channels, \"it doesn't get my messages\", who can add it", code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },
   "own-apps": { when: "the person's own Discord apps: switching, tokens and secrets, Message Content, presence, a broken connection", code: false, parts: [B("Settings", { bullets: ["`list_apps`", "A bot under its own app", "Own apps:", "Own-app bots:", "Offer their own Discord app"] }), B("Tokens and other people's text")] },
   pictures: { when: "before drawing a bot's picture or banner", code: false, parts: [B("Drawing a bot's picture or banner")] },
   releases: { when: "before publish_bot, rollback_bot, delete_bot, uninstall or remove_app", code: false, parts: [B("Releases wait for the person's click")] },
+  limits: { when: "before saying something can't be done: camel-bots' limits, Discord's, and what bots can do", code: true, parts: [{ doc: "guides", section: "Limits" }] },
   problems: { when: "when camel-bots itself (not the bot's code) misbehaves, or the person reports a bug: report_issue", code: false, parts: [B("Problems with camel-bots itself")] },
 } as const satisfies Record<string, Topic>;
 export type GuideTopic = keyof typeof TOPICS;

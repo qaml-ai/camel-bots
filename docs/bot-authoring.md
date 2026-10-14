@@ -73,8 +73,7 @@ Each call takes one statement. These are refused, saying why:
 - `ATTACH`, `DETACH`, `VACUUM`, `ANALYZE`, `load_extension()`.
 - `TEMP` tables, views, triggers and indexes.
 - Virtual tables, including full-text search (`fts5`).
-- `PRAGMA`s, except reading ones like `table_info`, `table_list`, `index_list`, `foreign_key_list` and
-  `integrity_check`. (Setting `user_version` is refused: track schema versions in a table of your own.)
+- `PRAGMA`s but reading ones (`table_info`, `index_list`, …): keep a schema version in a table of your own.
 
 Everything else in SQLite works: views, triggers, enforced foreign keys, `UPSERT`, `RETURNING`, JSON and window
 functions, CTEs. Create tables on first use: `create table if not exists ...`.
@@ -82,15 +81,15 @@ functions, CTEs. Create tables on first use: `create table if not exists ...`.
 ## Limits
 
 A database holds 100 MB ("The database is full" past it). A statement runs 1 s at most (a write cut off undoes the
-whole event); a query returns 10,000 rows and 4 MB at most (add `LIMIT`, or page with `WHERE id > ?`). An event saves
-16 MB of changes at most (else none). Integers past ±2^53 read back as an error: store them as text. One `ctx` call's
-arguments (a row, a kv value, a message) are 128 KB of JSON at most (else a `RangeError`: split it).
+event); a query returns 10,000 rows and 4 MB at most (`LIMIT`, or page with `WHERE id > ?`). An event saves 16 MB of
+changes at most. Integers past ±2^53 read back as an error: store them as text. One `ctx` call's arguments (a row, a
+kv value, a message) are 128 KB of JSON at most (a `RangeError`: send less at once).
 
 ## Errors
 
-Storage refuses a call for `quota` (a limit above), `timeout`, `refused` (SQL from the list above) or `lost_claim`
-(the bot moved while the event ran; its writes weren't saved): the event's outcome says which. Any other error is
-SQLite's own (a typo, a constraint) and fails only that statement: catch it to carry on.
+Storage refuses a call for `quota` (a limit above), `timeout`, `refused` (listed above) or `lost_claim` (the bot
+moved mid-event; nothing saved): the event's outcome says which. Other errors are SQLite's (a typo, a constraint) and
+fail only that statement: catch them to carry on.
 
 ## Threads, channels and history
 
@@ -121,7 +120,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout;
 servers are asked for Kick, Ban and Timeout Members) and `roles: true` (Manage Roles). Tell the person to grant these
-and put the bot's role above the roles and members it manages (Server Settings > Roles).
+and put the bot's role above the roles and members it manages (Server Settings > Roles). What acts on members checks
+who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, not even as a workaround.
 
 ```ts
 await ctx.discord.ban(g, user, { reason: "spam", deleteMessageSeconds: 3600 }); // kick, unban alike; g = event.guild!
