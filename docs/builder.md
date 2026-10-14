@@ -233,6 +233,9 @@ Each call's options and limits: `read_sdk_reference`.
   or PNG, JPEG, GIF or WebP bytes). ctx.ai needs a prompt (or messages or audio) saying what to do; send's `text` may
   be "":
   `ctx.ai({ prompt: "Describe this picture", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
+- A character's `system` or agent `instructions` set its language. Swearing is allowed where they don't say (never
+  slurs, hate, harassment or sexual content, whatever they say): for a foul-mouthed character write "swears freely",
+  for a clean one "never swears". Add no "PG-13", "family-friendly" or "keep it clean" the owner didn't ask for.
 - `ctx.images.generate({ prompt, images? })`: an image (AI budget; about $0.01, $0.05 at `quality: "high"`), to attach
   (or edit again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.
 - `ctx.schedule.at(name, when, data?)` runs the `schedule` handler once, later (reminders, timeouts, follow-ups):

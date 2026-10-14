@@ -4,7 +4,7 @@ import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { LANGUAGE, aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -117,6 +117,12 @@ function preamble(botName: string, images: boolean) {
   ].join("\n");
 }
 
+/**
+ * Our words around every bot agent's instructions, fingerprinted: a definition made with other words (bot_agent_definitions.prompt)
+ * is made again at the bot's next send (followModel), as for a new model.
+ */
+const PROMPT = sha(`${preamble("", true)}\n${LANGUAGE}`).slice(0, 16);
+
 /** camelRun's builtins for a bot agent's. */
 const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image"] } satisfies Record<string, Builtin[]>;
 
@@ -177,7 +183,7 @@ export class BotAgents {
     if (config.model) modelIgnored(bot, `agent:${name}`);
     return {
       name: `${botName}: ${name}`.slice(0, 100),
-      systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`,
+      systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}\n\n${LANGUAGE}`,
       // The bots' model, never the manifest's (config.model is ignored).
       ...(this.model ? { model: this.model } : {}),
       ...(config.thinking ? { thinkingLevel: config.thinking } : {}),
@@ -223,9 +229,9 @@ export class BotAgents {
     for (const { name, id, revision } of prepared) {
       const { rows } = await this.options.db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, name]);
       await this.options.db.query(`
-        insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
+        insert into bot_agent_definitions (bot, name, definition_id, revision, model, prompt) values ($1, $2, $3, $4, $5, $6)
         on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model,
-          model_failed = null, model_failed_at = null`, [bot, name, id, revision, this.model]);
+          prompt = excluded.prompt, model_failed = null, model_failed_at = null`, [bot, name, id, revision, this.model, PROMPT]);
       if (rows[0]?.definition_id === id && rows[0]?.revision === revision) continue;
       const agents = await this.options.db.query("select 1 from bot_agents where bot = $1 and name = $2 limit 1", [bot, name]);
       if (!agents.rowCount) continue;
@@ -239,26 +245,26 @@ export class BotAgents {
   }
 
   /**
-   * The bot's agents onto the bots' model when it changed (BOT_MODEL) since its release made them: its definitions made
-   * again from its released manifest, and applied to its live agents, once, at its next send. Failing that, the turn
-   * runs on the model it had, the failure is recorded on its definitions (model_failed), and its sends try again at most
+   * The bot's agents onto the bots' model (BOT_MODEL) and our words around their instructions (PROMPT), when either
+   * changed since its release made them: its definitions made again from its released manifest, and applied to its live
+   * agents, once, at its next send. Failing that, the turn runs on the model it had, the failure is recorded on its definitions (model_failed), and its sends try again at most
    * once a minute (FOLLOW_RETRY_MS), not each.
    */
   private async followModel(bot: string, manifest: BotManifest) {
     const { db } = this.options;
     const names = Object.keys(manifest.agents ?? {});
     const { rowCount } = await db.query(`
-      select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3
+      select 1 from bot_agent_definitions where bot = $1 and name = any($2) and (model is distinct from $3 or prompt is distinct from $5)
         and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond') limit 1`,
-      [bot, names, this.model, FOLLOW_RETRY_MS]);
+      [bot, names, this.model, FOLLOW_RETRY_MS, PROMPT]);
     if (!rowCount) return;
     try {
       const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
       await this.apply(bot, await this.prepare(bot, profile.rows[0]?.name ?? bot, manifest));
       console.log(JSON.stringify({ type: "agent_model_followed", bot }));
     } catch (error) {
-      await db.query("update bot_agent_definitions set model_failed = $3, model_failed_at = now() where bot = $1 and name = any($2) and model is distinct from $3",
-        [bot, names, this.model]);
+      await db.query("update bot_agent_definitions set model_failed = $3, model_failed_at = now() where bot = $1 and name = any($2) and (model is distinct from $3 or prompt is distinct from $4)",
+        [bot, names, this.model, PROMPT]);
       console.error(JSON.stringify({ type: "agent_model_follow_failed", bot, error: (error as Error).message }));
     }
   }
