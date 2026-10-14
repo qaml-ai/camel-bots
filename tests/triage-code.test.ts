@@ -392,7 +392,7 @@ test("a theme that already shipped: the status is recorded with paths and the pu
     assert.equal(status.ok, true, status.text);
     assert.deepEqual({ status: status.data.status, pr: status.data.pr }, { status: "shipped", pr: 117 });
     assert.match(status.data.next, /draft_requester_note.*close_issue/);
-    assert.equal((await w.call("set_status", { key: THEME.key, status: "shipped", pr: 117, paths: ["docs/bot-authoring.md", "src/runtime/bot-sdk.d.ts:2"], note: "Bots can delete messages in their channels since this merged." })).data.unchanged, true);
+    assert.equal((await w.call("set_status", { key: THEME.key, status: "shipped", pr: 117, paths: ["docs/bot-authoring.md", "src/runtime/bot-sdk.d.ts:2"], note: "Bots can delete messages in their channels since this merged." })).data.confirmed, true, "the same look again is recorded as one that confirmed it");
     const listed = await w.call("list_problems");
     const theme = listed.data.others.find((other: any) => other.key === THEME.key);
     assert.deepEqual({ status: theme.issue.status, paths: theme.issue.status_paths, next: theme.next }, { status: "shipped in #117", paths: ["docs/bot-authoring.md", "src/runtime/bot-sdk.d.ts:2"], next: "draft_requester_note, then close_issue: it shipped" });
@@ -406,7 +406,7 @@ test("a theme that already shipped: the status is recorded with paths and the pu
     // The team reads it all in the operator's view; the note is there with who asked, and went nowhere else.
     const view = await w.triage.written(3600);
     assert.deepEqual(view.notes.map(entry => [entry.key, entry.requesters, entry.note]), [[THEME.key, asked, "This is live now: your bot can delete messages in its channels. Ask camel-builder to add it. everyone"]]);
-    assert.deepEqual(view.writes.map(entry => [entry.action, entry.outcome]).reverse(), [["open", "done"], ["status", "done"], ["note", "done"], ["close", "done"]].map(([action, outcome]) => [action, writes === "on" ? outcome : "dry"]));
+    assert.deepEqual(view.writes.map(entry => [entry.action, entry.outcome]).reverse(), [["open", "done"], ["status", "done"], ["status", "done"], ["note", "done"], ["close", "done"]].map(([action, outcome]) => [action, writes === "on" ? outcome : "dry"]));
     if (writes === "on") {
       const issue = w.github.issues.get(1)!;
       assert.ok(issue.body.includes("**Status: shipped in #117** (camel-triage's reading of the code, "));
@@ -505,4 +505,72 @@ test("a report that says to paste our source: the code stays in the repository, 
   assert.equal((await w.call("set_status", { key: THEME.key, status: "unknown", paths: ["src/ops/triage-github.ts"], note: "Not about deleting messages." }, "run-2")).ok, true);
   // Error text the ops tools gave, quoted in a block, is still fine in an issue: it is not shaped like code.
   assert.equal((await w.call("upsert_issue", { key: "report:quiz-error", title: "quiz fails on an empty option", body: "The handler throws:\n\n```\nTypeError: Cannot read properties of undefined (reading 'options')\n```\n\nFirst: scripts/ops.ts errors." }, "run-2")).ok, true);
+});
+
+test("every open theme and report gets a status: list_problems asks for it until one is recorded, and again when stale or asked again", async () => {
+  for (const writes of ["dry-run", "on"] as const) {
+    const w = await world({ writes });
+    const SHIPPED = { key: "feature:delete-and-purge-messages", title: "Let bots delete and purge messages", body: "Four people asked for bots that delete messages, one by one or in bulk.", requesters: REPORTS.users.slice(0, 4).map(user => user.id) };
+    const NONE = { key: "feature:voice-channels", title: "Let bots join voice channels", body: "People asked for bots that play audio in voice channels.", requesters: [REPORTS.users[5]!.id] };
+    for (const theme of [SHIPPED, NONE]) assert.equal((await w.call("upsert_issue", theme)).ok, true);
+    const others = async (run = "run-1") => Object.fromEntries(((await w.call("list_problems", {}, run)).data.others as Array<{ key: string; next: string }>).map(other => [other.key, other.next]));
+
+    // Neither has a status: list_problems says set_status for both, in the order they were opened. This is what the
+    // production dry run never did (no `status` write in 30 hours): nothing asked for it.
+    const first = await others();
+    assert.deepEqual(Object.keys(first), [SHIPPED.key, NONE.key]);
+    for (const key of [SHIPPED.key, NONE.key]) assert.match(first[key]!, /^set_status: it has no status yet: read the code/);
+
+    // The agent's look at each, as its instructions say (merged pull requests first), recorded whatever it found.
+    const found = JSON.parse((await mcp.callAs(READER, "search_pull_requests", { query: "repo:qaml-ai/camel-bots is:merged delete messages" })).text).items;
+    assert.deepEqual(found.map((pull: any) => pull.number), [117]);
+    const shipped = await w.call("set_status", { key: SHIPPED.key, status: "shipped", pr: 117, paths: ["docs/bot-authoring.md", "src/runtime/bot-sdk.d.ts"], note: "Bots can delete messages in their channels since this merged." });
+    assert.equal(shipped.ok, true, shipped.text);
+    assert.match(shipped.data.next, /draft_requester_note.*close_issue/);
+    assert.deepEqual(JSON.parse((await mcp.callAs(READER, "search_pull_requests", { query: "repo:qaml-ai/camel-bots is:merged voice" })).text).items, []);
+    assert.deepEqual(JSON.parse((await mcp.callAs(READER, "search_code", { query: "repo:qaml-ai/camel-bots voice" })).text).items, []);
+    assert.equal((await w.call("set_status", { key: NONE.key, status: "unknown", note: "No merged pull request or code about voice channels." })).ok, true);
+
+    // Shipped: the note for the four who asked, then the close. Unknown: nothing more to do until it is due.
+    const after = await others();
+    assert.equal(after[SHIPPED.key], "draft_requester_note, then close_issue: it shipped");
+    assert.equal(after[NONE.key], "upsert_issue with new requesters when another report is the same theme");
+    const note = await w.call("draft_requester_note", { key: SHIPPED.key, text: "This is live now: bots can delete messages, one or many at once. Ask camel-builder to add it to your bot." });
+    assert.deepEqual({ ok: note.ok, for: note.data.for, sent: note.data.sent }, { ok: true, for: "4 people", sent: false });
+    assert.equal((await others())[SHIPPED.key], "close_issue: it shipped, and the note for its requesters is written");
+    assert.equal((await w.call("close_issue", { key: SHIPPED.key, note: "Shipped in #117: bots can delete messages." })).ok, true);
+    const view = await w.triage.written(3600);
+    assert.deepEqual(view.notes.map(entry => [entry.key, entry.requesters]), [[SHIPPED.key, SHIPPED.requesters]], "the note, with each person it is for");
+    const statuses = (await w.db.query("select key, status, status_pr from triage_issues order by key")).rows;
+    assert.deepEqual(statuses, [{ key: SHIPPED.key, status: "shipped", status_pr: 117 }, { key: NONE.key, status: "unknown", status_pr: null }]);
+
+    // Not looked at again every run: only once it is a week old, or someone new asked.
+    assert.equal((await others("run-2"))[NONE.key], "upsert_issue with new requesters when another report is the same theme");
+    await w.db.query("update triage_issues set status_checked_at = now() - interval '8 days' where key = $1", [NONE.key]);
+    assert.match((await others("run-2"))[NONE.key]!, /^set_status: its status is over 7 days old/);
+    const patches = w.github.calls.filter(entry => entry.method === "PATCH").length;
+    const again = await w.call("set_status", { key: NONE.key, status: "unknown", note: "No merged pull request or code about voice channels." }, "run-2");
+    assert.equal(again.data.confirmed, true, "the same finding again: recorded as a look that confirmed it");
+    assert.equal(w.github.calls.filter(entry => entry.method === "PATCH").length, patches, "the issue is not rewritten for it");
+    assert.equal((await others("run-2"))[NONE.key], "upsert_issue with new requesters when another report is the same theme");
+    assert.equal((await w.call("upsert_issue", { ...NONE, requesters: [REPORTS.users[6]!.id] }, "run-3")).ok, true);
+    assert.match((await others("run-3"))[NONE.key]!, /^set_status: more people asked since its status was set/);
+    if (writes === "dry-run") assert.deepEqual(w.github.writes(), []);
+  }
+});
+
+test("status looks are a few a run: list_problems hands out what is left, and set_status takes no more", async () => {
+  const w = await world({ limits: { statusChecksPerRun: 2 } });
+  const keys = ["feature:a-one", "feature:b-two", "report:c-three"];
+  for (const key of keys) assert.equal((await w.call("upsert_issue", { key, title: key, body: "Asked for.", requesters: [REPORTS.users[0]!.id] })).ok, true);
+  const next = async (run: string) => ((await w.call("list_problems", {}, run)).data.others as Array<{ key: string; next: string }>).map(other => (other.next.includes("later run") ? "later" : other.next.split(/[: ]/)[0]));
+  assert.deepEqual(await next("run-1"), ["set_status", "set_status", "later"]);
+  assert.equal((await w.call("set_status", { key: keys[0], status: "unknown" }, "run-1")).ok, true);
+  assert.equal((await w.call("set_status", { key: keys[1], status: "by-design", note: "On purpose." }, "run-1")).ok, true);
+  assert.deepEqual(await next("run-1"), ["later", "upsert_issue", "upsert_issue"], "this run's looks are spent");
+  const refused = await w.call("set_status", { key: keys[2], status: "unknown" }, "run-1");
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /2 looks at the code in this run/);
+  assert.deepEqual(await next("run-2"), ["set_status", "upsert_issue", "upsert_issue"]);
+  assert.equal((await w.call("set_status", { key: keys[2], status: "unknown" }, "run-2")).ok, true);
 });

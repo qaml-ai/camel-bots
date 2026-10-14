@@ -257,12 +257,13 @@ const commands: Record<string, () => Promise<void> | void> = {
       mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": ago(body.state.tickedAt), "spend day": body.state.spendDay?.slice(0, 10),
       breaker: body.state.breakerUntil ? `OPEN until ${body.state.breakerUntil} (${body.state.githubFailures} GitHub failures)` : "closed", issues: `${body.state.openIssues} open of ${body.state.issues}`,
       "issue line": `a user's fault: ${body.thresholds.userFaultBots} bots, or one for ${body.thresholds.userFaultHours} h; reopens within ${body.thresholds.recurDays} d`,
+      ...(body.thresholds.signalPeople ? { "signal line": `a product signal: ${body.thresholds.signalPeople} people or bots in 24 h, or one lasting ${body.thresholds.signalHours} h; closes after ${body.thresholds.signalQuietHours} h quiet` } : {}),
     });
     const issueOf = (issue: any) => issue ? `${issue.state}${issue.number ? ` #${issue.number}` : body.mode === "on" ? "" : " (dry)"}: ${issue.title}${issue.recurrences ? ` (recurred ${issue.recurrences}x)` : ""}` : "-";
     table(`${body.problems.length} problems (issues are problems; findings are occurrences)`, body.problems.map((problem: any) => ({
       problem: problem.key, class: problem.class, open: problem.open, bots: problem.affected, all: problem.occurrences, oldest: ago(problem.oldest_open), issue: issueOf(problem.issue), next: problem.next,
     })), 70);
-    if (body.others.length) table("feature themes and other issues", body.others.map((other: any) => ({ key: other.key, requesters: other.requesters, issue: issueOf(other.issue) })), 90);
+    if (body.others.length) table("feature themes, reports and other issues", body.others.map((other: any) => ({ key: other.key, requesters: other.requesters, issue: issueOf(other.issue), next: other.next })), 90);
     for (const entry of [...body.problems, ...body.others].filter((entry: any) => entry.issue?.status)) {
       console.log(`\nstatus of ${entry.key}: ${entry.issue.status}${entry.issue.status_paths?.length ? ` (${entry.issue.status_paths.join(", ")})` : ""}${entry.issue.status_note ? `: ${entry.issue.status_note}` : ""}`);
     }

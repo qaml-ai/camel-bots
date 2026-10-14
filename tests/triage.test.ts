@@ -182,7 +182,7 @@ test("today's shape: nine findings of users' faults are two issues, and the rest
     ["app_status:needs_token", "user_fault", 5, 5, 5, null, "upsert_issue"],
     ["hidden_channels", "user_fault", 2, 2, 2, null, "draft_reply for each occurrence without one"],
   ]);
-  assert.deepEqual(listed.data.thresholds, { user_fault_bots: 3, user_fault_hours: 24, recurrence_days: 14 });
+  assert.deepEqual(listed.data.thresholds, { user_fault_bots: 3, user_fault_hours: 24, recurrence_days: 14, signal_people_24h: 3, signal_hours: 3, signal_quiet_hours: 24, status_stale_days: 7, status_looks_per_run: 3 });
 
   // The tick asks for exactly that, once.
   assert.equal((await dry.call("tick")).data.prompted, true);
@@ -1019,7 +1019,7 @@ test("the operator's view: problems, occurrences and what was written, or would 
   await w.call("upsert_issue", { key: "nothing:here", title: "t", body: "b" });
   const view = await w.triage.written(3600);
   assert.deepEqual({ mode: view.mode, repo: view.repo, digest: view.digest, open: view.state.openIssues, breaker: view.state.breakerUntil, thresholds: view.thresholds },
-    { mode: "dry-run", repo: "qaml-ai/camel-bots", digest: "recorded only", open: 1, breaker: null, thresholds: { userFaultBots: 3, userFaultHours: 24, recurDays: 14 } });
+    { mode: "dry-run", repo: "qaml-ai/camel-bots", digest: "recorded only", open: 1, breaker: null, thresholds: { userFaultBots: 3, userFaultHours: 24, recurDays: 14, signalPeople: 3, signalHours: 3, signalQuietHours: 24, statusStaleDays: 7 } });
   assert.deepEqual(view.writes.map(entry => [entry.action, entry.outcome, entry.key]), [["open", "refused", "nothing:here"], ["open", "dry", P("critical")]]);
   assert.equal(view.writes[1]!.detail.title, ISSUE.title);
   assert.deepEqual(view.problems.map(problem => [problem.key, problem.open, problem.issue?.title]), [[P("critical"), 1, ISSUE.title]]);
@@ -1038,4 +1038,81 @@ test("the migration clears the old dry run: per-finding pretend issues go, real 
   assert.equal((await db.query("select fingerprint from triage_state")).rows[0].fingerprint, null);
   assert.equal((await db.query("select 1 from triage_writes")).rowCount, 1);
   void schema;
+});
+
+const SIGNALS = fixture("signals") as {
+  funnel: Array<{ user: string; at: number; hours: number }>;
+  refusals: Array<{ user: string; at: number; hours: number }>;
+  preview: Array<{ at: number; hours: number; users: number }>;
+};
+
+test("product signals: one person at a time is recorded, a pattern is one issue that stays open through the day's recurrences, and closes after a quiet day", async () => {
+  const w = await world();
+  // Every time the record holds, moved back: what happened `hours` ago, as if that much time passed.
+  const tables = (await w.db.query(`select table_name as t, column_name as c from information_schema.columns
+    where table_schema = current_schema() and data_type = 'timestamp with time zone' and table_name in ('ops_findings', 'triage_occurrences', 'triage_issues', 'triage_writes', 'triage_state')`)).rows;
+  const elapse = async (hours: number) => { for (const { t, c } of tables) await w.db.query(`update ${t} set "${c}" = "${c}" - make_interval(secs => $1)`, [hours * 3600]); };
+  const events = [
+    ...SIGNALS.funnel.map(entry => ({ ...entry, key: `funnel:${entry.user}`, check: "funnel_drop", summary: "New user has not built anything 30 min after signing up", detail: { user: entry.user } })),
+    ...SIGNALS.refusals.map(entry => ({ ...entry, key: `builder_refusals:${entry.user}:2026-10-13`, check: "builder_refusals", summary: "camel-builder: the model provider blocked 1 request today", detail: { user: entry.user, blocked: 1 } })),
+    ...SIGNALS.preview.map(entry => ({ ...entry, key: "builder_tool:preview", check: "builder_tool", summary: "camel-builder tool preview: 5 errors", detail: { tool: "preview", errors: 5, users: entry.users } })),
+  ];
+  // The agent, at its most eager: each step it does whatever list_problems' next allows (a reconcile every half hour).
+  const opened: Record<string, number> = {};
+  const below: string[] = [];
+  const step = 0.5;
+  for (let at = 0; at <= 54; at += step) {
+    if (at > 0) await elapse(step);
+    for (const event of events.filter(entry => entry.at === at)) {
+      await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ($1, $2, 'warn', 'product_signal', $3, $4)", [event.key, event.check, event.summary, JSON.stringify(event.detail)]);
+    }
+    for (const event of events.filter(entry => entry.at + entry.hours === at)) await w.resolve(event.key);
+    await w.call("tick", {}, { run: `tick-${at}` });
+    const rows = (await w.call("list_problems", {}, { run: `run-${at}` })).data.rows as Array<{ key: string; next: string }>;
+    for (const row of rows) {
+      if (row.next.startsWith("upsert_issue")) {
+        const done = await w.call("upsert_issue", { key: row.key, title: `Signal ${row.key}`, body: "What the signal shows, and where to look." }, { run: `run-${at}` });
+        assert.equal(done.ok, true, done.text);
+        opened[row.key] ??= at;
+      } else if (row.next.startsWith("close_issue")) {
+        assert.equal((await w.call("close_issue", { key: row.key, note: "Quiet for a day." }, { run: `run-${at}` })).ok, true);
+      } else if (row.next.startsWith("nothing: a product signal below the line")) below.push(`${at} ${row.key} ${row.next}`);
+    }
+    if (at === 40) {
+      // Quiet for 12 hours: not long enough. A close asked for now is refused.
+      const early = await w.call("close_issue", { key: "funnel_drop", note: "Nothing for hours." }, { run: "early" });
+      assert.equal(early.ok, false);
+      assert.match(early.text, /resolved less than 24 hours ago/);
+    }
+  }
+
+  // funnel_drop: one issue, opened once three different people had it within a day (the third, at hour 9); the drops
+  // at 14, 20 and 27 hours are the same open issue, its list rewritten in place; closed a quiet day after the last.
+  const writes = (await w.writes()).filter(write => write.outcome === "dry");
+  const of = (key: string, action: string) => writes.filter(write => write.key === key && write.action === action).length;
+  assert.deepEqual(opened, { funnel_drop: 9 });
+  assert.deepEqual({ open: of("funnel_drop", "open"), reopen: of("funnel_drop", "reopen"), close: of("funnel_drop", "close") }, { open: 1, reopen: 0, close: 1 });
+  assert.ok(of("funnel_drop", "update") >= 3, "each new drop is an update in place");
+  assert.equal((await w.issues()).find(issue => issue.key === "funnel_drop").state, "closed");
+  // One blocked request, and a tool failing for two people for half an hour twice a day: recorded, shown, no issue.
+  assert.deepEqual((await w.issues()).map(issue => issue.key), ["funnel_drop"]);
+  assert.ok(below.some(line => /^5 builder_refusals nothing: a product signal below the line \(1 person or bot in 24 hours, the longest for 0\.\d h; an issue at 3, or one lasting 3 h\); recorded$/.test(line)), below.join("\n"));
+  assert.ok(below.some(line => line.startsWith("2 builder_tool:preview nothing: a product signal below the line (2 people or bots")));
+  assert.ok(below.some(line => line.startsWith("0 funnel_drop ")) && below.some(line => line.startsWith("3.5 funnel_drop ")), "the first two drops are below the line");
+  // The tick woke the agent for funnel_drop alone: to open it, and to close it. Nothing else started a run.
+  const { rows: prompts } = await w.db.query("select detail from triage_writes where action = 'prompt' and outcome = 'done' order by id");
+  assert.deepEqual(prompts.map(row => [...row.detail.problems_needing_an_issue.keys, ...row.detail.issues_closable.keys.map((key: string) => `close ${key}`)]), [["funnel_drop"], ["close funnel_drop"]]);
+});
+
+test("product signals: one that lasts gets its issue alone, and the lines can be set", async () => {
+  const w = await world({ limits: { signalPeople: 2, signalHours: 2 } });
+  await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail, opened_at) values ('builder_tool:preview', 'builder_tool', 'warn', 'product_signal', 'preview failing', '{\"tool\":\"preview\",\"users\":1}', now() - interval '90 minutes')");
+  const next = async () => ((await w.call("list_problems")).data.rows as Array<{ key: string; next: string }>).find(row => row.key === "builder_tool:preview")!.next;
+  assert.match(await next(), /^nothing: a product signal below the line \(1 person or bot in 24 hours, the longest for 1\.5 h; an issue at 2, or one lasting 2 h\)/);
+  const refused = await w.call("upsert_issue", { key: "builder_tool:preview", title: "Preview failing", body: "…" });
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /product signal below the line/);
+  await w.db.query("update ops_findings set opened_at = now() - interval '2 hours 1 minute'");
+  assert.equal(await next(), "upsert_issue: it has no issue yet");
+  assert.equal((await w.call("upsert_issue", { key: "builder_tool:preview", title: "Preview failing", body: "…" })).ok, true);
 });

@@ -185,7 +185,7 @@ export const manifest = {
 } satisfies Manifest;
 
 export default {
-  async message(event, ctx) {},     // in its channels, one that mentions or names it, or a DM
+  async message(event, ctx) {},     // every message in its channels, else one addressing it or a DM; event.message.mentionsBot: addressed
   async command(event, ctx) {},     // event.name, event.options
   async interaction(event, ctx) {}, // its buttons, selects and forms: event.customId, event.values, event.fields
   async schedule(event, ctx) {},    // a schedule or alarm: event.name, event.data
