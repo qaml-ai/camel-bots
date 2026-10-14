@@ -851,6 +851,44 @@
         }
       }
     },
+    "/api/apps/{appId}/server-members": {
+      "post": {
+        "summary": "Switch the Server Members intent on (until the app needs Discord's privileged-intent review)",
+        "operationId": "postApiAppsBy_appIdServermembers",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{appId}/guilds": {
       "get": {
         "summary": "The servers the app's bot is in",

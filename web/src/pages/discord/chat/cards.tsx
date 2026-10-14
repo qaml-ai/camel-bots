@@ -1,11 +1,14 @@
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronRight, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
+import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
+import { errorText, keys, storeApp, useApp, useApps, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { AppChecks, CreateAppHelp, SetupStep, TokenHelp } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { setupErrorText } from "@/lib/app-setup";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
@@ -360,6 +363,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
   const id = tokenRequestId(input?.detail.url);
   const request = useQuery({ queryKey: ["builder", "token-requests", id], queryFn: () => api.tokenRequest(id!), enabled: !!id, retry: false });
   const [connected, setConnected] = useState<DiscordApp | null>(null);
+  const [codeGrant, setCodeGrant] = useState(false);
   const [checking, setChecking] = useState(false);
   const { problem, answer } = useAnswer(chat);
   const outcome = inputOutcome(part);
@@ -395,6 +399,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
           </div>
           {picture ? <img src={picture} alt="" className="size-12 rounded-full" /> : null}
         </Embed>
+        {connected && request.data?.purpose !== "replace" ? <ConnectedChecks app={connected} codeGrant={codeGrant} /> : null}
         {unheard ? (
           <>
             <AnswerError input={input} local={problem} />
@@ -419,6 +424,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
     <>
       <Embed accent={BLURPLE}>
         <p className="font-semibold text-dc-strong">{title}</p>
+        {request.data && request.data.purpose !== "replace" ? <NewAppSteps /> : null}
         <TokenField
           submitLabel="Connect"
           autoFocus
@@ -427,8 +433,9 @@ function TokenCard({ part, chat, bots }: CardProps) {
             if (!id) throw new Error("This request isn't there anymore.");
             setChecking(true);
             try {
-              await api.checkAppToken(token);
-              const done = await api.submitTokenRequest(id, token);
+              const check = await api.checkAppToken(token).catch(setupFailed);
+              const done = await api.submitTokenRequest(id, token).catch(setupFailed);
+              setCodeGrant(check.requiresCodeGrant);
               storeApp(client, done.app);
               void client.invalidateQueries({ queryKey: keys.apps });
               setConnected(done.app);
@@ -448,6 +455,52 @@ function TokenCard({ part, chat, bots }: CardProps) {
       </div>
       <AnswerError input={input} local={problem} />
     </>
+  );
+}
+
+/** Checking or connecting failed: Discord refusing the token as the token field says it, anything else saying what to click. */
+const setupFailed = (error: unknown): never => {
+  if (error instanceof ApiError && error.code === "invalid_token") throw error;
+  throw new Error(setupErrorText(error));
+};
+
+/**
+ * A token card for an app to connect: the steps on Discord's developer site, open for someone who has connected no app
+ * yet, folded away (one click) for someone who has. The whole guide, with checks as they go, is /apps/new.
+ */
+function NewAppSteps() {
+  const apps = useApps();
+  if (apps.isPending) return null;
+  return (
+    <Collapsible defaultOpen={!apps.data?.length}>
+      <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+        Step by step on Discord's developer site
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2">
+        <ol className="grid">
+          <SetupStep n={1} state="todo" title="Create an application">
+            <CreateAppHelp />
+          </SetupStep>
+          <SetupStep n={2} state="todo" title="Copy its bot token">
+            <TokenHelp />
+          </SetupStep>
+          <SetupStep n={3} state="current" title="Paste it below" last>
+            <span className="text-[13px] text-muted-foreground">Then we check its settings and switch on what it needs.</span>
+          </SetupStep>
+        </ol>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Once the card connected a new app: its live checks (intents one click each) and the button adding it to a server. */
+function ConnectedChecks({ app, codeGrant }: { app: DiscordApp; codeGrant: boolean }) {
+  const live = useApp(app.id).data ?? app;
+  return (
+    <div className="mt-2">
+      <AppChecks app={live} codeGrant={codeGrant} invite />
+    </div>
   );
 }
 

@@ -182,6 +182,12 @@ test("the builder never asks for a token or secret in the chat, warns at once wh
   assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
+test("the builder offers their own Discord app for a separate @name or a second chatty bot, through the guided setup", () => {
+  const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
+  assert.match(prompt, /when they want a bot with its own @name .*or a second bot that chats in a server where one of theirs already does: offer it\. `request_bot_token` without `app` shows the guided setup/);
+  assert.match(prompt, /In a DM, link `https:\/\/bots\.camelai\.com\/apps\/new` instead/);
+});
+
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
   // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
   assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. Not in it: say so; offer to add it \(`add_channel`;\s+on the camel app, `request_install`\)/);

@@ -123,6 +123,12 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   that server's channels. `add_channel` puts it in a channel they named. `request_install` works once the app has its
   client secret (`request_client_secret`, `app`) and camel bots' redirect on its OAuth2 page; it says what's missing.
 
+Their own Discord app, when they want a bot with its own @name (its own picture and profile everywhere, DMs too), or a
+second bot that chats in a server where one of theirs already does: offer it. `request_bot_token` without `app` shows
+the guided setup (the clicks on Discord's developer site, then live checks: Message Content and Server Members switched
+on in one click each, and Add to server). In a DM, link `https://bots.camelai.com/apps/new` instead. Then `create_bot`
+with `app`, or `switch_app`.
+
 ## Drawing a bot's picture or banner
 
 - `draw_picture` draws a square picture (`kind: "picture"`) or a wide banner (`"banner"`), a JPEG that fits a look.

@@ -133,6 +133,28 @@ export const botRoute = createRoute({
   },
 });
 
+// Setting up your own Discord app, step by step, on a page of its own: where camel-builder sends someone for one.
+const OwnAppPage = lazy(() => import("@/pages/discord/own-app-page").then((module) => ({ default: module.OwnAppPage })));
+const ownApp = createRoute({
+  getParentRoute: () => root,
+  path: "/apps/new",
+  staticData: { shell: true },
+  /** `name`: what to call the app on Discord; `app`: an app of theirs connected already, to check and finish. */
+  validateSearch: z.object({ name: z.string().max(32).optional().catch(undefined), app: z.string().regex(/^\d{15,21}$/).optional().catch(undefined) }),
+  component: function OwnApp() {
+    const { name, app } = ownApp.useSearch();
+    return (
+      <RequireMe>
+        {() => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <OwnAppPage name={name} appId={app} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
 // A client secret camel-builder asked for (request_client_secret), on a page of its own: where a DM's link goes.
 const ClientSecretPage = lazy(() => import("@/pages/client-secret-page").then((module) => ({ default: module.ClientSecretPage })));
 const clientSecret = createRoute({
@@ -216,7 +238,7 @@ const mockAppInstall = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, clientSecret, ops, mockInstall, mockAppInstall] : [index, create, botRoute, clientSecret, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, ownApp, clientSecret, ops, mockInstall, mockAppInstall] : [index, create, botRoute, ownApp, clientSecret, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

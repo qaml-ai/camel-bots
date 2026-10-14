@@ -60,7 +60,7 @@ export function mockInstallApp(appId: string, guildId: string) {
 }
 
 export function mockApps(state: MockState, latency: () => Promise<unknown>, find: (id: string) => MockBot): Pick<Api,
-  "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "setAppClientSecret" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
+  "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "enableServerMembers" | "setAppClientSecret" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
   const clone = <T>(value: T): T => structuredClone(value);
   /**
    * `?fail=switch`: a bot's first switch of app moves it, then its new app doesn't take its commands, as when Discord
@@ -142,7 +142,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       const now = Date.now();
       const app: DiscordApp = {
         id: found.id, botUserId: found.id, name: found.name, avatarUrl: found.picture ? appPicture(found.id, found.name) : null, bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null, status: "ready", statusDetail: null,
-        botId: null, messageContent: false, interactionsUrl: `${window.location.origin}/interactions/${found.id}`,
+        botId: null, messageContent: false, serverMembers: false, interactionsUrl: `${window.location.origin}/interactions/${found.id}`,
         installUrl: `https://discord.com/oauth2/authorize?client_id=${found.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
         portalUrl: `https://discord.com/developers/applications/${found.id}/bot`, ...oauthFields(found.id), createdAt: now, updatedAt: now,
       };
@@ -209,6 +209,14 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       const entry = get(appId);
       ready(entry);
       entry.app.messageContent = true;
+      sync(entry, { named: false });
+      return clone(entry.app);
+    },
+    async enableServerMembers(appId) {
+      await latency();
+      const entry = get(appId);
+      ready(entry);
+      entry.app.serverMembers = true;
       sync(entry, { named: false });
       return clone(entry.app);
     },
