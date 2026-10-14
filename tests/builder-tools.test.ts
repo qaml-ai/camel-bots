@@ -162,6 +162,13 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
   assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is already a well-known Discord bot\. .*Pick a different one\.$/);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
+  // A name (or "camel") in `app`: GLM 5.3 Flash resent this call hundreds of times while the error only said what app is.
+  const fix = /^Error: app is the id of one of the person's own Discord apps \(list_apps\)\. For a bot on camel's app, leave app out and pass name: /.source;
+  const glm = await tool("create_bot", { description: "Rolls dice and flips coins with /roll and /coin", emoji: "🎲", app: "dicey" });
+  assert.equal(glm.error, true);
+  assert.match(glm.value, new RegExp(`${fix}"dicey"$`));
+  for (const app of ["camel", "null", ""]) assert.match((await tool("create_bot", { description: "x", app })).value, new RegExp(`${fix}"<its name>"$`));
+  assert.match((await tool("create_bot", { description: "x", name: "greeter", app: "camel" })).value, new RegExp(`${fix}"greeter"$`));
 
   // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
   // meanwhile: that call waits for the first, and answers as it does.

@@ -1812,6 +1812,12 @@ export class Builder {
         }),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
+          // A model that means a camel-app bot sometimes puts its name (or "camel", "null") in `app`, and resends the same
+          // call for as long as the error only says what `app` is (2026-10-14 eval: up to 391 times): say the fix.
+          if (args.app !== undefined && !/^\d{15,21}$/.test(args.app)) {
+            const meant = args.name ?? (/^[a-z0-9_-]{1,32}$/.test(args.app) && !["camel", "null", "none", "undefined"].includes(args.app) ? args.app : "<its name>");
+            throw new Error(`app is the id of one of the person's own Discord apps (list_apps). For a bot on camel's app, leave app out and pass name: "${meant}"`);
+          }
           const input = parsed(S.CreateBot, { name: args.name, description: args.description, avatarEmoji: args.emoji, appId: args.app });
           // Made once per call (camelRun calls again with the same key after a lost connection), and kept as soon as it
           // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
