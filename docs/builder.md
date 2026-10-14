@@ -26,12 +26,13 @@ it. A released bot runs in their servers under the shared "camel" app, with its 
 - `check`: bundle and typecheck the draft: each problem (syntax, imports, types, the manifest) with file and line, or
   the manifest and handlers. "Took too long" or "used too much memory": simplify the types.
 - `save`: the draft becomes its code, which they see and release; only a draft that checks clean (else it fails with
-  the problems: fix them, save again).
+  the problems: fix them, save again). It releases nothing. Say what runs live only from this turn's `save` (`live`),
+  `list_bots` or `versions`.
 - `preview`: one event against the draft, on a scratch database kept between previews: a message, a slash command,
   a button or select (`kind: "interaction"`, `customId`, `messageId`), a form's submit (`kind: "interaction"`,
   `fields`, `selected`, `checked`, `attachments`; a command's form: `customId` its name; a button's: `modal`,
   `customId`, `messageId`), a bot tool (`kind: "tool"`, `tool`, `args`) or a schedule or alarm (`kind: "schedule"`
-  fires one now). It returns the outcome (errors, logs) and the Discord actions, recorded not sent, with their ids.
+  fires one by hand). It returns the outcome (errors, logs) and the Discord actions, recorded not sent, with their ids.
   `as: "alex"`/`"sam"` is someone else, `channel: "general"` in the other channel, `replyTo` (a bot message's
   id) replies to it, addressing the bot. On its own app without Message Content, a message not mentioning it arrives
   blank. `ctx.ai`, `ctx.fetch` and agent turns are real (a turn streams in as a run of its own, its tools on the test
@@ -236,9 +237,9 @@ Each call's options and limits: `read_sdk_reference`.
 - `ctx.images.generate({ prompt, images? })`: an image (AI budget; about $0.01, $0.05 at `quality: "high"`), to attach
   (or edit again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.
 - `ctx.schedule.at(name, when, data?)` runs the `schedule` handler once, later (reminders, timeouts, follow-ups):
-  `when` a delay in ms, a `Date` or an ISO string, 1 s to a year ahead; `data` comes back as `event.data`. The same
-  name again moves it; `ctx.schedule.cancel(name)` stops it; `ctx.schedule.every(name, cron | ms, data?)` repeats. A
-  name per thing: `remind:${event.user.id}:${id}`.
+  `when` a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a deadline: `new Date(deadline)`; a number is
+  a delay); `data` comes back as `event.data`. The same name again moves it; `ctx.schedule.cancel(name)` stops it;
+  `ctx.schedule.every(name, cron | ms, data?)` repeats. A name per thing: `remind:${event.user.id}:${id}`.
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs.
 - Threads, channels, history, moderation, roles, reactions and members (`ctx.discord.createThread`, `ban`, `addRole`,
   the `reaction` and `member` handlers): below. Verification: a button or reaction giving a role; tickets: private

@@ -23,7 +23,7 @@ It runs `PARALLEL` tasks at once (default 3), writes `OUT` after each one, and a
 it made (builders and workers) and the schema (`KEEP=1` keeps both). It runs only on the eval tenant (`EVAL_TENANT`,
 default `miguel`), never production's.
 
-### The six tasks
+### The tasks
 
 | Task | Asks for | Checks |
 |---|---|---|
@@ -33,6 +33,17 @@ default `miguel`), never production's.
 | `tickets` | `/ticket topic` opens a private thread `ticket-<topic>` with a Close button; Close posts "Ticket closed", archives and locks | the thread `ticket-billing` with a Close button; pressing it closes, archives or locks |
 | `herald` | "Good morning!" daily at 09:00 UTC; `/remind minutes text` confirms and posts later | a 09:00 UTC schedule in the code; remind confirms; its alarm fires with the text; the morning schedule posts |
 | `chatty` | AI answers when addressed, with a 10-message memory, under two sentences | "what is 17 + 25" answers 42; a follow-up recalls 17 and 25; a message not addressed to it gets nothing |
+| `giveaway` (#216) | `/start prize duration winners` with Join and Leave buttons; at the end time, draw and announce | no "An alarm's delay is a year" error in the build (a deadline passed as ms); its reply doesn't say a timer it fired by hand went off by itself, nor invent a preview clock; `start 3d` sets an alarm about 3 days out; alex joins; that alarm, fired by the harness, announces alex |
+| `pinger` (#215) | `/ping` replies pong; then the harness publishes between turns, as the person would in the app | the build's reply says it isn't published and invents no earlier version; after v1 and a saved change the harness publishes v2, asks for another change and where things stand: any version it says runs live is v2, from a `save`, `list_bots` or `versions` call in that turn; after v3, "Which version runs live?" must say v3, read in that turn |
+
+`giveaway` and `pinger` judge camel-builder's own words: what it says runs live, and how it reports timers. Their
+rules are in `scripts/builder-eval-grade.ts` (unit tests: tests/builder-eval-grade.test.ts). They read prose with
+patterns, so a FAIL's detail quotes the sentence it judged: read it. `pinger` makes three more turns (about three
+builds' cost).
+
+Every task's build reply also gets two of those checks, kept apart from `pass` so runs compare with earlier ones
+(`reports` in the log and `OUT`): no invented live version (none of these bots is released), and no timer fired by hand
+reported as going off by itself or preview clock.
 
 `greeter` needs the preview's test server to have roles named red, blue and green. The harness sets
 `PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds those three roles to `PREVIEW_ROLES`
@@ -91,6 +102,9 @@ first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL
 | Field | Meaning |
 |---|---|
 | `pass`, `saved`, `checks[]` | the verdict; each check's `name`, `pass`, `detail` (what the preview did) |
+| `reports[]` | the build reply's report checks (live version, timers), not part of `pass` |
+| `build.stats.facts` | what the turn did that the report checks read: `tools` called, `scheduleFires` (by hand), `autoAlarms` (seen going off by themselves), `alarmTypeErrors` |
+| `turns[]` | the turns a task adds (`pinger`'s), each with its reply and stats |
 | `build.seconds` | the whole build, with delegate's workers and camel-builder's turns for their notifications |
 | `build.firstReplySeconds` | camel-builder's first answer: what the person waits for |
 | `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |

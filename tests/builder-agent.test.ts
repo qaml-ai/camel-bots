@@ -363,6 +363,9 @@ test("results stay small: problems, ignored files, files, versions and log lines
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
   for (const path of [...draft.files.keys()]) if (path !== "/bot.ts") draft.files.delete(path);
+  // Saved, a bot never released says so (#215): no version runs live.
+  const clean = (await tool("save", {})).value;
+  assert.deepEqual([clean.saved, clean.live], [true, { releasedVersion: null, said: "Never released: no version of this bot runs live" }]);
 
   for (let index = 0; index < 21; index++) await node.versions.create(counter.id, "export default {}", { commands: [] });
   const versions = (await tool("versions", { bot: "counter-bot" })).value;
