@@ -5,7 +5,7 @@
  *   channel), and the bot that sent the message reacted to. Reactions by bots and by the app itself are ignored, so
  *   bots can't loop each other (a bot's own ctx.discord.react never comes back to it).
  * - GUILD_MEMBER_ADD and _REMOVE reach the bots bound in that guild (the shared app's gateway asks for them only while
- *   Discord lets it have the Server Members intent: sharedIntents in apps.ts).
+ *   Discord lets it have the Server Members intent, as for Message Content: sharedIntents in apps.ts).
  * - MESSAGE_UPDATE, MESSAGE_DELETE and _DELETE_BULK (GUILD_MESSAGES, which every gateway has) reach the bots bound to
  *   its channel with `edits`, as `MessageEditedEvent`s and `MessageDeletedEvent`s. Nothing keeps messages, so an edit
  *   carries its new text only and a delete its ids only. Edits by bots and webhooks are ignored (no loops), as are

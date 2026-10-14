@@ -142,6 +142,10 @@ From a push to the deploy finishing, as medians of recent main runs:
 - tests/runtime.test.ts, "wall: a handler waiting past its time ends" (one PR run, 399 ms): it required the measured
   wall time to reach the 400 ms limit, but Node's timers keep a cached whole-millisecond clock and can fire a fraction
   of a millisecond early. The test now allows that millisecond.
+- tests/ops.test.ts, "#198: the inbox's drops of a bot whose own app is down" (one PR run, ownAppDown 6 for 7): the
+  test's rows were due at once, and the test's own node sweeps the inbox, so it could take a pending row and finish it
+  before the watcher counted. The rows are now due in an hour. With a 6 s wait before the count it failed before and
+  passes now.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.

@@ -212,8 +212,17 @@ export function appIntents(flags: number): number {
 
 /** GUILD_MEMBERS when an app's flags say Discord lets it have it (asking without it closes the gateway with 4014). */
 export const memberIntent = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0 ? Intents.GUILD_MEMBERS : 0;
-/** The shared gateway's intents: the edge's, and GUILD_MEMBERS when the camel app's flags allow it. */
-export const sharedIntents = (flags: number) => EDGE_INTENTS | memberIntent(flags);
+/**
+ * The shared gateway's intents: the camel app's own (appIntents), so Message Content and Server Members are asked for
+ * only while its flags say Discord lets it have them. Past Discord's privileged-intent review line (10,000 users) an
+ * unapproved app loses them, and asking anyway would close the whole gateway (4014) rather than lose only the content.
+ * Unread flags (null) ask for the edge's, as when the app is known to have Message Content.
+ */
+export const sharedIntents = (flags: number | null) => flags === null ? EDGE_INTENTS : appIntents(flags);
+
+/** After a 4014, which doesn't say which intent Discord refused: drop Server Members when asked for, else Message Content. */
+export const withoutRefusedIntent = (intents: number) =>
+  (intents & Intents.GUILD_MEMBERS) !== 0 ? intents & ~Intents.GUILD_MEMBERS : intents & ~Intents.MESSAGE_CONTENT;
 
 /** A pasted bot token, trimmed and without a `Bot ` prefix; null when it can't be one. */
 export function normalizeToken(token: string): string | null {

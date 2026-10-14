@@ -315,9 +315,10 @@ test("#198: the inbox's drops of a bot whose own app is down are its app's probl
   // As on 2026-10-14: Discord refused one bot's own token (4004: needs_token), and its 5-minute schedule was retried 20
   // times and given up on, again and again. Ana's app is needs_token here, so her bot is that bot.
   const keys: string[] = [];
+  // Due in an hour: the test's node sweeps the inbox, and would otherwise take a pending row and finish it mid-test.
   const row = async (key: string, bot: string, given: boolean) => {
     keys.push(key);
-    await db.query(`insert into event_inbox (key, events, attempts, done_at, dropped) values ($1, $2, $3, case when $4 then now() end, case when $4 then 'out of attempts' end)`,
+    await db.query(`insert into event_inbox (key, events, attempts, due_at, done_at, dropped) values ($1, $2, $3, now() + interval '1 hour', case when $4 then now() end, case when $4 then 'out of attempts' end)`,
       [key, JSON.stringify([{ kind: "schedule", bot, name: "takt", guild: null, channel: null, user: null }]), given ? 21 : 7, given]);
   };
   for (let n = 0; n < 6; n++) await row(`schedule:b0123456789abcdef:takt:${1_760_400_000_000 + n * 300_000}`, "b0123456789abcdef", true);
