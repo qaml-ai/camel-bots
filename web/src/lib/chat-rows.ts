@@ -80,9 +80,10 @@ export type Row =
   | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean }
   /**
    * A bot handed to its worker (work_on_bot): `bot`, its name; `agentId`, the worker; `notice`, its notification once it
-   * ended (folded in here, not a row of its own).
+   * ended (folded in here, not a row of its own); `queued`, while an earlier task of the same worker is still going (a
+   * worker's tasks run one at a time, in order).
    */
-  | { kind: "worker"; key: string; at: number; part: ToolPart; bot: string | null; agentId: string | null; notice: UserChatMessage | null }
+  | { kind: "worker"; key: string; at: number; part: ToolPart; bot: string | null; agentId: string | null; notice: UserChatMessage | null; queued: boolean }
   /** A worker's notification or message no worker row above is for. */
   | { kind: "notice"; key: string; at: number; message: UserChatMessage };
 
@@ -106,9 +107,10 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     if (lastAt === null || day(lastAt) !== day(at)) rows.push({ kind: "day", key: `day-${message.id}`, at });
     lastAt = at;
     if (message.role === "user" && message.agent) {
-      // The runtime's, not the person's: a worker's notification ends its row.
+      // The runtime's, not the person's: a worker's notification ends its row, the first still going of that worker's
+      // (its tasks end in the order they were handed).
       const notice = message.agent;
-      const row = notice.kind === "notification" ? rows.findLast((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && entry.agentId === notice.agentId && !entry.notice) : undefined;
+      const row = notice.kind === "notification" ? rows.find((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && entry.agentId === notice.agentId && !entry.notice) : undefined;
       if (row) row.notice = message;
       else rows.push({ kind: "notice", key: message.id, at, message });
       continue;
@@ -143,7 +145,7 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
         work = null;
         const ref = typeof part.args?.bot === "string" ? part.args.bot.replace(/^@/, "").toLowerCase() : null;
         const bot = bots.find((entry) => entry.id === part.args?.bot || entry.name.toLowerCase() === ref)?.name ?? (ref || null);
-        rows.push({ kind: "worker", key: part.id, at, part, bot, agentId: workerAgent(part), notice: null });
+        rows.push({ kind: "worker", key: part.id, at, part, bot, agentId: workerAgent(part), notice: null, queued: false });
         continue;
       }
       current = partBot(part, bots) ?? current;
@@ -165,6 +167,13 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     // Still going: its last run of steps is live until something comes after it.
     const last = rows.at(-1);
     if (newest && last?.kind === "work") last.live = true;
+  }
+  // A task waits while one handed to the same worker before it hasn't ended.
+  const going = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== "worker" || !row.agentId) continue;
+    row.queued = going.has(row.agentId);
+    if (!row.notice && row.part.state !== "error" && !row.part.subagent?.status) going.add(row.agentId);
   }
   return rows;
 }

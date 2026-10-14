@@ -34,8 +34,9 @@ export type WorkerState = "live" | "done" | "failed" | "stopped";
 /**
  * A worker's line: what it's doing now (live), or how it ended; with what it answered, once it did. `watched`: the
  * worker's own messages, from its own stream (WorkerRow watches it, wherever it runs); else its sub-agent events'.
+ * `queued`: an earlier task of the same worker is still going, so this one waits (its steps would be that one's).
  */
-export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null): { state: WorkerState; text: string; output: WorkerOutput | null } {
+export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null, queued = false): { state: WorkerState; text: string; output: WorkerOutput | null } {
   const output = workerOutput(notice);
   if (part.state === "error") return { state: "failed", text: `Couldn't hand ${bot} to its worker`, output };
   const status = notice?.agent?.status ?? part.subagent?.status;
@@ -45,6 +46,7 @@ export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: 
     const done = [output?.checks === "passed" ? "checks passed" : output?.checks === "failed" ? "checks failed" : null, output?.saved ? "saved" : null].filter(Boolean);
     return { state: output?.checks === "failed" ? "failed" : "done", text: [`Updated ${bot}`, ...done].join(" · "), output };
   }
+  if (queued) return { state: "live", text: `Queued for ${bot}…`, output };
   const step = stepOf(watched ?? part.subagent?.messages ?? [], words);
   return { state: "live", text: `Updating ${bot}…${step ? ` ${step}` : ""}`, output };
 }

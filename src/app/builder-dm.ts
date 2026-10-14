@@ -47,6 +47,13 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   noticeGraceMs: 10 * 60_000,
   /** How often a queued worker turn looks at its worker while it hasn't started. */
   workerPollMs: 5_000,
+  /**
+   * How often it looks for camel-builder's run for the notification in the first `noticeSoonMs` after the worker ended
+   * (camelRun sends it as the worker's run ends; it's there within a second or two, a sweep's 15 s at worst), and so
+   * how much a one-bot task handed to its worker waits at most for the answer to start streaming.
+   */
+  noticePollMs: 1_000,
+  noticeSoonMs: 30_000,
   /** Questions a card shows (one select each, and a submit button: Discord allows 5 rows), and options per select. */
   questions: 4,
   options: 25,
@@ -921,7 +928,7 @@ export class BuilderDm {
   private async workerEnded(turn: TurnRow, signal: AbortSignal): Promise<boolean> {
     const { camelRun } = this.options;
     const worker = turn.worker!;
-    const pause = () => new Promise(resolve => setTimeout(resolve, BUILDER_DM_LIMITS.workerPollMs)).then(() => !signal.aborted);
+    const pause = (ms: number = BUILDER_DM_LIMITS.workerPollMs) => new Promise(resolve => setTimeout(resolve, ms)).then(() => !signal.aborted);
     while (!signal.aborted && worker.endedAt === undefined) {
       const record = await camelRun.requestOrNull(worker.agent, worker.request, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
       if (record && record.state !== "completed") {
@@ -951,7 +958,7 @@ export class BuilderDm {
         await this.save(turn);
         return false;
       }
-      if (!await pause()) return false;
+      if (!await pause(Date.now() - worker.endedAt! < BUILDER_DM_LIMITS.noticeSoonMs ? BUILDER_DM_LIMITS.noticePollMs : BUILDER_DM_LIMITS.workerPollMs)) return false;
     }
     return false;
   }
