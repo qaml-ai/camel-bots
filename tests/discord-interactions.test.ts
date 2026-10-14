@@ -50,6 +50,7 @@ let dispatched: Array<CommandEvent | InteractionEvent> = [];
 let dispatchImpl: (e: CommandEvent | InteractionEvent) => void | Promise<void> = (e) => {
   dispatched.push(e);
 };
+let reported: Array<Record<string, unknown>> = [];
 let slowDirectoryMs = 0;
 const slowDirectory = new Proxy(directory, {
   get(target, prop, receiver) {
@@ -69,6 +70,7 @@ const handler = createInteractionHandler({
   dispatch: (e) => dispatchImpl(e),
   routeBudgetMs: 300,
   onError: () => {},
+  report: (line) => reported.push(line),
 });
 const server = createServer(nodeListener(handler));
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -86,6 +88,7 @@ beforeEach(() => {
     dispatched.push(e);
   };
   slowDirectoryMs = 0;
+  reported = [];
 });
 
 async function post(interaction: object, { sign = true } = {}) {
@@ -563,4 +566,24 @@ test("member, role and channel selects: their ids as values, and resolved names 
   await until(() => dispatched.length === 1);
   const event = dispatched[0] as InteractionEvent;
   assert.deepEqual([event.customId, event.values, event.resolved], ["roles", ["400000000000000001"], { roles: { "400000000000000001": { id: "400000000000000001", name: "Gamer" } } }]);
+});
+
+test("an interaction that reaches us 2 s or more after Discord made it is reported with its age; a fresh one isn't", async () => {
+  // Discord drops one whose first response hasn't reached it 3 s after it was made, so its webhook never exists.
+  const made = Date.now() - 2500;
+  const late = command("mochi", "roll", [], { id: String(((BigInt(made) - 1420070400000n) << 22n) + 1n) });
+  assert.deepEqual((await post(late)).body, { type: 5 });
+  assert.equal(reported.length, 1);
+  const [line] = reported;
+  assert.equal(line!.type, "interaction_late");
+  assert.equal(line!.app, APP);
+  assert.equal(line!.interaction, late.id);
+  assert.equal(line!.status, 200);
+  assert.ok((line!.ageMs as number) >= 2500 && (line!.ageMs as number) < 4000, `ageMs ${line!.ageMs}`);
+  assert.ok((line!.ackMs as number) < 1000);
+  assert.equal(JSON.stringify(line).includes(late.token), false, "never the token");
+
+  reported = [];
+  await post(command("mochi", "roll"));
+  assert.deepEqual(reported, []);
 });

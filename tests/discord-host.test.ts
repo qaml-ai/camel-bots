@@ -5,7 +5,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
 import { checkFiles } from "../src/discord/files.ts";
 import { notAddedChannel } from "../src/discord/manage.ts";
-import { DiscordRest } from "../src/discord/rest.ts";
+import { DiscordApiError, DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -339,4 +339,51 @@ test("a layout message: sent with IS_COMPONENTS_V2 and its files; an edit keeps 
   fake.requests.length = 0;
   await assert.rejects(h.send(BOUND, { layout: [{ type: "text", content: "x" }], content: "both" } as never), refused(/invalid message: a layout message has no content/));
   assert.equal(fake.requests.length, 0);
+});
+
+test("a reply through an interaction's webhook Discord never knew is reported with the interaction's age and each try's time, then fails", async () => {
+  const reported: Array<Record<string, unknown>> = [];
+  const made = Date.now() - 400;
+  const command: BotEvent = {
+    kind: "command", bot: "mochi1", guild: GUILD, channel: EVENT_CHANNEL, user: { id: "300000000000000001", name: "Ana" }, at: made, name: "daily", options: {},
+    interaction: { id: String(((BigInt(made) - 1420070400000n) << 22n) + 1n), token: "tok-secret" },
+  };
+  const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event: command, report: line => reported.push(line) });
+  fake.handler = () => ({ status: 404, body: { code: 10015, message: "Unknown Webhook" } });
+  await assert.rejects(h.reply(command, "already claimed"), (e: unknown) => e instanceof DiscordApiError && e.code === 10015 && e.attempts.length === 4);
+  assert.equal(fake.requests.length, 4);
+  assert.equal(reported.length, 1);
+  const [line] = reported;
+  assert.equal(line!.type, "interaction_unknown_webhook");
+  assert.equal(line!.call, "reply");
+  assert.equal(line!.interaction, command.interaction.id);
+  assert.equal(line!.name, "daily");
+  assert.ok((line!.ageMs as number) >= 400 && (line!.ageMs as number) < 1500, `ageMs ${line!.ageMs}`);
+  const attempts = line!.attempts as number[];
+  assert.equal(attempts.length, 4);
+  assert.ok(attempts[3]! - attempts[0]! >= 1750, "250, 500 and 1000 ms apart");
+  assert.equal(JSON.stringify(line).includes("tok-secret"), false, "never the token");
+
+  // Discord catching up within the tries: answered, nothing reported. Another error: not reported either.
+  reported.length = 0;
+  let n = 0;
+  fake.handler = () => (n++ < 1 ? { status: 404, body: { code: 10015, message: "Unknown Webhook" } } : { body: { id: "900000000000000001" } });
+  const again = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event: command, report: line => reported.push(line) });
+  await again.reply(command, "already claimed");
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  await assert.rejects(again.reply(command, "more"), DiscordApiError);
+  assert.deepEqual(reported, []);
+});
+
+test("finalize reports an interaction's webhook Discord never knew", async () => {
+  const reported: Array<Record<string, unknown>> = [];
+  const command: BotEvent = {
+    kind: "command", bot: "mochi1", guild: GUILD, channel: EVENT_CHANNEL, user: { id: "300000000000000001", name: "Ana" }, at: Date.now(), name: "daily", options: {},
+    interaction: { id: snowflake(), token: "tok" },
+  };
+  fake.handler = () => ({ status: 404, body: { code: 10015, message: "Unknown Webhook" } });
+  const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event: command, report: line => reported.push(line) });
+  await assert.rejects(h.finalize({ ok: false }), DiscordApiError);
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0]!.call, "finalize");
 });
