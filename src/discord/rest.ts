@@ -296,7 +296,9 @@ export class DiscordRest {
       }
       // An interaction's webhook used right after its ack can reach Discord before the ack has: Unknown Webhook. Its
       // handler's first reply came 150-330 ms after the ack each time it happened. Nothing was sent, so a POST too is
-      // tried again; a token that really expired (15 minutes) costs these waits once.
+      // tried again; a token that really expired (15 minutes) costs these waits once. So does an interaction whose ack
+      // Discord never took (it reached Discord past 3 s: "The application did not respond"): its webhook never exists.
+      // The error's `attempts` help tell them apart (host.ts reports `interaction_unknown_webhook`).
       if (response.status === 404 && interaction && (body as { code?: unknown } | null)?.code === 10015 && attempt < UNKNOWN_WEBHOOK_RETRIES) {
         await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
         continue;
