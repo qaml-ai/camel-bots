@@ -164,6 +164,18 @@ export function modelWarnings(manifest: BotManifest | undefined, code: Record<st
   ];
 }
 
+/**
+ * What check and save warn of for a camel-app bot that shares a channel with another camel-app bot answering messages
+ * (`others`, their names): its `message` handler reads neither `forOtherBot` nor `mentionsBot`, so it would answer what
+ * is said to the other bot too. Code that names either is taken to choose (a moderation or logging bot reads everything
+ * on purpose, and is told so).
+ */
+export function crowdWarnings(handlers: string[] | undefined, code: Record<string, string>, others: string[]): string[] {
+  if (!others.length || !handlers?.includes("message")) return [];
+  if (Object.entries(code).some(([path, content]) => !path.endsWith(".md") && /\b(forOtherBot|mentionsBot)\b/.test(content))) return [];
+  return [`It shares a channel with ${others.join(", ")} (camel bots, one @camelBot): its message handler answers messages for them too. Start it with \`if (event.message.forOtherBot) return;\`, unless it should see every message (moderation, logging)`];
+}
+
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
@@ -847,7 +859,24 @@ export class Bots {
    * preview, which only needs it to run.
    */
   async check(bot: string, draft?: Draft) {
-    return this.checkDraft(draft ?? { files: await this.saved(bot), problems: [], ignored: [] });
+    const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
+    const checked = await this.checkDraft(files);
+    const warnings = [...(checked.warnings ?? []), ...crowdWarnings(checked.handlers, codeOf(files.files), await this.channelCompany(bot))];
+    return { ...checked, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /**
+   * The other released camel-app bots answering messages (their code has a `message` handler, or isn't known) in a
+   * channel a camel-app bot is in, by name: what crowdWarnings warns of.
+   */
+  async channelCompany(bot: string): Promise<string[]> {
+    const { rows } = await this.deps.db.query(`
+      select distinct d2.name from discord_bindings me join discord_bots d using (bot)
+      join discord_bindings o on o.guild = me.guild and o.bot <> me.bot and o.channels && me.channels
+      join discord_bots d2 on d2.bot = o.bot and d2.app is null
+      left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
+      where me.bot = $1 and d.app is null and r.version is not null and (v.handlers is null or 'message' = any(v.handlers)) order by d2.name`, [bot]);
+    return rows.map(row => row.name);
   }
 
   /** check, of a draft's files. */
@@ -1387,8 +1416,9 @@ export class Bots {
 
   /**
    * What the bot asks its servers for on Discord's screen (botPermissions): its newest version's manifest's, the one
-   * an install releases (or has released); on the shared app, Change Nickname too (its look in Discord). `on`: for
-   * that kind of app (an own app's install link while the bot is still on the shared app), else the one it runs on.
+   * an install releases (or has released); on the shared app, Change Nickname and Manage Webhooks too (its look in
+   * Discord). `on`: for that kind of app (an own app's install link while the bot is still on the shared app), else the
+   * one it runs on.
    */
   async permissions(bot: string, on?: "shared" | "own"): Promise<bigint> {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);

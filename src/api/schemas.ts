@@ -168,7 +168,7 @@ export const CheckResult = z.object({
   handlers: z.array(z.enum(HANDLERS)).optional()
     .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
-  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it"),
+  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it"),
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({

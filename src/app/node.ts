@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
@@ -252,6 +252,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
+  // Shared-app bots' webhook personas in servers with other camel bots (src/discord/personas.ts): they need the token
+  // vault (for the webhooks' tokens) and the public URL (Discord fetches bots' pictures from it).
+  const personas = directory instanceof PgBotDirectory && config.apps && config.web
+    ? new Personas({ db, rest, applicationId: config.discord.applicationId, vault: config.apps.vault, publicUrl: config.web.publicUrl, threads })
+    : undefined;
   const versions = new Versions(db);
   const schedules = new Schedules(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
@@ -287,7 +292,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
     agents,
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
@@ -297,7 +302,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return (await apps.client(app)).rest;
   };
   turns = new Turns({
-    db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
+    db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(personas ? { personas } : {}), ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });

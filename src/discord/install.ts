@@ -15,8 +15,8 @@
  * Interaction responses (slash commands, buttons) need none of these. Nothing to manage, mention @everyone or roles,
  * or attach files.
  *
- * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname, for its look in Discord). A bot whose
- * manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
+ * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname and Manage Webhooks, for its look in
+ * Discord). A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
  * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, and one with `manageChannels`
  * MANAGE_CHANNEL_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
  */
@@ -61,10 +61,11 @@ export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissi
 
 /**
  * What a bot on the shared app adds: Change Nickname, so the app can take on the server's identity bot's name there
- * (its server profile, server-profiles.ts; the picture, banner and bio need no permission). Usually granted already,
- * to @everyone, by Discord's defaults.
+ * (its server profile, server-profiles.ts; the picture, banner and bio need no permission; usually granted already, to
+ * @everyone, by Discord's defaults), and Manage Webhooks, so in a server with several camel bots each posts under its
+ * own name and picture (personas.ts).
  */
-export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME;
+export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
 export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean } | null | undefined, options: { sharedApp?: boolean } = {}): bigint {
@@ -79,6 +80,7 @@ export function permissionNames(permissions: bigint): string[] {
     [Permissions.CREATE_PRIVATE_THREADS, "Create Private Threads"], [Permissions.KICK_MEMBERS, "Kick Members"], [Permissions.BAN_MEMBERS, "Ban Members"],
     [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_NICKNAMES, "Manage Nicknames"], [Permissions.MANAGE_ROLES, "Manage Roles"],
     [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
+    [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }

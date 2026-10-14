@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
@@ -45,6 +45,8 @@ export interface DispatcherOptions {
   discord: {
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
+    /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
+    personas?: Personas;
   };
   internalSecret: string;
   pool?: CodeExecutor;
@@ -261,7 +263,8 @@ export class Dispatcher {
     if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
-    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities, modals, log });
+    const { personas: _, ...shared } = this.options.discord;
+    return new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {

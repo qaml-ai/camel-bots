@@ -29,13 +29,13 @@ Await each call before the next (or use `transaction`): calls run one at a time.
 - Messages reach a bot only with a `message` handler: one of slash commands alone gets no events (nor Activity rows)
   for its channels' chat, its DMs or replies to it. In its channels it gets every message, so one that should answer
   only when addressed checks `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM).
-- **Several camel bots in one server (the shared camel app).** They are all one Discord user, @camelBot, so an
+- **Several camel bots in one server (the shared camel app).** They are one Discord user, @camelBot, so an
   @mention alone can't say which: `mentionsBot` is true for one bot only. A message is a bot's when it starts with its
   name or prefix (`@camelBot mochi roll`, `mochi, roll`, `m!roll`) or replies to its message. A bare `@camelBot hi` is
   the one bot that could answer it (bots with a `message` handler, those in the channel first); of several, the last
   to post in that channel (or the thread's parent), else the first added to the server. Every other bot in the
-  channel still gets the message, with `mentionsBot: false` and `forOtherBot: true`. A bot that answers every message
-  in its channel (a chat bot) skips those, or two of them in one channel both answer everything:
+  channel still gets it, with `mentionsBot: false` and `forOtherBot: true`. A bot answering messages starts its
+  `message` handler with this (another may join later), unless it must see every message (moderation, logging):
 
   ```js
   async message(event, ctx) {
@@ -44,8 +44,9 @@ Await each call before the next (or use `transaction`): calls run one at a time.
   }
   ```
 
-  Under its own app a bot has its own @name, and `forOtherBot` is never set. On either app, `forOtherBot` is absent
-  when the server has only this bot.
+  There each bot's channel messages show its own name and picture; `ctx.reply` starts with a link to the message, not
+  a Discord reply. Under its own app a bot has its own @name and no `forOtherBot`; on either app it's absent when the
+  server has only this bot.
 - **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and the like happen
   when called, and stay done if the handler then throws (or, rarely, its writes can't be saved). Write first, then
   reply, when the reply announces a write ("Saved!"). An event whose save fails isn't run again.

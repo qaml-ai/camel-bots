@@ -106,9 +106,9 @@ export async function routeReaction(directory: BotDirectory, appUserId: Snowflak
   const direct = bots.some((b) => b.channels.includes(raw.channel_id));
   const parent = !direct && threads ? await threads.parentOf(raw.channel_id) : null;
   const bound = bots.filter((b) => b.channels.includes(raw.channel_id) || (parent !== null && b.channels.includes(parent)));
-  // The bot that sent the message hears its reactions wherever it is (a role menu in a channel it made). An add says
-  // who wrote the message: only the app's own messages are any bot's.
-  const ask = bound.length < bots.length && (raw.message_author_id === undefined || raw.message_author_id === appUserId);
+  // The bot that sent the message hears its reactions wherever it is (a role menu in a channel it made). Its author
+  // doesn't settle it: a bot's persona's messages (personas.ts) are by a webhook of the app's, so the ledger is asked.
+  const ask = bound.length < bots.length;
   const author = ask ? await directory.sentBy(raw.channel_id, raw.message_id) : null;
   return bots.filter((b) => bound.includes(b) || b.bot.id === author).map((b) => reactionEvent(b.bot.id, action, raw));
 }

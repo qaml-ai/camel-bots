@@ -514,10 +514,10 @@ export class Gateway extends EventEmitter {
   }
 }
 
-/** Whether a role's permissions (Discord's decimal string) let a member change its own name. */
+/** Whether a role's permissions (Discord's decimal string) let a member change its own name, or make webhooks (personas.ts). */
 function letsChangeName(permissions: unknown): boolean {
   if (typeof permissions !== "string" || !/^\d+$/.test(permissions)) return false;
-  return (BigInt(permissions) & (Permissions.CHANGE_NICKNAME | Permissions.ADMINISTRATOR)) !== 0n;
+  return (BigInt(permissions) & (Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS | Permissions.ADMINISTRATOR)) !== 0n;
 }
 
 /** What names a dispatch: its shard session's id and its sequence number (gateway events have no id of their own). */
@@ -541,9 +541,9 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
- * (visibility.ts). A role update that could let the app change its name there (Change Nickname or Administrator), the
- * app's own member update and GUILD_CREATE tell the directory its roles may have changed (`rolesChanged`: a name
- * Discord refused is tried again).
+ * (visibility.ts). A role update that could let the app change its name or make webhooks there (Change Nickname,
+ * Manage Webhooks or Administrator), the app's own member update and GUILD_CREATE tell the directory its roles may have
+ * changed (`rolesChanged`: a name or a persona's webhook Discord refused is tried again).
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;

@@ -8,7 +8,7 @@
 import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
-import type { BotDirectory, DiscordRest } from "../discord/index.ts";
+import { DiscordRest, replyLine, type BotDirectory, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
@@ -27,6 +27,8 @@ export interface TurnsOptions {
   /** A bot's Discord REST client: the shared app's, or its own app's. */
   discord: (bot: string) => Promise<DiscordRest>;
   directory: BotDirectory;
+  /** Shared-app bots' personas (src/discord/personas.ts): their answers in servers with other camel bots go under their own names. */
+  personas?: Personas;
   tickMs?: number;
   /** Delivered turns are kept this long for the activity view. */
   keepDays?: number;
@@ -53,6 +55,19 @@ interface TurnRow {
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
   outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null;
+}
+
+/** The server of the channel a turn streams into: the event's, or (another channel of the bot's) Discord's answer. */
+function guildOf(row: TurnRow, rest: Pick<DiscordRest, "get">): Snowflake | null | (() => Promise<Snowflake | null>) {
+  const channel = row.stream?.target.channel;
+  if (!channel || channel === row.channel) return row.guild;
+  return () => rest.get<{ guild_id?: Snowflake }>(`/channels/${channel}`).then(raw => raw.guild_id ?? null, () => null);
+}
+
+/** A reply's line naming the message it answers, for a persona's answer (which can't be a Discord reply). */
+function replyOf(row: TurnRow): { replyLine?: string } {
+  const target = row.stream?.target;
+  return target?.kind === "reply" && target.replyTo && row.guild ? { replyLine: replyLine(row.guild, target.channel, target.replyTo, row.user_id) } : {};
 }
 
 /** How an ended request reads to the bot: its phase, text, and the stop or error. */
@@ -229,6 +244,7 @@ export class Turns {
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
     return new TurnStream({
       bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream,
+      ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),

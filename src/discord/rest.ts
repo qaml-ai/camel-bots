@@ -36,6 +36,11 @@ export interface RequestOptions {
   files?: Array<{ name: string; data: Uint8Array; contentType: string }>;
   /** What the server's audit log says the action was for (X-Audit-Log-Reason). */
   reason?: string;
+  /**
+   * A webhook of the app's own (personas.ts), not an interaction's: its Unknown Webhook means deleted, not "the ack
+   * hasn't reached Discord yet", so it isn't tried again.
+   */
+  ownWebhook?: boolean;
 }
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
@@ -299,7 +304,7 @@ export class DiscordRest {
       // tried again; a token that really expired (15 minutes) costs these waits once. So does an interaction whose ack
       // Discord never took (it reached Discord past 3 s: "The application did not respond"): its webhook never exists.
       // The error's `attempts` help tell them apart (host.ts reports `interaction_unknown_webhook`).
-      if (response.status === 404 && interaction && (body as { code?: unknown } | null)?.code === 10015 && attempt < UNKNOWN_WEBHOOK_RETRIES) {
+      if (response.status === 404 && interaction && !options.ownWebhook && (body as { code?: unknown } | null)?.code === 10015 && attempt < UNKNOWN_WEBHOOK_RETRIES) {
         await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
         continue;
       }
