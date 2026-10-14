@@ -809,6 +809,18 @@ export class Bots {
     return { saved, files: Object.keys(files).sort() };
   }
 
+  /**
+   * What runs live, read now: the released version (null: never released) and whether it has the saved code. The
+   * person can publish in the app at any time, so camel-builder says what is live from this, not from memory (#215).
+   */
+  async live(bot: string): Promise<{ releasedVersion: number | null; savedIsLive: boolean }> {
+    const { rows: [row] } = await this.deps.db.query(`
+      select r.version, v.source_hash is not null and v.source_hash = b.saved_hash as same
+      from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
+      where b.bot = $1`, [bot]);
+    return { releasedVersion: row?.version ?? null, savedIsLive: !!row?.same };
+  }
+
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
   async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[] } | { ok: false; problems: BundleError["problems"] }> {
     try {
@@ -1045,7 +1057,7 @@ export class Bots {
     const names = (list: string[]) => list.length ? list.slice(0, 10).map(entry => `"${entry}"`).join(", ") + (list.length > 10 ? `, and ${list.length - 10} more` : "") : "none";
     return manifest => [
       `No schedule or alarm named "${name}" is set in the preview.`,
-      fired ? `One of that name went off already (run ${fired.seq}${fired.auto ? ", by itself when due" : ""}): an alarm fires once, so preview what sets it again first.` : "",
+      fired ? `One of that name went off already (run ${fired.seq}${fired.auto ? ", by itself when due" : ", by hand"}): an alarm fires once, so preview what sets it again first.` : "",
       `Set now: ${names(pending.map(entry => entry.name))}; in the manifest: ${names(manifest)}.`,
       fired ? "" : "An alarm the code sets (ctx.schedule.at) exists only once a preview ran the code that sets it, under the name it gives.",
     ].filter(Boolean).join(" ");

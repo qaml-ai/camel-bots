@@ -132,6 +132,10 @@ const MAX_BOTS = 100;
 const MAX_CHANNELS = 10;
 const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
 /** A bot's channel as its tools show it: without whether camel's app is in its server, which `installs` says per app. */
+/** What runs live, in save's result: read at the save, so camel-builder says it from there, not from memory (#215). */
+const liveOf = ({ releasedVersion, savedIsLive }: { releasedVersion: number | null; savedIsLive: boolean }) => releasedVersion === null
+  ? { releasedVersion, said: "Never released: no version of this bot runs live" }
+  : { releasedVersion, said: savedIsLive ? `Version ${releasedVersion} runs live, with this saved code` : `Version ${releasedVersion} runs live; this saved code isn't in it until it is published` };
 const channelOf = ({ camelInstalled: _, ...binding }: z.infer<typeof S.Binding>) => binding;
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
@@ -1698,7 +1702,7 @@ export class Builder {
       // camelRun's project publish: the draft at /bot snapshotted, read at the snapshot, checked, and stored as the
       // saved code. What was checked is exactly what is saved, whatever the agent writes meanwhile.
       save: publishTool({
-        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message).",
+        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save.",
         project: identity => this.openDraft(identity),
         // The check's handlers and the files it read go on to store: nothing is worked out twice.
         validate: async files => {
@@ -1710,12 +1714,13 @@ export class Builder {
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
           const { draft, handlers, warnings } = checked!;
-          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version), handlers, ...(warnings ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          const saved = await bots.saveDraft(found.id, draft.files, version);
+          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), handlers, ...(warnings ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -1754,7 +1759,11 @@ export class Builder {
             ids.push((await bots.uploadPreviewFile(owner, found.id, { name: file.path.split("/").pop()!, contentType, data, ...(file.voice ? { voiceSeconds: file.voice } : {}) })).id);
           }
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, { draft: await this.drafts.read(found.id), actor: "builder" });
-          return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) };
+          return {
+            bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
+            // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
+            ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
+          };
         },
       }),
       preview_data: tool({

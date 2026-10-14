@@ -215,6 +215,8 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   const before = (await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt;
   const tick = await tool("preview", { bot: "timer", kind: "schedule", schedule: "tick" });
   assert.equal(tick.actions[0].message.content, "fired tick null once=false");
+  // Said to be by hand (#216): it shows the handler, not that it goes off by itself.
+  assert.match(tick.firedByHand, /not that it goes off by itself/);
   assert.ok((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt >= before);
   assert.equal((await tool("preview", { bot: "timer", kind: "schedule", schedule: "daily" })).actions[0].message.content, "fired daily null once=false");
   assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "nope" }),

@@ -523,7 +523,8 @@ declare module "camel-bots" {
       every(name: string, every: string | number, data?: Json): Promise<void>;
       /**
        * Fire once (a reminder, a timeout): at a Date or ISO-8601 time, or after a delay in ms; 1 s to a year ahead, to
-       * the second (a past time is refused); 200 pending at most. `data`: JSON, 4 KB at most. The event has `once: true`
+       * the second (a past time is refused); 200 pending at most. A number is always a delay: a deadline you worked out
+       * (`Date.now() + ms`) goes in as `new Date(deadline)`. `data`: JSON, 4 KB at most. The event has `once: true`
        * and `data`. A handler that fails is not retried.
        */
       at(name: string, when: Date | string | number, data?: Json): Promise<void>;

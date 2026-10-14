@@ -243,7 +243,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, { ...ctx, values: asked.values })));
   if (asked.kind === "schedule") {
     const schedule = mockRuns.schedules(id, entry.kind).find((candidate) => candidate.name === asked.schedule);
-    if (!schedule) return finish({ outcome: { ok: false, error: `No schedule or alarm named "${asked.schedule}": the bot hasn't set it, and its manifest has none`, reason: "request", wallMs: 0, logs: [] }, actions: [] });
+    if (!schedule) return finish({ outcome: { ok: false, error: `No schedule or alarm named "${asked.schedule}": the bot hasn't set it (an alarm goes once it fires, by hand or by itself), and its manifest has none`, reason: "request", wallMs: 0, logs: [] }, actions: [] });
     mockRuns.ran(id, schedule.name);
     return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: `⏰ Daily roll: 🎲 **${1 + Math.floor(Math.random() * 20)}**` } }]));
   }

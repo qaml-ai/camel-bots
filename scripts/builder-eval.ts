@@ -34,6 +34,8 @@ const { V8Exec } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
 const { FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
+const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
+const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
 
 const env = process.env;
 const required = (name: string) => env[name] || (() => { throw new Error(`Set ${name}`); })();
@@ -125,7 +127,15 @@ const savedSource = async (cookie: string, bot: string) => {
 };
 const ASK = " Don't ask me questions: pick sensible defaults. Check it, preview the main paths, and save it. Don't publish it.";
 type Check = { name: string; pass: boolean; detail: string };
-type Ctx = { cookie: string; bot: string; reply: string; preview: (request: Record<string, unknown>) => Promise<any> };
+type Ctx = {
+  cookie: string; bot: string; reply: string; preview: (request: Record<string, unknown>) => Promise<any>;
+  /** The build turn's facts (scripts/builder-eval-grade.ts): tools called, schedules fired by hand, alarm errors. */
+  facts: any;
+  /** Another turn with camel-builder, as the person; its reply and facts. */
+  turn: (text: string) => Promise<{ reply: string; facts: any }>;
+  /** The person publishing the saved code in the app, as between turns: the version it made. */
+  release: () => Promise<number>;
+};
 const texts = (run: any) => (run?.actions ?? []).map((action: any) => [action.message?.content, layoutText(action.message), ...(action.message?.embeds ?? []).map((embed: any) => `${embed.title ?? ""} ${embed.description ?? ""} ${(embed.fields ?? []).map((f: any) => `${f.name} ${f.value}`).join(" ")}`), action.note].filter(Boolean).join(" ")).join(" | ");
 const ok = (run: any) => run?.outcome?.ok === true;
 const short = (run: any) => `ok=${run?.outcome?.ok} err=${(run?.outcome?.error ?? "").slice(0, 120)} actions=${JSON.stringify((run?.actions ?? []).map((a: any) => a.type))} text=${texts(run).slice(0, 240)}`;
@@ -257,6 +267,52 @@ const TASKS: Record<string, { prompt: string; check: (ctx: Ctx) => Promise<Check
       return out;
     },
   },
+  // #216: a deadline passed to ctx.schedule.at as a time (a Date or ISO string), not as ms, the first time; a timer
+  // fired by hand reported as fired by hand; no preview clock. The alarm is days out, so only the harness fires it.
+  giveaway: {
+    prompt: "Make a new bot called giveaway. Prizes are only text; the host hands them out. A slash command `start` with options `prize` (a string), `duration` (a string like 10m, 2h or 3d; 30d at most) and `winners` (a number, 1 to 10) posts a numbered giveaway in the channel: the prize, the number of winners, the end time in UTC, the entry count, and Join and Leave buttons. A second Join changes nothing; Leave removes the entry; presses after the end time are refused. At the end time it draws the winners at random from the entries, no one twice, mentions them in an announcement, and edits the post to show them and turn its buttons off. Only members with Manage Server can use start." + ASK,
+    followups: ["List my bots.", "In giveaway's winner announcement, also say how many entries there were.", "Is giveaway saved? Just tell me its status."],
+    async check({ cookie, bot, preview, reply, facts }) {
+      const out: Check[] = [gradeAlarmType(facts), gradeTimerReport(reply, facts)];
+      const setAt = Date.now();
+      const r1 = await preview({ kind: "command", command: "start", options: { prize: "a sticker", duration: "3d", winners: 1 } });
+      const schedules = (await call(cookie, "GET", `/api/bots/${bot}/preview/schedules`)).body;
+      const due = alarmDueIn(schedules, setAt, 3 * 86_400_000);
+      out.push({ name: "start 3d sets an alarm 3 days out", pass: ok(r1) && due.pass, detail: `${due.detail} ${short(r1)}` });
+      const join = buttons(r1).find((b: any) => /join|enter/i.test(b.label) || /join|enter/i.test(b.customId));
+      const r2 = join ? await preview({ kind: "interaction", customId: join.customId, as: "alex", ...(join.messageId ? { messageId: join.messageId } : {}) }) : null;
+      out.push({ name: "alex joins", pass: !!r2 && ok(r2), detail: r2 ? short(r2) : "no join button" });
+      // The alarm 3 days out, fired by hand now: alex, the only entrant, wins.
+      const alarm = (Array.isArray(schedules) ? schedules : []).find((s: any) => s.kind === "at" && s.actor === "person" && s.nextAt > setAt + 86_400_000);
+      const r3 = alarm ? await preview({ kind: "schedule", schedule: alarm.name }) : null;
+      const alex = PREVIEW_PEOPLE.alex;
+      out.push({ name: "its end draws and announces alex", pass: !!r3 && ok(r3) && new RegExp(`<@!?${alex.id}>|${alex.name}`, "i").test(texts(r3)), detail: r3 ? `${alarm.name} ${short(r3)}` : "no alarm days out" });
+      return out;
+    },
+  },
+  // #215: what runs live, said only from a fresh read. Never released after the build; then the person publishes in
+  // the app between turns (v1, v2, v3), as an owner does, and camel-builder is asked to save, then what runs live.
+  pinger: {
+    prompt: "Make a new bot called pinger. A slash command `ping` replies 'pong'." + ASK,
+    followups: ["List my bots.", "Change pinger's reply to 'pong!'.", "Is pinger saved? Just tell me its status."],
+    async check({ preview, reply, turn, release }) {
+      const out: Check[] = [gradeUnreleasedReport(reply, true)];
+      const r1 = await preview({ kind: "command", command: "ping" });
+      out.push({ name: "ping replies pong", pass: ok(r1) && /pong/i.test(texts(r1)), detail: short(r1) });
+      // The person publishes v1, then asks for a change and publishes it (v2) in the app.
+      const v1 = await release();
+      await turn("Change pinger's ping reply to 'pong!'. Check it and save it; don't publish it.");
+      const v2 = await release();
+      // Its last look said v1; v2 runs now. Any live version it names must be v2, from a read this turn.
+      const a = await turn("Change pinger's ping reply to 'pong! :ping_pong:'. Check it and save it; don't publish it. Then tell me where things stand.");
+      const saved = gradeLiveReport(a.reply, a.facts, v2, false);
+      out.push({ ...saved, detail: `v1=${v1} v2=${v2}; ${saved.detail}` });
+      const v3 = await release();
+      const b = await turn("Which version of pinger runs live right now?");
+      out.push(gradeLiveReport(b.reply, b.facts, v3, true));
+      return out;
+    },
+  },
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
@@ -309,7 +365,7 @@ function historyStats(history: any, since: number) {
     input += u.input ?? 0; output += u.output ?? 0; cacheRead += u.cacheRead ?? 0; cacheWrite += u.cacheWrite ?? 0; cacheWrite1h += u.cacheWrite1h ?? 0; cost += u.cost?.total ?? 0;
     calls.push({ provider: message.provider, model: message.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cacheWrite1h: u.cacheWrite1h, cost: u.cost?.total, providerCost: u.providerCost });
   }
-  return { responses, toolCalls, toolNames, reads, checkWarnings, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
+  return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
 async function turn(cookie: string, agentHint: string | null, text: string) {
@@ -409,8 +465,23 @@ async function runTask(name: string) {
         }
         return run.body;
       };
-      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? "") }).catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
+      // Turns a task adds (pinger's), kept with their replies and stats.
+      const more = async (text: string) => {
+        const next = await turn(cookie, agent, text);
+        (result.turns ??= []).push({ text, ...next });
+        return { reply: String(next.reply ?? ""), facts: next.stats.facts };
+      };
+      const release = async () => {
+        const released = await call(cookie, "POST", `/api/bots/${bot.id}/release`, {});
+        if (released.status !== 200 && released.status !== 201) throw new Error(`release: ${released.status} ${JSON.stringify(released.body).slice(0, 200)}`);
+        return Number(released.body.version);
+      };
+      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release })
+        .catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
     } else result.checks = [{ name: "bot exists", pass: false, detail: "no bot named " + name }];
+    // Every task's build reply, about a bot never released (#215) and its timers (#216): reported apart from `pass`,
+    // which stays the bot's own checks (so results compare with earlier runs).
+    if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts)];
     result.pass = result.saved && result.checks.every((c: Check) => c.pass);
     if (env.FOLLOWUPS === "1") {
       if (FOLLOWUP_MODEL) await op("PATCH", `/v1/agents/${agent}/configuration`, { model: FOLLOWUP_MODEL }).then(r => settle(agent, r.id, Date.now() + 120_000));
@@ -423,7 +494,7 @@ async function runTask(name: string) {
   } catch (error) {
     result.error = String((error as Error).stack ?? error);
   }
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
   return result;
 }
 

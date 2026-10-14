@@ -730,7 +730,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
   // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
   const savedNow = (await tool("save", {})).value;
-  assert.deepEqual(savedNow, { bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"] });
+  // It says what runs live, read at the save (#215): the person may have published since camel-builder last looked.
+  assert.deepEqual(savedNow, {
+    bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"],
+    live: { releasedVersion: 3, said: "Version 3 runs live; this saved code isn't in it until it is published" },
+  });
   assert.deepEqual(published().map(snapshot => snapshot.seq), [volume.seq]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
@@ -773,14 +777,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
   assert.equal(agent.mounts[0].volumeId, oldDraft);
+  // The rollback made v5's code the draft: saved as it is, it is the code that runs live.
+  assert.deepEqual((await tool("save", {})).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
   // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
   edit("lib/ask.ts", "export const ask = (ctx: { ai(options: object): unknown }) => ctx.ai({ prompt: \"hi\", model: \"openai/gpt-5\" });");
   const ignoredModel = ["ctx.ai's model option (in lib/ask.ts) is ignored: camel chooses the model every bot's AI runs on"];
   const builderChecked = (await tool("check", { bot: bot.id })).value;
   assert.deepEqual([builderChecked.ok, builderChecked.warnings], [true, ignoredModel]);
   const savedAsk = (await tool("save", {})).value;
-  assert.deepEqual([savedAsk.saved, savedAsk.warnings], [true, ignoredModel]);
-  assert.equal(published().length, 2);
+  assert.deepEqual([savedAsk.saved, savedAsk.warnings, savedAsk.live.releasedVersion], [true, ignoredModel, 5]);
+  assert.equal(published().length, 3);
   // Another user's agent, a per-bot agent, or another bot: refused.
   assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
   assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
