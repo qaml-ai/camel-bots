@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
 import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { WORKER_INSTRUCTIONS } from "../src/api/bot-workers.ts";
 import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
 import { PROFILE_LIMITS } from "../src/discord/index.ts";
 
@@ -155,6 +156,13 @@ test("the system prompt fits a definition's 32,000 characters: the SDK's types a
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
+});
+
+test("the builder and its workers are told a bot gets every message in its channels, and to check mentionsBot", () => {
+  // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot.
+  const said = /In its channels it gets every message, so one that should answer\s+only when addressed checks `event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
+  assert.match(BUILDER_INSTRUCTIONS, said);
+  assert.match(WORKER_INSTRUCTIONS, said);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
