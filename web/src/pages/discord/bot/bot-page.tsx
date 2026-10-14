@@ -195,7 +195,8 @@ function Page({ bot }: { bot: Bot }) {
 
 /**
  * The header's actions, as the classic header had them: Add to Discord always (disabled, saying why, until the bot has a
- * command or a release), and once it's in Discord, Publish changes with their count, or Up to date. Add to Discord goes
+ * command or a release), Publish changes with their count whenever it's published and its saved code is ahead (in a
+ * channel or not: "saved but not published" was the trap nearly everyone hit), and once it's in Discord, Up to date. Add to Discord goes
  * straight to Discord's own screen, which picks the server and the channel; a bot under its own Discord app picks here
  * unless its app has a client secret (we need it for that screen's code grant).
  */
@@ -223,7 +224,7 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
           <TooltipContent>Ready to add once camel-builder gives it a command</TooltipContent>
         </Tooltip>
       )}
-      {inDiscord && pending ? (
+      {bot.releasedVersion !== null && pending ? (
         <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
           <Rocket />
           <span className="max-sm:hidden">Publish changes</span>
@@ -266,7 +267,7 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
     <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
       <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
       <p className="min-w-[200px] flex-1">
-        {bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it. Add it to a server and pick its channel.
+        {bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.
       </p>
       <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
         {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}

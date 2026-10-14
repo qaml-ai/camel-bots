@@ -82,6 +82,10 @@ From a push to the deploy finishing, as medians of recent main runs:
 - tests/discord-gateway.test.ts, "identify spacing": it timed READY coming back rather than the identify going out. A
   slow first READY put the two READYs 129 ms apart against a 200 ms interval. Now it times when the queue releases
   each identify.
+- web/e2e/discord-chat-draws.spec.ts, "a picture drawn for a bot on its own app" (found running the suite, 2026-10-14):
+  it opened the page again as soon as the reply's last words showed. The mock keeps a turn once it ends, 30 ms later,
+  so on a busy machine the page came back without it (7 of 24 runs at 6 workers, on main too). It now waits for the
+  chat to be ready first; 24 of 24 passed.
 - web/e2e/discord-bot-tabs.spec.ts, "Channels: a second click on ×": the mock answered the removal (180-400 ms) before
   the test clicked the row again, so the row was gone. The mock now holds that removal until the second click.
 - web/e2e/discord-chat.spec.ts, the token cards: the tests filled in a token and then pressed Enter. The field checks

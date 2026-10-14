@@ -482,10 +482,10 @@ test("publishing waits on the person's click in the DM: a card, approved as them
   camelRun.tool(agent.id, resumed, "publish_bot", { bot: bot.id });
   await camelRun.say(agent.id, resumed, "dice is live, version 1.");
   camelRun.end(agent.id, resumed, { reply: "dice is live, version 1." });
-  await until(() => posts("ana").some(request => /is live\. Add it to a server/.test(request.body.content)), 8000);
-  const offer = posts("ana").find(request => /is live\. Add it to a server/.test(request.body.content))!;
-  assert.equal(offer.body.content, "**@dice** is live. Add it to a server, or run `/camel add bot:dice` in your server.");
-  assert.deepEqual(offer.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/${bot.id}/add` });
+  await until(() => posts("ana").some(request => /is live, but it only answers in the channels/.test(request.body.content)), 8000);
+  const offer = posts("ana").find(request => /is live, but it only answers in the channels/.test(request.body.content))!;
+  assert.equal(offer.body.content, "**@dice** is live, but it only answers in the channels it's added to. Add it to one, or run `/camel add bot:dice` in your server.");
+  assert.deepEqual(offer.body.components[0].components[0], { type: 2, label: "Add to a channel", style: 5, url: `${publicUrl}/bots/${bot.id}/add` });
   assert.ok(posts("ana").some(request => contentOf("ana", request).content === "dice is live, version 1."));
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended");
 });
@@ -559,7 +559,7 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
     content: `${card.body.content}\n✅ Published version 1 by Ana`, components: [], allowed_mentions: { parse: [] },
   });
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 1);
-  await until(() => posts("ana").some(request => request.body.content === "**@tally** is live. Add it to a server, or run `/camel add bot:tally` in your server."), 8000);
+  await until(() => posts("ana").some(request => request.body.content === "**@tally** is live, but it only answers in the channels it's added to. Add it to one, or run `/camel add bot:tally` in your server."), 8000);
   // Clicked again: already published.
   const again = await interact("ana", `cb:p:${bot.id}`, {}, { content: card.body.content });
   await until(() => rest.find("PATCH", `/webhooks/${APP}/${again.token}/messages/@original`).length === 1);

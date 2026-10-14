@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { liveBar } from "./live-bar";
+
+const binding = { guildId: "1", guildName: "Dice Goblins", channelId: "2", channelName: "tavern" };
+const bot = (over: Partial<Parameters<typeof liveBar>[0]> = {}) => ({ status: "live" as const, releasedVersion: 2, bindings: [binding], app: null, ...over });
+
+describe("liveBar", () => {
+  it("offers Publish while saved changes aren't live", () => {
+    expect(liveBar(bot(), { pending: 1, commands: 1 })).toEqual({ text: "has a change not live yet: Discord still runs version 2.", action: "publish" });
+    expect(liveBar(bot({ bindings: [] }), { pending: 3, commands: 1 })?.text).toBe("has 3 changes not live yet: Discord still runs version 2.");
+  });
+  it("offers Publish for a bot never published, once it has a command", () => {
+    expect(liveBar(bot({ status: "draft", releasedVersion: null, bindings: [] }), { pending: 0, commands: 2 })?.action).toBe("publish");
+    expect(liveBar(bot({ status: "draft", releasedVersion: null, bindings: [] }), { pending: 0, commands: 0 })).toBeNull();
+  });
+  it("then Add to a channel while it's live in none", () => {
+    expect(liveBar(bot({ bindings: [] }), { pending: 0, commands: 1 })).toEqual({ text: "is live, but in no channel, so it answers nobody yet.", action: "add" });
+  });
+  it("says nothing when it's live as saved and in a channel, paused, or its own app isn't ready", () => {
+    expect(liveBar(bot(), { pending: 0, commands: 1 })).toBeNull();
+    expect(liveBar(bot({ status: "paused" }), { pending: 2, commands: 1 })).toBeNull();
+    expect(liveBar(bot({ app: { status: "needs_token" } as never }), { pending: 2, commands: 1 })).toBeNull();
+  });
+});

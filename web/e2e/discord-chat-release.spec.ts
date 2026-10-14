@@ -34,15 +34,15 @@ test("a save offers Publish vN with what changed; publishing a bot in no channel
   await first.getByRole("button", { name: "Details" }).click();
   await expect(first.getByText("bot.ts added")).toBeVisible();
 
-  // The click is the approval: published, and, in no channel yet, it offers Add to Discord.
+  // The click is the approval: published, and, in no channel yet, it offers Add to a channel.
   await publish.click();
   await expect(publish).toHaveCount(0);
-  const offer = page.getByText("@penny is published. Add it to Discord?");
+  const offer = page.getByText("@penny is published. Add it to a channel?");
   await expect(offer).toBeVisible();
 
   // Discord's own screen, in a new tab; the chat sees the bot arrive and the card goes.
   const card = page.getByRole("region", { name: "Add @penny to Discord" });
-  const [discord] = await Promise.all([context.waitForEvent("page"), card.getByRole("button", { name: "Add to Discord" }).click()]);
+  const [discord] = await Promise.all([context.waitForEvent("page"), card.getByRole("button", { name: "Add to a channel" }).click()]);
   await expect(discord).toHaveURL(/\/mock-discord\/install\?bot=bot_penny/);
   await discord.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
   await discord.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#tavern" });
@@ -61,12 +61,12 @@ test("Not now closes a card: Publish until the next save, Add to Discord for goo
 
   await ask(page, "@penny add a rules command", /Done: @penny has/);
   await page.getByRole("button", { name: /^Publish v\d+$/ }).click();
-  await expect(page.getByText("@penny is published. Add it to Discord?")).toBeVisible();
+  await expect(page.getByText("@penny is published. Add it to a channel?")).toBeVisible();
   await page.getByRole("region", { name: "Add @penny to Discord" }).getByRole("button", { name: "Not now" }).click();
-  await expect(page.getByText("@penny is published. Add it to Discord?")).toHaveCount(0);
+  await expect(page.getByText("@penny is published. Add it to a channel?")).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
-  await expect(page.getByText("@penny is published. Add it to Discord?")).toHaveCount(0);
+  await expect(page.getByText("@penny is published. Add it to a channel?")).toHaveCount(0);
 });
 
 test("a bot already in Discord: Publish vN, and nothing after", async ({ page }) => {
@@ -77,5 +77,17 @@ test("a bot already in Discord: Publish vN, and nothing after", async ({ page })
   await expect(card.getByText("Version 2 is live right now. Version 3 adds /mochi help.")).toBeVisible();
   await card.getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(card).toHaveCount(0);
-  await expect(page.getByText("@mochi is published. Add it to Discord?")).toHaveCount(0);
+  await expect(page.getByText("@mochi is published. Add it to a channel?")).toHaveCount(0);
+});
+
+test("the bar above the message box: changes not live with Publish until published, then Add to a channel while in none", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi add a help command", /Done: @mochi has/);
+  const bar = page.getByRole("status", { name: "@mochi in Discord" });
+  await expect(bar).toContainText(/@mochi has (a change|\d+ changes) not live yet: Discord still runs version 2\./);
+  // Not now on the card leaves the bar: it stays until it's live.
+  await page.getByRole("region", { name: "Publish @mochi" }).getByRole("button", { name: "Not now" }).click();
+  await expect(bar).toBeVisible();
+  await bar.getByRole("button", { name: "Publish" }).click();
+  await expect(bar).toHaveCount(0);
 });

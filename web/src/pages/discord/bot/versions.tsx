@@ -17,7 +17,7 @@ export function Tag({ live, children }: { live?: boolean; children: string }) {
 }
 
 /**
- * Its versions, newest first (the tab shows from the second one). Once it's in Discord, a version newer than the live
+ * Its versions, newest first (the tab shows from the second one). Once it's published, a version newer than the live
  * one can be published, and an older one (with its code kept) rolled back to, after a confirm in its row.
  */
 export function VersionsPanel({ bot }: { bot: Bot }) {
@@ -28,7 +28,6 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   const [confirming, setConfirming] = useState<number | null>(null);
   const focus = useConfirmFocus();
   const question = useId();
-  const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
   if (versions.isPending) return <Skeleton className="h-40 rounded-xl" />;
   const list = versions.data ?? [];
   if (!list.length)
@@ -38,7 +37,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
       </p>
     );
   const action = (version: Version) => {
-    if (!inDiscord || version.released) return null;
+    if (bot.releasedVersion === null || version.released) return null;
     if (bot.releasedVersion !== null && version.version > bot.releasedVersion)
       return (
         <Button variant="blurple" className={small} disabled={release.isPending} onClick={() => release.mutate({ version: version.version })}>

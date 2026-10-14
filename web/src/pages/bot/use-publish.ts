@@ -34,7 +34,8 @@ export function useRelease(bot: Bot) {
       // Undo rolls back to what ran before, when its code was kept.
       const undoable = client.getQueryData<Version[]>(keys.versions(bot.id))?.find((version) => version.version === previous)?.hasSources;
       invalidateReleased(client, bot.id);
-      toast.success(`${bot.name} is updated in Discord`, {
+      // In no channel, nobody sees it yet: the bot's page says so, with Add to Discord.
+      toast.success(bot.bindings.length ? `${bot.name} is updated in Discord` : `${bot.name} is published. It answers once it's in a channel.`, {
         action: previous !== null && undoable
           ? {
               label: "Undo",

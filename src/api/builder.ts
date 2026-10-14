@@ -106,6 +106,13 @@ export const MAX_MESSAGE = 8_000;
 
 /** The person's message as camel-builder gets it: what leads it (Builder.lead), then their own words. */
 export const led = (lead: { text: string | null }, text: string) => lead.text ? `${lead.text}\n\n${text}` : text;
+
+/** Bots one `<unpublished>` block names at most. */
+const UNPUBLISHED_BOTS = 3;
+/** A message that only asks to publish: "publish", "release it", "make it live", "update it now please", "publish @dice". */
+export const PUBLISH_ASK = /^\s*(?:(?:ok(?:ay)?|yes|yeah|sure|now|please|pls|go|can you|could you)[\s,!.]+)*(?:publish|release|deploy|ship|go live|push|make it (?:live|update)|update (?:it|the bot|the live (?:bot|version))|put it live)(?:\s+(?:it|this|that|the bot|the changes|them|@?[\w-]+))?(?:\s+(?:now|live|again|please|pls|to discord))*\s*[.!?]*\s*$/i;
+/** A message saying a change didn't show: "it didn't change", "still the old one", "nothing updated", "not working". */
+export const UNCHANGED_ASK = /\b(?:nothing|didn'?t|did not|doesn'?t|does not|hasn'?t|has not|not|never)\s+(?:\w+\s+)?(?:chang|updat|show|work)|\bstill\s+(?:the\s+)?(?:old|same)\b|\bwhy\b.*\b(?:same|old|chang|updat)/i;
 const TOOLS_PATH = "/builder/mcp";
 /** Production's public URL: its keys are the plain ones. */
 export const PRODUCTION_URL = "https://bots.camelai.com";
@@ -376,11 +383,11 @@ export class Builder {
     }
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
     if (refused) throw refuse(429, "builder_limit", refused);
-    const lead = await this.lead(auth.userId);
     // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
     // client): the agent's history never holds them.
     const masked = maskSecrets(text, { discordTokens: false });
     if (masked.hidden.length) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: auth.userId, via: "web", kinds: masked.hidden }));
+    const lead = await this.lead(auth.userId, masked.text);
     const own = ownWords(masked.text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
@@ -397,14 +404,48 @@ export class Builder {
    * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
    * waiting).
    */
-  async lead(owner: string): Promise<{ text: string | null; team: TeamMessage[] }> {
+  async lead(owner: string, text = ""): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [news, apps] = await Promise.all([this.previewNews(owner), this.appNews(owner)]);
-    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : [])];
+    const [news, apps, unpublished] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text)]);
+    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * The person's bots whose saved code isn't live (changes since its live version), as a block leading each of their
+   * messages while there are any; null when none, or when it can't be read. The top trap people hit: they save, test in
+   * the test channel, never publish, and find Discord unchanged. With it camel-builder knows what's live, and a bare
+   * "publish" (PUBLISH_ASK) or "why didn't it change" (UNCHANGED_ASK) gets publish_bot's card at once.
+   */
+  async unpublished(owner: string, text: string): Promise<string | null> {
+    try {
+      // A version released before sources were recorded has no hash to compare: left out, rather than said to differ.
+      const { rows } = await this.config.db.query(`
+        select d.bot as id, d.name, r.version as "releasedVersion"
+        from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
+        where b.owner = $1 and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
+        order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
+      const pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
+      if (!pending.length) return null;
+      const asked = PUBLISH_ASK.test(text) ? "publish" : UNCHANGED_ASK.test(text) ? "unchanged" : null;
+      const named = pending.filter(bot => new RegExp(`@?\\b${bot.name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")}\\b`, "i").test(text));
+      const target = named.length === 1 ? named[0] : pending.length === 1 ? pending[0] : null;
+      return [
+        "<unpublished>",
+        "Saved code not live yet (only a published version runs in Discord; the test channel runs the saved code):",
+        ...pending.map(bot => `- @${bot.name} (${bot.id}): version ${bot.releasedVersion} is live; the saved code has changes since.`),
+        asked === "publish" ? `The person asks to publish: call publish_bot ${target ? `for @${target.name} ` : "(ask which bot only if it isn't clear) "}now, before anything else; its card is their approval.`
+          : asked === "unchanged" ? `The person says something didn't change: if it's about ${target ? `@${target.name}` : "one of these"}, say the change is saved but not live, and call publish_bot for it (its card is their approval).`
+          : "If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot for it (its card is their approval). Otherwise don't bring it up.",
+        "</unpublished>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "unpublished_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**
@@ -414,7 +455,7 @@ export class Builder {
    */
   async appNews(owner: string): Promise<string | null> {
     try {
-      return await appNews(this.config.db, owner);
+      return await appNews(this.config.db, owner, this.config.publicUrl);
     } catch (error) {
       console.error(JSON.stringify({ type: "app_news_failed", owner, error: (error as Error).message }));
       return null;
@@ -1318,6 +1359,20 @@ export class Builder {
    * settle with it). Once: a second install through the same link changes nothing here.
    */
   async installed(owner: string, id: string, guild: string, channel: string) {
+    await this.fulfil(owner, id, guild, channel);
+  }
+
+  /**
+   * The bot was added to a channel on its page (its own app's picker, where request_install's card sends a bot that
+   * Discord's one screen can't take): each of its install requests still waiting is answered, as `installed`.
+   */
+  async pickedHere(owner: string, bot: string, guild: string, channel: string) {
+    const { rows } = await this.config.db.query(
+      "select id from builder_install_requests where owner = $1 and bot = $2 and expires_at > now() and fulfilled_at is null", [owner, bot]);
+    for (const row of rows) await this.fulfil(owner, row.id, guild, channel);
+  }
+
+  private async fulfil(owner: string, id: string, guild: string, channel: string) {
     const { rows: [row] } = await this.config.db.query(`
       update builder_install_requests set fulfilled_at = now(), fulfilled_guild = $3, fulfilled_channel = $4
       where id = $1 and owner = $2 and fulfilled_at is null returning agent, bot`, [id, owner, guild, channel]);
@@ -1706,6 +1761,29 @@ export class Builder {
   }
 
   /** A version of a bot's, as `versions` shows it; just its number once the bot is gone. */
+  /**
+   * Where a bot just released can answer, for publish_bot's result: its channels, and when it has nowhere to answer
+   * (in no channel; under its own app, in no server of its channels), what to tell the person. Nothing when it can't
+   * be told (never fails the call).
+   */
+  private async placement(owner: string, bot: string): Promise<{ channels?: number; nowhere?: string }> {
+    const listed = await this.config.bots.get(owner, bot).catch(() => null);
+    if (!listed) return {};
+    const channels = listed.bindings.length;
+    if (!channels) {
+      return {
+        channels, nowhere: "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. " +
+          "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
+      };
+    }
+    if (!listed.app) return { channels };
+    const app = listed.app.id;
+    const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
+    if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
+    const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
+    return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
+  }
+
   private async versionOf(bot: string, version: number) {
     const versions = await this.config.bots.listVersions(bot).catch(() => []);
     return versions.find(entry => entry.version === version) ?? { version };
@@ -1766,9 +1844,12 @@ export class Builder {
   }
 
   /**
-   * request_install: the person adds a bot to a server and channel on Discord's own screen, from a card in the chat (a
-   * url input at its link, GET /bots/:id/add). The install callback answers the input once the bot is in a channel
-   * (installed); camelRun then calls again, with the same key, so the same request, and this says where.
+   * request_install: the person adds a bot to a server and channel, from a card in the chat (a url input at its link,
+   * GET /bots/:id/add): on Discord's own screen, or, for a bot under its own app that screen can't take (no client
+   * secret, or no redirect of ours: Discord would refuse it with "Invalid OAuth2 redirect_uri"), on the bot's page,
+   * which invites the app with its plain invite link and picks the channel. The install callback, or the page's add,
+   * answers the input once the bot is in a channel (installed, pickedHere); camelRun then calls again, with the same
+   * key, so the same request, and this says where.
    */
   private async requestInstall(caller: { owner: string; agent: string }, args: { bot: string; guild?: string | undefined }, context: ToolContext) {
     const { db } = this.config;
@@ -1778,8 +1859,6 @@ export class Builder {
     if (!(await db.query("select 1 from builder_install_requests where id = $1", [id])).rowCount) {
       const bot = await this.botFor(caller.owner, args.bot);
       if (args.guild !== undefined && !/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_installs)");
-      const listed = await this.config.bots.get(caller.owner, bot.id);
-      if (listed.app) await this.checkOneScreen(bot.name, listed.app);
       await db.query(`
         insert into builder_install_requests (id, owner, agent, bot, guild, expires_at)
         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) on conflict (id) do nothing`,
@@ -1791,7 +1870,10 @@ export class Builder {
         left join bot_channels c on c.channel = r.fulfilled_channel
       where r.id = $1 and r.owner = $2`, [id, caller.owner]);
     if (!row) throw new Error("This call's key is another call's");
-    const accepted = await context.requireUrl(this.installPage(row.bot, id), `Add @${row.name} to Discord: pick a server and a channel`);
+    const app = (await this.config.bots.get(caller.owner, row.bot)).app;
+    const onPage = app && !(await this.oneScreen(app)) ? app.name : null;
+    const accepted = await context.requireUrl(this.installPage(row.bot, id),
+      onPage ? `Add @${row.name} to Discord: invite ${onPage} to a server, then pick its channel` : `Add @${row.name} to Discord: pick a server and a channel`);
     if (row.fulfilled_at) {
       return {
         done: true, bot: { id: row.bot, name: row.name },
@@ -1847,21 +1929,12 @@ export class Builder {
   }
 
   /**
-   * Whether Discord's one screen (request_install) can add a bot under its own app: the app needs its client secret,
-   * and camel bots' install redirect among its OAuth2 redirects, which only its owner can add (Discord refuses the
-   * screen otherwise: "Invalid OAuth2 redirect_uri"). If not, an error that says exactly what to do instead.
+   * Whether Discord's one screen can add a bot under its own app: the app needs its client secret, and camel bots'
+   * install redirect among its OAuth2 redirects, which only its owner can add (Discord refuses the screen otherwise:
+   * "Invalid OAuth2 redirect_uri"). Without them, the bot's page invites the app and picks the channel instead.
    */
-  private async checkOneScreen(botName: string, app: { id: string; name: string; oneScreenInstall: boolean }) {
-    const redirect = new URL("/auth/install/callback", this.config.publicUrl).toString();
-    const instead = `Instead, add it yourself: list_channels (bot) says which servers ${app.name} is in and their channels, and add_channel puts it in the channel the person names; for a server ${app.name} isn't in, share list_channels' invite link first.`;
-    if (!app.oneScreenInstall) {
-      throw new Error(`@${botName} runs under its own Discord app, ${app.name}, which has no client secret, so Discord's screen can't add it. ${instead} (Or request_client_secret, then request_install.)`);
-    }
-    if (!(await this.appsOn().hasRedirect(app.id, redirect))) {
-      throw new Error(
-        `Discord would refuse the Add to Discord screen for ${app.name} ("Invalid OAuth2 redirect_uri"): its OAuth2 page doesn't list camel bots' redirect. ` +
-        `For that screen, tell the person exactly this: open https://discord.com/developers/applications/${app.id}/oauth2, under Redirects click Add Redirect, paste ${redirect}, and click Save Changes; then call request_install again. ${instead}`);
-    }
+  private async oneScreen(app: { id: string; oneScreenInstall: boolean }): Promise<boolean> {
+    return app.oneScreenInstall && await this.appsOn().hasRedirect(app.id, new URL("/auth/install/callback", this.config.publicUrl).toString());
   }
 
   /** A bot of the owner's under its own app, for list_channels and add_channel; a bot on the camel app is an error. */
@@ -2323,7 +2396,7 @@ export class Builder {
         },
       }),
       request_install: tool({
-        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app needs that app's client secret and camel bots' redirect on its OAuth2 page; without them this says what to do, and list_channels with add_channel add it instead.",
+        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app without a client secret (and camel bots' redirect) goes to its page instead, which invites the app to a server with its plain invite link and picks the channel; or list_channels with add_channel add it.",
         input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })) }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
@@ -2501,7 +2574,7 @@ export class Builder {
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
             async kept => ({
               bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
-              ...(kept.warnings ? { warnings: kept.warnings } : {}),
+              ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id)),
             }));
         },
       }),

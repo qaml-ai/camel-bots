@@ -53,6 +53,7 @@ test("published but in no channel: the page says nobody can use it yet, with Add
   await page.goto("/bots/bot_penny?mock=not-installed&fast");
   const banner = page.getByRole("status").filter({ hasText: "penny is published, but it isn't in a Discord channel yet" });
   await expect(banner).toBeVisible();
+  await expect(banner).toContainText("a bot only answers in the channels it's added to");
   // Discord's own screen (pretend, in mock mode), as the header's button.
   await banner.getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny$/);

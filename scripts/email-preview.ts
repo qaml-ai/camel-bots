@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emailCodeEmail, helpConfirmationEmail, type HelpRow } from "../src/api/help-emails.ts";
 import { escapeHtml } from "../src/api/http.ts";
-import { breakerNotice, hiddenNotice, offlineNotice, permissionNotice, recoveredNotice } from "../src/ops/owner-notices.ts";
+import { breakerNotice, hiddenNotice, offlineNotice, permissionNotice, placementNotice, recoveredNotice } from "../src/ops/owner-notices.ts";
 
 const args = process.argv.slice(2);
 const flag = args.indexOf("--public-url");
@@ -52,6 +52,8 @@ const emails: Array<{ name: string; label: string; to: string; email: { subject:
   { name: "back-online", label: "Bot back online", to: "To: the bot's owner", email: recoveredNotice(down, publicUrl) },
   { name: "missing-permissions", label: "Bot's sends refused for Missing Permissions", to: "To: the bot's owner", email: permissionNotice({ bot: "b-toad", botName: "trivia-toad", appName: null, refused: 12, channels: [{ id: "1290001234567890124", name: "general", guildName: "Toad Hall", permission: "Send Messages", refused: 12 }] }, publicUrl) },
   { name: "hidden-channels", label: "Bot added to a channel it can't view", to: "To: the bot's owner", email: hiddenNotice({ bot: "b-toad", botName: "trivia-toad", appName: "Trivia Toad", channels: [{ id: "1290001234567890125", name: "staff", guildName: "Toad Hall" }] }, publicUrl) },
+  { name: "no-channel", label: "Bot published but in no channel", to: "To: the bot's owner", email: placementNotice({ bot: "b-toad", botName: "trivia-toad", appName: null, kind: "no_channel", servers: [] }, publicUrl) },
+  { name: "app-not-in-server", label: "Own app not in its channels' server", to: "To: the bot's owner", email: placementNotice({ bot: "b-toad", botName: "trivia-toad", appName: "Trivia Toad", kind: "app_not_in_server", servers: ["Toad Hall"] }, publicUrl) },
   { name: "breaker", label: "Bot's actions stopped (moderation breaker)", to: "To: the bot's owner", email: breakerNotice({ id: "b-toad", name: "trivia-toad" }, { kind: "members", max: 20, until: new Date("2026-10-13T11:12:00.000Z") }, publicUrl) },
 ];
 

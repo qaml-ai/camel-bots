@@ -257,6 +257,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const published = await call("publish_bot", { bot: "dice-roller" });
   assert.ok(!published.isError, published.content[0].text);
   assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
+  // In no channel yet: the model is told it answers nobody until the person adds it, with the link.
+  assert.match(published.structuredContent.next, /is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to\. .*install\.url/);
   assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
   assert.equal((await call("create_bot", {})).isError, true);
   // A bot token never reaches camel-builder, from a message or a new bot's description.

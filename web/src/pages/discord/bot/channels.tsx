@@ -102,7 +102,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
             </li>
           );
         })}
-        {!bot.bindings.length ? <li className="p-6 text-center text-sm text-muted-foreground">{bot.name} isn't in any channel right now.</li> : null}
+        {!bot.bindings.length ? <li className="p-6 text-center text-sm text-muted-foreground">{bot.name} isn't in any channel right now. It only answers in the channels it's added to.</li> : null}
       </ul>
       <div>
         <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>

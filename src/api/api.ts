@@ -591,7 +591,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { session, bot } = await owned(context, params);
     const { guildId, channelId } = await body(request, S.CreateBinding);
     await managedGuild(session, guildId);
-    return ok(S.Bot, await bots.bind(bot, guildId, channelId), 201);
+    const added = await bots.bind(bot, guildId, channelId);
+    // camel-builder's request_install sends a bot Discord's one screen can't take here: its card settles with this.
+    await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error =>
+      console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message })));
+    return ok(S.Bot, added, 201);
   });
   route("DELETE", "/api/bots/:id/bindings/:guild/:channel", async (_request, params, context) => {
     const { bot } = await owned(context, params);

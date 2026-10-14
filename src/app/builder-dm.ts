@@ -444,7 +444,7 @@ export class BuilderDm {
       [id, author.id, agent, channel, JSON.stringify(stream), this.options.node, BUILDER_DM_LIMITS.leaseMs]);
     // The camel team's messages waiting for them, and what they tried in their bots' test channels since, lead it, as
     // from the web (Builder.lead). The team's are posted here first, as camel's own: just before camel-builder's reply.
-    const lead = await builder.lead(author.id);
+    const lead = await builder.lead(author.id, text);
     for (const message of lead.team) {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
@@ -1243,7 +1243,7 @@ export class BuilderDm {
   private async addCard(channel: Snowflake, bot: { id: string; name: string }) {
     if ((await this.options.directory.botGuilds(bot.id)).length) return;
     const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
-    await this.say(channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to Discord", ButtonStyle.link, { url })])]);
+    await this.say(channel, `**@${bot.name}** is live, but it only answers in the channels it's added to. Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
   }
 
   /**
