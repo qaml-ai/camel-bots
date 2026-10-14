@@ -1,0 +1,139 @@
+/**
+ * Voice, boosts and audit log entries → the `VoiceEvent`s, `BoostEvent`s and `AuditEvent`s of the bots whose released
+ * manifest asks (`voice`, `boosts`, `audit`), in the servers they are added to:
+ * - VOICE_STATE_UPDATE (Discord's Voice States intent, not privileged) when someone's voice channel changes: a join, a
+ *   leave or a move. `VoiceStates` keeps who is in which voice channel, per gateway, from GUILD_CREATE's voice states
+ *   and each update; mute, deafen and streaming changes aren't changes. A gateway resumed by a new process gets no
+ *   GUILD_CREATE: until someone's next change it doesn't know where they are, so that change is a join (or a leave
+ *   without `from`).
+ * - MESSAGE_CREATE of Discord's boost messages (type 8, and 9-11 when the boost took the server to level 1-3), which
+ *   Discord posts in the server's system channel when its settings say so (on by default). Without the Message Content
+ *   intent (an own app's, unless it has it) their text, the boosts' count, is empty: the count is 1 then.
+ * - GUILD_AUDIT_LOG_ENTRY_CREATE (the Guild Moderation intent, not privileged), which Discord sends only where the app
+ *   has View Audit Log. A camel bot's own actions are among them, by the camel app (their reason says which bot).
+ * On a bring-your-own app's gateway they reach its one bot, the same way.
+ */
+
+import type { AuditEvent, BoostEvent, BotManifest, Snowflake, VoiceEvent } from "../types.ts";
+import { person, snowflakeTime, type RawMember, type RawMessage, type RawUser } from "./api.ts";
+import type { BotDirectory, BotProfile } from "./directory.ts";
+import { auditEntry, type RawAuditEntry } from "./manage.ts";
+
+/** Discord's boost messages: a boost (8), and a boost that took the server to level 1, 2 or 3 (9-11). */
+export const BOOST_TYPES: Readonly<Record<number, 0 | 1 | 2 | 3>> = Object.freeze({ 8: 0, 9: 1, 10: 2, 11: 3 });
+
+/** VOICE_STATE_UPDATE's data, and a GUILD_CREATE's voice states, as far as this reads them. */
+export interface RawVoiceState {
+  guild_id?: Snowflake;
+  channel_id: Snowflake | null;
+  user_id: Snowflake;
+  member?: RawMember & { user?: RawUser };
+}
+
+/** GUILD_AUDIT_LOG_ENTRY_CREATE's data. */
+export interface RawAuditLogEntry extends RawAuditEntry { guild_id: Snowflake }
+
+/** Someone's voice channel changed: where they were (undefined: unknown) and where they are (null: none). */
+export interface VoiceChange { guild: Snowflake; user: Snowflake; from: Snowflake | null | undefined; to: Snowflake | null; raw: RawVoiceState }
+
+/** Who is in which voice channel, per server, as one gateway has seen it. */
+export class VoiceStates {
+  readonly #guilds = new Map<Snowflake, Map<Snowflake, Snowflake>>();
+
+  /** Take in a dispatch (in the order they come); a change of someone's channel, or null. */
+  observe(type: string, data: unknown): VoiceChange | null {
+    if (type === "GUILD_CREATE") {
+      const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: RawVoiceState[] };
+      if (!guild?.id || guild.unavailable) return null;
+      this.#guilds.set(guild.id, new Map((guild.voice_states ?? []).filter((v) => v.channel_id).map((v) => [v.user_id, v.channel_id!])));
+      return null;
+    }
+    if (type === "GUILD_DELETE") {
+      const guild = data as { id?: Snowflake; unavailable?: boolean };
+      if (guild?.id && !guild.unavailable) this.#guilds.delete(guild.id);
+      return null;
+    }
+    if (type !== "VOICE_STATE_UPDATE") return null;
+    const state = data as RawVoiceState;
+    if (!state?.guild_id || !state.user_id) return null;
+    let users = this.#guilds.get(state.guild_id);
+    if (!users) this.#guilds.set(state.guild_id, (users = new Map()));
+    const known = users.has(state.user_id);
+    const from = users.get(state.user_id);
+    const to = state.channel_id ?? null;
+    if (to) users.set(state.user_id, to);
+    else users.delete(state.user_id);
+    if (known && from === to) return null;
+    return { guild: state.guild_id, user: state.user_id, from: known ? from! : undefined, to, raw: state };
+  }
+}
+
+function voiceEvent(bot: string, change: VoiceChange): VoiceEvent | null {
+  const { from, to } = change;
+  // Unknown before and gone now with nothing known: a leave from where camel didn't see them.
+  const action = to === null ? "leave" : from ? "move" : "join";
+  const user = change.raw.member?.user;
+  return {
+    kind: "voice", bot, action, guild: change.guild, channel: to, ...(from ? { from } : {}),
+    user: user ? person(user, change.raw.member, change.guild) : { id: change.user, name: "" }, at: Date.now(), member: { bot: user?.bot === true },
+  };
+}
+
+function boostEvent(bot: string, message: RawMessage): BoostEvent | null {
+  const level = BOOST_TYPES[message.type ?? -1];
+  if (level === undefined || !message.guild_id) return null;
+  const count = /^\d{1,3}$/.test(message.content ?? "") ? Number(message.content) : 1;
+  return {
+    kind: "boost", bot, guild: message.guild_id, channel: message.channel_id, user: person(message.author, message.member, message.guild_id), at: snowflakeTime(message.id),
+    boost: { count: Math.max(1, count), ...(level ? { level } : {}) }, message: { id: message.id },
+  };
+}
+
+function auditEvent(bot: string, raw: RawAuditLogEntry): AuditEvent {
+  const entry = auditEntry(raw);
+  return { kind: "audit", bot, guild: raw.guild_id, channel: null, user: entry.user ? { id: entry.user, name: "" } : null, at: entry.at, entry };
+}
+
+/** The bots added to `guild` whose manifest asks for `flag`. */
+async function asking(directory: BotDirectory, guild: Snowflake, flag: "voice" | "boosts" | "audit"): Promise<string[]> {
+  return (await directory.guildBots(guild)).filter((b) => b.manifest?.[flag] === true).map((b) => b.bot.id);
+}
+
+export async function routeVoice(directory: BotDirectory, appUserId: Snowflake, change: VoiceChange | null): Promise<VoiceEvent[]> {
+  if (!change || change.user === appUserId) return [];
+  return (await asking(directory, change.guild, "voice")).flatMap((bot) => voiceEvent(bot, change) ?? []);
+}
+
+/** A message's boost events: none unless it is one of Discord's boost messages. */
+export async function routeBoost(directory: BotDirectory, message: RawMessage): Promise<BoostEvent[]> {
+  if (!message.guild_id || BOOST_TYPES[message.type ?? -1] === undefined) return [];
+  return (await asking(directory, message.guild_id, "boosts")).flatMap((bot) => boostEvent(bot, message) ?? []);
+}
+
+export async function routeAudit(directory: BotDirectory, raw: RawAuditLogEntry): Promise<AuditEvent[]> {
+  if (!raw?.guild_id || !raw.id) return [];
+  return (await asking(directory, raw.guild_id, "audit")).map((bot) => auditEvent(bot, raw));
+}
+
+/** A bring-your-own app's bot's manifest, when it is added to `guild`. */
+async function appBotIn(directory: BotDirectory, bot: BotProfile, guild: Snowflake): Promise<BotManifest | null> {
+  if (!(await directory.channels(bot.id, guild)).length) return null;
+  return directory.manifest(bot.id);
+}
+
+export async function routeAppVoice(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, change: VoiceChange | null): Promise<VoiceEvent[]> {
+  if (!change || change.user === appUserId || (await appBotIn(directory, bot, change.guild))?.voice !== true) return [];
+  const event = voiceEvent(bot.id, change);
+  return event ? [event] : [];
+}
+
+export async function routeAppBoost(directory: BotDirectory, bot: BotProfile, message: RawMessage): Promise<BoostEvent[]> {
+  if (!message.guild_id || BOOST_TYPES[message.type ?? -1] === undefined || (await appBotIn(directory, bot, message.guild_id))?.boosts !== true) return [];
+  const event = boostEvent(bot.id, message);
+  return event ? [event] : [];
+}
+
+export async function routeAppAudit(directory: BotDirectory, bot: BotProfile, raw: RawAuditLogEntry): Promise<AuditEvent[]> {
+  if (!raw?.guild_id || !raw.id || (await appBotIn(directory, bot, raw.guild_id))?.audit !== true) return [];
+  return [auditEvent(bot.id, raw)];
+}

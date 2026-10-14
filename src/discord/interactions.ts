@@ -15,7 +15,7 @@
 
 import type { KeyObject } from "node:crypto";
 import type { BotModal, CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
-import { InteractionType, MessageFlags, ResponseType, displayName, isSnowflake, snowflakeTime, type RawInteraction } from "./api.ts";
+import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
 import { deniedCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
@@ -218,7 +218,7 @@ function eventBase(interaction: RawInteraction) {
   return {
     guild: interaction.guild_id ?? null,
     channel,
-    user: { id: rawUser.id, name: displayName(rawUser, interaction.member) },
+    user: person(rawUser, interaction.member, interaction.guild_id),
     at: snowflakeTime(interaction.id),
     interaction: { id: interaction.id, token: interaction.token },
   };
@@ -234,12 +234,12 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const manifest = read && (await directory.manifest(bot.id));
-    const command = read && manifest?.commands?.find((c) => c.name === read.name);
+    const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
     if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
     const denied = deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
     if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
-    const resolved = readResolved(interaction.data?.resolved);
+    const resolved = readResolved(interaction.data?.resolved, interaction.guild_id);
     return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options, ...(resolved ? { resolved } : {}) } };
   }
   const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
@@ -268,13 +268,13 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const sub = readSubcommand(interaction.data.options, interaction.data.resolved);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
     const manifest = await directory.manifest(bot.id);
-    const command = manifest?.commands?.find((c) => c.name === sub.name);
+    const command = manifest?.commands?.find((c) => c.name === sub.name && c.group === sub.group);
     // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
     const denied = command && deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
     await directory.setDmBot(rawUser.id, bot.id);
     if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
-    const resolved = readResolved(interaction.data.resolved);
+    const resolved = readResolved(interaction.data.resolved, interaction.guild_id);
     const event: CommandEvent = {
       kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options,
       ...(resolved ? { resolved } : {}),
@@ -324,7 +324,7 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
   const command = (await directory.manifest(bot))?.commands?.find((c) => c.name === name);
   const denied = command && deniedCommand(command, interaction.member);
   if (denied) return { ok: false, message: denied };
-  const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved);
+  const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
   return { ok: true, event: { kind: "interaction", bot, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...values } };
 }
 
@@ -338,7 +338,7 @@ async function component(directory: BotDirectory, bot: string, base: Base, inter
   const form = parseFormCustomId(customId);
   const submit = interaction.type === InteractionType.MODAL_SUBMIT;
   if (form && !submit) return opened(customId, (await directory.manifest(bot))?.modals?.[form.modal]);
-  const resolved = !submit ? readResolved(interaction.data?.resolved) : undefined;
+  const resolved = !submit ? readResolved(interaction.data?.resolved, interaction.guild_id) : undefined;
   const event: InteractionEvent = {
     kind: "interaction",
     bot,
@@ -346,7 +346,7 @@ async function component(directory: BotDirectory, bot: string, base: Base, inter
     customId: form?.id ?? parseCustomId(customId)!.id,
     ...(form ? { modal: form.modal } : {}),
     ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : {}),
-    ...(submit ? readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved) : {}),
+    ...(submit ? readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id) : {}),
     ...(resolved ? { resolved } : {}),
     ...(interaction.message ? { message: { id: interaction.message.id } } : {}),
   };

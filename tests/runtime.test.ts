@@ -35,6 +35,12 @@ const events = {
   member: { bot: "b1", at: 0, kind: "member", action: "join", guild: "g1", channel: null, user: { id: "u2", name: "bo" }, member: { bot: false, joinedAt: 5 } },
   messageEdited: { ...base, kind: "messageEdited", message: { id: "m3", content: "fixed", editedAt: 7 } },
   messageDeleted: { bot: "b1", at: 0, kind: "messageDeleted", guild: "g1", channel: "c1", user: null, messages: ["m4", "m5"] },
+  voice: { bot: "b1", at: 0, kind: "voice", action: "move", guild: "g1", channel: "v2", from: "v1", user: { id: "u2", name: "bo" }, member: { bot: false } },
+  boost: { ...base, kind: "boost", boost: { count: 1, level: 1 }, message: { id: "m6" } },
+  audit: {
+    bot: "b1", at: 0, kind: "audit", guild: "g1", channel: null, user: { id: "u3", name: "" },
+    entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
+  },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -60,7 +66,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       removeMember: async (channel, user) => record("removeMember", channel, user),
       editThread: async (thread, edit) => record("editThread", thread, edit),
       deleteChannel: async channel => record("deleteChannel", channel),
-      fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
+      fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false }, at: 1 }]),
       setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
       getChannel: async channel => (record("getChannel", channel), { id: channel, guild: "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 3, overwrites: [{ role: "g1", allow: [], deny: ["send"] }] }),
       editChannel: async (channel, edit, options) => record("editChannel", channel, edit, options),
@@ -79,7 +85,11 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       editRole: async (role, edit) => record("editRole", role, edit),
       deleteRole: async role => record("deleteRole", role),
       listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false }]),
-      fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", bot: false, roles: ["r9"], joinedAt: 5 }),
+      fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
+      getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
+      listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
+      listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
+      fetchAuditLog: async (guild, options) => (record("fetchAuditLog", guild, options), []),
       ...overrides.discord,
     },
     sql: {
@@ -384,9 +394,52 @@ test("reactions and members run their handlers; the manifest asks for each exact
     ["send", "c1", "join bo false"],
   ]);
   assert.deepEqual(logs, ["info: caught a member event has nothing to reply to"]);
-  // Both or neither.
+  // Both or neither; but `members` alone reads (listMembers).
   await assert.rejects(bundleBot({ "bot.ts": "export default { reaction() {} };" }, "bot.ts", { pool }), /the reaction handler needs `reactions: true` in the manifest/);
-  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.members: true needs a member handler/);
+  await assert.rejects(bundleBot({ "bot.ts": "export default { member() {} };" }, "bot.ts", { pool }), /the member handler needs `members: true` in the manifest/);
+  assert.equal((await bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool })).manifest.members, true);
+});
+
+test("voice, boosts and audit entries run their handlers; servers, members, invites and the audit log are read through the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { voice: true, boosts: true, audit: true, members: true, invites: true };
+    export default {
+      async voice(event, ctx) {
+        try { await ctx.reply("hi"); } catch (error) { ctx.log("caught", error.message); }
+        await ctx.discord.send("c1", event.action + " " + event.user.name + " " + event.from + "->" + event.channel);
+      },
+      async boost(event, ctx) {
+        const server = await ctx.discord.getServer();
+        await ctx.reply("thanks " + event.user.name + " x" + event.boost.count + " level " + event.boost.level + ": " + server.boosts + " boosts, " + server.members + " members");
+      },
+      async audit(event, ctx) {
+        const recent = await ctx.discord.fetchAuditLog(event.guild, { action: event.entry.action, user: event.entry.user, limit: 10 });
+        const members = await ctx.discord.listMembers(undefined, { limit: 2 });
+        const invites = await ctx.discord.listInvites();
+        await ctx.discord.send("c1", event.entry.action + " by " + event.user.id + " on " + event.entry.target + "; " + recent.length + " " + members[0].avatar + " " + invites[0].uses);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.voice, bot.manifest.boosts, bot.manifest.audit, bot.manifest.invites], [true, true, true, true]);
+  const { host, calls, logs } = fakeHost({ discord: { reply: async (event, message) => {
+    if (event.kind === "voice") throw new Error("a voice event has nothing to reply to");
+    calls.push(["reply", event.kind, message]);
+    return { id: "r1" };
+  } } });
+  for (const kind of ["voice", "boost", "audit"] as const) assert.equal((await run(bot, events[kind], host)).ok, true, kind);
+  assert.deepEqual(calls, [
+    ["send", "c1", "move bo v1->v2"],
+    ["getServer", null],
+    ["reply", "boost", "thanks ada x1 level 1: 3 boosts, 42 members"],
+    ["fetchAuditLog", "g1", { action: "channelDelete", user: "u3", limit: 10 }],
+    ["listMembers", null, { limit: 2 }],
+    ["listInvites", null],
+    ["send", "c1", "channelDelete by u3 on c7; 0 https://cdn.discordapp.com/embed/avatars/0.png 4"],
+  ]);
+  assert.deepEqual(logs, ["info: caught a voice event has nothing to reply to"]);
+  await assert.rejects(bundleBot({ "bot.ts": "export default { voice() {} };" }, "bot.ts", { pool }), /the voice handler needs `voice: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { boosts: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.boosts: true needs a boost handler/);
+  await assert.rejects(bundleBot({ "bot.ts": "export default { audit() {} };" }, "bot.ts", { pool }), /the audit handler needs `audit: true` in the manifest/);
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {
@@ -1073,7 +1126,7 @@ test("the attachments fetchMessages gave are the event's own from then on (a pre
   const { host, calls, logs } = fakeHost({ discord: {
     fetchMessages: async (channel, options) => {
       calls.push(["fetchMessages", channel, options]);
-      return [{ id: "8", content: "look", author: { id: "u1", name: "ada", bot: false }, at: 1, attachments: [picture, voice] }];
+      return [{ id: "8", content: "look", author: { id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false }, at: 1, attachments: [picture, voice] }];
     },
   } });
   const outcome = await run(bot, events.message, host);

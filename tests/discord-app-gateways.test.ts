@@ -2,6 +2,7 @@
 // ready app serving a bot, intents from its flags, presence, reconnects on a new token, 4004 and 4014.
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
 import { AppGateways, DiscordApps, OVER_GATEWAY, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
@@ -93,7 +94,7 @@ test("an app's messages: its bound channels and their threads, mentions, replies
   }
   const event = (await route({ channel_id: CHANNEL }))[0]!;
   assert.deepEqual({ ...event, at: 0, message: { ...event.message, id: "" } }, {
-    kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: 0, message: { id: "", content: "hello", mentionsBot: false },
+    kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana", avatar: avatarUrl(USER) }, at: 0, message: { id: "", content: "hello", mentionsBot: false },
   });
 });
 

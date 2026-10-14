@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, Attachment, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
+import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
@@ -22,33 +22,37 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
-import { notAddedChannel } from "../discord/manage.ts";
+import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
 import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
-import { Permissions, isObfuscated } from "../discord/api.ts";
+import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
 /** The test channel's other channel, to try what a bot does across channels. */
 export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "100000000000000002" });
 /** People who aren't the bot's owner, to talk to it as: ids that read like Discord's. */
+/** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
+export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
-  /** reaction: add (the default) or remove; member: join (the default) or leave. */
-  action?: "add" | "remove" | "join" | "leave";
+  /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
+  action?: "add" | "remove" | "join" | "leave" | "move";
+  /** audit: what the entry did (an AuditAction: channelDelete, ban…), by `as` (the person by default). */
+  auditAction?: string;
   /** Who says it, when not the owner (someone else in the server), and in which channel (the test channel's own by default). */
   as?: keyof typeof PREVIEW_PEOPLE;
   channel?: keyof typeof PREVIEW_CHANNELS;
@@ -198,7 +202,7 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
   const role = kind === "role" || kind === "mentionable" ? PREVIEW_ROLES.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
   const channel = kind === "channel" ? Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name })).find(c => c.id === id || c.name === key) : undefined;
-  if (person) resolved.users[person.id] = { id: person.id, name: person.name };
+  if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
   else if (!/^\d{15,21}$/.test(id)) {
@@ -908,7 +912,8 @@ export class Bots {
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
-    const base = { bot, guild: PREVIEW_GUILD, channel, user: person ?? { id: user.id, name: user.name }, at: Date.now() };
+    const who = person ?? { id: user.id, name: user.name };
+    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who) }, at: Date.now() };
     // Who and where, as the run records it, when not the owner in the test channel.
     const where = { ...(person ? { as: person.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
@@ -998,6 +1003,37 @@ export class Bots {
         if (!bundled.manifest.members) throw badRequest("The bot hears no members: its manifest needs `members: true` (and a member handler)");
         const now = Date.now();
         return { kind: "member", bot, action, guild: PREVIEW_GUILD, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
+      };
+    } else if (input.kind === "voice") {
+      const action = input.action ?? "join";
+      if (action !== "join" && action !== "leave" && action !== "move") throw badRequest("action: join, leave or move");
+      request = { kind: "voice", action, ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.voice) throw badRequest("The bot hears no voice channels: its manifest needs `voice: true` (and a voice handler)");
+        const { lounge, games } = PREVIEW_VOICE;
+        const where = action === "join" ? { channel: lounge } : action === "leave" ? { channel: null, from: lounge } : { channel: games, from: lounge };
+        return { kind: "voice", bot, action, guild: PREVIEW_GUILD, ...where, user: base.user, at: Date.now(), member: { bot: false } };
+      };
+    } else if (input.kind === "boost") {
+      const messageId = id();
+      request = { kind: "boost", messageId, ...where };
+      event = bundled => {
+        if (!bundled.manifest.boosts) throw badRequest("The bot hears no boosts: its manifest needs `boosts: true` (and a boost handler)");
+        return { ...base, kind: "boost", boost: { count: 1 }, message: { id: messageId } };
+      };
+    } else if (input.kind === "audit") {
+      const action = (input.auditAction ?? "channelDelete") as AuditAction;
+      const type = AUDIT_ACTIONS[action as keyof typeof AUDIT_ACTIONS];
+      if (type === undefined) throw badRequest(`auditAction: one of ${Object.keys(AUDIT_ACTIONS).join(", ")}`);
+      request = { kind: "audit", auditAction: action, ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.audit) throw badRequest("The bot hears no audit log: its manifest needs `audit: true` (and an audit handler)");
+        const entryId = id();
+        // What it was done to: a channel's (the test channel's other one), a role's, or a member's (Alex, unless Alex did it).
+        const target = /^(channel|permission|thread|message)/.test(action) ? PREVIEW_CHANNELS.general : /^role/.test(action) ? PREVIEW_ROLES[1]!.id
+          : person?.id === PREVIEW_PEOPLE.alex.id ? PREVIEW_PEOPLE.sam.id : PREVIEW_PEOPLE.alex.id;
+        const entry = { id: entryId, action, type, user: base.user.id, target, reason: null, at: Date.now() };
+        return { kind: "audit", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: entry.at, entry };
       };
     } else if (input.kind === "messageEdited" || input.kind === "messageDeleted") {
       // A message someone edited (to `content`) or deleted: one the preview showed, else one that reads like one.

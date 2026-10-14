@@ -19,6 +19,7 @@ import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
+import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -538,7 +539,8 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
 /**
  * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions, members joining and leaving,
  * and messages edited and deleted `ReactionEvent`s, `MemberEvent`s and `MessageEditedEvent`s/`MessageDeletedEvent`s
- * (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
+ * (guild-events.ts), and voice changes, boosts and audit log entries `VoiceEvent`s, `BoostEvent`s and `AuditEvent`s
+ * (server-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
  * (visibility.ts). A role update that could let the app change its name or make webhooks there (Change Nickname,
@@ -568,6 +570,8 @@ export function gatewayHandler(options: {
 }) {
   let appUserId: Snowflake | null = null;
   let looking: Promise<Snowflake> | null = null;
+  // Who is in which voice channel, as this gateway has seen it (server-events.ts).
+  const voice = new VoiceStates();
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
   const rolesChanged = (guild: Snowflake, change: Parameters<NonNullable<BotDirectory["rolesChanged"]>>[1]) =>
     Promise.resolve(options.directory.rolesChanged?.(guild, change)).catch(onError);
@@ -603,6 +607,8 @@ export function gatewayHandler(options: {
   };
   return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);
+    // Before anything awaits, so changes are taken in the order they came.
+    const moved = voice.observe(type, data);
     if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
       // Read here, not in `run`: its closure would keep the whole payload until the write is done. Nothing it reads
       // can throw out of the handler.
@@ -650,6 +656,13 @@ export function gatewayHandler(options: {
           await rolesChanged(guild, { roles: roles.filter(isSnowflake) });
           return;
         }
+        case "VOICE_STATE_UPDATE": {
+          const self = await me();
+          if (!self || !moved) return;
+          return deliver(dispatchKey(type, meta), await routeVoice(options.directory, self, moved));
+        }
+        case "GUILD_AUDIT_LOG_ENTRY_CREATE":
+          return deliver(dispatchKey(type, meta), await routeAudit(options.directory, data as RawAuditLogEntry));
         case "READY":
           appUserId = (data as { user: { id: Snowflake } }).user.id;
           return;
@@ -661,7 +674,8 @@ export function gatewayHandler(options: {
             await Promise.resolve(options.builder(message)).catch(onError);
             return;
           }
-          return deliver(`MESSAGE_CREATE:${message.id}`, await routeMessage(options.directory, appUserId!, data as RawMessage, options.threads));
+          // A boost message is a message too: its events go with the message's, under its key.
+          return deliver(`MESSAGE_CREATE:${message.id}`, [...await routeMessage(options.directory, appUserId!, message, options.threads), ...await routeBoost(options.directory, message)]);
         }
         case "CHANNEL_CREATE":
         case "CHANNEL_UPDATE":

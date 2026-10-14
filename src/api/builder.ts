@@ -2064,9 +2064,10 @@ export class Builder {
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted")]),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit")]),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
-          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave")], { description: "reaction: add (default) or remove; member: join (default) or leave (as: who)" })),
+          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who)" })),
+          auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
           schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
           content: schema.Optional(schema.String({ description: "message: its text; messageEdited: the message's new text" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),

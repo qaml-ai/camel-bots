@@ -17,7 +17,7 @@
  */
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
-import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
+import { person, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, BotProfile, GuildBot } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -119,7 +119,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     bot,
     guild: message.guild_id ?? null,
     channel: message.channel_id,
-    user: { id: message.author.id, name: displayName(message.author, message.member) },
+    user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo, forOtherBot),
   });
@@ -173,7 +173,7 @@ export async function routeAppMessage(
     bot: bot.id,
     guild: message.guild_id ?? null,
     channel: message.channel_id,
-    user: { id: message.author.id, name: displayName(message.author, message.member) },
+    user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo),
   });

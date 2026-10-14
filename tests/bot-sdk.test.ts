@@ -34,6 +34,14 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"schedule">, Sdk.ScheduleEvent>,
       Same<Visible<"reaction">, Sdk.ReactionEvent>,
       Same<Visible<"member">, Sdk.MemberEvent>,
+      Same<Visible<"voice">, Sdk.VoiceEvent>,
+      Same<Visible<"boost">, Sdk.BoostEvent>,
+      Same<Visible<"audit">, Sdk.AuditEvent>,
+      Same<Host.AuditEntry, Sdk.AuditEntry>,
+      Same<Host.ServerInfo, Awaited<ReturnType<Sdk.Ctx["discord"]["getServer"]>>>,
+      Same<Host.Invite[], Awaited<ReturnType<Sdk.Ctx["discord"]["listInvites"]>>>,
+      Same<Host.MemberListOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["listMembers"]>[1]>>,
+      Same<Host.AuditLogOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchAuditLog"]>[1]>>,
       Same<Host.SqlValue, Sdk.SqlValue>,
       Same<Host.Transcript, Sdk.Transcript>,
       Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
@@ -63,6 +71,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});

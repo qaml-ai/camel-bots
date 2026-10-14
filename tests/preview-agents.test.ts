@@ -5,6 +5,7 @@
 // the turn's cost comes out of the owner's camel-builder budget. Nothing reaches Discord. A reset deletes the agents.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -520,7 +521,7 @@ test("who and where: others in the server, the other channel, replies to the bot
     resolved: { roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" }, "100000000000000012": { id: "100000000000000012", name: "Member" } }, channels: { "100000000000000002": { id: "100000000000000002", name: "general" } } },
   });
   const pinged = await tool("preview", { bot: "people", kind: "command", command: "give", options: { who: "@sam", role: "123456789012345678" } });
-  assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } } } });
+  assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } } } });
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: "admins" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
   // Alex has no permissions in the test server: a command that requires some is refused, as Discord would.
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" }), /Alex can't use \/give: it needs Manage Roles, and Alex has no permissions in the test server.*Preview it without as/);
@@ -596,7 +597,7 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   assert.deepEqual(got(submitted), {
     customId: "apply:1", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { vouch: ["200000000000000102", "100000000000000011"] }, checked: { rules: true },
     files: { proof: ["cat.png"] },
-    resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
+    resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
   });
   assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)\)/);
   // Checked as Discord's modal would be.

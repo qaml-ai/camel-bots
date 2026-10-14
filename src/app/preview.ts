@@ -1,15 +1,15 @@
 import { randomInt } from "node:crypto";
 import type {
-  BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  AuditEntry, AuditLogOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, CHANNEL_KINDS, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
+  ButtonStyle, CHANNEL_KINDS, avatarUrl, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
   parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
-  checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
+  checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
@@ -69,6 +69,8 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  * the builder sees what the bot tried), but as live, only the bot's own messages may be edited or deleted.
  */
 type DiscordHost = BotHost["discord"];
+/** What of the manifest a preview's host checks calls against. */
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals" | "members" | "audit" | "invites">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -76,7 +78,9 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals">;
+  private readonly manifest: PreviewManifest;
+  /** The test server's people (the person, Alex and Sam): what listMembers gives. */
+  private readonly people: Array<{ id: Snowflake; name: string }>;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -93,7 +97,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** Where it warns of what it did other than asked, as the live host does (the run's logs). */
   private readonly warn: (message: string) => void;
   constructor(event: BotEvent, options: {
-    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
+    manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
   } = {}) {
@@ -106,6 +110,8 @@ export class RecordingDiscordHost implements DiscordHost {
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
     if (event.user) this.labels.set(event.user.id, event.user.name);
+    const people = options.people ?? [];
+    this.people = event.user && event.user.name && !people.some(p => p.id === event.user!.id) ? [{ id: event.user.id, name: event.user.name }, ...people] : people;
   }
 
   /**
@@ -156,8 +162,10 @@ export class RecordingDiscordHost implements DiscordHost {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
+    if (this.event.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (this.event.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
-    if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited") && this.event.guild) {
+    if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost") && this.event.guild) {
       const asked = ephemeralOf(message);
       if (asked.ephemeral) return { id: this.dmInstead("ctx.reply", asked.message) };
     }
@@ -181,7 +189,7 @@ export class RecordingDiscordHost implements DiscordHost {
         this.warn("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)");
         return { id: (await this.reply(this.event, message)).id };
       }
-      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited") return { id: this.dmInstead("ctx.discord.send", asked.message) };
+      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost") return { id: this.dmInstead("ctx.discord.send", asked.message) };
     }
     const id = fakeId();
     this.actions.push({ type: "send", id, channel: target, message: this.message(message, false), ...await this.warning(target) });
@@ -278,7 +286,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private place(id: Snowflake) { return this.labels.get(id) ?? `channel ${id}`; }
   private person(id: Snowflake) { return this.labels.get(id) ?? `user ${id}`; }
 
-  private people(members: Snowflake[], roles: Snowflake[] = []) {
+  private peopleIn(members: Snowflake[], roles: Snowflake[] = []) {
     const who = [...members.map(id => this.person(id)), ...roles.map(id => `role ${id}`)];
     return who.length ? ` for ${who.join(", ")}` : "";
   }
@@ -289,7 +297,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const opts = checkThreadOptions(options);
     const id = fakeId();
     this.labels.set(id, `thread “${opts.name}”`);
-    this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.people(opts.members)}`, { id, channel: parent, name: this.place(id) });
+    this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.peopleIn(opts.members)}`, { id, channel: parent, name: this.place(id) });
     return { id };
   }
 
@@ -298,8 +306,10 @@ export class RecordingDiscordHost implements DiscordHost {
     const opts = checkChannelOptions(options);
     const id = fakeId();
     const own = opts.permissions.map(entry => `${"user" in entry ? this.person(entry.user) : this.role(entry.role)} ${allowed(entry.permissions) || "none"}`);
-    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id, name: `#${opts.name}` });
-    this.labels.set(id, `#${opts.name}`);
+    const what = opts.type === "text" ? "channel" : opts.type === "category" ? "category" : `${opts.type} channel`;
+    const label = `${opts.type === "text" ? "#" : ""}${opts.name}`;
+    this.note(`Made a ${opts.private ? "private" : "public"} ${what} ${label}${this.peopleIn(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id, name: label });
+    this.labels.set(id, label);
     this.made.add(id);
     return { id };
   }
@@ -536,7 +546,41 @@ export class RecordingDiscordHost implements DiscordHost {
     requireCapability(this.manifest, ["roles", "moderation"], "fetchMember");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
-    return { id, name: this.person(id), bot: false, roles: [], joinedAt: Date.now() - 30 * 86_400_000 };
+    return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: [], joinedAt: Date.now() - 30 * 86_400_000 };
+  }
+
+  /** The test server, as getServer gives a server: its people, no boosts. */
+  async getServer(guild: Snowflake | null): Promise<ServerInfo> {
+    const id = guild === undefined || guild === null ? (this.event.guild ?? "") : snowflake(guild, "guild");
+    if (!id) throw new HostError("ctx.discord.getServer: pass the server (this event has none)");
+    return { id, name: "Test server", icon: null, owner: this.people[0]?.id ?? id, members: this.people.length, online: this.people.length, boosts: 0, level: 0, systemChannel: this.event.channel ?? null, createdAt: Date.now() - 365 * 86_400_000 };
+  }
+
+  /** The test server's people, by id, as Discord pages them. */
+  async listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]> {
+    requireCapability(this.manifest, "members", "listMembers");
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    const query = checkMemberList(options);
+    const after = query.after ? BigInt(query.after) : -1n;
+    return this.people.filter(p => BigInt(p.id) > after).sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)).slice(0, query.limit)
+      .map(p => ({ id: p.id, name: p.name, avatar: avatarUrl(p), bot: false, roles: [], joinedAt: Date.now() - 30 * 86_400_000 }));
+  }
+
+  /** One invite of the person's, used twice. */
+  async listInvites(guild: Snowflake | null): Promise<Invite[]> {
+    requireCapability(this.manifest, "invites", "listInvites");
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    const now = Date.now();
+    return [{ code: "testinv", inviter: this.people[0]?.id ?? null, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
+  }
+
+  /** The test server's audit log: empty but for a preview's audit event, which made its own entry. */
+  async fetchAuditLog(guild: Snowflake | null, options: AuditLogOptions): Promise<AuditEntry[]> {
+    requireCapability(this.manifest, "audit", "fetchAuditLog");
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    const query = checkAuditLog(options);
+    const own = this.event.kind === "audit" ? [this.event.entry] : [];
+    return own.filter(entry => (query.type === undefined || entry.type === query.type) && (!query.user || entry.user === query.user)).slice(0, query.limit);
   }
 
   /** The test channel's messages (its runs'), as Discord would page them; none in a channel the preview made. */
@@ -563,14 +607,14 @@ export function previewMessages(runs: Array<{ request: Record<string, any> | nul
       const person = request.as ? Object.values(people).find(entry => entry.name === request.as) : undefined;
       const files = (request.attachments ?? []) as FetchedMessage["attachments"];
       messages.push({
-        id: request.messageId, content: request.content ?? "", author: { ...(person ?? run.owner), bot: false }, at: run.at,
+        id: request.messageId, content: request.content ?? "", author: { ...(person ?? run.owner), avatar: avatarUrl(person ?? run.owner), bot: false }, at: run.at,
         ...(request.replyTo ? { replyTo: request.replyTo } : {}), ...(files?.length ? { attachments: files } : {}),
       });
     }
     for (const action of run.actions ?? []) {
       if ((action.type !== "reply" && action.type !== "send") || action.message.ephemeral || !isSnowflake(action.id)) continue;
       if ((action.channel ?? home) !== channel) continue;
-      messages.push({ id: action.id, content: action.message.content ?? "", author: { ...bot, bot: true }, at: run.at });
+      messages.push({ id: action.id, content: action.message.content ?? "", author: { ...bot, avatar: avatarUrl(bot), bot: true }, at: run.at });
     }
   }
   const after = options.after ? BigInt(options.after) : null, before = options.before ? BigInt(options.before) : null;

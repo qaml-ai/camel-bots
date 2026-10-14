@@ -2,6 +2,7 @@ import { z } from "zod";
 import { modalProblems } from "../discord/modals.ts";
 import { MODAL_NAME } from "../discord/validate.ts";
 import { Limits } from "../discord/api.ts";
+import { commandLayoutProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
@@ -41,10 +42,14 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
       fileTypes: z.array(z.string().regex(FILE_TYPE, "image, video, audio, or an extension such as .pdf")).min(1).max(10).optional(),
     }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")).max(25).optional(),
+    group: name.optional(),
     ephemeral: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
-  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")).max(25).refine(unique, "command names must be unique").optional(),
+  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options"))
+    .refine(unique, "command names must be unique, in groups too").superRefine((commands, ctx) => {
+      for (const message of commandLayoutProblems(commands)) ctx.addIssue({ code: "custom", message });
+    }).optional(),
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
     .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),
   schedules: z.array(z.strictObject({
@@ -74,6 +79,10 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   members: z.boolean().optional(),
   messages: z.boolean().optional(),
   edits: z.boolean().optional(),
+  voice: z.boolean().optional(),
+  boosts: z.boolean().optional(),
+  audit: z.boolean().optional(),
+  invites: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -153,10 +162,14 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const known = new Set(tools.tools.map(tool => tool.name));
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
-  // Reactions and members reach a bot only when its manifest asks, and run its handler for them: both or neither.
-  const paired = ([["reaction", "reactions"], ["member", "members"]] as const).flatMap(([handler, flag]) =>
+  // Reactions, voice and boosts reach a bot only when its manifest asks, and run its handler for them: both or neither.
+  const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"]] as const).flatMap(([handler, flag]) =>
     handlers.includes(handler) === (manifest.data[flag] === true) ? []
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
+  // Members and audit entries too, but their flags also read (listMembers, fetchAuditLog): one alone is fine.
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"]] as const) {
+    if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
+  }
   // Edits and deletes likewise: `edits` with either handler, or neither.
   const hearsEdits = handlers.includes("messageEdited") || handlers.includes("messageDeleted");
   if (hearsEdits !== (manifest.data.edits === true)) {

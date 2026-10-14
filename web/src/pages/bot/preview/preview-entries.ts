@@ -79,7 +79,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit"; emoji?: string; action?: string; auditAction?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -109,6 +109,12 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
   }
   if (request.kind === "messageEdited") return { trigger: "edited a message", failedOn: "an edited message" };
   if (request.kind === "messageDeleted") return { trigger: "deleted a message", failedOn: "a deleted message" };
+  if (request.kind === "voice") {
+    const did = request.action === "leave" ? "left voice" : request.action === "move" ? "moved voice channels" : "joined voice";
+    return { trigger: did, failedOn: `someone who ${did}` };
+  }
+  if (request.kind === "boost") return { trigger: "boosted the server", failedOn: "a boost" };
+  if (request.kind === "audit") return { trigger: `made an audit log entry (${request.auditAction ?? "?"})`, failedOn: "an audit log entry" };
   if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
   if (request.kind === "schedule") {
     const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;

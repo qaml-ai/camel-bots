@@ -75,8 +75,8 @@ test("a custom emoji reads as ctx.discord.react takes it", () => {
 test("a member joining or leaving reaches the bots in that server that ask for members; never the app itself", async () => {
   const joined = await routeMember(directory, APP_USER, "join", member());
   assert.deepEqual(joined.map(e => [e.bot, e.action, e.guild, e.channel, e.user, e.member]), [
-    ["ticket1", "join", GUILD, null, { id: ANA, name: "Ana" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
-    ["rex1", "join", GUILD, null, { id: ANA, name: "Ana" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
+    ["ticket1", "join", GUILD, null, { id: ANA, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
+    ["rex1", "join", GUILD, null, { id: ANA, name: "Ana", avatar: "https://cdn.discordapp.com/embed/avatars/0.png" }, { bot: false, joinedAt: Date.parse("2026-10-10T12:00:00.000Z") }],
   ]);
   const left = await routeMember(directory, APP_USER, "leave", { guild_id: GUILD, user: { id: "300000000000000002", username: "bo", bot: true } });
   assert.deepEqual(left.map(e => [e.action, e.member]).at(0), ["leave", { bot: true }]);
@@ -115,8 +115,13 @@ test("the gateway handler puts reactions and members in the inbox under their se
   assert.match(dispatchKey("GUILD_MEMBER_ADD"), /^GUILD_MEMBER_ADD:[0-9a-f-]{36}$/);
 });
 
-test("intents: reactions always; Server Members only when the app's flags say Discord allows it", () => {
-  const base = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS;
+test("intents: reactions, voice states and audit log entries always (none privileged); Server Members only when the app's flags say Discord allows it", () => {
+  const base = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION;
+  // The privileged intents (Server Members, Presence, Message Content) are no more than before: Message Content as it was, Server Members by the flags.
+  const PRIVILEGED = Intents.GUILD_MEMBERS | (1 << 8) | Intents.MESSAGE_CONTENT;
+  assert.equal(sharedIntents(AppFlags.GATEWAY_MESSAGE_CONTENT) & PRIVILEGED, Intents.MESSAGE_CONTENT);
+  assert.equal(sharedIntents(AppFlags.GATEWAY_MESSAGE_CONTENT) & (Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION), Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION);
+  assert.equal(appIntents(0) & PRIVILEGED, 0);
   assert.equal(appIntents(0), base);
   assert.equal(appIntents(AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED), base | Intents.GUILD_MEMBERS);
   assert.equal(appIntents(AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_MESSAGE_CONTENT), base | Intents.GUILD_MEMBERS | Intents.MESSAGE_CONTENT);

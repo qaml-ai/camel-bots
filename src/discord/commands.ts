@@ -1,8 +1,9 @@
 /**
  * Slash commands for bots that share one Discord app: each bot gets one top-level guild command named after it, and its
- * manifest's commands become subcommands (`/mochi roll sides:20`). Bot names are unique per guild (see `checkCollision`)
- * so bots never collide, a guild holds up to 100 bots (Discord's 100 guild commands per app), and each bot up to 25
- * commands of up to 25 options each, within 8000 characters.
+ * manifest's commands become subcommands (`/mochi roll sides:20`), or, with a `group`, subcommands of a subcommand group
+ * (`/mochi mod ban user:@x`). Bot names are unique per guild (see `checkCollision`) so bots never collide, a guild holds
+ * up to 100 bots (Discord's 100 guild commands per app), and each bot up to 100 commands (COMMAND_LIMITS: 25 entries at
+ * the top, a group of up to 25 being one) of up to 25 options each, within 8000 characters.
  *
  * Registration diffs a guild's registered commands against what its bound bots' released manifests want, and only
  * creates, updates or deletes the difference, so running it again is a no-op (Discord limits creates to 200 a day per
@@ -11,7 +12,7 @@
 
 import type { BotManifest, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
 import {
-  CommandType, Limits, OptionType, Permissions, displayName,
+  CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
@@ -98,12 +99,37 @@ export interface CommandDef {
   default_member_permissions: string | null;
 }
 
+/**
+ * How a bot's commands fit Discord: 25 entries under the bot's command (the shared app's `/mochi`), each a command or a
+ * group of up to 25 (`/mochi mod ban`), and 100 commands in all (ours: the 8000 characters of one command bind about
+ * there). An own app's are its top-level commands, a group one with subcommands (`/mod ban`), so both fit either app.
+ */
+export const COMMAND_LIMITS = Object.freeze({ entries: Limits.commandOptions, perGroup: Limits.commandOptions, total: 100 });
+
+/** What is wrong with how commands are grouped (names and groups checked apart): counts, and a group named as a command. */
+export function commandLayoutProblems(commands: ReadonlyArray<{ name?: unknown; group?: unknown }>): string[] {
+  const problems: string[] = [];
+  if (commands.length > COMMAND_LIMITS.total) problems.push(`a bot can have at most ${COMMAND_LIMITS.total} commands (it has ${commands.length})`);
+  const groups = new Map<string, number>();
+  for (const command of commands) if (typeof command?.group === "string") groups.set(command.group, (groups.get(command.group) ?? 0) + 1);
+  const ungrouped = commands.filter((command) => command?.group === undefined);
+  for (const command of ungrouped) {
+    if (typeof command?.name === "string" && groups.has(command.name)) problems.push(`${command.name} is both a command and a group: rename one`);
+  }
+  const entries = ungrouped.length + groups.size;
+  if (entries > COMMAND_LIMITS.entries) {
+    problems.push(`a bot's commands and groups count ${entries} at the top, and Discord takes ${COMMAND_LIMITS.entries}: put some commands in a group (\`group: "mod"\` makes /<bot> mod <command>), 25 to a group`);
+  }
+  for (const [group, count] of groups) if (count > COMMAND_LIMITS.perGroup) problems.push(`group ${group} has ${count} commands; a group takes ${COMMAND_LIMITS.perGroup}`);
+  return problems;
+}
+
 /** Every problem with a manifest for Discord (empty when it is fine). The release flow can show these to the builder. */
 export function manifestProblems(manifest: BotManifest): string[] {
   const problems: string[] = [];
   const commands = manifest.commands ?? [];
   if (!Array.isArray(commands)) return ["commands must be an array"];
-  if (commands.length > Limits.commandOptions) problems.push(`a bot can have at most ${Limits.commandOptions} commands (it has ${commands.length})`);
+  problems.push(...commandLayoutProblems(commands));
   const names = new Set<string>();
   for (const [i, command] of commands.entries()) {
     const at = `commands[${i}]${typeof command?.name === "string" ? ` (${command.name})` : ""}`;
@@ -113,6 +139,7 @@ export function manifestProblems(manifest: BotManifest): string[] {
     if (typeof command?.description !== "string" || command.description.length < 1 || command.description.length > Limits.commandDescription) {
       problems.push(`${at}: the description must be 1-${Limits.commandDescription} characters`);
     }
+    if (command?.group !== undefined && (typeof command.group !== "string" || !COMMAND_NAME.test(command.group))) problems.push(`${at}: the group must be 1-32 lowercase letters, digits, - or _`);
     const options = command?.options ?? [];
     if (!Array.isArray(options)) {
       problems.push(`${at}: options must be an array`);
@@ -238,6 +265,38 @@ function sharedPermissions(commands: ManifestCommand[]): string | null {
   return common > 0n ? common.toString() : null;
 }
 
+/** A command as a subcommand (of the shared app's bot command, or of a group). */
+function subcommandDef(c: ManifestCommand): RawCommandOptionDef {
+  return {
+    type: OptionType.SUB_COMMAND,
+    name: c.name,
+    description: c.description,
+    // Discord wants required options first; they are matched by name, so the order is free.
+    options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
+  };
+}
+
+/** The commands by group, in the manifest's order: `[null, [command]]` for each ungrouped one, `[group, commands]` where a group's first is. */
+function grouped(commands: ManifestCommand[]): Array<[string | null, ManifestCommand[]]> {
+  const out: Array<[string | null, ManifestCommand[]]> = [];
+  const groups = new Map<string, ManifestCommand[]>();
+  for (const c of commands) {
+    if (c.group === undefined) { out.push([null, [c]]); continue; }
+    const members = groups.get(c.group);
+    if (members) { members.push(c); continue; }
+    const fresh = [c];
+    groups.set(c.group, fresh);
+    out.push([c.group, fresh]);
+  }
+  return out;
+}
+
+/** A group's description, which the manifest doesn't give: its commands' names. */
+const groupDescription = (group: string, members: ManifestCommand[]) => {
+  const all = `${group}: ${members.map((c) => c.name).join(", ")}`;
+  return all.length <= Limits.commandDescription ? all : `${all.slice(0, Limits.commandDescription - 1)}…`;
+};
+
 /** A bot's top-level command, or null when its manifest has no commands. Throws `ManifestError`. */
 export function botCommand(profile: BotProfile, manifest: BotManifest): CommandDef | null {
   const problems = manifestProblems(manifest);
@@ -248,13 +307,9 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
     type: 1,
     name: profile.name,
     description: profile.description ?? `${profile.name}'s commands`.slice(0, Limits.commandDescription),
-    options: commands.map((c) => ({
-      type: OptionType.SUB_COMMAND,
-      name: c.name,
-      description: c.description,
-      // Discord wants required options first; they are matched by name, so the order is free.
-      options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
-    })),
+    // In the manifest's order: a group where its first command is.
+    options: grouped(commands).map(([group, members]) => group === null ? subcommandDef(members[0]!)
+      : { type: OptionType.SUB_COMMAND_GROUP, name: group, description: groupDescription(group, members), options: members.map(subcommandDef) }),
     default_member_permissions: sharedPermissions(commands),
   };
   const total = characters(def);
@@ -263,21 +318,17 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
 }
 
 /**
- * A bring-your-own app's commands: the manifest's commands, top-level (`/roll sides:20`, not `/mochi roll`), as global
- * commands used in servers only, like the shared app's guild commands. Throws `ManifestError`.
+ * A bring-your-own app's commands: the manifest's commands, top-level (`/roll sides:20`, not `/mochi roll`), and each
+ * group one command with its commands under it (`/mod ban`), as global commands used in servers only, like the shared
+ * app's guild commands. Throws `ManifestError`.
  */
 export function appCommands(profile: BotProfile, manifest: BotManifest): AppCommandDef[] {
   // The same checks as the shared app's single command, so a bot that moves between them fits both.
   botCommand(profile, manifest);
-  return (manifest.commands ?? []).map((c) => ({
-    type: 1,
-    name: c.name,
-    description: c.description,
-    options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
-    default_member_permissions: requiredPermissions(c),
-    contexts: [0],
-    integration_types: [0],
-  }));
+  return grouped(manifest.commands ?? []).map(([group, members]) => group === null
+    ? { type: 1, name: members[0]!.name, description: members[0]!.description, options: subcommandDef(members[0]!).options!, default_member_permissions: requiredPermissions(members[0]!), contexts: [0], integration_types: [0] }
+    // A group is a command of its own, its commands its subcommands (`/mod ban`), hidden as the shared app's is.
+    : { type: 1, name: group, description: groupDescription(group, members), options: members.map(subcommandDef), default_member_permissions: sharedPermissions(members), contexts: [0], integration_types: [0] });
 }
 
 export interface AppCommandDef extends CommandDef {
@@ -309,14 +360,19 @@ export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflak
 }
 
 /**
- * The users, roles and channels Discord resolved, as events carry them (`Resolved`): names only (a member's display
- * name), never more of anyone's profile. Undefined when there are none.
+ * The users, roles and channels Discord resolved, as events carry them (`Resolved`): names and avatars (a member's display
+ * name and server avatar first, what anyone in the server sees), never more of anyone's profile. Undefined when there are none.
  */
-export function readResolved(resolved: RawResolved | undefined): Resolved | undefined {
+export function readResolved(resolved: RawResolved | undefined, guild?: Snowflake | null): Resolved | undefined {
   if (!resolved) return undefined;
   const out: Resolved = {};
   const users = Object.values(resolved.users ?? {});
-  if (users.length) out.users = Object.fromEntries(users.map((user) => [user.id, { id: user.id, name: displayName(user, resolved.members?.[user.id]), ...(user.bot ? { bot: true } : {}) }]));
+  if (users.length) {
+    out.users = Object.fromEntries(users.map((user) => {
+      const member = resolved.members?.[user.id];
+      return [user.id, { id: user.id, name: displayName(user, member), avatar: avatarUrl(user, member, guild), ...(user.bot ? { bot: true } : {}) }];
+    }));
+  }
   const roles = Object.values(resolved.roles ?? {});
   if (roles.length) out.roles = Object.fromEntries(roles.map((role) => [role.id, { id: role.id, name: role.name }]));
   const channels = Object.values(resolved.channels ?? {});
@@ -346,9 +402,16 @@ export function registrationDetail(bot: string, error: unknown, app?: Snowflake)
   return `Discord didn't take ${bot}'s slash commands (${why}), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.`;
 }
 
-/** A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined, resolved?: RawResolved): { name: string; options: OptionValues } | null {
+/**
+ * A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries, and
+ * its `group` when it is a group's (`/mod ban`: the top-level name is the group's).
+ */
+export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: RawResolved): { name: string; group?: string; options: OptionValues } | null {
   if (!name) return null;
+  if (options?.[0]?.type === OptionType.SUB_COMMAND) {
+    const sub = readSubcommand(options, resolved);
+    return sub && { ...sub, group: name };
+  }
   const values: OptionValues = {};
   for (const o of options ?? []) {
     if (o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP) return null;
@@ -488,9 +551,17 @@ export class CommandRegistrar {
   }
 }
 
-/** The subcommand and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: RawResolved): { name: string; options: OptionValues } | null {
-  const sub = options?.[0];
+/**
+ * The subcommand and its options from an interaction's data, in the shape `CommandEvent` carries, and its `group` when
+ * it is in one (`/mochi mod ban`).
+ */
+export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: RawResolved): { name: string; group?: string; options: OptionValues } | null {
+  const first = options?.[0];
+  if (first?.type === OptionType.SUB_COMMAND_GROUP) {
+    const inner = readSubcommand(first.options as typeof options, resolved);
+    return inner && !inner.group ? { ...inner, group: first.name } : null;
+  }
+  const sub = first;
   if (!sub || sub.type !== OptionType.SUB_COMMAND) return null;
   const values: OptionValues = {};
   for (const o of (sub.options ?? []) as Array<{ name: string; type: number; value?: unknown }>) {

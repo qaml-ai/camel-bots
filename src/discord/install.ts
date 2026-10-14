@@ -17,8 +17,9 @@
  *
  * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname and Manage Webhooks, for its look in
  * Discord). A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
- * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, and one with `manageChannels`
- * MANAGE_CHANNEL_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
+ * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, one with `manageChannels`
+ * MANAGE_CHANNEL_PERMISSIONS, one with `audit` AUDIT_PERMISSIONS and one with `invites` INVITE_PERMISSIONS, and only
+ * they (`botPermissions`): its servers see them on Discord's screen.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -59,6 +60,12 @@ export const ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
  */
 export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
 
+/** What `audit` adds (ctx.discord.fetchAuditLog, and the audit log entries Discord sends as they are made): View Audit Log. */
+export const AUDIT_PERMISSIONS = Permissions.VIEW_AUDIT_LOG;
+
+/** What `invites` adds (ctx.discord.listInvites): Manage Server, the permission Discord asks to read a server's invites. */
+export const INVITE_PERMISSIONS = Permissions.MANAGE_GUILD;
+
 /**
  * What a bot on the shared app adds: Change Nickname, so the app can take on the server's identity bot's name there
  * (its server profile, server-profiles.ts; the picture, banner and bio need no permission; usually granted already, to
@@ -68,9 +75,11 @@ export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissi
 export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean } | null | undefined, options: { sharedApp?: boolean } = {}): bigint {
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; audit?: boolean; invites?: boolean } | null | undefined,
+  options: { sharedApp?: boolean } = {}): bigint {
   return BOT_PERMISSIONS | (options.sharedApp ? SHARED_APP_PERMISSIONS : 0n) | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
-    | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n);
+    | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n) | (manifest?.audit ? AUDIT_PERMISSIONS : 0n)
+    | (manifest?.invites ? INVITE_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
@@ -80,7 +89,7 @@ export function permissionNames(permissions: bigint): string[] {
     [Permissions.CREATE_PRIVATE_THREADS, "Create Private Threads"], [Permissions.KICK_MEMBERS, "Kick Members"], [Permissions.BAN_MEMBERS, "Ban Members"],
     [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_NICKNAMES, "Manage Nicknames"], [Permissions.MANAGE_ROLES, "Manage Roles"],
     [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
-    [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"],
+    [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"], [Permissions.VIEW_AUDIT_LOG, "View Audit Log"], [Permissions.MANAGE_GUILD, "Manage Server"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }

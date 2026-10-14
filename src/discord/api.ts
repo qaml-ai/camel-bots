@@ -14,6 +14,10 @@ export const Intents = {
   /** Privileged: members joining and leaving (GUILD_MEMBER_ADD, _REMOVE), for bots with `members`. */
   GUILD_MEMBERS: 1 << 1,
   GUILD_MESSAGES: 1 << 9,
+  /** Bans, and audit log entries (GUILD_AUDIT_LOG_ENTRY_CREATE, where the app has View Audit Log), for bots with `audit`. */
+  GUILD_MODERATION: 1 << 2,
+  /** Members joining, leaving and moving between voice channels, for bots with `voice`. */
+  GUILD_VOICE_STATES: 1 << 7,
   /** Reactions added and removed on guild messages, for bots with `reactions`. */
   GUILD_MESSAGE_REACTIONS: 1 << 10,
   DIRECT_MESSAGES: 1 << 12,
@@ -22,10 +26,12 @@ export const Intents = {
 } as const;
 
 /**
- * GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3), and reactions. The
- * shared gateway adds GUILD_MEMBERS when the app's flags say Discord allows it (sharedIntents).
+ * GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3), reactions, voice
+ * states and audit log entries (neither privileged). The shared gateway adds GUILD_MEMBERS when the app's flags say
+ * Discord allows it (sharedIntents).
  */
-export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT | Intents.GUILD_MESSAGE_REACTIONS;
+export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT | Intents.GUILD_MESSAGE_REACTIONS
+  | Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION;
 
 /** Bot permissions (https://discord.com/developers/docs/topics/permissions). Bigint: some bits are above 2^31. */
 export const Permissions = {
@@ -35,6 +41,7 @@ export const Permissions = {
   MANAGE_CHANNELS: 1n << 4n,
   MANAGE_GUILD: 1n << 5n,
   ADD_REACTIONS: 1n << 6n,
+  VIEW_AUDIT_LOG: 1n << 7n,
   VIEW_CHANNEL: 1n << 10n,
   SEND_MESSAGES: 1n << 11n,
   MANAGE_MESSAGES: 1n << 13n,
@@ -191,6 +198,8 @@ export interface RawUser {
 export interface RawMember {
   user?: RawUser;
   nick?: string | null;
+  /** Their avatar in this server, over their own. */
+  avatar?: string | null;
   /** In an interaction: the member's permissions in its channel, overwrites included. */
   permissions?: string;
 }
@@ -202,6 +211,8 @@ export interface RawMessage {
   author: RawUser;
   member?: RawMember;
   content: string;
+  /** 0 a message, 19 a reply; 8-11 Discord's boost messages (server-events.ts). */
+  type?: number;
   /** IS_VOICE_MESSAGE (8192) among them: its one attachment is the recording. */
   flags?: number;
   attachments?: RawAttachment[];
@@ -310,4 +321,23 @@ export interface RawCommandOptionDef {
 
 export function displayName(user: RawUser, member?: RawMember): string {
   return member?.nick || user.global_name || user.username;
+}
+
+const CDN = "https://cdn.discordapp.com";
+
+/**
+ * Someone's avatar as a PNG on Discord's CDN (256 px; `?size=` takes 16 to 4096, powers of 2): their avatar in the
+ * server (`guild`'s) when they set one, else their own, else Discord's default for them. Anyone in the server sees it.
+ */
+export function avatarUrl(user: Pick<RawUser, "id" | "avatar">, member?: Pick<RawMember, "avatar"> | null, guild?: Snowflake | null): string {
+  if (member?.avatar && guild) return `${CDN}/guilds/${guild}/users/${user.id}/avatars/${member.avatar}.png?size=256`;
+  if (user.avatar) return `${CDN}/avatars/${user.id}/${user.avatar}.png?size=256`;
+  let index = 0;
+  try { index = Number((BigInt(user.id) >> 22n) % 6n); } catch { /* not a snowflake: the first */ }
+  return `${CDN}/embed/avatars/${index}.png`;
+}
+
+/** Who did something, as events carry them: their id, name in the server, and avatar. */
+export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string } {
+  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild) };
 }

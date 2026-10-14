@@ -207,7 +207,8 @@ export class AppUnavailable extends Error {
 /** Gateway intents for an app with these flags: the edge's, without message content or members unless the app has them. */
 export function appIntents(flags: number): number {
   const content = (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
-  return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | (content ? Intents.MESSAGE_CONTENT : 0) | memberIntent(flags);
+  return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION
+    | (content ? Intents.MESSAGE_CONTENT : 0) | memberIntent(flags);
 }
 
 /** GUILD_MEMBERS when an app's flags say Discord lets it have it (asking without it closes the gateway with 4014). */

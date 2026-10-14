@@ -2,6 +2,7 @@
 // and its own, and the per-app interactions endpoint (verified with each app's key, routed to its one bot).
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
@@ -483,7 +484,7 @@ test("an app's interactions are verified with its own key and go to its one bot"
   assert.equal((await post({ ...base(), type: 2, member: { user: USER, permissions: "0" }, data: { id: "1", name: "purge", type: 1 } })).body.data.content, "You need Manage Messages to use this command.");
   // A user option's id is resolved to their name.
   await post({ ...base(), type: 2, data: { id: "1", name: "roll", type: 1, options: [{ name: "sides", type: 4, value: 6 }], resolved: { users: { [ANA]: USER } } } });
-  assert.deepEqual((dispatched.pop() as CommandEvent).resolved, { users: { [ANA]: { id: ANA, name: "Ana" } } });
+  assert.deepEqual((dispatched.pop() as CommandEvent).resolved, { users: { [ANA]: { id: ANA, name: "Ana", avatar: avatarUrl(USER) } } });
   // Its modal command opens the form; the form's submit is the bot's.
   const opened = await post({ ...base(), type: 2, data: { id: "1", name: "feedback", type: 1 } });
   assert.equal(opened.body.type, 9);

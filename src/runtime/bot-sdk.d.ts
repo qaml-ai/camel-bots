@@ -12,8 +12,11 @@ declare module "camel-bots" {
     /** The server, or null in a DM. */
     guild: Snowflake | null;
     channel: Snowflake;
-    /** Who did it: their id and display name. */
-    user: { id: Snowflake; name: string };
+    /**
+     * Who did it: their id, display name and avatar (a PNG URL on Discord's CDN, their server avatar first; absent only on
+     * a reaction's removal): an embed's `thumbnail: { url: event.user.avatar }`, a layout's thumbnail, or ctx.ai's images.
+     */
+    user: { id: Snowflake; name: string; avatar?: string };
     /** When, in epoch ms. */
     at: number;
   }
@@ -65,9 +68,9 @@ declare module "camel-bots" {
     interaction: { id: Snowflake };
   }
 
-  /** Users (display names; `bot` for an app), roles and channels by id, as Discord resolved them. */
+  /** Users (display names and avatars; `bot` for an app), roles and channels by id, as Discord resolved them: a `/profile user:@x`'s picture. */
   export interface Resolved {
-    users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+    users?: Record<Snowflake, { id: Snowflake; name: string; avatar: string; bot?: boolean }>;
     roles?: Record<Snowflake, { id: Snowflake; name: string }>;
     channels?: Record<Snowflake, { id: Snowflake; name: string }>;
   }
@@ -135,7 +138,8 @@ declare module "camel-bots" {
     action: "join" | "leave";
     guild: Snowflake;
     channel: null;
-    user: { id: Snowflake; name: string };
+    /** `avatar`: as EventBase's (a welcome card's picture). */
+    user: { id: Snowflake; name: string; avatar?: string };
     /** `bot`: an app joining or leaving; `joinedAt` (epoch ms) on a join. */
     member: { bot: boolean; joinedAt?: number };
   }
@@ -163,6 +167,107 @@ declare module "camel-bots" {
     channel: Snowflake;
     user: null;
     messages: Snowflake[];
+  }
+
+  /**
+   * Someone joined, left or moved between voice channels in one of the bot's servers (needs `voice: true`): voice time,
+   * "X joined Gaming". Mute, deafen and streaming don't arrive, nor the bot's app itself. `channel` is where they are now
+   * (null on a leave), `from` where they were (on a leave or move). After camel restarts, someone already in voice can come
+   * as a join again (on their next change) and a leave without `from`: a join for someone you have in voice is nothing new.
+   */
+  export interface VoiceEvent {
+    kind: "voice";
+    bot: string;
+    at: number;
+    action: "join" | "leave" | "move";
+    guild: Snowflake;
+    channel: Snowflake | null;
+    from?: Snowflake;
+    user: { id: Snowflake; name: string; avatar?: string };
+    member: { bot: boolean };
+  }
+
+  /**
+   * Someone boosted one of the bot's servers (needs `boosts: true`): from Discord's boost message in the server's
+   * system channel, which its settings must post (Server Settings > Engagement; on by default). `count`: the boosts
+   * (1 or more); `level`: the boost level it just reached. `ctx.reply` answers the boost message. Discord says nothing
+   * when a boost ends: ctx.discord.getServer counts the boosts now.
+   */
+  export interface BoostEvent extends EventBase {
+    kind: "boost";
+    guild: Snowflake;
+    boost: { count: number; level?: 1 | 2 | 3 };
+    message: { id: Snowflake };
+  }
+
+  /** What an audit log entry did; "other" for the rest (`type` is Discord's number). */
+  export type AuditAction =
+    | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
+    | "kick" | "prune" | "ban" | "unban" | "memberUpdate" | "memberRoleUpdate" | "memberMove" | "memberDisconnect" | "botAdd"
+    | "roleCreate" | "roleUpdate" | "roleDelete" | "inviteCreate" | "inviteUpdate" | "inviteDelete" | "webhookCreate" | "webhookUpdate" | "webhookDelete"
+    | "emojiCreate" | "emojiUpdate" | "emojiDelete" | "messageDelete" | "messageBulkDelete" | "messagePin" | "messageUnpin"
+    | "integrationCreate" | "integrationUpdate" | "integrationDelete" | "threadCreate" | "threadUpdate" | "threadDelete" | "other";
+
+  /** One entry of a server's audit log: who (`user`) did what (`action`) to what (`target`: a channel's, member's or role's id), and why. */
+  export interface AuditEntry {
+    id: Snowflake;
+    action: AuditAction;
+    type: number;
+    /** Who did it; a camel bot's actions are the camel app's (their reason starts "camel bot <name>"). */
+    user: Snowflake | null;
+    target: Snowflake | null;
+    reason: string | null;
+    /** Epoch ms. */
+    at: number;
+    /** What changed: `{ key: "name", old: "general", new: "x" }`; a role's `permissions` are Discord's bits as a string. */
+    changes?: Array<{ key: string; old?: Json; new?: Json }>;
+    /** A message delete's or member move's channel; a bulk delete's or prune's count. */
+    channel?: Snowflake;
+    count?: number;
+  }
+
+  /**
+   * A new entry in one of the bot's servers' audit logs (needs `audit: true`, and View Audit Log there): channels, roles
+   * and webhooks made or deleted, bans, kicks, permission changes, as they happen. An anti-nuke: count `channelDelete`,
+   * `roleDelete` and `ban` by `entry.user` in the last minute, and act past a line. `user.name` is "" (Discord doesn't say).
+   */
+  export interface AuditEvent {
+    kind: "audit";
+    bot: string;
+    at: number;
+    guild: Snowflake;
+    channel: null;
+    user: { id: Snowflake; name: string } | null;
+    entry: AuditEntry;
+  }
+
+  /** A server, as getServer gives it: `members` and `online` are Discord's estimates; `level` the boost level (0-3). */
+  export interface ServerInfo {
+    id: Snowflake;
+    name: string;
+    /** Its icon's URL, or null. */
+    icon: string | null;
+    owner: Snowflake;
+    members: number;
+    online: number;
+    boosts: number;
+    level: number;
+    /** Where Discord posts joins and boosts, or null. */
+    systemChannel: Snowflake | null;
+    createdAt: number;
+  }
+
+  /** A server's invite, as listInvites gives it. */
+  export interface Invite {
+    code: string;
+    /** Who made it (null for the server's own, as a vanity URL). */
+    inviter: Snowflake | null;
+    channel: Snowflake | null;
+    uses: number;
+    /** 0: unlimited. */
+    maxUses: number;
+    expiresAt: number | null;
+    createdAt: number;
   }
 
   /** How an agent turn ended (docs: Agents), once, to the `agent` handler. */
@@ -195,7 +300,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent;
 
   export interface Embed {
     title?: string;
@@ -407,11 +512,14 @@ declare module "camel-bots" {
        */
       createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
       /**
-       * A text channel in one of the bot's servers (the event's, by default): private by default, so only the bot,
-       * `members` and `roles` see it, and `permissions` sets anyone's own. With `roles: true` too, addMember,
-       * removeMember and setPermissions change who is in it later. 200 the bot made per server at most (deleted ones
-       * don't count; Discord holds 50 in a category); the same create in a retried event returns the first one's
-       * channel. Messages there reach the bot when they address it (or are commands and buttons).
+       * A channel in one of the bot's servers (the event's, by default): text, or a category or voice channel (`type`).
+       * Private by default, so only the bot, `members` and `roles` see it, and `permissions` sets anyone's own. With
+       * `roles: true` too, addMember, removeMember and setPermissions change who is in it later. 200 the bot made per
+       * server at most (deleted ones don't count; Discord holds 50 in a category); the same create in a retried event
+       * returns the first one's channel. Messages there reach the bot when they address it (or are commands and buttons).
+       * Creates (threads, channels, roles) go 10 per 20 s per bot: past that one waits for room while the event has time
+       * (about 20 in a 30 s handler, 20 Discord actions per event at most); for a bigger setup, make the rest from an
+       * alarm (`ctx.schedule.at("setup", 1000, { left })`).
        *
        * A ticket system (`channels: true` and `roles: true`):
        * ```ts
@@ -493,6 +601,23 @@ declare module "camel-bots" {
       listRoles(guild: Snowflake): Promise<GuildRole[]>;
       /** A member's roles and when they joined; null when they aren't in the server. */
       fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+      // Reads of the bot's servers (`guild`: the event's by default, or the bot's only one).
+      /** Its name, icon, owner, member and online counts, and boosts: needs nothing in the manifest. */
+      getServer(guild?: Snowflake): Promise<ServerInfo>;
+      /**
+       * Its members, by id, `limit` (100; 1000 at most) after `after` (the last id of the page before), to page through
+       * all: needs `members: true`, Discord's Server Members intent (the shared camel app has it only while Discord
+       * allows; an own app switches it on in its portal). Without it, this throws: count them with getServer.
+       */
+      listMembers(guild?: Snowflake, options?: { limit?: number; after?: Snowflake }): Promise<GuildMember[]>;
+      /**
+       * Its invites and how often each was used (needs `invites: true`; its servers are asked for Manage Server, which
+       * Discord requires). Invite tracking: on a member join, list them and compare with the uses you stored; the one
+       * that went up is how they came in (two joins at once can't be told apart; a vanity URL's inviter is null).
+       */
+      listInvites(guild?: Snowflake): Promise<Invite[]>;
+      /** Its audit log, newest first: of an `action`, by a `user`, `before` an entry; `limit` 50 (100 at most). Needs `audit: true`. */
+      fetchAuditLog(guild?: Snowflake, options?: { action?: AuditAction; user?: Snowflake; before?: Snowflake; limit?: number }): Promise<AuditEntry[]>;
     };
     /** The bot's own SQLite database. */
     sql: Sql;
@@ -581,6 +706,8 @@ declare module "camel-bots" {
     id: Snowflake;
     /** Their name in the server. */
     name: string;
+    /** Their avatar's URL (their server avatar first). */
+    avatar: string;
     bot: boolean;
     /** Their roles' ids (@everyone not among them). */
     roles: Snowflake[];
@@ -622,8 +749,13 @@ declare module "camel-bots" {
   export interface ChannelEdit { name?: string; topic?: string | null; slowmode?: number; nsfw?: boolean; category?: Snowflake | null; position?: number }
 
   export interface ChannelOptions {
-    /** 1-100 characters (Discord lowercases it and makes spaces dashes). */
+    /** 1-100 characters (a text channel's Discord lowercases, spaces made dashes). */
     name: string;
+    /**
+     * "text" by default; "category" (channels go under it with `category: id`), "voice", "stage", "announcement" and
+     * "forum" (the last two only in a Community server). Members and roles let into a voice channel may connect and speak.
+     */
+    type?: "text" | "voice" | "category" | "announcement" | "stage" | "forum";
     /** The event's server by default (or the bot's only one). */
     guild?: Snowflake;
     /** A category of that server to put it under. */
@@ -645,7 +777,7 @@ declare module "camel-bots" {
   export interface FetchedMessage {
     id: Snowflake;
     content: string;
-    author: { id: Snowflake; name: string; bot: boolean };
+    author: { id: Snowflake; name: string; avatar: string; bot: boolean };
     /** Epoch ms. */
     at: number;
     editedAt?: number;
@@ -691,6 +823,12 @@ declare module "camel-bots" {
     /** Messages edited and deleted in its channels (with `edits: true`). */
     messageEdited?: Handler<MessageEditedEvent>;
     messageDeleted?: Handler<MessageDeletedEvent>;
+    /** Voice channel joins, leaves and moves (with `voice: true`). */
+    voice?: Handler<VoiceEvent>;
+    /** Its servers boosted (with `boosts: true`). */
+    boost?: Handler<BoostEvent>;
+    /** New audit log entries (with `audit: true`). */
+    audit?: Handler<AuditEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -760,6 +898,11 @@ declare module "camel-bots" {
     /** 1-100 characters. */
     description: string;
     options?: CommandOption[];
+    /**
+     * Put it under a group: `/<bot> mod ban` on the shared camel app (`/mod ban` on an own app). 25 commands and groups
+     * at the top, 25 in a group, 100 in all; names stay unique across groups (`event.name` is `ban`).
+     */
+    group?: string;
     /** Answer privately: only the user who ran it sees the replies. */
     ephemeral?: boolean;
     /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
@@ -811,11 +954,26 @@ declare module "camel-bots" {
     /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
     reactions?: boolean;
     /**
-     * It hears members join and leave its servers: the `member` handler (both or neither). This is Discord's Server
-     * Members intent: the shared camel app has it only while Discord allows (Discord reviews apps by the users they
-     * reach); a bot under its own app needs it switched on in the app's Developer Portal (Bot > Server Members Intent).
+     * It hears members join and leave its servers (the `member` handler) and lists them (ctx.discord.listMembers). This
+     * is Discord's Server Members intent: the shared camel app has it only while Discord allows (Discord reviews apps by
+     * the users they reach); a bot under its own app needs it switched on in the app's Developer Portal (Bot > Server
+     * Members Intent).
      */
     members?: boolean;
+    /** It hears members join, leave and move between voice channels: the `voice` handler (both or neither). */
+    voice?: boolean;
+    /** It hears its servers boosted: the `boost` handler (both or neither). */
+    boosts?: boolean;
+    /**
+     * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
+     * servers are asked for View Audit Log, and its owner sees that when publishing it.
+     */
+    audit?: boolean;
+    /**
+     * It reads its servers' invites and their uses (ctx.discord.listInvites): its servers are asked for Manage Server
+     * (Discord's permission for reading invites), and its owner sees that when publishing it.
+     */
+    invites?: boolean;
   }
 }
 
