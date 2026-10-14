@@ -18,7 +18,7 @@ GitHub, and every write is recorded as what it would have been) until `TRIAGE_WR
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
 | AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
-| Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. Off unless added. See [Reading the code](#reading-the-code). |
+| Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
 | The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071, 075 and 076: triage, problems, alarms, status, alarm history, status checks, live) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
@@ -120,7 +120,7 @@ one alone (setting it again would start it from zero).
 |---|---|---|
 | `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. |
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
-| `TRIAGE_DIGEST` | unset | `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run the subject says `[dry-run]`. Under the agent's text, code adds what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
+| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run the subject says `[dry-run]`. Under the agent's text, code adds what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
@@ -266,7 +266,8 @@ blip; a third within a day starts one.
 occurrences stay as they were; their issues are closed by hand.
 ## Reading the code
 
-Off by default. When added, the agent can read our code and pull requests, read-only, to answer one question about a
+Off by default; **on in production since 2026-10-13** (the definition saved with `--github`; each `--apply` since says
+`read-only access to the code kept`). With it, the agent can read our code and pull requests, read-only, to answer one question about a
 report or a theme: is this by design, already shipped, or a bug? Without it, it cannot know that a feature people ask
 for merged yesterday.
 

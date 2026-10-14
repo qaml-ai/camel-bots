@@ -17,8 +17,8 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
 2. Once an incident has lasted **10 minutes**, its owner is told, once per channel:
    - **A DM from the shared camel app.** Discord allows it only when they share a server with camel, or added camel to
      their apps. A 50007 ("Cannot send messages to this user") is recorded as `unreachable` and not tried again.
-   - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), when Discord gave us a verified address at
-     sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
+   - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), to their effective address: one they added
+     and confirmed, else the verified address Discord gave us at sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
      in again. It has the DM's text, and HTML in the users' email look (src/api/user-email.ts; `scripts/email-preview.ts`
      renders each one).
 3. When the app is ready and connected again with the same bot, each channel that was told hears it's back, once. An
@@ -40,10 +40,10 @@ The same round tells the owner of a bot whose moderation breaker tripped (docs/o
 DM and one email per trip, one try each, with what tripped it and until when. `moderation_breakers.notified_at` and
 `notice` record it ("dm: sent; email: sent"). Owners who turned the notices off aren't told.
 
-## Sending is off by default
+## Sending is on by default
 
-`OWNER_NOTICES (on unless set to off)` turns sending on. Without it, incidents are still kept, and nothing is sent or recorded in
-`owner_notices`. To see who would be told now, and what:
+Notices are sent unless `OWNER_NOTICES=off` (src/app/main.ts). Off, incidents are still kept, and nothing is sent or
+recorded in `owner_notices`. Either way, to see who would be told now, and what:
 
 ```sh
 scripts/ops.ts notices          # or --json
@@ -54,8 +54,11 @@ It lists each own app down now: owner, bot, app, why, since when, whether it's d
 Discord server by server; for an email, the address masked). Then the text of each kind of message. It sends nothing and
 writes nothing.
 
-To turn sending on, add `OWNER_NOTICES = "send"` to `app_env` in prod.tfvars and apply (Miguel), or set it on the task
-definition. Turning it on tells everyone whose app is down and due at that moment.
+To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
+(not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll
+([README.md](README.md#changing-production-settings-infraapplysh)). Turning it back on tells everyone whose app is
+down and due at that moment. (`scripts/ops.ts notices` still prints "OWNER_NOTICES is not \"send\"" when off: its
+wording predates the default.)
 
 ## If someone asks why they got one
 

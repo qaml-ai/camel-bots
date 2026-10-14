@@ -17,7 +17,8 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
   instructions (these are prompts, not docs for you).
 - [docs/agents.md](docs/agents.md) (bots' own camelRun agents), [docs/storage.md](docs/storage.md),
   [docs/source-in-camelrun.md](docs/source-in-camelrun.md), [docs/discord-ui.md](docs/discord-ui.md).
-- docs/operations/: [observability.md](docs/operations/observability.md) (the ops CLI, the watcher, alerts),
+- docs/operations/: [README.md](docs/operations/README.md) (the operations index: access, alerts, deploys,
+  settings, secrets, models, budgets, log queries), [observability.md](docs/operations/observability.md) (the ops CLI, the watcher, alerts),
   [triage-agent.md](docs/operations/triage-agent.md) (the alert-triage agent's runbook),
   [deploy-safety.md](docs/operations/deploy-safety.md), [manual-secrets.md](docs/operations/manual-secrets.md),
   [owner-notices.md](docs/operations/owner-notices.md), [moderation-breaker.md](docs/operations/moderation-breaker.md),
@@ -111,8 +112,8 @@ Labels (a fixed list): `triage` on every one; the class: `platform-fault` (ours,
 - A **problem's** issue closes when every occurrence has been resolved for an hour (a product signal: after 24 hours
   quiet). The agent closes it from the data, not from PRs. A problem back within 14 days **reopens** the same issue;
   later it is a new issue naming the old one. An issue a person closed as "not planned" is never reopened.
-- A **feature theme or report** closes once the agent, reading merged PRs (when its read access to the code is on),
-  records `shipped in #N` and drafts a note for the people who asked (kept for the team, never sent).
+- A **feature theme or report** closes once the agent, reading the code and merged PRs (it has read-only access to
+  this repository since 2026-10-13), records `shipped in #N` and drafts a note for the people who asked (kept for the team, never sent).
 - So in your PR write **`Refs #N`**, not `Fixes #N`. `Fixes` closes the issue at merge, before the deploy and before
   occurrences resolve: while any is still open the agent sees the problem "back" and **reopens** it with "Seen again"
   (counting a recurrence, using one of its two reopens a day). On a feature theme it skips the note for the people
@@ -148,9 +149,8 @@ than 3 people a day and under 3 hours) it files nothing: those are in `scripts/o
 
 ### The daily digest
 
-At 13:00 UTC it writes one digest for the team, emailed to the alert address (support@camelai.com) when production's
-`triage_digest` is on, otherwise only recorded (`triage_writes`, action `digest`). It says what is still open, with how many affected and how
-old; users' faults below the line; feature themes with how many asked; anything a tool refused. Under its text, code
+At 13:00 UTC it emails the team one digest (to the alert address, support@camelai.com; on in production since
+2026-10-13). It says what is still open, with how many affected and how old; users' faults below the line; feature themes with how many asked; anything a tool refused. Under its text, code
 appends the issues filed, reopened, updated and closed in the last 24 hours with links, and any labels it could not
 make.
 

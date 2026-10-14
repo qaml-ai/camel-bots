@@ -56,7 +56,7 @@ f61d483 and a63f3bb, on main and deployed:
   in Discord DMs (the reply says to reset the token and delete the message) and in the ChatGPT app's tools. Detection
   (`containsToken`, src/discord/apps.ts) requires the token's first part to decode to a Discord id, so JWTs and ids pass.
 - `report_issue` replaces tokens with `[token removed]` in its summary, details and attached tool errors before they are
-  stored or emailed.
+  stored.
 - An app's About me or custom status, or a bot's description, holding a token is refused (they are public on Discord).
 - App gateways have an identify budget: 50 per app per day per node (a connection that keeps failing goes offline for
   the rest of the day), and none while Discord says fewer than 100 are left. `app_gateway_sessions` and
