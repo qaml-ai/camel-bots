@@ -57,8 +57,7 @@ writes nothing.
 To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
 (not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll
 ([README.md](README.md#changing-production-settings-infraapplysh)). Turning it back on tells everyone whose app is
-down and due at that moment. (`scripts/ops.ts notices` still prints "OWNER_NOTICES is not \"send\"" when off: its
-wording predates the default.)
+down and due at that moment. (`scripts/ops.ts notices` then prints `off (OWNER_NOTICES=off)`.)
 
 ## If someone asks why they got one
 

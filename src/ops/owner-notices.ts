@@ -16,7 +16,7 @@ import { clip } from "./events.ts";
  * one was open, closes quietly). Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
  * have a verified address (their effective email: one they added and confirmed, else Discord's). When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
  *
- * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
+ * Sending is on unless `send` is false (OWNER_NOTICES=off): off, incidents are still kept, and `plan` lists who would be
  * told now, by which channel (the operator API's /ops/notices; scripts/ops.ts notices).
  */
 export const NOTICES_ACTOR = "ops:owner-notices";
@@ -217,7 +217,7 @@ export interface OwnerNoticesOptions {
   rest: DiscordRest;
   publicUrl: string;
   mail?: { mailer: Mailer; from: string };
-  /** Whether to send at all (OWNER_NOTICES=send). Off: incidents are kept, nothing is sent. */
+  /** Whether to send at all (true unless OWNER_NOTICES=off). Off: incidents are kept, nothing is sent. */
   send: boolean;
   /** How often it looks (2 minutes). */
   intervalMs?: number;
