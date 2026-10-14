@@ -62,6 +62,8 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
   // The bot SDK's types, which it reads before writing code: not the bot's code.
   if (name === "read_sdk_reference") return done ? "Looked up how bots work" : "Looking up how bots work";
+  // One of its guides (BUILDER_PROMPT lean): the same, a part at a time.
+  if (name === "read_guide") return done ? "Read up on how bots work" : "Reading up on how bots work";
   if (name === "save") {
     if (done) return "Saved";
     if (!failed) return "Saving";

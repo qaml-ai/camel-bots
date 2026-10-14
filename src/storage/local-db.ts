@@ -388,7 +388,7 @@ function replay(connection: GuardedConnection, steps: Step[]) {
  * Why the schema cannot be logged, if it cannot: sessions record only rows of tables with a primary key, and skip rows
  * whose key holds a NULL, which an ordinary table's non-INTEGER key allows.
  */
-function keylessTable(db: DatabaseSync): string | undefined {
+export function keylessTable(db: DatabaseSync): string | undefined {
   const tables = db.prepare("select name, wr from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\'").all() as Array<{ name: string; wr: number }>;
   const keys = db.prepare("select name, type, \"notnull\" from pragma_table_info(?) where pk > 0");
   for (const table of tables) {

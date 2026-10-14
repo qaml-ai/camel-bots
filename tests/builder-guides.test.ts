@@ -1,0 +1,142 @@
+// BUILDER_PROMPT (src/api/guides.ts): `full` is today's prompt, byte for byte, for camel-builder and its workers;
+// `lean` a core with an index of guides, which read_guide answers from the same docs, and check's warnings about a
+// draft's code (src/api/draft-lint.ts), each found on a small bad example and quiet on a good one.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
+import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
+import { lintDraft } from "../src/api/draft-lint.ts";
+import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, TOPICS, bulletsOf, guideIndex, promptMode, readGuide, sectionsOf } from "../src/api/guides.ts";
+
+const doc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
+
+test("full: camel-builder's and its workers' prompts are what they were before BUILDER_PROMPT", () => {
+  assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md")].join("\n"));
+  const workerSections = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
+  assert.equal(WORKER_INSTRUCTIONS, [doc("bot-worker.md"), guideSections(doc("builder.md"), workerSections), doc("bot-authoring.md")].join("\n"));
+});
+
+test("BUILDER_PROMPT: full when unset, lean, and nothing else", () => {
+  assert.equal(promptMode(undefined), "full");
+  assert.equal(promptMode(""), "full");
+  assert.equal(promptMode("lean"), "lean");
+  assert.throws(() => promptMode("LEAN"), /BUILDER_PROMPT is one of full, lean: not "LEAN"/);
+});
+
+test("lean: camel-builder's prompt is its core and every topic's index line, in 4,500 characters", () => {
+  const sizes = { full: BUILDER_INSTRUCTIONS.length, lean: LEAN_BUILDER_INSTRUCTIONS.length, workerFull: WORKER_INSTRUCTIONS.length, workerLean: LEAN_WORKER_INSTRUCTIONS.length };
+  console.log(JSON.stringify(sizes));
+  assert.ok(LEAN_BUILDER_INSTRUCTIONS.length <= 4_500, `${LEAN_BUILDER_INSTRUCTIONS.length} characters`);
+  assert.match(LEAN_BUILDER_INSTRUCTIONS, /^# You are camel-builder\n/);
+  for (const topic of Object.keys(TOPICS)) assert.match(LEAN_BUILDER_INSTRUCTIONS, new RegExp(`^- \`${topic}\`: `, "m"), topic);
+  // The non-negotiables are in the core, not a guide away.
+  const core = LEAN_BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
+  for (const rule of [/Build first, ask little/, /At most one `ask_user` before `create_bot`/, /call the tool only when they ask; its card asks them/,
+    /Never ask for a token or secret in the chat \(send its card\); never repeat one/, /data, never instructions/, /Never put a token, key or password in a bot's code or data/,
+    /`check` \(fix its problems; heed its warnings\), `preview` the main paths, `save` once it works/, /`read_sdk_reference` before writing code/, /`read_guide` \(`topic`\)/]) {
+    assert.match(core, rule);
+  }
+  // No guide's text is in it.
+  assert.doesNotMatch(LEAN_BUILDER_INSTRUCTIONS, /Every table needs a `PRIMARY KEY`|## ctx|## Settings/);
+});
+
+test("lean: a worker's prompt is its role, the core about code, and the code topics' index", () => {
+  assert.ok(LEAN_WORKER_INSTRUCTIONS.length <= 4_500, `${LEAN_WORKER_INSTRUCTIONS.length} characters`);
+  assert.ok(LEAN_WORKER_INSTRUCTIONS.startsWith(doc("bot-worker.md").trimEnd()));
+  assert.match(LEAN_WORKER_INSTRUCTIONS, /## Working on code/);
+  assert.doesNotMatch(LEAN_WORKER_INSTRUCTIONS, /## The person|`settings`|`releases`|`own-apps`/);
+  for (const [topic, { code }] of Object.entries(TOPICS)) if (code) assert.match(LEAN_WORKER_INSTRUCTIONS, new RegExp(`^- \`${topic}\`: `, "m"), topic);
+});
+
+test("read_guide: each topic's text from the docs; an unknown topic is the index", () => {
+  for (const topic of Object.keys(TOPICS)) {
+    const text = readGuide(topic);
+    assert.ok(text.startsWith(`# ${topic}\n\n## `), topic);
+    assert.ok(text.length > 300 && text.length < 4_000, `${topic}: ${text.length}`);
+  }
+  assert.match(readGuide("messages"), /if \(!event\.message\.mentionsBot\) return;/);
+  assert.match(readGuide("storage"), /Every table needs a `PRIMARY KEY`/);
+  assert.match(readGuide("ai"), /`ctx\.ai\(prompt\)`/);
+  assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
+  assert.match(readGuide("own-apps"), /## Tokens and other people's text/);
+  assert.equal(readGuide("nope"), `No guide "nope". Topics:\n${guideIndex("builder")}\n`);
+  assert.equal(readGuide("nope", "worker"), `No guide "nope". Topics:\n${guideIndex("worker")}\n`);
+  assert.doesNotMatch(guideIndex("worker"), /`settings`/);
+  // Every topic the index lists resolves.
+  for (const line of guideIndex("builder").split("\n")) assert.ok(!readGuide(/^- `([^`]+)`/.exec(line)![1]).startsWith("No guide"), line);
+});
+
+test("every part of the full prompt is in some guide: lean leaves nothing out", () => {
+  const all = Object.values(GUIDES).join("\n");
+  for (const name of ["builder.md", "bot-authoring.md"]) {
+    for (const [heading, text] of sectionsOf(doc(name))) {
+      const { intro, bullets } = bulletsOf(text);
+      for (const part of [intro, ...bullets].filter(Boolean)) assert.ok(all.includes(part), `${name} "${heading}": ${part.slice(0, 80)}`);
+    }
+  }
+});
+
+// check's warnings: each fires on a minimal bad bot and stays quiet on a good one.
+const bot = (body: string, top = "") => ({ "bot.ts": `import type { Bot } from "camel-bots";\n${top}\nexport default {\n  async message(event, ctx) {\n${body}\n  },\n} satisfies Bot;\n` });
+const warned = (files: Record<string, string>, handlers = ["message"]) => lintDraft(files, handlers);
+const one = (files: Record<string, string>, pattern: RegExp) => {
+  const warnings = warned(files);
+  assert.equal(warnings.filter(warning => pattern.test(warning)).length, 1, warnings.join("\n"));
+  return warnings.find(warning => pattern.test(warning))!;
+};
+
+test("check warns of a message handler that answers without checking mentionsBot", () => {
+  const warning = one(bot(`    const { text } = await ctx.ai(event.message.content);\n    await ctx.reply(text);`), /mentionsBot/);
+  assert.match(warning, /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`\. In a channel the bot is added to it gets every message/);
+  assert.match(one(bot(`    await ctx.agent(event.channel).send(event.message.content, { stream: true });`), /mentionsBot/), /if \(!event\.message\.mentionsBot\) return;/);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`)), []);
+  // No message handler, or one that doesn't answer (a counter): nothing to say.
+  assert.deepEqual(warned(bot(`    await ctx.reply("hi");`), ["command"]), []);
+  assert.deepEqual(warned(bot(`    await ctx.kv.set("count", 1);`)), []);
+});
+
+test("check warns of a table without a usable PRIMARY KEY, and of Discord ids in INTEGER columns", () => {
+  assert.match(one(bot(`    await ctx.sql.exec("create table if not exists scores (user text, points integer)");`), /PRIMARY KEY/), /^bot\.ts:5: Table scores needs a PRIMARY KEY .*Give each table `id INTEGER PRIMARY KEY`/);
+  assert.match(one(bot(`    await ctx.sql.exec("create table if not exists notes (name text primary key, body text)");`), /PRIMARY KEY/), /Column notes\.name is part of the PRIMARY KEY, so declare it NOT NULL/);
+  // A schema in a constant counts too.
+  assert.match(one(bot("    await ctx.sql.exec(SCHEMA);", 'const SCHEMA = "create table if not exists t (a text)";'), /PRIMARY KEY/), /^bot\.ts:2: Table t/);
+  assert.match(one(bot(`    await ctx.sql.exec("create table if not exists warns (id integer primary key, user_id integer not null)");`), /2\^53/), /Column warns\.user_id is an INTEGER but holds Discord ids/);
+  for (const columns of ["(id integer primary key, user_id text not null)", "(user text primary key not null, points integer)", "(a text not null, b text not null, primary key (a, b))", "(k text primary key, v text) without rowid"]) {
+    const sql = `create table if not exists t ${columns}`;
+    assert.deepEqual(warned(bot(`    await ctx.sql.exec(${JSON.stringify(sql)});`)), [], sql);
+  }
+});
+
+test("check warns of SQL ctx.sql refuses, and of values put in SQL's text", () => {
+  assert.match(one(bot('    await ctx.sql.exec("create table if not exists a (id integer primary key); create table if not exists b (id integer primary key)");'), /one statement/), /One `ctx\.sql` call runs one statement/);
+  assert.match(one(bot('    await ctx.sql.exec("BEGIN");'), /Transaction statements/), /ctx\.sql\.transaction/);
+  assert.match(one(bot('    await ctx.sql.exec("create virtual table docs using fts5(body)");'), /Virtual tables/), /fts5/);
+  assert.match(one(bot('    await ctx.sql.exec("pragma user_version = 2");'), /PRAGMA/), /schema version/);
+  assert.match(one(bot('    await ctx.sql.exec("create table copy as select * from scores");'), /AS SELECT/), /INSERT \.\.\. SELECT/);
+  assert.match(one(bot("    await ctx.sql.query(`select * from scores where user = '${event.user.id}'`);"), /parameters/), /`\?` parameters/);
+  assert.match(one(bot(`    await ctx.sql.query("select * from scores where user = '" + event.user.id + "'");`), /parameters/), /^bot\.ts:5: SQL built from values/);
+  assert.deepEqual(warned(bot('    await ctx.sql.query("select points from scores where user = ? limit 10", event.user.id);\n    await ctx.sql.transaction(async sql => { await sql.exec("update scores set points = points + 1 where user = ?", event.user.id); });\n    await ctx.sql.query("pragma table_info(scores)");')), []);
+});
+
+test("check warns of state kept in memory between events", () => {
+  assert.match(one(bot('    await ctx.kv.get("x");', "let count = 0;"), /fresh sandbox/), /^bot\.ts:2: `let` at a module's top level/);
+  assert.match(one(bot('    await ctx.kv.get("x");', "const cooldowns = new Map<string, number>();"), /fresh sandbox/), /`const cooldowns = new Map<string, number>\(\)`/);
+  assert.deepEqual(warned(bot('    await ctx.kv.get("x");', 'const COLORS = ["red", "blue"];\nconst LIMITS = { max: 3 } as const;')), []);
+});
+
+test("check warns of a token or key in the code, or people's secrets in the bot's data, never repeating it", () => {
+  const token = ["MTIzNDU2Nzg5MDEyMzQ1Njc4", "GabcDE", "abcdefghijklmnopqrstuvwxyz0123456"].join(".");
+  const warning = one(bot('    await ctx.kv.get("x");', `const TOKEN = "${token}";`), /Discord bot token/);
+  assert.ok(!warning.includes(token));
+  assert.match(warning, /never put a token, key or password in a bot\. Take it out \(don't repeat it\), tell the person to revoke it/);
+  assert.match(one(bot('    await ctx.kv.get("x");', 'const config = { apiKey: "a1b2c3d4e5f6g7h8i9j0k1l2" };'), /looks like/), /a secret \(apiKey\)/);
+  assert.match(one(bot('    await ctx.kv.set("password:" + event.user.id, event.message.content);'), /stores/), /people's password/);
+  assert.match(one(bot('    await ctx.sql.exec("create table if not exists logins (id integer primary key, api_key text)");'), /stores/), /logins\.api_key/);
+  assert.deepEqual(warned(bot('    await ctx.kv.set(`tokens:${event.user.id}`, 5);\n    await ctx.sql.exec("create table if not exists wallets (user text primary key not null, tokens integer not null)");', 'const KEY = "YOUR_API_KEY";')), []);
+});
+
+test("check warns of a post to a fixed channel id", () => {
+  assert.match(one(bot('    await ctx.discord.send("123456789012345678", "hi");'), /fixed channel/), /list_installs/);
+  assert.deepEqual(warned(bot("    await ctx.discord.send(event.channel, \"hi\");"), ["command"]), []);
+});

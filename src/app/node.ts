@@ -36,6 +36,7 @@ import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
+import type { PromptMode } from "../api/guides.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
@@ -87,6 +88,8 @@ export interface NodeConfig {
     url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
     /** How hard camel-builder's model thinks (BUILDER_THINKING); the model's own default without it. */
     builderThinking?: BuilderThinking;
+    /** What camel-builder and its workers are told (BUILDER_PROMPT): `full` by default. */
+    builderPrompt?: PromptMode;
     /**
      * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
      * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
@@ -408,6 +411,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
+      ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       drafts, reports,

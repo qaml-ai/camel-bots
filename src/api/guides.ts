@@ -1,0 +1,121 @@
+import { readFileSync } from "node:fs";
+
+/**
+ * BUILDER_PROMPT `lean`: camel-builder (and its workers) told only who they are, the rules that always hold, and an
+ * index of guides, which `read_guide` answers when their moment comes. The guides are the sections (or a section's
+ * bullets) of the same docs `full`'s prompt is (docs/builder.md, docs/bot-authoring.md), plus docs/guides.md's few of
+ * their own: one source for both modes. Rules a draft's code can be checked for are `check`'s warnings instead
+ * (draft-lint.ts), which carry their own guide text.
+ */
+
+const doc = (name: string) => readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8");
+const DOCS = { builder: doc("builder.md"), authoring: doc("bot-authoring.md"), guides: doc("guides.md"), lean: doc("builder-lean.md"), worker: doc("bot-worker.md") };
+type Doc = keyof typeof DOCS;
+
+/** The prompt modes BUILDER_PROMPT takes: `full` (the default, docs/builder.md and docs/bot-authoring.md whole) and `lean`. */
+export const PROMPT_MODES = ["full", "lean"] as const;
+export type PromptMode = typeof PROMPT_MODES[number];
+/** BUILDER_PROMPT as a mode: `full` when unset or empty, an error for anything else. */
+export function promptMode(value: string | undefined): PromptMode {
+  if (!value) return "full";
+  if (!(PROMPT_MODES as readonly string[]).includes(value)) throw new Error(`BUILDER_PROMPT is one of ${PROMPT_MODES.join(", ")}: not "${value}"`);
+  return value as PromptMode;
+}
+
+/** A markdown doc's `## ` sections by heading: each its text after the heading line, trimmed. */
+export function sectionsOf(markdown: string): Map<string, string> {
+  const sections = new Map<string, string>();
+  for (const part of markdown.split(/^(?=## )/m).filter(part => part.startsWith("## "))) {
+    const end = part.indexOf("\n");
+    sections.set(part.slice(3, end).trim(), part.slice(end + 1).trim());
+  }
+  return sections;
+}
+
+/** A section's text before its first top-level bullet, and its top-level bullets (each with its indented lines). */
+export function bulletsOf(section: string): { intro: string; bullets: string[] } {
+  const lines = section.split("\n");
+  const first = lines.findIndex(line => line.startsWith("- "));
+  if (first < 0) return { intro: section, bullets: [] };
+  const bullets: string[] = [];
+  let rest = "";
+  for (const line of lines.slice(first)) {
+    if (line.startsWith("- ")) bullets.push(line);
+    else if (/^\s/.test(line) && line.trim()) bullets[bullets.length - 1] += `\n${line}`;
+    else rest += `${line}\n`; // a paragraph after the bullets
+  }
+  if (rest.trim()) bullets.push(rest.trim());
+  return { intro: lines.slice(0, first).join("\n").trim(), bullets };
+}
+
+/**
+ * Where a guide's text is: a doc's section, whole, or only its intro (`intro: true`) and the bullets starting with one
+ * of `bullets` (after `- `).
+ */
+interface Part { doc: Doc; section: string; intro?: boolean; bullets?: readonly string[] }
+
+/** A topic: when to read it (its index line), who reads it (`code`: workers too), and its parts, in order. */
+interface Topic { when: string; code: boolean; parts: readonly Part[] }
+
+const B = (section: string, more: Omit<Part, "doc" | "section"> = {}): Part => ({ doc: "builder", section, ...more });
+const A = (section: string): Part => ({ doc: "authoring", section });
+
+/** Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts). */
+export const TOPICS = {
+  drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options (as, channel, replyTo, forms), preview_data, logs, versions", code: true, parts: [B("How you work")] },
+  conversation: { when: "which bot a message means, ask_user and unanswered cards, replies in DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), B("Several bots at once: workers")] },
+  module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), B("ctx", { bullets: ["`ctx.log("] })] },
+  messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }] },
+  replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "A message is", "Forms:", "Build panels", "`files:"] })] },
+  ai: { when: "before using ctx.ai, ctx.transcribe, ctx.images or ctx.fetch", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.fetch(", "`ctx.ai(prompt)`", "`ctx.transcribe(", "`ctx.ai({ prompt, images })`", "`ctx.images.generate("] })] },
+  agents: { when: "before building a conversation (support, a channel helper) or giving a bot tools: agents", code: true, parts: [B("Agents: conversations with tools")] },
+  storage: { when: "before using ctx.sql or ctx.kv: the API, events as units, SQL rules, limits, errors", code: true, parts: [A("The API"), A("How events and your writes fit together"), A("Rules for your SQL"), A("Limits"), A("Errors")] },
+  schedules: { when: "before acting later or repeating: schedules, alarms, reminders", code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
+  channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [B("ctx", { bullets: ["Threads, channels, history"] }), A("Threads, channels and history")] },
+  moderation: { when: "before kicks, bans, timeouts, roles, reactions, member joins or purges", code: true, parts: [A("Moderation, roles, reactions and members")] },
+  settings: { when: "before create_bot, update_bot or set_bot_profile: names, descriptions, looks, the made-with line", code: false, parts: [B("Settings", { intro: true, bullets: ["`create_bot`", "`update_bot`", "A new name", "`set_bot_profile`", "Camel adds", "`reset_test_data`"] })] },
+  installs: { when: "where a bot is and isn't: adding it to servers and channels, \"it doesn't get my messages\", who can add it", code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot posts only", "Channels are theirs"] })] },
+  "own-apps": { when: "the person's own Discord apps: switching, tokens and secrets, Message Content, presence, a broken connection", code: false, parts: [B("Settings", { bullets: ["`list_apps`", "A bot under its own app", "Own apps:", "Own-app bots:"] }), B("Tokens and other people's text")] },
+  pictures: { when: "before drawing a bot's picture or banner", code: false, parts: [B("Drawing a bot's picture or banner")] },
+  releases: { when: "before publish_bot, rollback_bot, delete_bot, uninstall or remove_app", code: false, parts: [B("Releases wait for the person's click")] },
+  problems: { when: "when camel-bots itself (not the bot's code) misbehaves, or the person reports a bug: report_issue", code: false, parts: [B("Problems with camel-bots itself")] },
+} as const satisfies Record<string, Topic>;
+export type GuideTopic = keyof typeof TOPICS;
+
+/** The text of a part. A section or bullet a part names that isn't there is an error (at load, by GUIDES). */
+function partText({ doc, section, intro, bullets }: Part): string {
+  const text = sectionsOf(DOCS[doc]).get(section);
+  if (text === undefined) throw new Error(`docs: no section "${section}" for a guide`);
+  if (!bullets) return `## ${section}\n\n${text}`;
+  const split = bulletsOf(text);
+  const kept = bullets.map(start => {
+    const found = split.bullets.filter(bullet => bullet.slice(2).startsWith(start));
+    if (found.length !== 1) throw new Error(`docs: "${section}" has ${found.length} bullets starting ${start}`);
+    return found[0];
+  });
+  return [`## ${section}`, ...(intro && split.intro ? [split.intro] : []), kept.join("\n")].join("\n\n");
+}
+
+/** Each topic's text, made once (a doc lacking a part fails here, at load). */
+export const GUIDES: Readonly<Record<GuideTopic, string>> = Object.freeze(Object.fromEntries(
+  Object.entries(TOPICS).map(([name, topic]) => [name, `# ${name}\n\n${(topic.parts as readonly Part[]).map(partText).join("\n\n")}\n`]),
+) as Record<GuideTopic, string>);
+
+/** The index of topics, one line each: all of them for camel-builder, the ones about code for a worker. */
+export function guideIndex(who: "builder" | "worker"): string {
+  return Object.entries(TOPICS).filter(([, topic]) => who === "builder" || topic.code).map(([name, topic]) => `- \`${name}\`: ${topic.when}`).join("\n");
+}
+
+/** read_guide's answer: the topic's text; for an unknown one, the index. */
+export function readGuide(topic: string, who: "builder" | "worker" = "builder"): string {
+  return Object.hasOwn(TOPICS, topic) ? GUIDES[topic as GuideTopic] : `No guide "${topic}". Topics:\n${guideIndex(who)}\n`;
+}
+
+const leanSections = sectionsOf(DOCS.lean);
+const leanSection = (name: string) => `## ${name}\n\n${leanSections.get(name)}`;
+
+/** camel-builder's prompt in `lean`: docs/builder-lean.md, then the index. */
+export const LEAN_BUILDER_INSTRUCTIONS = `${DOCS.lean.trimEnd()}\n\n${guideIndex("builder")}\n`;
+
+/** A worker's prompt in `lean`: docs/bot-worker.md, then builder-lean.md's sections about code, and the code topics' index. */
+export const LEAN_WORKER_INSTRUCTIONS = `${DOCS.worker.trimEnd()}\n\n${leanSection("Working on code")}\n\n${leanSection("Guides")}\n\n${guideIndex("worker")}\n`;

@@ -190,7 +190,8 @@ test(`at most ${MAX_WORKERS} workers at once per person`, async () => {
 
 test("a worker's tools: its draft's only, about its own bot only, in its camel-builder's tasks only", async () => {
   const worker = asWorker(dice, diceWorker);
-  assert.deepEqual(await listed(worker), [...WORKER_TOOLS].sort());
+  // read_guide is BUILDER_PROMPT lean's (tests/builder-guides.test.ts).
+  assert.deepEqual(await listed(worker), WORKER_TOOLS.filter(name => name !== "read_guide").sort());
   assert.ok((await listed(asAna)).includes("work_on_bot"));
   // Its own bot, at its /bot.
   const logs = await tool("logs", { bot: "dice" }, worker);
