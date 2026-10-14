@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
+import { AI_TOO_SLOW, CamelRunAi, jsonInText, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
 import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
@@ -433,6 +433,70 @@ test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (t
     // Refused outright (402: the tenant at its cap): the service's.
     replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit of $1000.00" } } });
     await assert.rejects(ai.run("t", { prompt: "hi" }), /AI service's spending limit/);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: a model that hasn't answered by the call's deadline fails the call, in time for the handler to answer", async () => {
+  const bodies: any[] = [];
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    bodies.push(JSON.parse(text));
+    // Never answers: a model hanging past camelRun's maxSeconds.
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, fallbackModel: "other/model" });
+    const started = Date.now();
+    await assert.rejects(ai.run("b", { prompt: "hi" }, { deadline: started + 1_600 }), (e: Error) => e.message === AI_TOO_SLOW);
+    const took = Date.now() - started;
+    assert.ok(took >= 1_400 && took < 2_500, `${took} ms`);
+    // camelRun is asked to end it by then too, and no fallback run is tried past the deadline.
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].runLimits.maxSeconds, 1);
+    // Too little time left: refused before any run.
+    await assert.rejects(ai.run("b", { prompt: "hi" }, { deadline: Date.now() + 500 }), (e: Error) => e.message === AI_TOO_SLOW);
+    assert.equal(bodies.length, 1);
+    assert.match(AI_TOO_SLOW, /stops 5 s before the event's time limit/);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: a JSON-mode run that ended without its output: the JSON the model wrote as text, else once more on the fallback model", async () => {
+  assert.deepEqual(jsonInText("```json\n{\"mood\": \"good\"}\n```"), { mood: "good" });
+  assert.deepEqual(jsonInText('Sure! {"a": [1, 2]} hope that helps'), { a: [1, 2] });
+  assert.equal(jsonInText("no json here"), null);
+  assert.equal(jsonInText("[1, 2]"), null);
+  const replies: unknown[] = [];
+  const bodies: any[] = [];
+  const run = (fields: object) => ({ id: "run_x", status: "completed", text: "", error: null, usage: { costUsd: 0.01 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...fields });
+  const missing = (text: string) => run({ status: "failed", text, error: { code: "output_missing", message: "The model ended its turn without calling final_output, so the run has no output" } });
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    bodies.push(JSON.parse(text));
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(replies.shift()));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/model", fallbackModel: "other/model" });
+    replies.push(missing("```json\n{\"mood\": \"good\"}\n```"));
+    assert.deepEqual((await ai.run("b", { prompt: "how?", json: true })).json, { mood: "good" });
+    assert.equal(bodies.length, 1);
+    replies.push(missing("I feel good"), run({ text: "{}", output: { mood: "fine" } }));
+    assert.deepEqual((await ai.run("b", { prompt: "how?", json: true })).json, { mood: "fine" });
+    assert.deepEqual(bodies.slice(1).map(body => body.model), ["bots/model", "other/model"]);
+    // Both without it: the bot is told, as before.
+    replies.push(missing("no"), missing("still no"));
+    await assert.rejects(ai.run("b", { prompt: "how?", json: true }), /The AI run failed: The model ended its turn without calling final_output/);
   } finally { console.error = errors; server.close(); }
 });
 

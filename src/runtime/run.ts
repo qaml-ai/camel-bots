@@ -15,6 +15,8 @@ export const EVENT_LIMITS = Object.freeze({
   max: { cpuMs: 10_000, wallMs: 120_000, logs: 500, logCharacters: 64_000 } satisfies EventLimits,
   /** One log line's characters, before it is cut. */
   logLength: 4_000,
+  /** What ctx.ai leaves of an event's wall time: it gives up this long before the end, so the handler can still answer. */
+  aiRoomMs: 5_000,
 });
 
 /** What the output holds besides logs: the cut notice and the prelude's result, whose error is at most 6,000 characters. */
@@ -97,7 +99,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const started = performance.now();
   const logs: Log[] = [];
   const transaction = { open: false };
-  const tools = bridge(host, event, transaction);
+  // ctx.ai's deadline, from when the event started: a model that hasn't answered by then fails the call, not the event.
+  const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
     const { result, cpuMs } = await execute({
@@ -259,7 +262,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge & { end(): Promise<void> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void> } {
   const files = new EventFiles();
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
@@ -411,7 +414,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       return host.ai({
         ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}),
         ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}), ...(images?.length ? { images } : {}),
-      });
+      }, { deadline: aiDeadline });
     },
     transcribe: args => {
       const options = optional(args.options, "options", record) ?? {};

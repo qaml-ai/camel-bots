@@ -114,7 +114,6 @@ test("reply only answers the event being handled", async () => {
   const forged = { ...messageEvent("rex1") };
   await assert.rejects(host(event).reply(forged, "x"), refused(/event being handled/));
   await assert.rejects(host(event).reply({ ...event, kind: "command" } as unknown as BotEvent, "x"), refused(/event being handled/));
-  await assert.rejects(host(event).reply(event, { content: "x", ephemeral: true }), refused(/ephemeral is only/));
   const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   await assert.rejects(host(schedule).reply(schedule, "x"), refused(/nothing to reply to/));
   assert.equal(fake.requests.length, 0);
@@ -171,6 +170,21 @@ test("an interaction in a channel the bot isn't added to: its reply, follow-up, 
     `PATCH /webhooks/${APP}/tok/messages/@original`, `POST /webhooks/${APP}/tok`, `POST /channels/${UNBOUND}/messages`,
     `PUT /channels/${UNBOUND}/messages/${message}/reactions/${encodeURIComponent("✅")}/@me`,
   ]);
+});
+
+test("send with ephemeral: in a command's own channel, its private reply; in any other channel, refused before anything is sent", async () => {
+  const logs: string[] = [];
+  const event: BotEvent = { kind: "command", bot: "mochi1", guild: GUILD, channel: EVENT_CHANNEL, user: { id: "300000000000000001", name: "Ana" }, at: Date.now(), name: "secret", options: {}, interaction: { id: snowflake(), token: "tok" } };
+  const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event, log: (message, level) => logs.push(`${level}: ${message}`) });
+  await assert.rejects(h.send(BOUND, { content: "the code is 42", ephemeral: true }), refused(/ephemeral is only for replies to commands and interactions: a message posted in a channel is seen by everyone there/));
+  assert.equal(fake.requests.length, 0);
+  const { id } = await h.send(EVENT_CHANNEL, { content: "the code is 42", ephemeral: true });
+  assert.ok(id);
+  // A public deferral: its "thinking…" goes, and the answer follows privately (as ctx.reply's would).
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`DELETE /webhooks/${APP}/tok/messages/@original`, `POST /webhooks/${APP}/tok`]);
+  assert.equal(fake.requests[1]!.body.flags & 64, 64);
+  assert.equal(fake.requests[1]!.body.content, "the code is 42");
+  assert.deepEqual(logs, ["warn: ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)"]);
 });
 
 test("edit: a bot can only edit its own messages, even in a shared channel", async () => {

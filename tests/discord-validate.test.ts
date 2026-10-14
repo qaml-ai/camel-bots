@@ -111,6 +111,20 @@ test("ephemeral only where allowed", () => {
   assert.equal(toDiscordMessage({ content: "x", ephemeral: false }, { bot: "mochi1", allowEphemeral: true }).flags, undefined);
 });
 
+test("a button's emoji Discord wouldn't take is left out, with a warning, where the caller hears warnings; else it fails the message", () => {
+  const warnings: string[] = [];
+  const warn = { ...ctx, warn: (message: string) => warnings.push(message) };
+  const built = loose({ layout: [{ type: "container", components: [{ type: "text", content: "Pick" }, row(button("a", { emoji: ":fire:" }), button("b", { emoji: "🔥" }))] }] }, warn);
+  const buttons = (built.components![0] as { components: Array<{ components?: Array<Record<string, unknown>> }> }).components[1]!.components!;
+  assert.deepEqual(buttons.map((b) => b.emoji), [undefined, { name: "🔥" }]);
+  assert.equal(buttons[0]!.label, "Go");
+  assert.deepEqual(warnings, [`layout[0].components[1].components[0].emoji ":fire:" isn't an emoji Discord takes (a unicode emoji or <:name:id>): the button was sent without it`]);
+  // A classic row's button too; anything else wrong still fails.
+  assert.equal((loose({ content: "x", components: [row(button("c", { emoji: "fire" }))] }, warn).components![0] as { components: Array<Record<string, unknown>> }).components[0]!.emoji, undefined);
+  bad({ content: "x", components: [row(button("c", { emoji: "fire", style: "nope" }))] }, /style must be/, warn);
+  bad({ content: "x", components: [row(button("c", { emoji: "fire" }))] }, /emoji must be a unicode emoji or <:name:id>/);
+});
+
 test("emoji: unicode or custom", () => {
   assert.deepEqual(parseEmoji("👍"), { name: "👍" });
   assert.deepEqual(parseEmoji("<:party:123456789012345678>"), { name: "party", id: "123456789012345678" });

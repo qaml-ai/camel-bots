@@ -207,7 +207,10 @@ declare module "camel-bots" {
     image?: { url: string };
     thumbnail?: { url: string };
   }
-  /** `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId. */
+  /**
+   * `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId.
+   * `emoji`: "🎫" or `<:name:id>`; one Discord wouldn't take (":ticket:", a word) is left out, with a warning in the logs.
+   */
   export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string }
   export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }
   export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
@@ -237,7 +240,12 @@ declare module "camel-bots" {
     embeds?: Embed[];
     components?: Row[];
     layout?: never;
-    /** Only the user sees it: replies to commands and components only. */
+    /**
+     * Only the user sees it: replies to commands and components (and `send` to their channel). A message's, a reaction's
+     * or an edit's reply can't be private in its channel: its user gets it as a DM instead (a warning in the bot's logs
+     * says so; if the DM fails, nothing is sent: `reply` returns `{ id: null }`, `send` throws). In any other channel,
+     * `ephemeral` throws.
+     */
     ephemeral?: boolean;
     /**
      * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
@@ -349,7 +357,7 @@ declare module "camel-bots" {
     system?: string;
     /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
     model?: string;
-    /** Ask for a JSON object: it comes back as `json`. */
+    /** Ask for a JSON object: it comes back as `json` (one the model wrote as its text counts). */
     json?: boolean;
     /** Audio attachments (5 at most), transcribed first: the model reads their transcripts before the prompt. */
     audio?: Attachment[];
@@ -393,7 +401,9 @@ declare module "camel-bots" {
       // channels" are those it is added to, the channels and threads it made, and threads in either.
       /**
        * A thread in one of the bot's channels: private by default (only its members, and moderators, see it). Its
-       * members get added (10 at most). The same create in a retried event returns the first one's thread.
+       * members get added (10 at most). The same create in a retried event returns the first one's thread. Given one of
+       * the bot's threads (a button pressed in a ticket), it is made in that thread's channel, as Discord has no thread
+       * in a thread (and not from `message`, which is in the thread); a warning in the logs says so.
        */
       createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
       /**
@@ -450,7 +460,11 @@ declare module "camel-bots" {
        * A copy of a channel the bot is added to is added too: `/nuke` is clone, then delete the old one.
        */
       cloneChannel(channel: Snowflake, options?: ModerationOptions & { name?: string }): Promise<{ id: Snowflake }>;
-      /** One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a message. */
+      /**
+       * One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a
+       * message. Only the bot's channels (those it is added to or made, and their threads): not a command's channel
+       * elsewhere, which throws "this bot isn't added to channel …".
+       */
       fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
       // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
       // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
@@ -486,7 +500,10 @@ declare module "camel-bots" {
     kv: Kv;
     /** https only, to the public internet; 10 s and 1 MB at most. */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
-    /** A language model's answer, billed to the bot's owner within a daily budget. */
+    /**
+     * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
+     * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
+     */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
     /**
      * Transcribe an audio attachment (a voice message's): 25 MB and 30 minutes at most, billed to the AI budget.

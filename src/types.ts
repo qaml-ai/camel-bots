@@ -360,8 +360,11 @@ export interface BotHost {
     rollback(): Promise<void>;
   };
   fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
-  /** `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see. */
-  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }): Promise<{ text: string; json?: unknown }>;
+  /**
+   * `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see.
+   * `deadline` (epoch ms): when the call gives up, so the handler still has time to answer within its event's.
+   */
+  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }, options?: { deadline?: number }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
   /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */

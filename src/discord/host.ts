@@ -21,7 +21,7 @@ import {
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { DiscordApiError, RateLimitedError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
-import { ValidationError, editBody, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 export { HostError };
 
@@ -76,8 +76,11 @@ export interface DiscordHostOptions {
   dmLimiter?: SendLimiter;
   /** The moderation breaker's limits (breaker.ts): its defaults unless the node says otherwise. */
   breaker?: BreakerLimits;
-  /** Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them). */
-  log?: (message: string) => void;
+  /**
+   * Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them), and, as
+   * warnings, what the host did other than asked so the event could go on (an ephemeral reply sent as a DM).
+   */
+  log?: (message: string, level?: "info" | "warn") => void;
 }
 
 /** A new SendLimiter for creates, at MANAGE_LIMITS' rate. */
@@ -141,7 +144,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #deleteLimiter: SendLimiter;
   readonly #dmLimiter: SendLimiter;
   readonly #breaker: BreakerLimits;
-  readonly #log: (message: string) => void;
+  readonly #log: (message: string, level?: "info" | "warn") => void;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
   #moderations = 0;
@@ -253,7 +256,7 @@ export class DiscordBotHost implements DiscordHost {
 
   #message(message: OutgoingMessage | string, allowEphemeral: boolean) {
     try {
-      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral, ...(this.#modals ? { modals: this.#modals } : {}) });
+      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}) });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;
@@ -278,7 +281,12 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     const interactive = e.kind === "command" || e.kind === "interaction";
-    const { files, ...payload } = this.#message(message, interactive);
+    // A message's reply (a reaction's, an edit's) can't be private in its channel: one asked to be goes to the person
+    // it answers as a DM, never to the channel. In a DM it is private as it is.
+    const asked = interactive ? { ephemeral: false, message } : ephemeralOf(message);
+    if (asked.ephemeral && e.guild) return { id: await this.#ephemeralAsDm("ctx.reply", asked.message) };
+    if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
+    const { files, ...payload } = this.#message(asked.message, interactive);
     this.#take();
 
     // A message's reply, a reaction's (to the message reacted to) and an edit's (to the message edited).
@@ -310,6 +318,24 @@ export class DiscordBotHost implements DiscordHost {
 
   async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
     const target = await this.#checkChannel(channel);
+    const asked = ephemeralOf(message);
+    if (asked.ephemeral) {
+      const e = this.#event;
+      if (target !== e.channel) throw new HostError(`invalid message: ${EPHEMERAL_ONLY}: a message posted in a channel is seen by everyone there. Leave ephemeral out, or DM the person (ctx.discord.dm)`);
+      // The event's own channel: an ephemeral message there is what a reply can be (a command's, privately), or a DM.
+      if (e.kind === "command" || e.kind === "interaction") {
+        const { id } = await this.reply(e, message);
+        if (!id) throw new HostError("Discord didn't return the message");
+        this.#log("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)", "warn");
+        return { id };
+      }
+      if (e.guild) {
+        const id = await this.#ephemeralAsDm("ctx.discord.send", asked.message, { strict: true });
+        return { id: id! };
+      }
+      this.#log("ctx.discord.send: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
+      message = asked.message;
+    }
     const { files, ...payload } = this.#message(message, false);
     this.#take();
     const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...this.#nonce() }, ...uploading(files) });
@@ -437,6 +463,11 @@ export class DiscordBotHost implements DiscordHost {
     const { files, ...payload } = this.#message(message, false);
     const guild = await this.#sharedGuild(member);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
+    return { id: await this.#sendDm(guild, member, payload, files) };
+  }
+
+  /** A DM to a member of `guild`, in the ledger and the bot's logs, at the DM rate. */
+  async #sendDm(guild: Snowflake, member: Snowflake, payload: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"]): Promise<Snowflake> {
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
     await this.#act({ guild, action: "dm", target: member, reason: null }, `sent a DM to user ${member}`, async () => {
@@ -447,7 +478,32 @@ export class DiscordBotHost implements DiscordHost {
       id = await this.#record(channel.id, sent);
     }, undefined, { limiter: this.#dmLimiter, again: true });
     if (!id) throw new HostError("Discord didn't return the message");
-    return { id };
+    return id;
+  }
+
+  /**
+   * An ephemeral message in a server channel outside a command's or component's reply, where Discord has none: to the
+   * person the event is from (who wrote, reacted or edited there, so a member of its server), as a DM; never to the
+   * channel. It needs no `messages: true`, which is for DMs to anyone: this one goes only to whom the bot answers. Its id,
+   * or null when the DM failed (DMs off, the DM rate): nothing is sent then, and with `strict` it throws. Either way the
+   * bot's logs say what happened, as a warning its owner sees.
+   */
+  async #ephemeralAsDm(call: string, message: OutgoingMessage | string, { strict = false } = {}): Promise<Snowflake | null> {
+    const e = this.#event;
+    const user = "user" in e && e.user ? e.user.id : null;
+    // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
+    const { files, ...payload } = this.#message(message, false);
+    try {
+      if (!user || !e.guild) throw new HostError("the event has no person to send it to");
+      const id = await this.#sendDm(e.guild, user, payload, files);
+      this.#log(`${call}: ${EPHEMERAL_ONLY}, so this message went to user ${user} as a DM instead of the channel`, "warn");
+      return id;
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.#log(`${call}: ${EPHEMERAL_ONLY}, and the DM to user ${user} instead failed (${why}): the message was not sent`, "warn");
+      if (strict) throw new HostError(`${EPHEMERAL_ONLY}; it was to go to the person as a DM instead, which failed: ${why}`);
+      return null;
+    }
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {
@@ -595,9 +651,24 @@ export class DiscordBotHost implements DiscordHost {
 
   async createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }> {
     requireCapability(this.#capabilities, "channels", "createThread");
-    const parent = snowflake(channel, "channel");
-    const opts = checkThreadOptions(options);
-    const place = await this.#place(parent);
+    let parent = snowflake(channel, "channel");
+    let opts = checkThreadOptions(options);
+    let place = await this.#place(parent);
+    let moved: string | null = null;
+    // Discord has no thread in a thread. One asked for in a thread of the bot's (a button in a ticket, say) is made
+    // beside it, in that thread's channel, when that is the bot's own; a message there can't start it (that message
+    // is in the thread), so it is a thread of its own, public as it would have been.
+    if (place?.kind === "thread") {
+      const beside = await this.#place(place.parent);
+      if (beside && beside.kind !== "thread") {
+        moved = `ctx.discord.createThread: ${parent} is a thread, and Discord has no thread in a thread, so “${opts.name}” was made in its channel ${place.parent}` +
+          `${opts.message ? ", not started from the message (a message in a thread can't start one)" : ""}`;
+        const { message: _, ...rest } = opts;
+        opts = rest;
+        parent = place.parent;
+        place = beside;
+      }
+    }
     if (!place || place.kind === "thread") throw new HostError("a bot makes threads in its own channels (or ones it made), not in a thread");
     const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${parent}`), place.kind === "made" ? parent : undefined);
     const guild = raw.guild_id;
@@ -622,6 +693,7 @@ export class DiscordBotHost implements DiscordHost {
       },
     );
     this.#acted = true;
+    if (moved) this.#log(moved, "warn");
     // Again on a retry: adding a member twice is a no-op.
     for (const member of opts.members) {
       this.#take();
@@ -1184,7 +1256,10 @@ export class DiscordBotHost implements DiscordHost {
     const target = snowflake(channel, "channel");
     const query = checkFetch(options);
     const place = await this.#place(target);
-    if (!place) throw new HostError("ctx.discord.fetchMessages reads the bot's own channels (and the ones it made, and threads in them)");
+    // Said as every other call's refusal is (notAddedMessage), so the bot's page and camel-builder name the channel to
+    // add. Unlike them, the event's own channel isn't enough: a command can be used in any channel of its server, and
+    // the channels a bot is added to are the ones its server let it read.
+    if (!place) throw new HostError(`ctx.discord.fetchMessages: ${notAddedMessage(target, await this.#channelName(target), { eventsOwn: false })}`);
     this.#take();
     const guild = place.kind === "made" ? place.made.guild : place.kind === "thread" ? (place.made?.guild ?? this.#event.guild) : this.#event.guild;
     const raw = await this.#call("Read Message History", guild, () => this.#rest.get<RawMessage[]>(`/channels/${target}/messages`, { query: { ...query } }), place.kind === "bound" ? undefined : target);

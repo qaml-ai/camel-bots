@@ -203,7 +203,7 @@ voice message's `content` is "" with one `voice` attachment. Up to 25 commands, 
 options give ids, which `event.resolved` names. `requires: ["manageMessages"]` keeps a command to members with those.
 
 Each event runs alone in a fresh sandbox: nothing in memory survives it; keep state in `ctx.sql` or `ctx.kv`. A
-handler gets 2 s of CPU and 30 s in all.
+handler gets 2 s of CPU and 30 s in all; `ctx.ai` throws 5 s before the end: catch it and reply.
 
 ## ctx
 
@@ -214,7 +214,7 @@ Each call's options and limits: `read_sdk_reference`.
   own channels (and the event's); `edit` and `delete` only its own messages. On a component's event,
   `event.message.id` is its message.
 - A message is a string or `{ content, embeds, components, files, ephemeral }` (`ephemeral` only answering commands and
-  components). `components`: rows of buttons (`customId`, or a `url` link), selects, `userSelect`, `roleSelect`,
+  components; elsewhere its event's user gets it as a DM). `components`: rows of buttons (`customId`, or a `url` link), selects, `userSelect`, `roleSelect`,
   `mentionableSelect` and `channelSelect` (`values`: ids `event.resolved` names).
 - Forms: `manifest.modals: { apply: { title, fields } }`, opened by a button with `modal: "apply"` (not by a
   handler), or a command's `modal`. 1-5 fields: input, select, member/role/channel selects, file, radio, checkboxes,

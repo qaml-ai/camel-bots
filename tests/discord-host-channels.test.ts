@@ -127,6 +127,33 @@ test("a private thread in a bound channel: invitable false, the bot in the audit
   assert.deepEqual(fake.find("POST", `/channels/${BOUND}/messages/900000000000000010/threads`)[0]!.body, { name: "from-msg", auto_archive_duration: 60 });
 });
 
+test("a thread asked for in a thread of the bot's is made beside it, in its channel, with a warning; in another bot's thread, refused", async () => {
+  const logs: string[] = [];
+  // A button in a ticket thread under the bound channel (someone else's, or one the bot made) asks for another.
+  channels.set("200000000000000060", { id: "200000000000000060", type: 12, guild_id: GUILD, parent_id: BOUND, name: "ticket-1" });
+  const event: BotEvent = {
+    kind: "interaction", bot: "ticket1", guild: GUILD, channel: "200000000000000060", user: { id: ANA, name: "Ana" }, at: Date.now(),
+    interaction: { id: snowflake(), token: "tok" }, customId: "escalate", message: { id: snowflake() },
+  };
+  const h = new DiscordBotHost({
+    rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, capabilities: both, createLimiter: createLimiter(),
+    threads: new ThreadMap(), log: (message, level) => logs.push(`${level}: ${message}`),
+  });
+  const { id } = await h.createThread("200000000000000060", { name: "staff-1", members: [ANA] });
+  assert.deepEqual(fake.find("POST", /\/threads$/).map((r) => [r.path, r.body.type]), [[`/channels/${BOUND}/threads`, 12]]);
+  assert.equal((await directory.createdChannel("ticket1", id))?.parent, BOUND);
+  assert.deepEqual(logs, [`warn: ctx.discord.createThread: 200000000000000060 is a thread, and Discord has no thread in a thread, so “staff-1” was made in its channel ${BOUND}`]);
+  // From a message in the thread: a thread of its own in the channel, public as asked.
+  const second = await h.createThread(id, { name: "from-msg", private: false, message: "900000000000000011" });
+  assert.equal(fake.find("POST", /\/messages\/\d+\/threads$/).length, 0);
+  assert.deepEqual(fake.find("POST", `/channels/${BOUND}/threads`).at(-1)!.body, { name: "from-msg", type: 11, auto_archive_duration: 1440 });
+  assert.ok(second.id);
+  assert.match(logs.at(-1)!, /made in its channel \d+, not started from the message \(a message in a thread can't start one\)$/);
+  // Another bot's channel's thread is none of this bot's: refused as before.
+  channels.set("200000000000000061", { id: "200000000000000061", type: 11, guild_id: GUILD, parent_id: ELSEWHERE, name: "chat" });
+  await assert.rejects(h.createThread("200000000000000061", { name: "t" }), refused(/in its own channels \(or ones it made\), not in a thread/));
+});
+
 test("threads only in the bot's channels; thread changes only on threads there; nothing in another bot's channel", async () => {
   const h = host();
   await assert.rejects(h.createThread(ELSEWHERE, { name: "t" }), refused(/in its own channels/));
@@ -279,7 +306,7 @@ test("a made channel's members are fixed as it is made (no overwrite is ever cha
   // Another bot (even in the same server) can't touch it, nor read it.
   const rex = host(messageEvent({ bot: "rex1", channel: ELSEWHERE }));
   await assert.rejects(rex.deleteChannel(id), refused(/a channel the bot made/));
-  await assert.rejects(rex.fetchMessages(id, {}), refused(/reads the bot's own channels/));
+  await assert.rejects(rex.fetchMessages(id, {}), refused(/fetchMessages: this bot isn't added to channel \d+ \(#\S+\): it can only use the channels it is added to \(and the ones it made\)\. Add it/));
   await assert.rejects(rex.send(id, "hi"), refused(/only use the channels it is added to/));
   await h.deleteChannel(id);
   assert.equal(fake.find("DELETE", `/channels/${id}`).length, 1);
@@ -315,7 +342,7 @@ test("history: oldest first, from the bot's channels, threads and what it made; 
   assert.equal((await h.fetchMessages(id, {})).length, 3);
   assert.match(fake.find("GET", /\/messages/)[1]!.path, /limit=50/);
   // Not the event's channel, when it isn't one of the bot's (it was mentioned there), nor another bot's.
-  await assert.rejects(host(messageEvent({ channel: ELSEWHERE })).fetchMessages(ELSEWHERE, {}), refused(/reads the bot's own channels/));
+  await assert.rejects(host(messageEvent({ channel: ELSEWHERE })).fetchMessages(ELSEWHERE, {}), refused(/fetchMessages: this bot isn't added to channel \d+ \(#\S+\): it can only use the channels it is added to \(and the ones it made\)\. Add it/));
   await assert.rejects(h.fetchMessages(BOUND, { limit: 101 }), refused(/limit must be 1-100/));
   await assert.rejects(h.fetchMessages(BOUND, { before: "1", after: "2" }), refused(/Discord id/));
 });

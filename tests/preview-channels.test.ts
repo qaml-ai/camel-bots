@@ -222,3 +222,24 @@ test("a preview refuses what live refuses of channels and roles the bot didn't m
   await host.deleteChannel("200000000000000301");
   assert.equal(host.actions.length, 7);
 });
+
+test("a preview's ephemeral reply to a message is a DM to its author, as live, with the warning; never in the channel", async () => {
+  const warnings: string[] = [];
+  const host = new RecordingDiscordHost(event, { labels, warn: message => warnings.push(message) });
+  const { id } = await host.reply(event, { content: "only you", ephemeral: true });
+  await host.send(TRY, { content: "psst", ephemeral: true });
+  await assert.rejects(host.send(GENERAL, { content: "x", ephemeral: true }), refused(/ephemeral is only/));
+  // A button's emoji Discord wouldn't take is left out, as live.
+  await host.send(TRY, { content: "pick", components: [{ type: "row", components: [{ type: "button", customId: "a", label: "A", emoji: ":fire:" }] }] });
+  assert.match(id!, /^\d{17,20}$/);
+  assert.deepEqual(host.actions.map(action => action.type === "discord" ? action.note.replace(" (a preview changes nothing in Discord)", "") : action.type), [
+    "Sent Ana a DM instead: ephemeral is only for replies to commands and components: “only you”",
+    "Sent Ana a DM instead: ephemeral is only for replies to commands and components: “psst”",
+    "send",
+  ]);
+  assert.deepEqual(warnings, [
+    "ctx.reply: ephemeral is only for replies to commands and interactions, so this message went to Ana as a DM instead of the channel",
+    "ctx.discord.send: ephemeral is only for replies to commands and interactions, so this message went to Ana as a DM instead of the channel",
+    `components[0].components[0].emoji ":fire:" isn't an emoji Discord takes (a unicode emoji or <:name:id>): the button was sent without it`,
+  ]);
+});
