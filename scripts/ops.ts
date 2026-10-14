@@ -16,7 +16,10 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
-//   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
+//   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
+//                                              sends for Missing Permissions, by which channel (sends nothing)
+//   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
+//                                              fix them, payloads captured, owner idle, and why each would not be attempted
 //   scripts/ops.ts triage [--since 24h]        the alert-triage agent: its problems and their issues, draft replies, and what it wrote or would have
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
@@ -27,6 +30,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { healReport } from "../src/ops/heal-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -40,6 +44,7 @@ const since = flag("since");
 const content = flag("content") !== undefined;
 const reason = flag("reason");
 const as = flag("as");
+const dry = flag("dry") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -234,8 +239,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, notices } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, notices }, null, 2));
+    const { sending, notices, permissions = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, notices, permissions }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -249,6 +254,19 @@ const commands: Record<string, () => Promise<void> | void> = {
       shown.add(notice.reason);
       console.log(`\n--- message (${notice.reason}, for @${notice.bot.name}) ---\nSubject (email): ${notice.message.subject}\n\n${notice.message.text}`);
     }
+    table(`${permissions.length} bots whose sends Discord refuses for Missing Permissions, due a notice now`, permissions.map((notice: any) => ({
+      user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, refused: notice.refused, since: ago(notice.since),
+      channels: notice.channels.join(", "), permission: notice.permission,
+      dm: notice.dm.state === "would_send" ? `would send; ${notice.dm.reach.likely ? "likely reachable" : "likely NOT reachable"}: ${notice.dm.reach.why}` : `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`,
+      email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
+    })), 90);
+    if (permissions[0]) console.log(`\n--- message (missing permissions, for @${permissions[0].bot.name}) ---\nSubject (email): ${permissions[0].message.subject}\n\n${permissions[0].message.text}`);
+  },
+  async heal() {
+    if (!dry) die("usage: scripts/ops.ts heal --dry [--since 3d]: phase 0 only lists candidates; nothing is attempted (docs/operations/self-heal.md)");
+    const body = await get(`heal?since=${encodeURIComponent(since || "3d")}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(healReport(body));
   },
   async triage() {
     const body = await get(`triage?since=${encodeURIComponent(since || "24h")}`);

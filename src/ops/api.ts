@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
+import { healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -27,6 +28,8 @@ export interface OpsApiConfig {
   ownerNotices?: OwnerNotices;
   /** For `triage`: what the alert-triage agent wrote, or would have (src/ops/triage.ts). */
   triage?: Triage;
+  /** For `heal`: the team's Discord user ids (OPS_MCP_USERS), whose bots are never healed. */
+  team?: string[];
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -75,8 +78,9 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
+        case "heal": return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "reports", "triage", "POST reply", "POST budget"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "heal", "reports", "triage", "POST reply", "POST budget"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

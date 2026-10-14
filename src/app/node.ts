@@ -489,7 +489,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);

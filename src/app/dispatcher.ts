@@ -17,6 +17,7 @@ import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
+import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -517,16 +518,29 @@ export class Dispatcher {
    * its commit kept, a ctx.fetch, AI, a schedule set or cancelled), apart from `acted`: one that didn't act but worked
    * is quiet use. `guild` is the event's own server (null in a DM, for a schedule, and for an agent's turn or tool call
    * started from neither). A preview's run is never recorded here (preview_runs).
+   *
+   * With it, in the same statement, the event as its handler got it (bot_event_payloads, src/ops/heal.ts
+   * `capturePayload`): always when it failed, and for the first SUCCESS_SAMPLE_PER_DAY of the bot's successful events
+   * of that kind and name each UTC day. Events of a bot run one at a time, so the count is not raced.
    */
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome, acted: boolean, worked: boolean) {
     const { db, node } = this.options;
     const { rows } = await db.query(`
-      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
+      with e as (
+        insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id, bot, kind, name, ok, at
+      ), captured as (
+        insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at)
+        select e.id, e.bot, e.kind, e.name, e.ok, $17::jsonb, e.at from e
+        where not e.ok or (select count(*) from bot_event_payloads s where s.bot = e.bot and s.kind = e.kind and s.name is not distinct from e.name and s.ok
+          and s.at >= (now() at time zone 'utc')::date at time zone 'utc') < $18
+      )
+      select id from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action
-          : event.kind === "messageDeleted" ? `${event.messages.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked]);
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

@@ -145,3 +145,19 @@ test("record writes a schedule's name, for its owner's Activity to say which one
   const { rows } = await node.db.query("select name, ok, acted, guild from bot_events where bot = $1 and kind = 'schedule'", [bot]);
   assert.deepEqual(rows.map(row => [row.name, row.ok, row.acted, row.guild]), [["morning-post", true, false, null]]);
 });
+
+test("record keeps the event its handler got with every failure, and the first 2 successes a day per kind and name (bot_event_payloads)", async () => {
+  const { rows } = await node.db.query(`
+    select e.ok, p.kind, p.name, p.payload from bot_event_payloads p join bot_events e on e.id = p.event_id where p.bot = $1 order by p.event_id`, [BOT]);
+  assert.deepEqual(rows.map(row => [row.ok, row.kind, row.name, row.payload.message?.content ?? null]), [
+    [true, "message", null, "hello in private"],
+    [true, "message", null, "please answer"],
+    [false, "message", null, "answer, count, then break"],
+  ]);
+  // As the handler got it: no delivery key.
+  assert.equal(rows[2].payload.delivery, undefined);
+  assert.equal(rows[2].payload.channel, CHANNEL);
+  // A schedule is its own kind and name: its first success is kept.
+  const { rows: alarms } = await node.db.query("select kind, name from bot_event_payloads where bot = 'scheduled'");
+  assert.deepEqual(alarms, [{ kind: "schedule", name: "morning-post" }]);
+});
