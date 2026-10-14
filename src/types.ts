@@ -23,7 +23,7 @@ export interface EventBase {
 
 export interface MessageEvent extends EventBase {
   kind: "message";
-  message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
+  message: { id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[] };
 }
 
 /** A file on a message (its `url` on Discord's CDN, signed for about a day; in a preview, on our origin). `voice`: a voice message's recording. */

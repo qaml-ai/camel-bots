@@ -212,6 +212,19 @@ export class PgBotDirectory implements BotDirectory {
     return rows[0]?.bot ?? null;
   }
 
+  async mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]): Promise<string | null> {
+    const { rows: [spoke] } = await this.#db.query<{ bot: string }>(
+      "select bot from discord_sent where channel = any($1) and bot = any($2) order by sent_at desc, message desc limit 1",
+      [channels, bots],
+    );
+    if (spoke) return spoke.bot;
+    const { rows: [first] } = await this.#db.query<{ bot: string }>(
+      "select bot from discord_bindings where guild = $1 and bot = any($2) order by created_at, bot limit 1",
+      [guild, bots],
+    );
+    return first?.bot ?? null;
+  }
+
   /**
    * Forget which bot sent messages older than `olderThanMs` (run it periodically). Older messages can then no longer
    * be edited by their bot, and replies to them route like any other message.

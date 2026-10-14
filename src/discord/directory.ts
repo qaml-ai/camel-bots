@@ -90,6 +90,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** Which bot sent a message (the shared app has one Discord user, so this is the only way to tell). */
   recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
   sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
+  /**
+   * Of a guild's `bots` (two or more), the one a bare @mention of the shared app is for: the last of them to send a
+   * message in `channels` (a message's channel and a thread's parent), else the first of them added to the guild.
+   */
+  mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]): Promise<string | null>;
   /** The bot a user's DMs go to: the last bot whose command or component they used. */
   setDmBot(user: Snowflake, bot: string): Promise<void>;
   dmBot(user: Snowflake): Promise<string | null>;
@@ -369,6 +374,11 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async sentBy(channel: Snowflake, message: Snowflake) {
     return this.#sent.get(`${channel}/${message}`) ?? null;
+  }
+
+  async mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]) {
+    const spoke = [...this.#sent].reverse().find(([key, bot]) => bots.includes(bot) && channels.includes(key.split("/")[0]!));
+    return spoke?.[1] ?? [...(this.#bindings.get(guild)?.keys() ?? [])].find((bot) => bots.includes(bot)) ?? null;
   }
 
   async setDmBot(user: Snowflake, bot: string) {

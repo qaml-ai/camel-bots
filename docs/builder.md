@@ -196,9 +196,9 @@ Name a query's row shape: `await ctx.sql.query<{ user: string; points: number }>
 `await ctx.kv.get<number>("count")`.
 
 Every handler is optional and async. Every event has `bot`, `guild`, `channel`, `user` (`{ id, name }`) and `at`
-(ms); a schedule has no guild, channel or user. A message event has `message: { id, content, mentionsBot, replyTo?,
-attachments? }`; a voice message's `content` is "" with one `voice` attachment. Up to 25 commands, 25 options each, 25
-choices each. An `attachment` option gives a file `ctx.fetch`, `ctx.transcribe`, `ctx.ai` and `ctx.images` take; its
+(ms); a schedule has no guild, channel or user. A message event has `message: { id, content, mentionsBot, forOtherBot?,
+replyTo?, attachments? }` (`forOtherBot`: another camel bot's; a bot answering every message in its channel skips it); a
+voice message's `content` is "" with one `voice` attachment. Up to 25 commands, 25 options each, 25 choices each. An `attachment` option gives a file `ctx.fetch`, `ctx.transcribe`, `ctx.ai` and `ctx.images` take; its
 `fileTypes` limits the picker by extension only: check `contentType`. `user`, `channel`, `role` and `mentionable`
 options give ids, which `event.resolved` names. `requires: ["manageMessages"]` keeps a command to members with those.
 
