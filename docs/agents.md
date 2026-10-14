@@ -43,6 +43,12 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   message naming it only as "the model" (as are ctx.ai's and previews' errors). Refused at a send, the turn runs on the
   model it had, the definition records the refusal (`model_failed`, `model_failed_at`), and the bot's sends try again
   at most once a minute. Agents have no fallback model (`BOT_MODEL_FALLBACK` is `ctx.ai`'s only).
+- Our words are around the bot's: a preamble before its instructions (it's a Discord bot, Discord markdown, short
+  answers) and `LANGUAGE` after them (src/app/ai.ts; `ctx.ai` appends it to its `system` too): its instructions set
+  its tone, and where they don't, swearing is fine when people swear or ask for it; never slurs, hate, harassment or
+  sexual content. DeepSeek V4.1 Flash, unlike GPT-6 Luna before it, won't swear on a person's ask unless its
+  instructions allow it, which roleplay characters need. A definition records a fingerprint of these words
+  (`bot_agent_definitions.prompt`): changed, a bot's definitions are made again at its next send, as for the model.
 - The builder agent and the web app can read it, as they read commands and schedules.
 
 Names are 1-32 lowercase letters, digits, `-` or `_`; at most 8 agents per bot.

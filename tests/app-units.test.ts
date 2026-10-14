@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
+import { CamelRunAi, LANGUAGE, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
 import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
@@ -356,7 +356,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
     assert.deepEqual(runs[0].body, {
-      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, systemPrompt: "Be brief",
+      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, systemPrompt: "Be brief", systemPromptAppend: LANGUAGE,
       output: { schema: { type: "object", additionalProperties: true } }, wait: true,
     });
     assert.equal(runs[0].auth, "Bearer k");
@@ -365,6 +365,9 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     await ai.run("b", { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "again" }] });
     assert.equal(runs[1].body.spendLimit.usd, 0.65);
     assert.equal(runs[1].body.input, "User: hi\n\nAssistant: hello\n\nUser: again");
+    // Without a system of its own, camelRun's default instructions stay, with our words on language after them.
+    assert.equal(runs[1].body.systemPrompt, undefined);
+    assert.equal(runs[1].body.systemPromptAppend, LANGUAGE);
     assert.deepEqual(await ai.run("b", { prompt: "slow" }), { text: "{\"mood\":\"good\"}" });
     assert.equal(runs[2].body.spendLimit.usd, 0.3);
     // Over the cap now: the next is refused before any run.
@@ -686,7 +689,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
         { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
         { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
       ],
-      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, wait: true,
+      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, systemPromptAppend: LANGUAGE, wait: true,
     } });
     // Their tokens are the run's: its cost on the day, and the next run's limit what is left.
     assert.equal(await spent("b"), 0.004);

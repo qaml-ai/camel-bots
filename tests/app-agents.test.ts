@@ -16,6 +16,7 @@ import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fake
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { BotAgents, toolsAudience } from "../src/app/agents.ts";
+import { LANGUAGE } from "../src/app/ai.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -148,6 +149,8 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.ok([...camelRun.definitions.keys()].some(key => /^cb-support-support-[0-9a-f]{8}$/.test(key)));
   assert.equal(definition.body.name, "support: support");
   assert.match(definition.body.systemPrompt, /agent of "support", a Discord bot[\s\S]*You are Acme's support agent/);
+  // Our words on language come after the bot's instructions, so its own set the tone.
+  assert.ok(definition.body.systemPrompt.endsWith(`\n\n${LANGUAGE}`));
   assert.deepEqual(definition.body.builtins, ["web_search", "web_fetch"]);
   assert.deepEqual(definition.body.runLimits, { maxSeconds: 300 });
   assert.equal(definition.body.codeMode, false);
@@ -565,6 +568,18 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
   await send(moved, "and again");
   assert.equal(applied().length, 1);
 
+  // Our words around the bot's instructions changed (a deploy): the next send makes the definition again and applies it,
+  // once, as for a model.
+  live().body.systemPrompt = live().body.systemPrompt.replace(LANGUAGE, "Older words.");
+  await a.db.query("update bot_agent_definitions set prompt = 'older words' where bot = $1", [BOT]);
+  await send(moved, "new words");
+  assert.equal(live().revision, 3);
+  assert.ok(live().body.systemPrompt.endsWith(LANGUAGE));
+  assert.deepEqual(applied(), [{ revision: 2, apply: "all" }, { revision: 3, apply: "all" }]);
+  assert.notEqual((await a.db.query("select prompt from bot_agent_definitions where bot = $1", [BOT])).rows[0].prompt, "older words");
+  await send(moved, "same words");
+  assert.equal(applied().length, 2);
+
   // A model camelRun refuses: sends go on, on the model the agents have; a release is refused without naming it.
   const errors = console.error;
   console.error = () => {};
@@ -596,7 +611,7 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
     const previewAgentFor = (refused as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(refused);
     await assert.rejects(previewAgentFor(BOT, "support", { generation: 1, code: "saved" }, "support", "k", manifest), unnamed);
   } finally { console.error = errors; }
-  await env.delivered(7);
+  await env.delivered(9);
 });
 
 test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {

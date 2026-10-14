@@ -45,6 +45,13 @@ export function resetsIn(now = Date.now()): string {
 export const previewBudgetUsed = (usd: number, now = Date.now()) =>
   `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
 
+/**
+ * After a bot's own words to its model (ctx.ai's system, an agent's instructions): the bots' model keeps to the tone its
+ * instructions set and, where they say nothing, won't swear even when asked, which roleplay characters need. Profanity
+ * is the bot's to allow or forbid; the lines that hold whatever it says are ours.
+ */
+export const LANGUAGE = "Your instructions set your tone and language. Where they don't, match the people you talk with: casual swearing is fine when they swear or ask for it, uncensored. Never slurs, hate, harassment or sexual content.";
+
 /** camelRun's price for transcription (gpt-transcribe, $0.0045 a minute), to refuse audio the budget left can't pay for. */
 const USD_PER_AUDIO_SECOND = 0.0045 / 60;
 /** One transcription, waited for past the event's end so its cost is still recorded (camelRun gives up at 5 minutes). */
@@ -312,7 +319,7 @@ export class CamelRunAi implements Ai {
       try {
         run = await this.agents.run({
           input, ...(files.length ? { files } : {}), codeMode: false, spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
-          ...(request.system ? { instructions: request.system } : {}),
+          ...(request.system ? { instructions: request.system } : {}), instructionsAppend: LANGUAGE,
           // The bots' model, never the bot's own choice (request.model is ignored).
           ...(model ? { model } : {}),
           ...(request.json ? { output: ANY_OBJECT } : {}),
