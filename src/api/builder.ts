@@ -9,7 +9,9 @@ import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
-import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { lintDraft } from "./draft-lint.ts";
+import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
+import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
@@ -71,6 +73,11 @@ export interface BuilderConfig {
   reports?: IssueReports;
   /** What each person may use of their camel-builder, from the web and Discord alike (admit): BUILDER_LIMITS by default. */
   limits?: Partial<BuilderLimits>;
+  /**
+   * What camel-builder and its workers are told (BUILDER_PROMPT): `full` (the default) their whole guide; `lean` a core
+   * and an index, with read_guide for the rest and check's warnings about the draft's code (src/api/guides.ts).
+   */
+  prompt?: PromptMode;
 }
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
@@ -280,7 +287,7 @@ export class Builder {
     this.workers = new BotWorkers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
-      ...(config.thinking ? { thinking: config.thinking } : {}),
+      ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
     });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
@@ -375,7 +382,7 @@ export class Builder {
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      systemPrompt: BUILDER_INSTRUCTIONS,
+      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS,
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -1164,7 +1171,7 @@ export class Builder {
       const tenant = await this.tenantId();
       const tools = recordToolErrors(this.toolset(), this.config.db);
       // A worker gets the tools about its draft only (WORKER_TOOLS).
-      const workerTools = Object.fromEntries(WORKER_TOOLS.map(name => [name, tools[name]]));
+      const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       return serveTools(identity => identity.context?.builder === "worker" ? workerTools : tools, {
         runtime: this.config.camelRun.url, tenant,
         // The stable names current definitions use (camel-builder's and its workers'), and the URLs that agents on older
@@ -1608,6 +1615,17 @@ export class Builder {
     return this.actorBot(await this.actor(identity), ref);
   }
 
+  /**
+   * A check's result with, in BUILDER_PROMPT lean, its warnings about the draft's code (src/api/draft-lint.ts) after its
+   * own; in full, as it is.
+   */
+  private linted<T extends { handlers?: readonly string[]; warnings?: string[] }>(checked: T, draft: Draft): T {
+    if (this.config.prompt !== "lean" || !checked.handlers) return checked;
+    const code = Object.fromEntries(Object.entries(draft.files).filter(([path]) => !path.endsWith(".md")));
+    const warnings = [...checked.warnings ?? [], ...lintDraft(code, checked.handlers)];
+    return warnings.length ? { ...checked, warnings } : checked;
+  }
+
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
@@ -1656,12 +1674,25 @@ export class Builder {
           return { content: [{ type: "text", text: BOT_SDK }] };
         },
       }),
+      // BUILDER_PROMPT lean: the guides its prompt lists instead of holding them (src/api/guides.ts).
+      ...(this.config.prompt === "lean" ? {
+        read_guide: tool({
+          description: `One of the guides your instructions index, by topic (${Object.keys(TOPICS).join(", ")}): how a part of a bot or of camel-bots works, and its rules. Read one when its moment comes; an unknown topic answers with the index.`,
+          input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
+          resultFormat: "content",
+          execute: async (args, context) => {
+            const { bot: worker } = await this.actor(context.identity);
+            return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder") }] };
+          },
+        }),
+      } : {}),
       check: tool({
         description: "Bundle and typecheck the open bot's draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { bot: found } = await this.openBot(context.identity, args.bot);
-          return { bot: found, ...capped(await bots.check(found.id, await this.drafts.read(found.id))) };
+          const draft = await this.drafts.read(found.id);
+          return { bot: found, ...capped(this.linted(await bots.check(found.id, draft), draft)) };
         },
       }),
       // camelRun's project publish: the draft at /bot snapshotted, read at the snapshot, checked, and stored as the
@@ -1672,7 +1703,7 @@ export class Builder {
         // The check's handlers and the files it read go on to store: nothing is worked out twice.
         validate: async files => {
           const draft = draftOf(files);
-          const { problems, handlers, warnings } = await bots.checkDraft(draft);
+          const { problems, handlers, warnings } = this.linted(await bots.checkDraft(draft), draft);
           const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
           return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings } };
         },

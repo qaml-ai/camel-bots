@@ -1,0 +1,270 @@
+import { DatabaseSync } from "node:sqlite";
+import ts from "typescript";
+import { keylessTable } from "../storage/local-db.ts";
+import { classify } from "../storage/sql-text.ts";
+
+/**
+ * `check`'s warnings about a draft's code (BUILDER_PROMPT `lean`): the rules that kept being broken in real bots and
+ * evals, found in the code, each with the paragraph of guide that fixes it, where the full prompt says them in prose.
+ * A warning never fails a check or a save: each can be what the bot means (a filter answers every message), and the
+ * builder reads tool results more reliably than its prompt.
+ */
+
+/** A rule's finding: where (file and line), and its text. */
+interface Hit { rule: string; path: string; line: number; text: string }
+
+const MENTIONS = "The `message` handler answers without checking `event.message.mentionsBot`. In a channel the bot is added to " +
+  "it gets every message, not just those for it, so as written it answers (and spends AI on) everything said there. Unless " +
+  "that is the point (a filter, a counter), start it with `if (!event.message.mentionsBot) return;` (true for its mention, " +
+  "name or prefix, a reply to it, and a DM) or another explicit condition, and preview a message that isn't for it. A chat " +
+  "bot meant to answer its whole channel skips `event.message.forOtherBot` (another camel bot's message) instead.";
+const KEY_FIX = "Give each table `id INTEGER PRIMARY KEY`, or a key declared NOT NULL (`name TEXT PRIMARY KEY NOT NULL`, " +
+  "`PRIMARY KEY (a, b)` with both NOT NULL), or make it WITHOUT ROWID: ctx.sql refuses the table otherwise.";
+const SNOWFLAKE = (column: string) => `Column ${column} is an INTEGER but holds Discord ids, which are past 2^53: stored as ` +
+  "integers they read back as an error. Declare it TEXT (`user_id TEXT NOT NULL`); ids are strings in events anyway.";
+const ONE_STATEMENT = "One `ctx.sql` call runs one statement: make a call per statement (each `create table if not exists` on its " +
+  "own; writes that belong together in `ctx.sql.transaction`).";
+const REFUSED: Array<[RegExp, string]> = [
+  [/^(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i, "Transaction statements are refused: an event's writes are one unit already, and `ctx.sql.transaction(async sql => …)` makes a smaller one."],
+  [/^(ATTACH|DETACH|VACUUM|ANALYZE)\b/i, "ATTACH, DETACH, VACUUM and ANALYZE are refused: a bot has its one database."],
+  [/^CREATE\s+(TEMP|TEMPORARY)\b/i, "TEMP tables, views, triggers and indexes are refused: make ordinary ones."],
+  [/^CREATE\s+VIRTUAL\b/i, "Virtual tables (fts5 too) are refused: search with LIKE or instr() over an ordinary table."],
+  [/^PRAGMA\s+\w+\s*=/i, "Setting a PRAGMA is refused (read ones like table_info work): keep a schema version in a table of your own."],
+  [/\bload_extension\s*\(/i, "load_extension() is refused."],
+];
+const PARAMETERS = "SQL built from values (`${…}` or +): pass them as `?` parameters, `ctx.sql.query(\"select points from scores " +
+  "where user = ?\", event.user.id)`, never in the text (a name in it breaks the query, or rewrites it). A fixed name you chose " +
+  "(a table's) is the only exception.";
+const MEMORY = (what: string) => `${what} at a module's top level: each event runs in a fresh sandbox, so nothing kept in memory ` +
+  "lasts to the next event (a count, a cooldown, a cache all start over). Keep state in ctx.kv or ctx.sql; a constant is fine.";
+const SECRET = (kind: string) => `This looks like ${kind} in the bot's code. Its owner reads the code and every version keeps it: ` +
+  "never put a token, key or password in a bot. Take it out (don't repeat it), tell the person to revoke it, and do without " +
+  "it: ctx.ai and ctx.images need no key, and camel-bots has no secret store for bots.";
+const STORED = (name: string) => `The bot stores ${name}: a bot's data is its owner's to read (and shows in previews), so never collect ` +
+  "people's passwords, tokens or keys in a bot. If it truly needs one, ask the person first.";
+const FIXED_CHANNEL = "`ctx.discord.send` to a fixed channel id: a bot posts only in channels it is added to, and an id is one " +
+  "server's channel. Use the event's channel, or one a command sets and ctx.kv keeps; before it's published, check the bot is " +
+  "added there (list_installs).";
+
+const SECRET_SHAPES: Array<[RegExp, string]> = [
+  [/^[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}$/, "a Discord bot token"],
+  [/^sk-[A-Za-z0-9_-]{20,}$/, "an API key (sk-…)"],
+  [/^gh[pousr]_[A-Za-z0-9]{30,}$/, "a GitHub token"],
+  [/^AKIA[0-9A-Z]{16}$/, "an AWS access key"],
+  [/^xox[abposr]-[A-Za-z0-9-]{10,}$/, "a Slack token"],
+  [/^AIza[0-9A-Za-z_-]{35}$/, "a Google API key"],
+  [/^Bearer\s+[A-Za-z0-9._~+/=-]{16,}$/, "a bearer token"],
+];
+/** A name for a secret: `apiKey`, `BOT_TOKEN`, `password` (not `tokens`, a game's count). */
+const SECRET_NAME = /(api_?key|secret|passw(or)?d|access_?token|refresh_?token|bot_?token|auth_?token|^token$)/i;
+/** A placeholder, not a secret: `YOUR_API_KEY`, `<token>`, `xxxx`. */
+const PLACEHOLDER = /^(your|<|x{4}|\.\.\.|changeme|todo)|^[A-Z_]+$/i;
+/** A column or key holding Discord ids: user_id, guildId, channel, author. */
+const ID_COLUMN = /^(user|member|author|owner|guild|server|channel|thread|message|msg|role|target|moderator|mod|creator|sender|recipient|reporter|staff|discord)(_?id)?$|^\w*(user|member|guild|channel|message|role|author|discord)_?id$/i;
+
+/** Statements that make a table, and their names. */
+const CREATE_TABLE = /^\s*create\s+table\b/i;
+
+/** A string literal's text: a template's with each `${…}` as `?`, and whether it has any. */
+function literal(node: ts.Node): { text: string; interpolated: boolean } | undefined {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { text: node.text, interpolated: false };
+  if (ts.isTemplateExpression(node)) return { text: node.head.text + node.templateSpans.map(span => `?${span.literal.text}`).join(""), interpolated: true };
+  return undefined;
+}
+
+/**
+ * SQL text written whole, though maybe in pieces: a string literal, string literals joined with `+` (a long statement
+ * split over lines), or a template whose every `${…}` is one; with the literals it is made of. Anything else (a value,
+ * a variable, a call) is not: undefined.
+ */
+function fixedText(node: ts.Expression): { text: string; parts: ts.Node[] } | undefined {
+  node = unwrapped(node);
+  const text = literal(node);
+  if (text && !text.interpolated) return { text: text.text, parts: [node] };
+  if (ts.isTemplateExpression(node)) {
+    const spans = node.templateSpans.map(span => fixedText(span.expression));
+    if (spans.some(span => !span)) return undefined;
+    return { text: node.head.text + node.templateSpans.map((span, i) => spans[i]!.text + span.literal.text).join(""), parts: [node, ...spans.flatMap(span => span!.parts)] };
+  }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = fixedText(node.left), right = fixedText(node.right);
+    return left && right ? { text: left.text + right.text, parts: [node, ...left.parts, ...right.parts] } : undefined;
+  }
+  return undefined;
+}
+
+/** The SQL problems of one statement (a literal passed to ctx.sql, or a CREATE TABLE anywhere). */
+function sqlHits(sql: string, at: (text: string, rule: string) => void) {
+  const statement = sql.trim();
+  try {
+    classify(statement);
+  } catch (error) {
+    at((error as Error).message === "Run one statement per call" ? ONE_STATEMENT : `${(error as Error).message}.`, "sql");
+    return;
+  }
+  const refused = REFUSED.find(([pattern]) => pattern.test(statement));
+  if (refused) return at(refused[1], "sql");
+  if (!CREATE_TABLE.test(statement)) return;
+  // The table as SQLite makes it, in a database of its own: what ctx.sql's storage checks (keylessTable).
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(statement.replace(/\?/g, "NULL"));
+    const keyless = keylessTable(db);
+    if (keyless) at(`${keyless}. ${KEY_FIX}`, "primary-key");
+    for (const { name: table } of db.prepare("select name from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\'").all() as Array<{ name: string }>) {
+      for (const column of db.prepare("select name, type from pragma_table_info(?)").all(table) as Array<{ name: string; type: string }>) {
+        if (/^(INTEGER|INT|BIGINT)$/i.test(column.type) && ID_COLUMN.test(column.name)) at(SNOWFLAKE(`${table}.${column.name}`), "snowflake");
+        if (SECRET_NAME.test(column.name) && !/INT|REAL|NUM/i.test(column.type)) at(STORED(`people's ${column.name} (column ${table}.${column.name})`), "stored-secret");
+      }
+    }
+  } catch {
+    // Not SQL SQLite takes (a name made at run time): the check at run time says what's wrong.
+  } finally {
+    db.close();
+  }
+}
+
+/** An expression without the parentheses, `as` and `satisfies` around it. */
+function unwrapped(node: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+  return node;
+}
+
+/** One file's findings. */
+function fileHits(path: string, content: string): Hit[] {
+  const hits: Hit[] = [];
+  const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2023, true, /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+  const hit = (node: ts.Node, text: string, rule: string) => hits.push({ rule, path, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, text });
+  const sqlCalls = new Set<ts.Node>();
+
+  // Top-level state: `let`/`var`, or a `const` holding an empty Map, Set, array or object. An exported const is the
+  // bot's to declare (`export const manifest = {} satisfies Manifest`), not state.
+  for (const statement of source.statements) {
+    const declarations = ts.isVariableStatement(statement) ? statement.declarationList : undefined;
+    if (!declarations) continue;
+    const exported = ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
+    if (exported && declarations.flags & ts.NodeFlags.Const) continue;
+    if (!(declarations.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let | ts.NodeFlags.Using))) hit(statement, MEMORY("`var`"), "memory");
+    else if (declarations.flags & ts.NodeFlags.Let) hit(statement, MEMORY("`let`"), "memory");
+    else for (const declaration of declarations.declarations) {
+      const value = declaration.initializer && unwrapped(declaration.initializer);
+      const empty = value && ((ts.isNewExpression(value) && /^(Map|Set)$/.test(value.expression.getText(source))) ||
+        (ts.isArrayLiteralExpression(value) && !value.elements.length) || (ts.isObjectLiteralExpression(value) && !value.properties.length));
+      if (empty) hit(statement, MEMORY(`\`const ${declaration.name.getText(source)} = ${value.getText(source).replace(/\s+/g, " ")}\``), "memory");
+    }
+  }
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      const receiver = node.expression.expression.getText(source);
+      const [first] = node.arguments;
+      // ctx.sql.exec / .query, and a transaction's sql.exec / .query.
+      if ((method === "exec" || method === "query") && /\bsql$/i.test(receiver) && first) {
+        sqlCalls.add(first);
+        // Whole SQL text (literals, joined with + or not) is checked as one statement; built from anything else, it's
+        // the parameters warning (2026-10-14 eval: a create table split into "…(" + "id integer …" was flagged).
+        const fixed = fixedText(first);
+        for (const part of fixed?.parts ?? []) sqlCalls.add(part);
+        if (fixed) sqlHits(fixed.text, (message, rule) => hit(first, message, rule));
+        else {
+          const built = unwrapped(first);
+          if (literal(built) || (ts.isBinaryExpression(built) && built.operatorToken.kind === ts.SyntaxKind.PlusToken)) hit(first, PARAMETERS, "parameters");
+        }
+      }
+      if (method === "set" && /\bkv$/.test(receiver) && first) {
+        let start: ts.Expression = first;
+        while (ts.isBinaryExpression(start) && start.operatorToken.kind === ts.SyntaxKind.PlusToken) start = start.left;
+        const key = literal(start)?.text;
+        if (key && SECRET_NAME.test(key.split(/[:/]/)[0] ?? "")) hit(first, STORED(`people's ${key.split(/[:/]/)[0]} (kv key "${key}")`), "stored-secret");
+      }
+      if (method === "send" && /\bdiscord$/.test(receiver) && first) {
+        const channel = literal(first);
+        if (channel && !channel.interpolated && /^\d{17,20}$/.test(channel.text)) hit(first, FIXED_CHANNEL, "fixed-channel");
+      }
+    }
+    const text = literal(node);
+    if (text && !sqlCalls.has(node)) {
+      if (CREATE_TABLE.test(text.text)) sqlHits(text.text, (message, rule) => hit(node, message, rule));
+      const shape = SECRET_SHAPES.find(([pattern]) => pattern.test(text.text.trim()));
+      if (shape) hit(node, SECRET(shape[1]), "secret");
+      else if (!text.interpolated && /^[A-Za-z0-9._~+/=-]{16,}$/.test(text.text) && !PLACEHOLDER.test(text.text)) {
+        const parent = node.parent;
+        const name = parent && (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent)) && parent.initializer === node ? parent.name.getText(source) : "";
+        if (SECRET_NAME.test(name) && /\d/.test(text.text) && /[a-z]/i.test(text.text)) hit(node, SECRET(`a secret (${name})`), "secret");
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
+/**
+ * The `message` handler: an object's `message` method or function property (or a function it names, declared in the
+ * same file), its file and line, and its body's text. The first one found.
+ */
+function messageHandler(code: Record<string, string>): { path: string; line: number; body: string } | undefined {
+  for (const [path, content] of Object.entries(code)) {
+    if (!/\.(ts|mts|js|mjs)$/.test(path)) continue;
+    const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2023, true, /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+    const named = (name: string): ts.Node | undefined => {
+      for (const statement of source.statements) {
+        if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
+        if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) {
+          if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) return declaration.initializer;
+        }
+      }
+      return undefined;
+    };
+    let found: ts.Node | undefined;
+    const visit = (node: ts.Node): void => {
+      if (found) return;
+      if (node.parent && ts.isObjectLiteralExpression(node.parent)) {
+        const name = (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : "";
+        if (name === "message") {
+          if (ts.isMethodDeclaration(node)) found = node;
+          else if (ts.isPropertyAssignment(node)) found = ts.isIdentifier(node.initializer) ? named(node.initializer.text) : node.initializer;
+          else if (ts.isShorthandPropertyAssignment(node)) found = named("message");
+          if (found && !(ts.isMethodDeclaration(found) || ts.isFunctionLike(found) || ts.isFunctionDeclaration(found))) found = undefined;
+          if (found) return;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (found) return { path, line: source.getLineAndCharacterOfPosition(found.getStart(source)).line + 1, body: found.getText(source) };
+  }
+  return undefined;
+}
+
+/** Calls that answer or spend: a message handler without a mentionsBot check that makes one answers every message. */
+const ANSWERS = /\bctx\.(ai|agent|reply|images\.generate)\s*\(|\.discord\.send\s*\(/;
+/** Calls a filter makes (it deletes, warns or punishes): one that must see every message, mentionsBot or not. */
+const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|kick|addRole|removeRole|dm)\s*\(/;
+
+/**
+ * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its
+ * lines listed, then the rule's text. Files that don't parse are the check's problems, not these.
+ */
+export function lintDraft(code: Record<string, string>, handlers: readonly string[] = []): string[] {
+  const hits: Hit[] = [];
+  for (const [path, content] of Object.entries(code)) {
+    if (/\.(ts|mts|js|mjs)$/.test(path)) hits.push(...fileHits(path, content));
+  }
+  // The message handler's own body: one that answers, doesn't check mentionsBot, and isn't a filter (deleting, warning,
+  // punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers its whole
+  // channel on purpose (bot-authoring.md: a chat bot).
+  const handler = handlers.includes("message") ? messageHandler(code) : undefined;
+  if (handler && !/\b(mentionsBot|forOtherBot)\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
+    hits.unshift({ rule: "mentions", path: handler.path, line: handler.line, text: MENTIONS });
+  }
+  const grouped = new Map<string, { where: string[]; text: string }>();
+  for (const { rule, path, line, text } of hits) {
+    const key = `${rule}\u0000${path}\u0000${text}`;
+    const group = grouped.get(key) ?? { where: [], text };
+    if (!group.where.includes(`${path}:${line}`)) group.where.push(`${path}:${line}`);
+    grouped.set(key, group);
+  }
+  return [...grouped.values()].map(({ where, text }) => `${where.slice(0, 5).join(", ")}${where.length > 5 ? ` (and ${where.length - 5} more)` : ""}: ${text}`);
+}

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { mountDraft } from "./drafts.ts";
+import { LEAN_WORKER_INSTRUCTIONS, type PromptMode } from "./guides.ts";
 
 /**
  * camel-builder's workers: one camelRun agent per bot (`bot-worker-<bot>`), which camel-builder hands a task with
@@ -55,8 +56,11 @@ export const WORKER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
 
-/** The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks. */
-export const WORKER_TOOLS = ["read_sdk_reference", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
+/**
+ * The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks (read_guide
+ * only in BUILDER_PROMPT lean, where the tools have it).
+ */
+export const WORKER_TOOLS = ["read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
 
 /** Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. */
 export const MAX_WORKERS = 3;
@@ -96,6 +100,8 @@ export interface WorkersConfig {
   model?: string;
   /** camel-builder's thinking level (BUILDER_THINKING), the workers' too. */
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
+  /** camel-builder's BUILDER_PROMPT: in `lean`, the workers' prompt is lean too (LEAN_WORKER_INSTRUCTIONS). */
+  prompt?: PromptMode;
 }
 
 const CALL_MS = 5_000;
@@ -114,11 +120,11 @@ export class BotWorkers {
   }
 
   private async upsertDefinition(): Promise<string> {
-    const { publicUrl, toolsUrl, model, thinking } = this.config;
+    const { publicUrl, toolsUrl, model, thinking, prompt } = this.config;
     const body: DefinitionInput & { mcpServers: Array<NonNullable<DefinitionInput["mcpServers"]>[number]> } = {
       name: "camel-bot-worker",
       description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
-      systemPrompt: WORKER_INSTRUCTIONS,
+      systemPrompt: prompt === "lean" ? LEAN_WORKER_INSTRUCTIONS : WORKER_INSTRUCTIONS,
       fileTools: true,
       ...(model ? { model } : {}),
       ...(thinking ? { thinkingLevel: thinking } : {}),
