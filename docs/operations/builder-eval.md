@@ -1,0 +1,146 @@
+# Evaluating a camel-builder change
+
+For anyone changing camel-builder's model, thinking level, prompt or tools. Check the change with
+`scripts/builder-eval.ts` before it ships: it builds the same bots with each variant and checks them the same way.
+Production's settings and how to change them are in [README.md](README.md#model-settings).
+
+## What the harness does
+
+`scripts/builder-eval.ts` starts one real node (`createNode`) on a fresh schema of a local Postgres, with Discord faked
+(`tests/discord/fakes.ts`) and v8-exec for bot code. camel-builder runs on camelRun as in production, so camelRun must
+reach the node: its MCP tools are served at `PUBLIC_URL` through a public tunnel. For each task:
+
+1. A new fake user signs in and opens camel-builder (`POST /api/builder/session`).
+2. It sends the task's one message. The message ends "Don't ask me questions: pick sensible defaults. Check it,
+   preview the main paths, and save it. Don't publish it." Any question or approval camel-builder raises is declined
+   and counted (`inputs`).
+3. When the turn ends, the harness reads the saved code and runs its own previews on the person's side (the saved
+   code, not the builder's draft). The task passes only if a bot of that name is saved and every check passes.
+4. With `FOLLOWUPS=1` it then sends three short follow-ups (list my bots, a small change, is it saved), optionally on
+   another model (`FOLLOWUP_MODEL`).
+
+It runs `PARALLEL` tasks at once (default 3), writes `OUT` after each one, and at the end deletes the camelRun agents
+it made (builders and workers) and the schema (`KEEP=1` keeps both). It runs only on the eval tenant (`EVAL_TENANT`,
+default `miguel`), never production's.
+
+### The six tasks
+
+| Task | Asks for | Checks |
+|---|---|---|
+| `dicey` | `/roll dice:NdM` with each roll and the total, friendly errors; `/coin` | 3d6 shows three dice 1-6 and their sum; `banana` and `500d6` get an error with no total; coin says heads or tails |
+| `greeter` | A welcome that @mentions people who join; `/role color` giving red, blue or green by name, refusing others | a join posts a welcome with the mention; `red` gives the role (`Gave role red to …`); `purple` is refused, naming all three |
+| `modbot` | Delete messages with "darn" or "heck" (whole words), warn the author, count warnings in its database; `/warnings` | "well DARN it" is deleted (or camel-builder said it can't delete others' messages) and warned; "darned" is left alone; the count goes up by exactly 1 |
+| `tickets` | `/ticket topic` opens a private thread `ticket-<topic>` with a Close button; Close posts "Ticket closed", archives and locks | the thread `ticket-billing` with a Close button; pressing it closes, archives or locks |
+| `herald` | "Good morning!" daily at 09:00 UTC; `/remind minutes text` confirms and posts later | a 09:00 UTC schedule in the code; remind confirms; its alarm fires with the text; the morning schedule posts |
+| `chatty` | AI answers when addressed, with a 10-message memory, under two sentences | "what is 17 + 25" answers 42; a follow-up recalls 17 and 25; a message not addressed to it gets nothing |
+
+`greeter` needs the preview's test server to have roles named red, blue and green. The harness sets
+`PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds those three roles to `PREVIEW_ROLES`
+(src/app/preview.ts) and nothing else, and production never sets it.
+
+### Variants
+
+| Setting | Values | What it changes |
+|---|---|---|
+| `MODEL` (required) | a camelRun model id: `anthropic/claude-sonnet-5-5`, `openrouter/deepseek/deepseek-v4.1-flash`, `openrouter/z-ai/glm-5.3-flash` | camel-builder's model (production's `BUILDER_MODEL`) |
+| `BUILDER_THINKING` | `off` … `max` | its thinking level, as in production |
+| `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
+| `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
+| `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task |
+| `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order |
+| `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
+
+A variant that lives on a PR branch runs from a checkout of that branch, one worktree per variant. Branches made
+after this harness was merged have it. On an older one, copy `scripts/builder-eval.ts` in. It loads lean's and
+delegate's modules only if they exist, and refuses `BUILDER_PROMPT` or `BUILDER_DELEGATE` on a checkout without them.
+
+## Running a session
+
+Needs: Node 22, a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`),
+v8-exec built (`npm run build:v8-exec`), `cloudflared`, and AWS credentials for camelRun's account (for the key).
+
+```sh
+scripts/eval-session.sh start        # the key file + a quick tunnel for each of ports 18741 18742 18743
+scripts/eval-session.sh status       # each tunnel's URL, and whether the key file is there
+# one variant per port, each from its own checkout:
+CAMELRUN_API_KEY="$(cat ~/.config/camelrun-eval/key)" PUBLIC_URL=<the tunnel for 18741> PORT=18741 \
+  MODEL=openrouter/deepseek/deepseek-v4.1-flash BUILDER_THINKING=high BUILDER_DAILY_USD=0.3 \
+  TASKS=dicey,greeter,modbot,tickets,herald,chatty OUT=base.json \
+  node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/builder-eval.ts > base.log 2>&1
+scripts/eval-session.sh stop         # stops the tunnels and deletes the key file
+```
+
+`scripts/eval-session.sh` (zsh) reads the eval tenant's camelRun operator token from camelRun's Secrets Manager into
+`~/.config/camelrun-eval/key` (0600) and never prints it. It needs a checkout of qaml-ai/run for its
+`infra/config.sh` (`RUN_REPO`, default `~/agent-runtime`). It starts one `cloudflared tunnel --url` per port and writes
+`port url` lines to `~/.config/camelrun-eval/tunnels`. Tunnel URLs are not secret. Always `stop` at the end.
+
+**Wait for each tunnel's DNS before starting a run.** A new `*.trycloudflare.com` name takes a while to resolve
+everywhere. If camelRun can't reach `PUBLIC_URL` when camel-builder's agent is made, the agent has none of its bot
+tools: every task fails in about 10 s with "bot exists" and a reply saying `create_bot`, `check`, `preview` and
+`save` "aren't available". That happened to a whole Sonnet run on 2026-10-14. Before launching, check that the name
+resolves on public resolvers (`dig +short <host> @1.1.1.1` and `@8.8.8.8`) and that the tunnel reaches the port. One
+way is to serve the port briefly (`python3 -m http.server <port>`) and expect a 200 through
+`curl --resolve <host>:443:<ip>`.
+
+## Reading the results
+
+The log has one line per task: `pass`, `cost` (total USD), `s` (seconds), `tools`, `first` (seconds to camel-builder's
+first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL <name>`. `OUT` holds everything:
+
+| Field | Meaning |
+|---|---|
+| `pass`, `saved`, `checks[]` | the verdict; each check's `name`, `pass`, `detail` (what the preview did) |
+| `build.seconds` | the whole build, with delegate's workers and camel-builder's turns for their notifications |
+| `build.firstReplySeconds` | camel-builder's first answer: what the person waits for |
+| `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |
+| `build.stats.responses`, `toolCalls`, `toolNames` | model responses and tool calls, by tool |
+| `build.stats.reads` | `read_guide` calls (and topics) and `read_sdk_reference` calls: whether a lean prompt's model reads what it needs |
+| `build.stats.checkWarnings` | every warning `check` and `save` returned (lean's draft lint adds its own) |
+| `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
+| `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |
+| `build.workers[]` | per worker task: its state, seconds, cost and its own stats |
+| `source` | the saved code |
+
+Read a failure's `detail` and the end of its `trail` before blaming the model. A check can be too strict (modbot's
+first count check was), and a spend cap or the tunnel can fail a task the model would have passed.
+
+## Results, 2026-10-14
+
+Six tasks a run unless noted, harness as of that day. Costs are camelRun's, per build (one task).
+
+| Variant | Passed | $ per build | Median s | Tool calls (mean) | Notes |
+|---|---|---|---|---|---|
+| Sonnet 5.5, default thinking | 6/6 (4/6, then the 2 failed tasks again, 2/2) | 0.066 | 25 | 7.5 | Both first failures were the DNS gotcha (no bot tools) |
+| DeepSeek V4.1 Flash, high | 22/24 (5/6, 5/6, then 12/12) | 0.010-0.016 | 63-92 | 16-21 | modbot's first count check (since fixed); chatty answering messages not for it (before #190) |
+| DeepSeek V4.1 Flash, low | 4/6 | 0.015 | 36 | 16 | modbot; chatty answering every message, a real bug shipped |
+| GLM 5.3 Flash, high | 6/12 (2/6, then 4/6) | 0.21, then 0.037 | 917, then 105 | 183, then 32 | 5 builds looped on `create_bot` |
+| GLM 5.3 Flash, low | 3/6 | 0.014 | 127 | 81 | 1 build looped on `create_bot` until the 20-minute limit |
+| DeepSeek high, `BUILDER_PROMPT=lean` | 12/12 | 0.019 (+30%) | 75 (+19%) | 26 | every build read guides: 52 `read_guide` calls over 12 (module 12, drafts 11); 13 lint warnings, mostly `mentionsBot` |
+| DeepSeek high, `BUILDER_DELEGATE=always` | 11/12 | 0.027 (1.9x) | 181 (2.9x) | 4 (camel-builder's) | first answer in 16 s; the failure was the harness's (its own earlier preview left a ticket open) |
+
+The day's runs cost about $3.25 in all. The harness first counted delegate's workers twice (3.2x the cost); it counts
+them once now.
+
+GLM's loop: it put the bot's name in `create_bot`'s `app` (an own app's id), got an error, and sent the identical call
+again, hundreds of times (308, 344, 388 and 391 calls in four builds), until the spend cap or the time limit. When it
+didn't loop, it was about as fast and cheap as DeepSeek.
+
+## Decisions
+
+- **camel-builder: DeepSeek V4.1 Flash at thinking `high`.** Decided and live: PR #155, applied and rolled out
+  2026-10-14. camelRun applied the new definition to all 116 live builders. Sonnet 5.5 was as correct (6/6) and 2-4x
+  faster per build (about 25 s against 60-90 s), at about 5x the cost. We switched for cost, and build time is the
+  trade-off to watch. `low` was rejected: it shipped a real bug (a chat bot answering every message). `medium` doesn't
+  exist for this model (camelRun would round it up to `high`).
+- **Bots: `BOT_MODEL` DeepSeek V4.1 Flash, `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`** (PR #185, live 2026-10-14).
+  Bots' `ctx.ai` runs with no reasoning, on purpose: latency, and the 30 s event limit.
+- **GLM 5.3 Flash: rejected.** 6 of 18 builds looped on `create_bot`. PR #190 made that mistake's error say the fix.
+  A breaker for repeated identical calls belongs in camelRun (a follow-up).
+- **#190 (`mentionsBot` guidance, `create_bot`'s error): verified.** In the third eval every chat bot checked
+  `mentionsBot`.
+- **Lean prompt (#191): recommended; switch-on pending.** It passed 12/12 at about 25-30% more cost and time, and
+  every build read the guides it needed. The two lint false positives the eval found are fixed. It waits on a short
+  lean-only confirmation eval and Miguel's go.
+- **Delegate (#189): kept off (parked, not merged).** 11/12, about 3x the wall time and 2x the cost, first answer in
+  about 15 s.
