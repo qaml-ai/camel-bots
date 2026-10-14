@@ -2,6 +2,7 @@ import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip } from "./events.ts";
+import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -209,6 +210,14 @@ export async function apps(db: Db) {
   }));
 }
 
+/**
+ * The furthest create-flow step (src/shared/create-flow-steps.ts) user `u.id` reached, from ops_events' create_flow_step
+ * (14 days): null when none is recorded. `steps` is the parameter (`$3`, say) holding CREATE_FLOW_STEPS, which orders them.
+ */
+export const flowStepSql = (steps: string) => `(select e.detail->>'step' from ops_events e where e.kind = 'create_flow_step' and e.subject = u.id
+          and array_position(${steps}::text[], e.detail->>'step') is not null
+        order by array_position(${steps}::text[], e.detail->>'step') desc limit 1)`;
+
 export async function signups(db: Db, seconds: number) {
   const [ideas, people] = await Promise.all([
     db.query(`
@@ -222,8 +231,9 @@ export async function signups(db: Db, seconds: number) {
         exists (select 1 from builder_agents a where a.owner = u.id) as has_builder,
         (select min(v.created_at) from bot_versions v join app_bots b using (bot) where b.owner = u.id) as first_publish,
         (select min(e.at) from ops_events e where e.kind = 'bot_bound' and e.detail->>'owner' = u.id) as first_install,
-        exists (select 1 from discord_bindings g join app_bots b using (bot) where b.owner = u.id) as installed
-      from users u where u.created_at > now() - make_interval(secs => $1) order by u.created_at desc`, [seconds]),
+        exists (select 1 from discord_bindings g join app_bots b using (bot) where b.owner = u.id) as installed,
+        ${flowStepSql("$2")} as flow_step
+      from users u where u.created_at > now() - make_interval(secs => $1) order by u.created_at desc`, [seconds, [...CREATE_FLOW_STEPS]]),
   ]);
   const list = people.rows.map(row => {
     const sendDay = row.first_builder ? (row.first_builder as Date).toISOString().slice(0, 10) : null;
@@ -234,6 +244,8 @@ export async function signups(db: Db, seconds: number) {
       firstBuilderDay: firstDay, firstBuilderAt: sendDay !== null && sendDay === firstDay ? iso(row.first_builder) : null,
       builder: Boolean(firstDay || row.has_builder),
       firstPublishAt: iso(row.first_publish), firstInstallAt: iso(row.first_install), installed: Boolean(row.installed || row.first_install),
+      // The furthest create-flow step they reached before their first bot (null: none recorded, or past ops_events' 14 days).
+      flowStep: row.flow_step as string | null,
     };
   });
   return {

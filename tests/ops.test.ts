@@ -166,6 +166,21 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.equal((await ops("errors?since=forever")).status, 400);
 });
 
+test("the create flow's steps: POST /api/me/create-flow records the step, and signups shows the furthest", async () => {
+  const send = (body: unknown, headers: Record<string, string> = { cookie }) =>
+    fetch(`${node.url}/api/me/create-flow`, { method: "POST", headers: { ...headers, "x-requested-with": "fetch", origin: publicUrl, "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await send({ step: "app" }, {})).status, 401);
+  assert.equal((await send({ step: "teleport" })).status, 400);
+  assert.equal((await send({ step: "name" })).status, 204);
+  assert.equal((await send({ step: "describe" })).status, 204);
+  // Recorded without waiting: give it a moment.
+  for (let i = 0; i < 50 && (await db.query("select 1 from ops_events where kind = 'create_flow_step' and subject = $1", [ANA.id])).rowCount! < 2; i++) await new Promise(done => setTimeout(done, 20));
+  const { rows } = await db.query("select detail from ops_events where kind = 'create_flow_step' and subject = $1 order by id", [ANA.id]);
+  assert.deepEqual(rows.map(row => row.detail), [{ step: "name" }, { step: "describe" }]);
+  const body = await (await ops("signups?since=24h")).json() as any;
+  assert.equal(body.users.find((user: any) => user.id === ANA.id).flowStep, "name");
+});
+
 test("budget: a person's daily AI budget for each bot, everyone's or their own, set by POST and recorded", async () => {
   const post = (body: unknown) => ops("budget", TOKEN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const read = async () => (await ops(`budget/${ANA.id}`)).json();
@@ -378,6 +393,10 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   }
   await db.query("insert into users (id, name, created_at) values ('300000000000000099', 'Quiet', now() - interval '45 minutes')");
   await db.query(`insert into ops_events (kind, subject, detail) values ('builder_budget', '300000000000000099', '{"dailyUsd":50}')`);
+  // The create flow's steps it reached: the furthest known one counts, in the flow's order, not the latest.
+  for (const step of ["app", "describe", "teleport"]) {
+    await db.query("insert into ops_events (kind, subject, detail) values ('create_flow_step', '300000000000000099', $1)", [JSON.stringify({ step })]);
+  }
   // Builder use from Discord DMs or the ChatGPT app counts as much as from the web.
   await db.query("insert into users (id, name, created_at) values ('300000000000000097', 'Dm', now() - interval '45 minutes'), ('300000000000000098', 'Mcp', now() - interval '45 minutes')");
   await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_x', '300000000000000097', 'agent-dm', '700000000000000001', 'dm_x', 'ended')");
@@ -387,6 +406,9 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(keys.includes("bot_failures:b0123456789abcdef"), keys.join());
   assert.ok(keys.includes("http_5xx"), keys.join());
   assert.ok(keys.includes("funnel:300000000000000099"), keys.join());
+  const drop = found.find(finding => finding.key === "funnel:300000000000000099")!;
+  assert.equal(drop.summary, "New user Quiet has not built anything 30 min after signing up; stopped at the create flow's app step");
+  assert.equal(drop.detail?.flowStep, "app");
   assert.ok(!keys.includes(`funnel:${ANA.id}`), "Ana built");
   assert.equal(found.find(finding => finding.check === "builder_budget")?.summary, "Quiet hit today's camel-builder budget ($50)");
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");

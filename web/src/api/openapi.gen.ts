@@ -22,6 +22,23 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/me/create-flow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204 */
+        post: operations["postApiMeCreateflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/camel-bot": {
         parameters: {
             query?: never;
@@ -925,6 +942,13 @@ export interface components {
         UpdateMe: {
             notifyOffline?: boolean;
         };
+        CreateFlowStep: {
+            /**
+             * @description The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)
+             * @enum {string}
+             */
+            step: "describe" | "app" | "connect" | "name";
+        };
         CamelBot: {
             /** @description Its name as Discord shows it: camelBot */
             name: string;
@@ -1827,6 +1851,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Me"];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeCreateflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFlowStep"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {

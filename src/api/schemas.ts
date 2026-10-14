@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
+import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { HANDLERS } from "../types.ts";
 
 /**
@@ -34,6 +35,9 @@ export const OpsRows = z.object({
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const CreateFlowStep = z.object({
+  step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
+}).meta({ id: "CreateFlowStep" });
 
 export const CamelBot = z.object({
   name: z.string().describe("Its name as Discord shows it: camelBot"),
