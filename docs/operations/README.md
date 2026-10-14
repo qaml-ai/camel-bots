@@ -224,6 +224,8 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 | `event_given_up`, `event_retry` | an inbox event dropped after its attempts, or retried (`key`, `reason`) |
 | `gateway_stalled`, `gateway_closed`, `gateway_fatal`, `gateway_resumed` | the shared gateway's trouble, by `shard` |
 | `api_error` | an API request that answered 5xx, with its path |
+| `interaction_late` | an interaction that reached a node 2 s or more after Discord made it (`ageMs`, from its id), or whose ack took 1 s or more (`ackMs`); past 3 s Discord has dropped it ("The application did not respond") |
+| `interaction_unknown_webhook` | a reply, edit or `finalize` through an interaction's webhook that Discord still didn't know after DiscordRest's tries (404, 10015): `ageMs` is the interaction's age when the call started, `attempts` when each try was answered (ms after the call was made). A few hundred ms old: Discord never took the ack (look for the same `interaction` in `interaction_late`); past 15 min: an expired token |
 | `draining`, `drained` | a node's drain at a deploy |
 | `triage_on`, `triage_off`, `triage_write`, `triage_breaker`, `triage_alarm_poll_failed`, `triage_spend_reset` | the triage agent (triage-agent.md, "Reading its record") |
 | `ops_read_token` | a use of the read-only ops token (its id, route, status) |

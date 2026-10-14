@@ -48,7 +48,9 @@ export class DiscordApiError extends Error {
   /** Discord's JSON error code, when there is one. */
   readonly code: number | undefined;
   readonly body: unknown;
-  constructor(method: string, route: string, status: number, body: unknown) {
+  /** When each try's answer came, in ms after the request was made (more than one when it was tried again). */
+  readonly attempts: readonly number[];
+  constructor(method: string, route: string, status: number, body: unknown, attempts: readonly number[] = []) {
     const code = typeof body === "object" && body !== null && typeof (body as { code?: unknown }).code === "number" ? (body as { code: number }).code : undefined;
     const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
     super(`Discord ${method} ${route} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}`);
@@ -56,7 +58,13 @@ export class DiscordApiError extends Error {
     this.status = status;
     this.code = code;
     this.body = body;
+    this.attempts = attempts;
   }
+}
+
+/** Discord doesn't know an interaction's webhook (404, 10015): its token expired, or its ack never reached Discord. */
+export function isUnknownWebhook(error: unknown): error is DiscordApiError {
+  return error instanceof DiscordApiError && error.status === 404 && error.code === 10015;
 }
 
 export class RateLimitedError extends Error {
@@ -232,6 +240,8 @@ export class DiscordRest {
     // Multipart sets its own content type, with the boundary.
     if (options.body !== undefined && !options.files?.length) headers["content-type"] = "application/json";
     const maxRetries = options.retries ?? this.#maxRetries;
+    const started = Date.now();
+    const answered: number[] = [];
 
     for (let attempt = 0; ; attempt++) {
       // Interaction webhooks aren't bound by the bot's global limit.
@@ -257,6 +267,7 @@ export class DiscordRest {
         throw error;
       }
       this.#learn(route, major, response.headers);
+      answered.push(Date.now() - started);
 
       const text = await response.text();
       let body: unknown = null;
@@ -285,13 +296,15 @@ export class DiscordRest {
       }
       // An interaction's webhook used right after its ack can reach Discord before the ack has: Unknown Webhook. Its
       // handler's first reply came 150-330 ms after the ack each time it happened. Nothing was sent, so a POST too is
-      // tried again; a token that really expired (15 minutes) costs these waits once.
+      // tried again; a token that really expired (15 minutes) costs these waits once. So does an interaction whose ack
+      // Discord never took (it reached Discord past 3 s: "The application did not respond"): its webhook never exists.
+      // The error's `attempts` help tell them apart (host.ts reports `interaction_unknown_webhook`).
       if (response.status === 404 && interaction && (body as { code?: unknown } | null)?.code === 10015 && attempt < UNKNOWN_WEBHOOK_RETRIES) {
         await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
         continue;
       }
       if (response.status === 401 && options.auth !== false) this.#onUnauthorized?.();
-      if (!response.ok) throw new DiscordApiError(method, route, response.status, body);
+      if (!response.ok) throw new DiscordApiError(method, route, response.status, body, answered);
       return body as T;
     }
   }

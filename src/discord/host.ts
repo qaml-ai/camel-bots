@@ -19,7 +19,7 @@ import {
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
-import { DiscordApiError, RateLimitedError, type DiscordRest } from "./rest.ts";
+import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
@@ -81,6 +81,8 @@ export interface DiscordHostOptions {
    * warnings, what the host did other than asked so the event could go on (an ephemeral reply sent as a DM).
    */
   log?: (message: string, level?: "info" | "warn") => void;
+  /** Where a line for the team goes (an interaction's webhook Discord didn't know); default: stderr as JSON. */
+  report?: (line: Record<string, unknown>) => void;
 }
 
 /** A new SendLimiter for creates, at MANAGE_LIMITS' rate. */
@@ -145,6 +147,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #dmLimiter: SendLimiter;
   readonly #breaker: BreakerLimits;
   readonly #log: (message: string, level?: "info" | "warn") => void;
+  readonly #report: (line: Record<string, unknown>) => void;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
   #moderations = 0;
@@ -172,6 +175,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
     this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
+    this.#report = options.report ?? (line => console.error(JSON.stringify(line)));
   }
 
   /**
@@ -196,6 +200,28 @@ export class DiscordBotHost implements DiscordHost {
     const e = this.#event;
     if (e.kind !== "command" && e.kind !== "interaction") throw new HostError("this event has no interaction");
     return `/webhooks/${this.#app}/${e.interaction.token}`;
+  }
+
+  /**
+   * A call through the interaction's webhook. When Discord doesn't know it (10015, after DiscordRest's tries), say so
+   * for the team with the timings that tell its causes apart: how old the interaction was (from its id) when the call
+   * started, and when each try was answered. A webhook still unknown seconds after an interaction a few hundred ms old
+   * means Discord never took its ack; one older than 15 minutes, an expired token.
+   */
+  async #viaHook<T>(call: string, send: () => Promise<T>): Promise<T> {
+    const e = this.#event;
+    const startedAt = Date.now();
+    try {
+      return await send();
+    } catch (error) {
+      if (isUnknownWebhook(error) && (e.kind === "command" || e.kind === "interaction")) {
+        this.#report({
+          type: "interaction_unknown_webhook", bot: this.#bot, app: this.#app, interaction: e.interaction.id, kind: e.kind,
+          name: e.kind === "command" ? e.name : e.customId, call, ageMs: startedAt - snowflakeTime(e.interaction.id), attempts: error.attempts,
+        });
+      }
+      throw error;
+    }
   }
 
   #take(): void {
@@ -307,12 +333,12 @@ export class DiscordBotHost implements DiscordHost {
       // too: Discord makes a layout from an interaction's response only by this edit); an ephemeral reply to a public
       // deferral removes it and follows up privately instead.
       if (privately || !((payload.flags ?? 0) & MessageFlags.EPHEMERAL)) {
-        const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: editBody(payload), ...uploading(files) });
+        const sent = await this.#viaHook("reply", () => this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: editBody(payload), ...uploading(files) }));
         return { id: await this.#record(e.channel, sent) };
       }
       await this.#rest.delete(`${hook}/messages/@original`, { auth: false }).catch(() => undefined);
     }
-    const sent = await this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body: payload, ...uploading(files) });
+    const sent = await this.#viaHook("reply", () => this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body: payload, ...uploading(files) }));
     return { id: await this.#record(e.channel, sent) };
   }
 
@@ -357,7 +383,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     try {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
-      if (componentMessage) await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) });
+      if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) }));
       else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body, ...uploading(files) });
       this.#acted = true;
     } catch (error) {
@@ -378,7 +404,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only delete its own messages");
     this.#take();
     try {
-      if (componentMessage) await this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false });
+      if (componentMessage) await this.#viaHook("delete", () => this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false }));
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
       this.#acted = true;
     } catch (error) {
@@ -1290,7 +1316,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!this.#deferredMessage || this.#originalUsed) return;
     this.#originalUsed = true;
     const original = `${this.#hook()}/messages/@original`;
-    if (outcome.ok) await this.#rest.delete(original, { auth: false });
-    else await this.#rest.patch(original, { auth: false, body: { content: "Something went wrong running this command.", allowed_mentions: { parse: [] } } });
+    if (outcome.ok) await this.#viaHook("finalize", () => this.#rest.delete(original, { auth: false }));
+    else await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, body: { content: "Something went wrong running this command.", allowed_mentions: { parse: [] } } }));
   }
 }

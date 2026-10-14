@@ -37,6 +37,8 @@ export interface InteractionsOptions {
   camel?: (interaction: RawInteraction) => Promise<Response | null>;
   maxBodyBytes?: number;
   onError?: (error: unknown) => void;
+  /** Where a line for the team goes (an interaction that came late, or an ack that was slow); default: stdout as JSON. */
+  report?: (line: Record<string, unknown>) => void;
 }
 
 type Routed =
@@ -48,6 +50,14 @@ export const NOT_AVAILABLE = "This command isn't available here any more.";
 export const NOT_OURS = "This button doesn't belong to a camel bot.";
 export const TOO_SLOW = "That took too long to open. Try again.";
 export const FORM_GONE = "This form isn't available any more.";
+
+/**
+ * Discord drops an interaction whose first response hasn't reached it within 3 s of its creation ("The application did
+ * not respond"), and its webhook never exists (later replies: 404, 10015). One that reaches us this old, or whose ack
+ * takes this long, is said, with the times: its id gives when Discord made it.
+ */
+export const LATE_INTERACTION_MS = 2000;
+export const SLOW_ACK_MS = 1000;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const ephemeral = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content, flags: MessageFlags.EPHEMERAL } });
@@ -106,6 +116,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
   const budget = options.routeBudgetMs ?? 1500;
   const maxBody = options.maxBodyBytes ?? 1 << 20;
   const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
+  const report = options.report ?? ((line) => console.log(JSON.stringify(line)));
 
   const dispatch = (event: CommandEvent | InteractionEvent) => {
     Promise.resolve()
@@ -129,13 +140,30 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     send.catch(onError);
   };
 
-  return async (request: Request, target: {
+  type Target = {
     key: KeyObject;
     applicationId: Snowflake;
     route: (interaction: RawInteraction) => Promise<Routed>;
     /** Interactions answered before routing to bots (`/camel`): a response, or null to route as usual. */
     intercept?: (interaction: RawInteraction) => Promise<Response | null>;
-  }): Promise<Response> => {
+  };
+
+  return async (request: Request, target: Target): Promise<Response> => {
+    const received = Date.now();
+    const seen: { interaction?: RawInteraction } = {};
+    const response = await answer(request, target, seen);
+    const interaction = seen.interaction;
+    if (interaction && interaction.type !== InteractionType.PING && isSnowflake(interaction.id)) {
+      const ageMs = received - snowflakeTime(interaction.id);
+      const ackMs = Date.now() - received;
+      if (ageMs >= LATE_INTERACTION_MS || ackMs >= SLOW_ACK_MS) {
+        report({ type: "interaction_late", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, ageMs, ackMs, status: response.status });
+      }
+    }
+    return response;
+  };
+
+  async function answer(request: Request, target: Target, seen: { interaction?: RawInteraction }): Promise<Response> {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > maxBody) return new Response("too large", { status: 413 });
@@ -150,6 +178,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     } catch {
       return new Response("bad json", { status: 400 });
     }
+    seen.interaction = interaction;
     if (interaction.type === InteractionType.PING) return json({ type: ResponseType.PONG });
     if (target.intercept) {
       const answered = await target.intercept(interaction).catch((error) => {
@@ -178,7 +207,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     if ("modal" in outcome) return json(outcome.modal);
     dispatch(outcome.event);
     return deferral(interaction, outcome.event.interaction.ephemeral);
-  };
+  }
 }
 
 /** What every event of an interaction carries; null when it has no user or channel. */
