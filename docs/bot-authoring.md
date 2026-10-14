@@ -13,9 +13,9 @@ await ctx.sql.transaction(async sql => {
 }); // all or nothing: a throw inside rolls it back
 
 await ctx.kv.set("config", { prefix: "!" }); // JSON values in a `kv` table of the same database
-const config = await ctx.kv.get("config");    // undefined when missing
+const config = await ctx.kv.get("config"); // undefined when missing
 await ctx.kv.delete("config");
-const entries = await ctx.kv.list("user:");   // [{ key, value }], by key, 1000 at most
+const entries = await ctx.kv.list("user:"); // [{ key, value }], by key, 1000 at most
 ```
 
 Parameters: strings, numbers, bigints, `null` or bytes (`Uint8Array`), by `?` placeholders, never concatenated.
@@ -121,7 +121,7 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout;
 servers are asked for Kick, Ban and Timeout Members) and `roles: true` (Manage Roles). Tell the person to grant these
 and put the bot's role above the roles and members it manages (Server Settings > Roles). What acts on members checks
-who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, not even as a workaround.
+who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
 ```ts
 await ctx.discord.ban(g, user, { reason: "spam", deleteMessageSeconds: 3600 }); // kick, unban alike; g = event.guild!
