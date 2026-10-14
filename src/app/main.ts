@@ -69,6 +69,11 @@ const triageLimits = {
   // it fired that many times in a day, or stayed in ALARM that long.
   ...(whole(env.TRIAGE_ALARM_BLIP_TIMES) ? { alarmBlipTimes: whole(env.TRIAGE_ALARM_BLIP_TIMES)! } : {}),
   ...(whole(env.TRIAGE_ALARM_BLIP_MINUTES) ? { alarmBlipMinutes: whole(env.TRIAGE_ALARM_BLIP_MINUTES)! } : {}),
+  // TRIAGE_SIGNAL_PEOPLE (3), TRIAGE_SIGNAL_HOURS (3) and TRIAGE_SIGNAL_QUIET_HOURS (24): a product signal gets an issue
+  // once that many people or bots had it in a day, or one lasted that long; its issue closes after that long quiet.
+  ...(whole(env.TRIAGE_SIGNAL_PEOPLE) ? { signalPeople: whole(env.TRIAGE_SIGNAL_PEOPLE)! } : {}),
+  ...(whole(env.TRIAGE_SIGNAL_HOURS) ? { signalHours: whole(env.TRIAGE_SIGNAL_HOURS)! } : {}),
+  ...(whole(env.TRIAGE_SIGNAL_QUIET_HOURS) ? { signalQuietHours: whole(env.TRIAGE_SIGNAL_QUIET_HOURS)! } : {}),
 };
 // TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
 // triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.

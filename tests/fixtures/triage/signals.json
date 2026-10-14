@@ -1,0 +1,18 @@
+{
+  "_": "The shape of production's product signals over the dry run's first 30 hours (2026-10-13 to 14), when funnel_drop's would-be issue was closed 3 times, reopened 3 times and updated 10 times, and builder_refusals and builder_tool:preview flapped the same way: each occurrence is one new user, one person's blocked request or one short burst of tool errors, and clears within the hour. Made-up ids and times. at: hours from the start; hours: how long it stayed open; users: how many people one finding counts.",
+  "funnel": [
+    { "user": "300000000000000301", "at": 0, "hours": 1 },
+    { "user": "300000000000000302", "at": 3.5, "hours": 1 },
+    { "user": "300000000000000303", "at": 9, "hours": 1 },
+    { "user": "300000000000000304", "at": 14, "hours": 1 },
+    { "user": "300000000000000305", "at": 20, "hours": 1 },
+    { "user": "300000000000000306", "at": 27, "hours": 1 }
+  ],
+  "refusals": [
+    { "user": "300000000000000302", "at": 5, "hours": 0.5 }
+  ],
+  "preview": [
+    { "at": 2, "hours": 0.5, "users": 2 },
+    { "at": 16, "hours": 0.5, "users": 2 }
+  ]
+}

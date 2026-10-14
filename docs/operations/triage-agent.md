@@ -14,7 +14,7 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
 | AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. Off unless added. See [Reading the code](#reading-the-code). |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071: triage, problems, alarms, status, alarm history) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071 and 075: triage, problems, alarms, status, alarm history, status checks) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -49,12 +49,28 @@ gives it with each row (`problem`), so the agent never invents one.
   tick does this in code, with no model and **no comment**. Owners' ids stay in our table.
 - **A comment only for a material change**: the problem got worse (warn to critical) or twice as many are affected as
   when the issue was opened or last commented. Still at most one in 6 hours unless it got worse.
-- **By class**: a platform fault gets its issue with its first occurrence; a product signal one issue per signal; a
-  **user's fault only past a line**: 3 distinct bots affected, or one occurrence open 24 hours
+- **By class**: a platform fault gets its issue with its first occurrence; a product signal one issue per signal,
+  **only past its own line** (below); a **user's fault only past a line**: 3 distinct bots affected, or one occurrence open 24 hours
   (`TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`). Below it the occurrences are recorded, and the agent writes
   each owner a **draft reply** (`draft_reply`), kept in our table for the team to read and send themselves: never
   sent by anything here, never in GitHub.
-- **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour. A problem back within 14
+- **Product signals** (`funnel_drop`, `builder_refusals`, `builder_tool:<tool>`, `builder_budget`, …) are windowed
+  checks: one new user who built nothing in their first 90 minutes, one person's blocked request, a tool failing for
+  two people for half an hour. Each clears within the hour, so with the first rules every new one opened, closed and
+  reopened the issue (`funnel_drop` closed 3 and reopened 3 times in the dry run's first 30 hours). Now:
+  - **The line**: 3 distinct people or bots had it in 24 hours (`TRIAGE_SIGNAL_PEOPLE`; a finding that counts several
+    people, like a tool failing for two, counts as that many), or one occurrence lasted 3 hours
+    (`TRIAGE_SIGNAL_HOURS`). Three is the user fault's number: one or two people is anecdote, three in a day is a
+    pattern worth Miguel's time. Three hours is six of the builder checks' 30-minute windows in a row, while a funnel
+    drop can't last past its 60-minute window: something that persistent is not one person's bad moment.
+  - **Hysteresis**: once its issue exists it closes only after the signal has been quiet 24 hours
+    (`TRIAGE_SIGNAL_QUIET_HOURS`), a day's whole cycle of sign-ups, so a signal that recurs daily stays one open issue
+    whose list is rewritten in place; a recurrence inside that window is an update, never a reopen. Closed, it reopens
+    only past the line again, counting what came after the close.
+  - **Below the line** it is recorded, shown in `scripts/ops.ts triage` (`next: nothing: a product signal below the
+    line (1 person or bot in 24 hours, …); recorded`), read by the digest's run, and starts no run.
+  - Platform faults keep their rules: an issue at once, closed after an hour of OK.
+- **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour (a product signal: 24 hours). A problem back within 14
   days reopens the same issue, which then says "Recurred N times"; later than that it is a new issue that names the
   old one. An issue a person closed as "not planned" is never reopened; at most two reopens a day.
 - **Reports and feature requests** have no key, so the agent matches them by meaning: `list_problems` gives it every
@@ -83,7 +99,7 @@ gives it with each row (`problem`), so the agent never invents one.
 | Schedule | Every | What runs |
 |---|---|---|
 | tick | 15 min | Code, no model: `await tools.triage__tick({});`. The server brings the occurrences in step with the watcher and rewrites each open issue's title and table if they changed. Then it looks for something to decide: a problem past its line with no open issue, one that got worse or twice as wide, an issue whose occurrences all stayed resolved, an occurrence below the line with no draft, a new report. Only when one of those is new does it start a run: a `TRIAGE` prompt naming the keys, `history: "none"`, with the run's own $0.75 limit. A quiet tick costs no model call. |
-| reconcile | 6 h | `RECONCILE`, `history: "none"`: read `list_problems` and findings and fix drift. |
+| reconcile | 6 h | `RECONCILE`, `history: "none"`: read `list_problems` and findings; first each theme or report whose `next` is `set_status` (its status is due), then fix drift. |
 | digest | daily, 13:00 UTC | `DIGEST`, `history: "none"`: one `send_digest`. |
 
 **Spend.** $10 a UTC day. camelRun's spend limit counts from when it is set, not by the day, so the nodes set the
@@ -101,13 +117,16 @@ one alone (setting it again would start it from zero).
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
+| `TRIAGE_SIGNAL_PEOPLE` | `3` | A product signal gets an issue once this many distinct people or bots had it in 24 hours. |
+| `TRIAGE_SIGNAL_HOURS` | `3` | Or once one occurrence lasted this long. |
+| `TRIAGE_SIGNAL_QUIET_HOURS` | `24` | A product signal's issue closes only after the signal has been quiet this long. |
 | `TRIAGE_ALARM_PREFIXES` | unset | The name prefixes (comma separated) of the CloudWatch alarms read on each tick, in `AWS_REGION`. Unset, none is. |
 | `TRIAGE_ALARM_BLIP_TIMES` | `3` | An alarm that cleared by itself gets an issue once it fired this many times in 24 hours. |
 | `TRIAGE_ALARM_BLIP_MINUTES` | `10` | Or once it stayed in ALARM this many minutes. |
 
 In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (only `dry-run` or
 `off` are accepted today) and `triage_digest`, `triage_alarms` and `triage_alarm_prefixes`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
-variable of their own: set them in `app_env` if the defaults need changing.
+variable of their own, nor do the product signal's three: set them in `app_env` if the defaults need changing.
 
 ## Turning it on (dry-run)
 
@@ -297,8 +316,21 @@ write nothing through GitHub's server. What it reads goes to the model, as the o
 - `set_status`: `by-design`, `shipped` (with the merged pull request's number), `bug` or `unknown`, with up to ten
   file paths and one sentence, on an open issue. Shown on the issue as the agent's reading of the code; it closes
   nothing by itself.
-- For a shipped feature theme: `draft_requester_note` keeps one "this is live now" note for the people who asked, in
-  our table with their ids (`scripts/ops.ts triage`), never sent and never in GitHub; then `close_issue`.
+- **Every open feature theme and report gets one**, asked for in code, not left to the model's judgement: the first
+  dry run fetched read tokens 24 times in 30 hours (camelRun lists GitHub's tools at a run's start, so that is no sign
+  of a look) and recorded no status at all, because nothing asked for one. The instructions said to look "only when in
+  doubt", and `list_problems`' `next` for a theme only ever said `upsert_issue`, which the TRIAGE and RECONCILE runs
+  follow. Now a theme's or report's status is **due** when it has none, when more people asked since it was set, or
+  when it was last looked at over 7 days ago; `list_problems` lists those first in `others` with `next: set_status:
+  …`, at most 3 a run (each look is up to eight GitHub calls; three keep a run inside its 40 responses and $0.75), and
+  the rest say `set_status in a later run`. `set_status` refuses a fourth in one run. The RECONCILE prompt (6-hourly)
+  walks them first.
+- **Each look is recorded**, also an `unknown` and also the same status again: that one is a `status` write with
+  `confirmed`, which makes it current (`status_checked_at`, and how many had asked) without rewriting the issue. A
+  status is not looked at again until it is due.
+- For a shipped feature theme: `next` says `draft_requester_note, then close_issue`. The note ("this is live now") is
+  kept in our table with the ids of the people it was written for (`requester_note_for`; `scripts/ops.ts triage`),
+  never sent and never in GitHub; someone who asks after it is not covered, and `next` asks for the note again.
 - **Code never comes back out.** Every tool that stores text the agent wrote (an issue, a comment, a closing note, a
   status, a digest, a draft, a note) refuses text that reads like source code (`sourceLike`: several lines shaped
   like statements or declarations, or two in a fenced block; for drafts and notes any fenced block). Paths, line
