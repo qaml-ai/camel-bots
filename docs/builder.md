@@ -119,8 +119,8 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   `request_install`: a card opening Discord's screen to pick a server and channel; returns where it went. Offer it once
   when a published bot is in no channel. Or the bot's page, or `/camel add bot:<name>`.
 - Own-app bots: `list_channels` (`bot`) lists its app's servers and the link inviting the app to another; with `guild`,
-  that server's channels. `add_channel` puts it in a channel they named. `request_install` works once the app has its
-  client secret (`request_client_secret`, `app`) and camel bots' redirect on its OAuth2 page; it says what's missing.
+  that server's channels. `add_channel` puts it in a channel they named. `request_install` works too: its card opens
+  Discord's screen, or (no client secret) the bot's page, which invites the app and picks the channel.
 - Offer their own Discord app when they want a bot with its own @name, or a second bot chatting where one of theirs
   does: `request_bot_token`; in a DM, link `https://bots.camelai.com/apps/new`.
 
