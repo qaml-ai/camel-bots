@@ -6,15 +6,16 @@ import { escapeHtml } from "./http.ts";
  * bots, never as Discord: a grey canvas, one white card under a blurple band with the camel mark and the "camel bots"
  * wordmark, heavy headlines, embeds with a coloured left bar, solid blurple buttons, and a small footer.
  *
- * Built for mail apps: tables and inline styles do the layout, so Gmail and Outlook (which ignore the <style> blocks'
- * media queries) show the light design as is; the <style> blocks only enhance: phones (narrower padding, full-width
- * buttons, stacked fields) and dark mode in Apple Mail and iOS (Discord's dark greys). The logo is the only image,
- * beside a text wordmark, so an email reads complete with images blocked.
+ * Built for mail apps: tables and inline styles do the layout, so where the <style> blocks or their media queries are
+ * ignored (Outlook on Windows; Gmail with a non-Gmail account) the light design shows as is, long names wrapping too.
+ * The <style> blocks only enhance: phones (narrower padding, full-width buttons), which Gmail keeps for Gmail accounts,
+ * and dark mode in Apple Mail and iOS (Discord's dark greys). The logo is the only image, beside a text wordmark, so an
+ * email reads complete with images blocked.
  *
  * Every helper takes plain text and escapes it (escapeHtml); `{ html }` passes HTML that is escaped already.
  */
-export const FONT = "'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif";
-export const MONO = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace";
+const FONT = "'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif";
+const MONO = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace";
 
 /** Discord's light theme, and the status colours. */
 export const COLORS = Object.freeze({
@@ -55,6 +56,11 @@ export const link = (href: string, label: string) => ({
 export const join = (...parts: Content[]) => ({ html: parts.map(htmlOf).join("") });
 
 const TEXT = `font-family:${FONT};mso-line-height-rule:exactly`;
+/**
+ * A word too long for its line breaks anywhere in it: a bot's name is one word of up to 32 characters, and an app's or
+ * a person's name can be too. Inline, so it holds where the <style> blocks are dropped.
+ */
+const WRAP = "word-break:break-word;overflow-wrap:anywhere";
 /** One row of the card: `inner`, between the card's side padding, with `space` px below. */
 const row = (inner: string, space = 24) => `<tr><td class="ce-pad" style="padding:0 40px ${space}px;text-align:left">${inner}</td></tr>`;
 
@@ -72,7 +78,7 @@ const unorphaned = (text: string) => {
 
 /** The headline: big and heavy. */
 export const heading = (text: Content, space = 16) =>
-  row(`<h1 class="ce-h ce-h1" style="margin:0;${TEXT};font-size:28px;line-height:34px;font-weight:800;letter-spacing:-0.3px;color:${COLORS.heading}">${typeof text === "string" ? unorphaned(text) : text.html}</h1>`, space);
+  row(`<h1 class="ce-h ce-h1" style="margin:0;${TEXT};font-size:28px;line-height:34px;font-weight:800;letter-spacing:-0.3px;color:${COLORS.heading};${WRAP}">${typeof text === "string" ? unorphaned(text) : text.html}</h1>`, space);
 
 /** A section's title. */
 export const subheading = (text: Content, space = 8) =>
@@ -80,18 +86,18 @@ export const subheading = (text: Content, space = 8) =>
 
 /** Body text. */
 export const paragraph = (text: Content, space = 24) =>
-  row(`<p class="ce-text" style="margin:0;${TEXT};font-size:16px;line-height:24px;color:${COLORS.body}">${htmlOf(text)}</p>`, space);
+  row(`<p class="ce-text" style="margin:0;${TEXT};font-size:16px;line-height:24px;color:${COLORS.body};${WRAP}">${htmlOf(text)}</p>`, space);
 
 /** Smaller, quieter text (an aside under the main content). */
 export const note = (text: Content, space = 24) =>
-  row(`<p class="ce-muted" style="margin:0;${TEXT};font-size:14px;line-height:20px;color:${COLORS.muted}">${htmlOf(text)}</p>`, space);
+  row(`<p class="ce-muted" style="margin:0;${TEXT};font-size:14px;line-height:20px;color:${COLORS.muted};${WRAP}">${htmlOf(text)}</p>`, space);
 
 /**
  * A Discord-style button: a cell with the background (Outlook pads it with mso-padding-alt) holding the link, 44 px
  * tall, full width on phones. No hover: mail apps don't do it reliably.
  */
 export function button(href: string, label: string, space = 24) {
-  return row(`<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="ce-btn"><tr><td align="center" bgcolor="${COLORS.blurple}" style="background-color:${COLORS.blurple};border-radius:4px;mso-padding-alt:12px 24px"><a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;padding:12px 24px;${TEXT};font-size:16px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:4px">${escapeHtml(label)}</a></td></tr></table>`, space);
+  return row(`<table role="presentation" cellpadding="0" cellspacing="0" border="0" class="ce-btn"><tr><td align="center" bgcolor="${COLORS.blurple}" style="background-color:${COLORS.blurple};border-radius:4px;mso-padding-alt:12px 24px"><a href="${escapeHtml(href)}" target="_blank" style="display:inline-block;padding:12px 24px;${TEXT};font-size:16px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:4px;${WRAP}">${escapeHtml(label)}</a></td></tr></table>`, space);
 }
 
 export interface EmbedField {
@@ -103,20 +109,18 @@ export interface EmbedField {
 
 /**
  * A Discord embed: a light grey card with a coloured bar on its left, and fields, each a small bold name over its
- * value. `fields` is rows: a row's fields sit side by side (2 or 3 fit; 3 stack on
- * phones).
+ * value. `fields` is rows: a row's fields sit side by side (two at most: two still fit a phone).
  */
 export function embed(options: { color: string; fields: EmbedField[][] }, space = 24) {
   const { color, fields } = options;
   const value = (field: EmbedField) => field.quote
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="ce-quote" style="border-left:4px solid ${COLORS.quote};border-radius:2px;padding:0 0 0 12px"><p class="ce-text" style="margin:0;${TEXT};font-size:15px;line-height:22px;color:${COLORS.strong};white-space:pre-wrap;word-break:break-word">${htmlOf(field.value)}</p></td></tr></table>`
     : `<p class="ce-text" style="margin:0;${TEXT};font-size:15px;line-height:22px;color:${COLORS.strong};word-break:break-word">${htmlOf(field.value)}</p>`;
-  // Two side by side still fit a phone; three stack there.
-  const cell = (field: EmbedField, width: number, last: boolean, stack: boolean) =>
-    `<td${stack ? ' class="ce-col"' : ""} width="${width}%" valign="top" style="width:${width}%;padding:0 ${last ? 0 : 16}px 14px 0;vertical-align:top"><p class="ce-h" style="margin:0 0 4px;${TEXT};font-size:13px;line-height:18px;font-weight:700;color:${COLORS.heading}">${escapeHtml(field.name)}</p>${value(field)}</td>`;
+  const cell = (field: EmbedField, width: number, last: boolean) =>
+    `<td width="${width}%" valign="top" style="width:${width}%;padding:0 ${last ? 0 : 16}px 14px 0;vertical-align:top"><p class="ce-h" style="margin:0 0 4px;${TEXT};font-size:13px;line-height:18px;font-weight:700;color:${COLORS.heading}">${escapeHtml(field.name)}</p>${value(field)}</td>`;
   const rows = fields.filter(fieldRow => fieldRow.length).map(fieldRow => {
     const width = Math.floor(100 / fieldRow.length);
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${fieldRow.map((field, i) => cell(field, width, i === fieldRow.length - 1, fieldRow.length > 2)).join("")}</tr></table>`;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${fieldRow.map((field, i) => cell(field, width, i === fieldRow.length - 1)).join("")}</tr></table>`;
   }).join("");
   return row(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate"><tr><td class="ce-embed" bgcolor="${COLORS.embed}" style="background-color:${COLORS.embed};border-left:4px solid ${color};border-radius:4px;padding:16px 16px 2px 16px">${rows}</td></tr></table>`, space);
 }
@@ -158,8 +162,9 @@ export interface UserEmail {
 const PREHEADER_FILL = "&#8199;&#847;&zwnj;&nbsp;".repeat(40);
 
 /**
- * Progressive enhancement only: everything works without it (Gmail, Outlook). Two blocks, so a client that drops one
- * keeps the other: the phones' (plain class rules, which Gmail keeps), then dark mode and the rest.
+ * Progressive enhancement only: everything works without it (Outlook on Windows; Gmail with a non-Gmail account). Two
+ * blocks, so a client that drops one keeps the other: the phones' (plain class rules, which Gmail keeps for Gmail
+ * accounts), then dark mode and the rest.
  */
 const STYLE = `<style>
 body{margin:0!important;padding:0!important;width:100%!important;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
@@ -171,7 +176,6 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 .ce-head{padding:18px 24px!important}
 .ce-top{height:28px!important;line-height:28px!important}
 .ce-h1{font-size:24px!important;line-height:30px!important}
-.ce-col{display:block!important;width:100%!important;padding-right:0!important}
 .ce-btn{width:100%!important}
 .ce-btn a{display:block!important}
 .ce-foot{padding-left:16px!important;padding-right:16px!important}
@@ -208,7 +212,7 @@ export function userEmail(email: UserEmail): string {
     : "";
   const brand = home ? `<a href="${escapeHtml(home)}" target="_blank" style="text-decoration:none;color:#ffffff">${wordmark}</a>` : wordmark;
   const header = `<tr><td class="ce-head" bgcolor="${COLORS.blurple}" style="background-color:${COLORS.blurple};border-radius:7px 7px 0 0;padding:20px 40px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${mark}<td valign="middle" style="vertical-align:middle">${brand}</td></tr></table></td></tr>`;
-  const footer = [...email.footer.map(line => `<p style="margin:0 0 8px;${TEXT};font-size:12px;line-height:18px;color:${COLORS.muted}">${htmlOf(line)}</p>`),
+  const footer = [...email.footer.map(line => `<p style="margin:0 0 8px;${TEXT};font-size:12px;line-height:18px;color:${COLORS.muted};${WRAP}">${htmlOf(line)}</p>`),
     `<p style="margin:12px 0 0;${TEXT};font-size:12px;line-height:18px;font-weight:700;color:${COLORS.muted}">${home ? `<a href="${escapeHtml(home)}" target="_blank" class="ce-brand" style="color:${COLORS.muted};text-decoration:none">camel bots</a>` : "camel bots"} &middot; camelAI</p>`].join("");
 
   return `<!doctype html>

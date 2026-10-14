@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { breakerNotice, maskEmail, offlineNotice, OwnerNotices, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { breakerNotice, maskEmail, offlineNotice, OwnerNotices, recoveredNotice, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
@@ -142,7 +142,9 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   assert.equal(sent[0].from, "camel bots <camel-bots@mail.example.com>");
   assert.equal(sent[0].text, `${text}\n`);
   assert.equal(sent[0].html, offlineNotice({ app: app.app, appName: app.appName, bot: app.bot, botName: app.name, reason: "needs_token", detail: null }, publicUrl).html);
-  assert.ok(sent[0].html!.includes(`>@${app.name} is&nbsp;offline</h1>`) && sent[0].html!.includes(`<a href="${tokenPageUrl(publicUrl, app.bot)}"`));
+  // Its look is in user-email's tests: here, that it names the bot and links to its token card.
+  assert.equal(/<h1\b[^>]*>([^<]*)<\/h1>/.exec(sent[0].html!)?.[1]!.replace(/&nbsp;/g, " "), `@${app.name} is offline`);
+  assert.ok(sent[0].html!.includes(`href="${tokenPageUrl(publicUrl, app.bot)}"`));
   assert.deepEqual(await ledger(app.app), [{ kind: "offline", channel: "dm", result: "sent" }, { kind: "offline", channel: "email", result: "sent" }]);
 
   // Still down: nothing more.
@@ -160,7 +162,8 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   assert.match(sent[1].subject, /is back online/);
   assert.equal(sent[1].from, "camel bots <camel-bots@mail.example.com>");
   assert.equal(sent[1].text, `${dmsTo(USERS.ana.id)[1].body.content}\n`);
-  assert.ok(sent[1].html?.includes("&nbsp;Back online</td>") && sent[1].html.includes(`<a href="${publicUrl}/bots/${app.bot}" target="_blank"`), "its button opens the bot");
+  assert.equal(sent[1].html, recoveredNotice({ bot: app.bot, botName: app.name, appName: app.appName }, publicUrl).html);
+  assert.ok(sent[1].html!.includes(`href="${publicUrl}/bots/${app.bot}"`), "its button opens the bot");
   assert.deepEqual((await ledger(app.app)).slice(2), [{ kind: "recovered", channel: "dm", result: "sent" }, { kind: "recovered", channel: "email", result: "sent" }]);
 
   // Down again within 6 hours: a new incident, but they were just told: skipped.

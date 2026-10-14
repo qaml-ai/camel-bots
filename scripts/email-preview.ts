@@ -15,7 +15,11 @@ import { breakerNotice, offlineNotice, recoveredNotice } from "../src/ops/owner-
 
 const args = process.argv.slice(2);
 const flag = args.indexOf("--public-url");
-const publicUrl = flag >= 0 ? args.splice(flag, 2)[1]! : "https://bots.camelai.com";
+const publicUrl = flag >= 0 ? args.splice(flag, 2)[1] : "https://bots.camelai.com";
+if (!publicUrl || !URL.canParse(publicUrl) || !/^https?:$/.test(new URL(publicUrl).protocol)) {
+  console.error(`--public-url needs the app's URL, as https://bots.camelai.com${publicUrl ? ` (got ${JSON.stringify(publicUrl)})` : ""}.\nusage: scripts/email-preview.ts [out-dir] [--public-url https://bots.camelai.com]`);
+  process.exit(2);
+}
 const out = resolve(args[0] ?? "email-preview");
 
 const request: HelpRow = {
