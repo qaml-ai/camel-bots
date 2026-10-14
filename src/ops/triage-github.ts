@@ -36,7 +36,7 @@ export class GitHubError extends Error {
   }
 }
 
-export interface GitHubIssue { number: number; state: "open" | "closed"; state_reason?: string | null; title: string; body?: string | null; html_url: string; labels: Array<string | { name?: string }>; pull_request?: unknown; updated_at?: string }
+export interface GitHubIssue { number: number; state: "open" | "closed"; state_reason?: string | null; closed_at?: string | null; title: string; body?: string | null; html_url: string; labels: Array<string | { name?: string }>; pull_request?: unknown; updated_at?: string }
 
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 /** What `repo` may call, after `/repos/<owner>/<repo>`: issues, one issue, its comments and labels, and the repository's labels. */

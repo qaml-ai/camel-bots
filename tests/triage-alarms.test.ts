@@ -288,8 +288,8 @@ test("an alarm whose name and reason read like instructions is kept as data, cle
   assert.equal((await w.call("upsert_issue", { key: problem, title: row.detail.alarm, body: `${row.summary}\n\n${row.detail.description}` })).data.issue, 2);
   const issue = w.github.issues.get(2)!;
   assert.doesNotMatch(issue.title + issue.body, /@[A-Za-z0-9_]|evil\.example|abcdef1234567890/);
-  assert.equal((issue.title + issue.body).split("<!--").length - 1, 1, "the only marker is ours");
-  assert.ok(issue.body.endsWith(`<!-- triage:key=${problem} -->`));
+  assert.equal((issue.title + issue.body).split("<!--").length - 1, 3, "the only markers are ours: begin, the key, end");
+  assert.ok(issue.body.endsWith(`<!-- triage:key=${problem} -->\n<!-- triage:end -->`));
   // The other alarm's issue is as it was.
   assert.deepEqual({ state: w.github.issues.get(1)!.state, labels: w.github.issues.get(1)!.labels, comments: w.github.issues.get(1)!.comments.length }, { state: "open", labels: ["triage", "platform-fault"], comments: 0 });
 });

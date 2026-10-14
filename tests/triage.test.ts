@@ -11,9 +11,10 @@ import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { opsTools } from "../src/ops/mcp.ts";
-import { READ_TOOLS, TRIAGE_LABELS, Triage, clean, problemKey, type TriageConfig } from "../src/ops/triage.ts";
+import { BEGIN, END, HOLD_LABELS, READ_TOOLS, TRIAGE_LABELS, Triage, clean, problemKey, runnable, type TriageConfig } from "../src/ops/triage.ts";
 import { TRIAGE_PATH, setupTriage, triageAudience } from "../src/ops/triage-agent.ts";
 import { GitHubApp } from "../src/ops/triage-github.ts";
+import { detect, reconcile } from "../src/ops/watcher.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 import { fakeGitHub } from "./triage-fakes.ts";
@@ -248,10 +249,11 @@ test("an issue's title and list are rewritten in place as occurrences come and g
   assert.equal(made.data.issue, 1);
   const issue = w.github.issues.get(1)!;
   assert.equal(issue.title, "Own apps needing a new token (5)");
-  assert.ok(issue.body.startsWith("Their owners reset the token on Discord.\n\nFirst: read the token page.\n\n### Occurrences: 5 open, 0 resolved\n\n| What | First seen | Last seen | State | Times |"));
+  assert.ok(issue.body.startsWith(`Their owners reset the token on Discord.\n\nFirst: read the token page.\n\n${BEGIN}\n### Occurrences: 5 open, 0 resolved\n\n| What | First seen | Last seen | State | Times |`));
   assert.ok(issue.body.includes("| zyvex (`b7a0000000000003`) |"));
   assert.ok(issue.body.includes("| dice roller x everyone (`b7a0000000000007`) |"), "a bot's name is its owner's words: no table syntax, no mention");
-  assert.ok(issue.body.endsWith("<!-- triage:key=app_status:needs_token -->"));
+  assert.ok(issue.body.endsWith(`<!-- triage:key=app_status:needs_token -->\n${END}`));
+  assert.ok(issue.body.includes("Where to look: `scripts/ops.ts apps`"), "what a person can run");
   assert.doesNotMatch(issue.body, /3000000000000002\d\d/, "owners are in our table, not in the issue");
   assert.deepEqual((await w.call("tick")).data, { changed: false });
   const writes = w.github.writes().length;
@@ -389,7 +391,7 @@ test("live: one issue per problem, with its marker and labels; the same call twi
   assert.equal(filed.title, ISSUE.title);
   assert.deepEqual(filed.labels, ["triage", "platform-fault", "severity-critical"]);
   assert.ok(filed.body.startsWith(ISSUE.body));
-  assert.ok(filed.body.endsWith(`<!-- triage:key=${key} -->`));
+  assert.ok(filed.body.endsWith(`<!-- triage:key=${key} -->\n${END}`));
   for (const label of TRIAGE_LABELS) assert.ok(w.github.labels.has(label), `the repository has the label ${label}`);
 
   // camelRun sends a call again with the same idempotency key (a lost answer): the same answer, and nothing more done.
@@ -466,7 +468,8 @@ test("text is cleaned: no mentions, no markers of ours, no secrets, no reference
   assert.equal(issue.title, "Own apps' tokens are rejected miguel please look");
   assert.doesNotMatch(issue.title + issue.body, /@[A-Za-z0-9_]/, "no mention is left");
   assert.doesNotMatch(issue.body, /example\.com|s3cr3t/);
-  assert.equal(issue.body.split("<!--").length - 1, 1, "the only marker is ours");
+  assert.equal(issue.body.split("<!--").length - 1, 3, "the only markers are ours: begin, the key, end");
+  assert.doesNotMatch(issue.body, /<!-- triage:key=gateway:shared/);
   assert.ok(issue.body.includes(`<!-- triage:key=${key} -->`));
   assert.ok(issue.body.includes("qaml-ai/run #44"));
   // A comment (on a theme, which needs no material change) and a draft are cleaned the same.
@@ -648,7 +651,7 @@ test("lifecycle: closes when every occurrence stayed resolved, reopens within 14
   assert.doesNotMatch(w.github.issues.get(2)!.body, /Recurred/);
   assert.equal(issue.state, "closed");
 
-  // A person's close is taken as it is (list_problems reads it), and "not planned" is final.
+  // A person's close is taken as it is (list_problems reads it), and "not planned" holds.
   const fivexx = await w.finding("reopening");
   assert.equal((await w.call("upsert_issue", { key: P("reopening"), title: "API 5xx on release", body: "23 in 15 min." }, { run: "run-8" })).data.issue, 3);
   w.github.closeByHand(3, "not_planned");
@@ -656,7 +659,7 @@ test("lifecycle: closes when every occurrence stayed resolved, reopens within 14
   assert.equal(listed.data.rows.find((entry: any) => entry.key === P("reopening")).issue.state, "closed");
   const wontfix = await w.call("upsert_issue", { key: P("reopening"), title: "API 5xx on release", body: "Still." }, { run: "run-9" });
   assert.equal(wontfix.ok, false);
-  assert.match(wontfix.text, /not planned by a person/);
+  assert.match(wontfix.text, /a person closed its issue as not planned/);
   assert.equal(w.github.issues.get(3)!.state, "closed");
   // An issue deleted on GitHub is filed afresh.
   w.github.issues.delete(3);
@@ -1239,7 +1242,7 @@ test("going live: the dry run's would-be issues become real ones, each still war
 test("labels: made when missing; when GitHub won't let the App make them, issues are filed without them and the digest says which", async () => {
   // Present: nothing is made.
   const present = await world({ writes: "on" });
-  for (const label of TRIAGE_LABELS) present.github.labels.add(label);
+  for (const label of [...TRIAGE_LABELS, ...HOLD_LABELS]) present.github.labels.add(label);
   await present.finding("critical");
   assert.equal((await present.call("upsert_issue", { key: P("critical"), ...ISSUE })).ok, true);
   assert.equal(present.github.calls.filter(entry => entry.method === "POST" && entry.path.endsWith("/labels")).length, 0);
@@ -1254,7 +1257,7 @@ test("labels: made when missing; when GitHub won't let the App make them, issues
   const filed = await w.call("upsert_issue", { key: P("critical"), ...ISSUE });
   assert.equal(filed.ok, true, filed.text);
   assert.deepEqual(w.github.issues.get(1)!.labels, ["triage", "platform-fault"], "filed with the labels there are");
-  const missing = TRIAGE_LABELS.filter(label => label !== "triage" && label !== "platform-fault");
+  const missing = [...TRIAGE_LABELS, ...HOLD_LABELS].filter(label => label !== "triage" && label !== "platform-fault");
   const { rows: [state] } = await w.db.query("select labels_missing, github_failures, breaker_until from triage_state");
   assert.deepEqual(state, { labels_missing: missing, github_failures: 0, breaker_until: null }, "a refused label is no GitHub failure");
   assert.deepEqual((await w.issues())[0].labels, ["triage", "platform-fault", "severity-critical"], "the record keeps what the issue should have");
@@ -1274,7 +1277,7 @@ test("labels: made when missing; when GitHub won't let the App make them, issues
   // Someone grants it (or makes them): the next process makes them and uses them; nothing is missing any more.
   w.github.lockLabels(false);
   w.restart({ writes: "on" });
-  assert.equal((await w.call("label_issue", { key: P("critical"), remove: ["flapping"] })).ok, true);
+  assert.equal((await w.call("label_issue", { key: P("critical"), add: ["severity-critical"], remove: ["flapping"] })).ok, true);
   assert.deepEqual(w.github.issues.get(1)!.labels, ["triage", "platform-fault", "severity-critical"]);
   assert.deepEqual((await w.db.query("select labels_missing from triage_state")).rows[0].labels_missing, []);
   for (const label of TRIAGE_LABELS) assert.ok(w.github.labels.has(label));
@@ -1315,4 +1318,187 @@ test("the kill switch: back to dry-run or off, nothing reaches GitHub; live agai
   assert.equal(w.github.writes().filter(entry => entry.method === "POST" && entry.path.endsWith("/issues")).length, 1);
   assert.deepEqual((await w.issues()).map((row: any) => [row.key, row.dry, row.number]), [[P("worsening"), true, null], [P("critical"), false, 1], [P("critical"), true, null]]);
 
+});
+
+test("#198: an own app's schedule given up on every 5 minutes is that app's problem, below the line; anyone else's drop is a critical platform fault", async () => {
+  const w = await world({ writes: "on" });
+  const f = fixture("issue-198") as { app: Record<string, any>; bot: { id: string; name: string }; drops: { schedule: string; attempts: number; reason: string; minutesAgo: number[] } };
+  await w.db.query("insert into users (id, name) values ($1, 'owner')", [f.app.owner]);
+  await w.db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, status_detail, gateway_state, gateway_detail, gateway_since, updated_at, token_refused_at)
+    values ($1, $2, $3, $4, 'ab', 'sealed', $5, 'Discord refused its token', $6, $7, now() - make_interval(mins => $8), now() - make_interval(mins => $8), now() - make_interval(mins => $8))`,
+    [f.app.id, f.app.owner, f.app.botUserId, f.app.name, f.app.status, f.app.gatewayState, f.app.gatewayDetail, f.app.refusedMinutesAgo]);
+  await w.db.query("insert into discord_bots (bot, name, app) values ($1, $2, $3)", [f.bot.id, f.bot.name, f.app.id]);
+  await w.db.query("insert into app_bots (bot, owner) values ($1, $2)", [f.bot.id, f.app.owner]);
+  const drop = (bot: string, name: string, minutesAgo: number) => w.db.query(`
+    insert into event_inbox (key, events, attempts, created_at, done_at, dropped)
+    values ($1, $2, $3, now() - make_interval(mins => $4 + 5), now() - make_interval(mins => $4), $5)`,
+    [`schedule:${bot}:${name}:${Date.now() - minutesAgo * 60_000}`, JSON.stringify([{ kind: "schedule", bot, name, guild: null, channel: null, user: null }]), f.drops.attempts, minutesAgo, f.drops.reason]);
+  for (const minutes of f.drops.minutesAgo) await drop(f.bot.id, f.drops.schedule, minutes);
+
+  // What the watcher finds now, as its round keeps it: the app's needs_token, and no inbox finding.
+  await reconcile(w.db, await detect(w.db));
+  const listed = await w.call("list_problems");
+  assert.deepEqual(listed.data.rows.map((row: any) => [row.key, row.class, row.severity, row.affected]), [["app_status:needs_token", "user_fault", "warn", 1]]);
+  assert.match(listed.data.rows[0].next, /^draft_reply/, "below the line for an issue: a draft for its owner");
+  const filed = await w.call("upsert_issue", { key: "inbox_dropped", title: "Event inbox gives up on events", body: "Dropped." });
+  assert.equal(filed.ok, false, "there is no such problem to file");
+
+  // One event of a bot on the shared app given up on: ours, critical, filed at once.
+  await drop("b0000000000000042", "tick", 1);
+  await reconcile(w.db, await detect(w.db));
+  const now = (await w.call("list_problems")).data.rows.find((row: any) => row.key === "inbox_dropped");
+  assert.deepEqual([now.class, now.severity, now.next], ["platform_fault", "critical", "upsert_issue: it has no issue yet"]);
+});
+
+/** A problem of one finding (`name`), open since an hour ago, with its live issue filed: #1. */
+async function filedHourAgo(name: keyof typeof FINDINGS) {
+  const w = await world({ writes: "on" });
+  const row = await w.finding(name);
+  await w.db.query("update ops_findings set opened_at = now() - interval '1 hour' where key = $1", [row.key]);
+  const made = await w.call("upsert_issue", { key: P(name), title: "API 5xx on release", body: "23 in 15 min.\n\nFirst: look at `scripts/ops.ts errors --since 24h`." });
+  assert.equal(made.data.issue, 1, made.text);
+  return { w, row, key: P(name), issue: w.github.issues.get(1)! };
+}
+
+test("a person's close as completed holds the problem: no reopen for what was open then; a new occurrence after it reopens", async () => {
+  const { w, row, key, issue } = await filedHourAgo("reopening");
+  // "Fixes #1" merged half an hour ago; the occurrence stays open until the deploy.
+  w.github.closeByHand(1, "completed", new Date(Date.now() - 30 * 60_000));
+  const held = (await w.call("list_problems")).data.rows[0];
+  assert.deepEqual([held.issue.state, held.issue.closed_by, held.issue.close_reason], ["closed", "a person", "completed"]);
+  assert.match(held.next, /^nothing: a person closed its issue on \d{4}-\d\d-\d\d: it is held until an occurrence opens after that/);
+  const asked = await w.call("upsert_issue", { key, title: "API 5xx on release", body: "Still." });
+  assert.equal(asked.ok, false);
+  assert.match(asked.text, /is held: a person closed its issue/);
+  assert.equal(issue.state, "closed");
+  assert.deepEqual((await w.issues()).map(entry => [entry.state, entry.closed_by, entry.reopens, entry.recurrences]), [["closed", "person", 0, 0]], "no reopen spent, no recurrence counted");
+  assert.deepEqual((await w.call("tick")).data.changed, false, "and no run is started for it");
+
+  // The deploy resolves it; later it is back, a new occurrence: the same issue reopens, a person's label kept.
+  w.github.labelByHand(1, ["bug"]);
+  await w.resolve(row.key, 10);
+  await w.finding("reopening");
+  assert.equal((await w.call("list_problems")).data.rows[0].next, "upsert_issue: it is back, and reopens its issue");
+  const back = await w.call("upsert_issue", { key, title: "API 5xx on release", body: "Back after the fix." });
+  assert.deepEqual([back.data.did, back.data.recurrences], ["reopen", 1]);
+  assert.equal(issue.state, "open");
+  assert.deepEqual(issue.labels.sort(), ["bug", "platform-fault", "triage"]);
+  assert.deepEqual((await w.issues()).map(entry => [entry.closed_by, entry.close_reason]), [[null, null]]);
+});
+
+test("a person's close as not planned holds 30 days; after them only an occurrence that opens later files a new issue", async () => {
+  const { w, row, key } = await filedHourAgo("reopening");
+  w.github.closeByHand(1, "not_planned", new Date(Date.now() - 30 * 60_000));
+  await w.call("list_problems");
+  // Resolved, and back the next day: still held.
+  await w.resolve(row.key, 10);
+  await w.finding("reopening");
+  const held = (await w.call("list_problems")).data.rows[0];
+  assert.match(held.next, /^nothing: a person closed its issue as not planned on \d{4}-\d\d-\d\d: nothing is filed for it again unless an occurrence opens after/);
+  assert.equal((await w.call("upsert_issue", { key, title: "API 5xx", body: "Again." })).ok, false);
+  // 31 days on, an occurrence opens: a new issue, naming the old one. The one open since before does not.
+  await w.db.query("update triage_issues set closed_at = closed_at - interval '31 days'");
+  await w.db.query("update ops_findings set opened_at = now() - interval '32 days' where key = $1 and resolved_at is null", [row.key]);
+  assert.match((await w.call("list_problems")).data.rows[0].next, /^nothing: a person closed its issue as not planned/);
+  await w.db.query("update ops_findings set opened_at = now() where key = $1 and resolved_at is null", [row.key]);
+  assert.equal((await w.call("list_problems")).data.rows[0].next, "upsert_issue: back, and its issue closed over 14 days ago: a new issue");
+  const anew = await w.call("upsert_issue", { key, title: "API 5xx on release", body: "A month on." });
+  assert.deepEqual([anew.data.did, anew.data.issue], ["open", 2]);
+  assert.ok(w.github.issues.get(2)!.body.includes("Seen before: issue 1"));
+});
+
+test("a feature theme a person closed as completed: its requesters still get their note, and a new request is counted without reopening it", async () => {
+  const w = await world({ writes: "on" });
+  assert.equal((await w.call("upsert_issue", { key: "feature:voice", title: "Voice channels", body: "Asked for.", requesters: ["u1", "u2"] })).data.issue, 1);
+  w.github.closeByHand(1, "completed");
+  const theme = () => w.call("list_problems").then(answer => answer.data.others.find((row: any) => row.key === "feature:voice"));
+  assert.match((await theme()).next, /^draft_requester_note: a person closed its issue as completed/);
+  assert.equal((await w.call("draft_requester_note", { key: "feature:voice", text: "Voice channels are live: turn them on in your bot's settings." })).ok, true);
+  assert.match((await theme()).next, /^nothing: a person closed its issue on \d{4}-\d\d-\d\d: it stays closed/);
+  const writes = w.github.writes().length;
+  const asked = await w.call("upsert_issue", { key: "feature:voice", title: "Voice channels", body: "Asked again.", requesters: ["u3"] });
+  assert.equal(asked.ok, true, asked.text);
+  assert.match(asked.data.note, /Recorded here only: the issue is held/);
+  assert.equal(w.github.writes().length, writes, "nothing on GitHub");
+  assert.equal(w.github.issues.get(1)!.state, "closed");
+  assert.match((await theme()).next, /^draft_requester_note again: someone asked since the note/);
+});
+
+test("people's edits stay: only the part between the markers is rewritten, a person's title stays, and labels are added, never replaced", async () => {
+  const w = await world({ writes: "on" });
+  for (const entry of TODAY.findings.filter(entry => entry.detail.status === "needs_token")) await today(w.db, entry);
+  assert.equal((await w.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "Their owners reset the token on Discord." })).data.issue, 1);
+  const issue = w.github.issues.get(1)!;
+  const block = issue.body.slice(issue.body.indexOf(BEGIN));
+  w.github.editByHand(1, { title: "Token resets: add a reminder email", body: `Miguel: we should email them.\n\n${block}\n\nNotes below the list, also a person's.` });
+  w.github.labelByHand(1, ["needs-design"]);
+
+  // A sixth bot: the tick rewrites the list, and only the list.
+  const sixth = { ...TODAY.findings[2]!, key: "app_status:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } };
+  await today(w.db, sixth, 0);
+  assert.equal((await w.call("tick")).data.edited, 1);
+  assert.equal(issue.title, "Token resets: add a reminder email", "a person's title stays: no count put back");
+  assert.ok(issue.body.startsWith("Miguel: we should email them.\n\n<!-- triage:begin -->\n### Occurrences: 6 open, 0 resolved"));
+  assert.ok(issue.body.endsWith(`${END}\n\nNotes below the list, also a person's.`));
+  // Labels: added to what it has.
+  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", add: ["flapping"] })).ok, true);
+  assert.deepEqual(issue.labels.sort(), ["flapping", "needs-design", "triage", "user-code"]);
+  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", remove: ["flapping"] })).ok, true);
+  assert.deepEqual(issue.labels.sort(), ["needs-design", "triage", "user-code"]);
+
+  // An issue filed before the markers: rewritten whole into them while still as written; a person's edit of one is left alone.
+  const { createHash } = await import("node:crypto");
+  const legacy = "Old words.\n\n### Occurrences: 6 open, 0 resolved\n\n---\nFiled and kept by camel-triage. Key: `app_status:needs_token`\n<!-- triage:key=app_status:needs_token -->";
+  w.github.editByHand(1, { title: "Own apps needing a new token (6)", body: legacy });
+  await w.db.query("update triage_issues set shown_title = null, rendered = $1", [createHash("sha256").update(`Own apps needing a new token (6)\n${legacy}`).digest("hex")]);
+  await today(w.db, { ...sixth, key: "app_status:500000000000000800", bot: { ...sixth.bot, id: "b7a0000000000100" }, detail: { ...sixth.detail, bot: "b7a0000000000100" } }, 0);
+  assert.equal((await w.call("tick")).data.edited, 1);
+  assert.equal(issue.title, "Own apps needing a new token (7)");
+  assert.ok(issue.body.startsWith(`Their owners reset the token on Discord.\n\n${BEGIN}`), "rewritten from the record");
+  w.github.editByHand(1, { body: `${legacy}\n\nA person's line.` });
+  await w.db.query("update triage_issues set rendered = 'x'");
+  await w.call("tick");
+  assert.equal(issue.body, `${legacy}\n\nA person's line.`, "edited and without markers: left as it is");
+});
+
+test("issue text points at what people can run, never at the agent's tools", async () => {
+  assert.equal(runnable("See triage__errors… triage__findings for the rest."), "See `scripts/ops.ts errors --since 24h`… `scripts/ops.ts findings` for the rest.");
+  assert.equal(runnable("Run `triage__bots({ \"id\": \"b1\" })`, then `list_problems`."), "Run `scripts/ops.ts bot <id>`, then `scripts/ops.ts triage`.");
+  assert.equal(runnable("`errors({ since: \"24h\" })` and `events_hourly`"), "`scripts/ops.ts errors --since 24h` and `the /ops dashboard`");
+  assert.equal(runnable("the findings and errors tools say, in `findings`"), "the findings and errors tools say, in `findings`", "words and a bare name are left");
+  const w = await world({ writes: "on" });
+  await w.finding("reopening");
+  const made = await w.call("upsert_issue", { key: P("reopening"), title: "API 5xx on release", body: "23 in 15 min. See triage__errors and triage__findings." });
+  assert.equal(made.ok, true, made.text);
+  const body = w.github.issues.get(1)!.body;
+  assert.doesNotMatch(body, /triage__|list_problems/);
+  assert.ok(body.includes("See `scripts/ops.ts errors --since 24h` and `scripts/ops.ts findings`."));
+  assert.ok(body.includes("Where to look: `scripts/ops.ts errors --since 24h`, the /ops dashboard"));
+});
+
+test("a by-design or wontfix label is a person saying so: nothing is commented, reopened or filed for the problem until it is taken off", async () => {
+  const { w, row, key, issue } = await filedHourAgo("worsening");
+  w.github.labelByHand(1, ["by-design"]);
+  const listed = (await w.call("list_problems")).data.rows[0];
+  assert.equal(listed.issue.held_label, "by-design");
+  assert.match(listed.next, /^nothing: its list keeps itself up to date/);
+  // Worse now (critical): no comment.
+  await w.db.query("update ops_findings set severity = 'critical' where key = $1", [row.key]);
+  assert.match((await w.call("list_problems")).data.rows[0].next, /^nothing/);
+  const comment = await w.call("comment_issue", { key, body: "Worse." });
+  assert.match(comment.text, /labelled the issue for .* by-design/);
+  // Resolved: it closes as any other; back within the window, and long after, nothing is reopened or filed.
+  await w.resolve(row.key, 90);
+  assert.equal((await w.call("close_issue", { key, note: "Resolved." })).ok, true);
+  await w.finding("worsening");
+  assert.match((await w.call("list_problems")).data.rows[0].next, /^nothing: a person labelled its issue by-design on \d{4}-\d\d-\d\d: it is by design/);
+  assert.equal((await w.call("upsert_issue", { key, title: "Shared gateway closes", body: "Again." })).ok, false);
+  await w.db.query("update triage_issues set closed_at = closed_at - interval '40 days'");
+  assert.match((await w.call("list_problems")).data.rows[0].next, /^nothing: a person labelled/, "however long ago");
+  assert.equal((await w.call("tick")).data.changed, false);
+  assert.equal(issue.state, "closed");
+  // Taken off: the problem is back, and its issue reopens (a new one, past the window).
+  w.github.labelByHand(1, [], ["by-design"]);
+  assert.equal((await w.call("list_problems")).data.rows[0].next, "upsert_issue: it has no issue yet");
+  assert.deepEqual((await w.call("upsert_issue", { key, title: "Shared gateway closes", body: "Again." })).data.issue, 2);
 });

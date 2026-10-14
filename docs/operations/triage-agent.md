@@ -19,7 +19,7 @@ GitHub, and every write is recorded as what it would have been) until `TRIAGE_WR
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
 | AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071, 075 and 076: triage, problems, alarms, status, alarm history, status checks, live) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071, 075, 076 and 078: triage, problems, alarms, status, alarm history, status checks, live, people) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -79,7 +79,8 @@ gives it with each row (`problem`), so the agent never invents one.
   - Platform faults keep their rules: an issue at once, closed after an hour of OK.
 - **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour (a product signal: 24 hours). A problem back within 14
   days reopens the same issue, which then says "Recurred N times"; later than that it is a new issue that names the
-  old one. An issue a person closed as "not planned" is never reopened; at most two reopens a day.
+  old one. At most two reopens a day. What a person does on an issue holds: see [When a person acts on an
+  issue](#when-a-person-acts-on-an-issue).
 - **Reports and feature requests** have no key, so the agent matches them by meaning: `list_problems` gives it every
   open issue and those closed in the last 14 days to search first. A feature theme is `feature:<slug>` with its
   requesters counted once each; another report of the theme adds its requester to that issue.
@@ -91,11 +92,18 @@ gives it with each row (`problem`), so the agent never invents one.
   or code.
 - **One issue per problem.** The key must be a problem the watcher has now (or had in the last 14 days), or
   `feature:<slug>` / `report:<slug>`. The issue's text carries `<!-- triage:key=… -->`; a record that was lost is found
-  again by that marker, so a problem is never filed twice. The agent's own words in an open issue are never rewritten.
+  again by that marker, so a problem is never filed twice. Only code's part of an issue is ever rewritten, between
+  `<!-- triage:begin -->` and `<!-- triage:end -->`; the agent's words above it, and the title once a person edits it,
+  stay as they are.
 - **The same call twice acts once** (camelRun's idempotency key).
 - **Its class label and severity come from the findings**, not the model. Labels are from a fixed list.
 - **Text is cleaned**: no `@`-mentions, no HTML comments, no `owner/repo#n` references, emails and keys removed. Bot
   names in the table are their owners' words, and are cleaned the same.
+- **Text points at what people can run.** The agent's tools (`findings`, `errors`, `triage__…`) are no use to a person
+  or a coding agent reading the issue: code replaces any it names with the command that shows the same
+  (`scripts/ops.ts findings`, `scripts/ops.ts errors --since 24h`, `scripts/ops.ts bot <id>`, `scripts/ops.ts triage`,
+  the /ops dashboard; `runnable` in src/ops/triage.ts), and adds a "Where to look" line under the occurrences: the
+  check's ops command (`fixFor` in src/ops/watcher.ts), the dashboard and the runbook.
 - **Caps** (TRIAGE_LIMITS) count problems, not occurrences: 5 new issues a run and 20 a day; 20 writes a run and 60 a
   day (an edit in place and a draft are each a write); 5 closes a run; 40 runs started a day; one digest a day.
 - **Breaker**: three GitHub failures in a row, or one 403 or 429, and no write is tried for 30 minutes
@@ -113,6 +121,21 @@ gives it with each row (`problem`), so the agent never invents one.
 agent's limit afresh once each UTC day (`triage_spend_reset` in the log; `triage_state.spend_day`). Each run is also
 held to 40 model responses and 10 minutes. The script sets the limit when it makes the agent and leaves an unchanged
 one alone (setting it again would start it from zero).
+
+## When a person acts on an issue
+
+People work these issues, and what they do on GitHub is final. `list_problems` reads it (the issues' state, close
+reason and labels, never what anyone wrote: comments are not read, as anyone can write one), and `next` says what is
+left; the write tools hold to it whatever the model asks. Each change it sees is logged as `triage_person`.
+
+| A person | camel-triage |
+|---|---|
+| closes an issue as **completed** (by hand, or a pull request's "Fixes #n") | Holds the problem: its occurrences open then stay open until the fix is deployed, and are no reason to reopen. Only an occurrence that **opens after the close** is the problem back, and reopens the issue (a recurrence, one of the day's two reopens). A feature theme closed so gets its requesters' note (`draft_requester_note`); a later request for it is counted, and the issue stays closed. |
+| closes an issue as **not planned** | Holds the problem 30 days (`notPlannedDays`): nothing is reopened or filed. After them, only an occurrence that opens later files a **new** issue, naming the old one. Not for ever: "not planned" is a decision about the problem as it was, and a month on a fresh occurrence deserves a fresh look. For ever is the label below. |
+| puts **`by-design`** or **`wontfix`** on an issue, open or closed | The problem is by design: no comment, no reopen, no new issue, however long ago it closed, until the label is taken off. An open one still has its list kept and closes once resolved. The App makes both labels in the repository; the tools never put either on. |
+| edits an issue's title or text | The title stays theirs from then on (no count put back). Of the text, only what is between `<!-- triage:begin -->` and `<!-- triage:end -->` (the occurrences, where to look, the footer and the key) is rewritten; their words above and below stay. An issue filed before the markers is rewritten whole into them while it is as it was written, and left alone once a person edited it. |
+| adds or removes labels | Kept. camel-triage adds its own labels to what an issue has, and takes off only its own (`label_issue`). |
+| reopens an issue | Taken as it is: the issue is open again, and the rules for an open issue apply. |
 
 ## Settings
 
@@ -446,6 +469,8 @@ not at all. The rest are kept in `triage_state.labels_missing`, logged (`triage_
 and in `scripts/ops.ts triage` (`labels missing`), and tried again after an hour; once they exist they are used. A
 refused label is not a GitHub failure for the breaker. Without the `triage` label itself `list_problems` can't read a
 person's close and a lost write can't be found by its marker: make it by hand if it is ever reported missing.
+The two hold labels (`HOLD_LABELS`: by-design, wontfix) are made the same way, for people to pick; the tools never put
+them on an issue. Labels are added to what an issue has: a person's stay.
 
 ### Steps
 
