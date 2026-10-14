@@ -155,7 +155,7 @@ export interface NodeConfig {
   profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
   /**
    * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
-   * and email through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
+   * and email through issueReports' mailer and sender. Nothing is sent unless `send` (true unless OWNER_NOTICES=off); `watch:
    * false` turns its rounds off (tests run them by hand).
    */
   ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };

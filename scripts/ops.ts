@@ -236,7 +236,7 @@ const commands: Record<string, () => Promise<void> | void> = {
   async notices() {
     const { sending, notices } = await get("notices");
     if (asJson) return void console.log(JSON.stringify({ sending, notices }, null, 2));
-    console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES is not \"send\")"}. Nothing is sent by this command.`);
+    console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
       why: notice.reason, since: ago(notice.since), due: notice.due ? "yes" : "not yet",
