@@ -256,6 +256,9 @@ const commands: Record<string, () => Promise<void> | void> = {
     kv({
       mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": ago(body.state.tickedAt), "spend day": body.state.spendDay?.slice(0, 10),
       breaker: body.state.breakerUntil ? `OPEN until ${body.state.breakerUntil} (${body.state.githubFailures} GitHub failures)` : "closed", issues: `${body.state.openIssues} open of ${body.state.issues}`,
+      ...(body.state.pending ? { "waiting for an issue": `${body.state.pending} (filed as the caps allow: a few a run, by later ticks)` } : {}),
+      ...(body.state.dryRunOpen ? { "dry run's open": `${body.state.dryRunOpen} would-be issues with no real one (the dry run's record; any still warranted is among those waiting)` } : {}),
+      ...(body.state.labelsMissing?.length ? { "labels missing": `${body.state.labelsMissing.join(", ")} (GitHub refused to make them; issues are filed without them)` } : {}),
       "issue line": `a user's fault: ${body.thresholds.userFaultBots} bots, or one for ${body.thresholds.userFaultHours} h; reopens within ${body.thresholds.recurDays} d`,
       ...(body.thresholds.signalPeople ? { "signal line": `a product signal: ${body.thresholds.signalPeople} people or bots in 24 h, or one lasting ${body.thresholds.signalHours} h; closes after ${body.thresholds.signalQuietHours} h quiet` } : {}),
     });
