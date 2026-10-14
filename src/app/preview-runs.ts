@@ -19,6 +19,15 @@ const POLL_MS = 1_000;
 const STALE_MS = 5 * 60_000;
 const AGENT_STALE_MS = 40 * 60_000;
 
+/**
+ * JSON for a jsonb column. Postgres refuses a NUL in jsonb ("unsupported Unicode escape sequence"), and a bot's logs,
+ * replies or results can hold one: each is written as U+FFFD. A NUL is `\u0000` after an even run of backslashes (an
+ * odd run is an escaped backslash followed by the text "u0000").
+ */
+export function jsonb(value: unknown): string {
+  return JSON.stringify(value).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1\\ufffd");
+}
+
 export type PreviewActor = "person" | "builder";
 export type PreviewCode = "saved" | "draft";
 
@@ -131,7 +140,7 @@ export class PreviewRuns {
   async start(input: { bot: string; owner: string; actor: PreviewActor; code: PreviewCode; request: PreviewRunRequest; clientId?: string }): Promise<number> {
     const { rows } = await this.db.query(
       "insert into preview_runs (bot, owner, actor, kind, code, client_id, request) values ($1, $2, $3, 'run', $4, $5, $6) returning seq",
-      [input.bot, input.owner, input.actor, input.code, input.clientId ?? null, JSON.stringify(input.request)]);
+      [input.bot, input.owner, input.actor, input.code, input.clientId ?? null, jsonb(input.request)]);
     this.wake(input.bot);
     void this.prune(input.bot);
     return Number(rows[0].seq);
@@ -141,7 +150,7 @@ export class PreviewRuns {
   async finish(bot: string, seq: number, outcome: EventOutcome, actions: PreviewAction[], costUsd = 0): Promise<PreviewRun> {
     const { rows } = await this.db.query(
       `update preview_runs set outcome = $3, actions = $4, cost_usd = $5, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 returning ${COLUMNS}`,
-      [bot, seq, JSON.stringify(outcome), JSON.stringify(actions), costUsd]);
+      [bot, seq, jsonb(outcome), jsonb(actions), costUsd]);
     this.wake(bot);
     // Pruned meanwhile (hundreds of runs while it ran): it is still the caller's answer.
     return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions, costUsd };
@@ -155,7 +164,7 @@ export class PreviewRuns {
 
   /** What a running run has done so far (an agent's answer as it streams), shown while it runs. */
   async progress(bot: string, seq: number, actions: PreviewAction[]): Promise<void> {
-    await this.db.query(`update preview_runs set actions = $3, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 and outcome is null`, [bot, seq, JSON.stringify(actions)]);
+    await this.db.query(`update preview_runs set actions = $3, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 and outcome is null`, [bot, seq, jsonb(actions)]);
     this.wake(bot);
   }
 

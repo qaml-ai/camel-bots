@@ -192,7 +192,7 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   else if (!/^\d{15,21}$/.test(id)) {
     const roles = PREVIEW_ROLES.map(r => r.name).join(" or ");
     const known = { user: "you, alex or sam", role: roles, mentionable: `you, alex, sam, ${roles}`, channel: "try or general" }[kind];
-    throw badRequest(`${at}: one of the test server's (${known}), or a Discord id`);
+    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of the test server's (${known}): give one of those, or a Discord id`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
 }
@@ -908,7 +908,7 @@ export class Bots {
         if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
         // Alex and Sam are members without any permission; the person is the test server's owner.
         const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
-        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}. Try it as yourself (the server's owner)`);
+        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server, so Discord doesn't offer it to them (the command's permission working as it should). Preview it without as: you are the server's owner`);
         const named = previewMentions(spec, values, base.user);
         const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
         return {
@@ -923,9 +923,11 @@ export class Bots {
       taken = options.alarm ?? await this.schedules.take(bot, previewGeneration, name);
       const now = Date.now();
       const set = taken;
+      // None of that name: what the bot has set, and whether it went off already, so the next try can be the right one.
+      const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name);
       request = { kind: "schedule", schedule: name, ...(set?.kind === "at" ? { once: true } : {}), ...(options.alarm ? { auto: true } : {}) };
       event = bundled => {
-        if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(`No schedule or alarm named "${name}": the bot hasn't set it, and its manifest has none`);
+        if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
         return {
           kind: "schedule", bot, name, guild: null, channel: null, user: null, at: now,
           scheduledAt: set?.kind === "at" ? set.nextAt : now, firedAt: now,
@@ -1027,6 +1029,26 @@ export class Bots {
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Why there is no schedule or alarm `name` to fire in a preview, given its manifest's: the ones the bot has set in its
+   * test data, and when one of that name went off last (an alarm fires once, by itself when due within 15 minutes).
+   */
+  private async unknownSchedule(bot: string, generation: number, name: string): Promise<(manifest: string[]) => string> {
+    const [pending, { rows: [fired] }] = await Promise.all([
+      this.schedules.list(bot, generation),
+      this.deps.db.query(
+        "select seq, (request->>'auto')::boolean as auto from preview_runs where bot = $1 and request->>'kind' = 'schedule' and request->>'schedule' = $2 order by seq desc limit 1",
+        [bot, name]),
+    ]);
+    const names = (list: string[]) => list.length ? list.slice(0, 10).map(entry => `"${entry}"`).join(", ") + (list.length > 10 ? `, and ${list.length - 10} more` : "") : "none";
+    return manifest => [
+      `No schedule or alarm named "${name}" is set in the preview.`,
+      fired ? `One of that name went off already (run ${fired.seq}${fired.auto ? ", by itself when due" : ""}): an alarm fires once, so preview what sets it again first.` : "",
+      `Set now: ${names(pending.map(entry => entry.name))}; in the manifest: ${names(manifest)}.`,
+      fired ? "" : "An alarm the code sets (ctx.schedule.at) exists only once a preview ran the code that sets it, under the name it gives.",
+    ].filter(Boolean).join(" ");
   }
 
   /**
