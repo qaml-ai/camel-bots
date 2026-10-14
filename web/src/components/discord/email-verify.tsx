@@ -255,7 +255,7 @@ export function YourEmail({ me, onCancel }: { me: Me; onCancel?: () => void }) {
     <>
       <div className="px-6 pt-[22px] pr-[52px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12">
         <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">Your email</DialogTitle>
-        <DialogDescription className="mt-1.5 text-sm text-muted-foreground">Help replies and offline alerts go to this address.</DialogDescription>
+        <DialogDescription className="mt-1.5 text-sm text-muted-foreground">Help replies and bot alerts go to this address.</DialogDescription>
       </div>
       <div className="grid min-h-0 gap-4 overflow-y-auto px-6 pt-[18px] pb-6 max-sm:px-4 max-sm:pt-4 max-sm:pb-5">
         {adding || !me.email ? (

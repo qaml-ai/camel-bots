@@ -18,7 +18,8 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
-| [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline, and turning those notices on |
+| [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
+| [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
 | [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
@@ -179,7 +180,8 @@ has changed in production, so a mistaken apply is undone by applying the previou
   The limits are the `MODERATION_BREAKER_*` variables.
 - **Mass moderation** (observability.md, `mass_moderation`): a warning after 50 actions on members, or 50 DMs, in 10
   minutes.
-- **Owner notices** (owner-notices.md): a DM and an email to an owner whose own app's bot has been down 10 minutes.
+- **Owner notices** (owner-notices.md): a DM and an email to an owner whose own app's bot has been down 10 minutes,
+  or whose bot's sends Discord refused for Missing Permissions 3 times in an hour (the first 10 minutes ago).
   On by default (`OWNER_NOTICES=off` stops them). `scripts/ops.ts notices` shows who would be told now.
 
 ## Reading the logs

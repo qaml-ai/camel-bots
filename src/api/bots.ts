@@ -530,7 +530,7 @@ export class Bots {
     return this.serverProfile(user, bot);
   }
 
-  /** Delete a bot: its commands leave every guild, and its versions, schedules, files and databases go. */
+  /** Delete a bot: its commands leave every guild, and its versions, schedules, files, databases and captured events go. */
   async remove(user: string, bot: string) {
     const { previewGeneration } = await this.owned(user, bot);
     await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
@@ -540,6 +540,8 @@ export class Bots {
     await this.deps.dispatcher.destroy(previewStore(bot, previewGeneration));
     await this.deps.previewFiles?.drop(bot);
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
+    // What its events held (src/ops/heal.ts), kept 3 days for a fix: there's nothing to fix now.
+    await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);

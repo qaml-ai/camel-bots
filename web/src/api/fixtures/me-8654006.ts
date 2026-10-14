@@ -12,7 +12,7 @@ export const meSchema = z.object({
   avatarUrl: z.string().nullable().optional(),
   /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
   email: z.string().nullable().optional(),
-  /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
+  /** Whether they're told when a bot of theirs has a problem (its own app offline, Missing Permissions); named for going offline only. */
   notifyOffline: z.boolean().optional(),
   /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
   ops: z.boolean().optional(),

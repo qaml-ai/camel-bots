@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { breakerNotice, maskEmail, offlineNotice, OwnerNotices, recoveredNotice, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { breakerNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
@@ -312,4 +312,84 @@ test("a bot's moderation breaker tripping: its owner gets one DM and one email p
   assert.match((await state(anas)).notice, /^dm: .*; email: sent$/);
   await me(cookies.bo, { notifyOffline: true });
   await db.query("delete from moderation_breakers");
+});
+
+test("refusedCall: the channel and the permission a 50013 was for, from Discord's error", () => {
+  assert.deepEqual(refusedCall("Error: Discord POST POST /channels/1138552250978021447/messages failed: 403 (50013) Missing Permissions"), { channel: "1138552250978021447", permission: "Send Messages" });
+  assert.deepEqual(refusedCall("Error: Discord PUT /channels/1138552250978021447/messages/1/reactions/%F0%9F%91%8D/@me failed: 403 (50013) Missing Permissions"), { channel: "1138552250978021447", permission: "Add Reactions" });
+  assert.deepEqual(refusedCall("Error: Discord POST /channels/1138552250978021447/threads failed: 403 (50013) Missing Permissions"), { channel: "1138552250978021447", permission: "Create Public Threads" });
+  assert.deepEqual(refusedCall("Error: Discord PATCH /guilds/1/members/2 failed: 403 (50013) Missing Permissions"), { channel: null, permission: null });
+  assert.deepEqual(refusedCall("Error: the bot's Discord app lacks the Manage Roles permission here"), { channel: null, permission: "Manage Roles" });
+  // A reaction or a thread names its own permission; a message send, or a route that says nothing, what goes with sending.
+  const notice = (permission: string | null) => permissionNotice({ bot: "b1", botName: "x", appName: "My App", refused: 3, channels: [{ id: "1", name: "general", guildName: null, permission, refused: 3 }] }, publicUrl).text;
+  assert.match(notice("Add Reactions"), /can't react in #general\. .* needs Add Reactions there\.[\s\S]*allows View Channel and Add Reactions\.\n/);
+  assert.match(notice("Create Public Threads"), /allows View Channel and Create Public Threads\.\n/);
+  for (const permission of ["Send Messages", null]) assert.match(notice(permission), /Adds the My App role \(or picks it\) and allows View Channel and Send Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it posts in threads\.\n/);
+  assert.match(notice(null), /turn off "Tell me when a bot has a problem"\.$/);
+});
+
+test("sends refused for Missing Permissions: its owner gets one DM and one email naming the channel and permission, then quiet", async () => {
+  await reset();
+  const CHANNEL = "200000000000000077", OTHER = "200000000000000078";
+  await db.query("insert into bot_channels (channel, guild, name) values ($1, $2, 'general'), ($3, $2, 'memes')", [CHANNEL, GUILD, OTHER]);
+  const bot = async (owner: Name, label: string, refusals: Array<[channel: string, minutesAgo: number]>) => {
+    const id = `b${label.padStart(16, "e")}`;
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}') on conflict do nothing", [id, `perm${label}`]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict do nothing", [id, USERS[owner].id]);
+    for (const [channel, minutes] of refusals) {
+      await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, channel, at)
+        values ($1, 1, 'message', false, 'code', $2, 5, 'n', $3, now() - make_interval(mins => $4))`,
+        [id, `Error: Discord POST POST /channels/${channel}/messages failed: 403 (50013) Missing Permissions`, channel, minutes]);
+    }
+    return id;
+  };
+  // Ana's: refused 4 times since 15 minutes ago. Cy's: only since 5 minutes ago (not yet). Bo's: opted out.
+  const anas = await bot("ana", "1", [[CHANNEL, 15], [CHANNEL, 9], [CHANNEL, 3], [CHANNEL, 1]]);
+  await bot("cy", "2", [[CHANNEL, 5], [CHANNEL, 4], [CHANNEL, 3]]);
+  await me(cookies.bo, { notifyOffline: false });
+  const bos = await bot("bo", "3", [[CHANNEL, 20], [CHANNEL, 2], [CHANNEL, 1]]);
+
+  // The dry run first: what would go, without sending or writing.
+  const planned = (await (await fetch(`${node.url}/ops/notices`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as any).permissions;
+  assert.deepEqual(planned.map((entry: any) => [entry.bot.name, entry.refused, entry.channels, entry.permission, entry.dm.state, entry.email.state]), [
+    ["perm1", 4, [CHANNEL], "Send Messages", "would_send", "would_send"],
+    ["perm3", 3, [CHANNEL], "Send Messages", "skipped", "no_email"],
+  ]);
+  assert.equal(sent.length + discord.requests.filter(req => req.method === "POST").length, 0);
+
+  const expected = permissionNotice({ bot: anas, botName: "perm1", appName: null, refused: 4, channels: [{ id: CHANNEL, name: "general", guildName: "Camel HQ", permission: "Send Messages", refused: 4 }] }, publicUrl);
+  assert.equal(planned[0].message.text, expected.text);
+  const round = await notices.run();
+  assert.equal(round?.sent, 2);
+  const [dm] = dmsTo(USERS.ana.id);
+  assert.equal(dm.body.content, expected.text);
+  if (process.env.NOTICE_TEXT) console.log(`Subject: ${expected.subject}\n\n${expected.text}`);
+  assert.equal(expected.subject, "@perm1 can't post in #general: it's missing a permission");
+  assert.match(dm.body.content, /^Your bot @perm1 can't post in #general \(Camel HQ\)\. Discord blocked it 4 times in the last hour \(Missing Permissions\): its role, camelBot, needs Send Messages there\./);
+  assert.match(dm.body.content, /Adds the camelBot role \(or picks it\) and allows View Channel and Send Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it posts in threads\./);
+  assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], expected.subject]]);
+  assert.equal(sent[0].html, expected.html);
+  const ledger = async (bot: string) => (await db.query("select via, result, channels, permission from permission_notices where bot = $1 order by id", [bot])).rows;
+  assert.deepEqual(await ledger(anas), [
+    { via: "dm", result: "sent", channels: [CHANNEL], permission: "Send Messages" },
+    { via: "email", result: "sent", channels: [CHANNEL], permission: "Send Messages" },
+  ]);
+  // Opted out: recorded, not told. Not yet due: nothing.
+  assert.equal(dmsTo(USERS.bo.id).length, 0);
+  assert.deepEqual((await ledger(bos)).map(row => [row.via, row.result]), [["dm", "skipped"]]);
+  assert.equal(dmsTo(USERS.cy.id).length, 0);
+
+  // Still refused: quiet for 6 hours, and the same channel isn't named again for 7 days.
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1, "a channel named this week isn't named again");
+  // A new channel, refused long enough, is.
+  await bot("ana", "1", [[OTHER, 12], [OTHER, 11], [OTHER, 10]]);
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 2);
+  assert.match(dmsTo(USERS.ana.id)[1].body.content, /^Your bot @perm1 can't post in #memes \(Camel HQ\)\. Discord blocked it 3 times/);
+  await me(cookies.bo, { notifyOffline: true });
+  await db.query("delete from permission_notices; delete from bot_events");
 });

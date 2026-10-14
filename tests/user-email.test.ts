@@ -118,8 +118,8 @@ test("each offline notice: the red Offline pill, the bot named in the headline, 
     assert.ok(html.includes(`>${status}</p>`), `${reason}: ${status}`);
     assert.deepEqual(buttons(html), [{ href, label }], `${reason}: the button`);
     // The opt-out, as in the text.
-    assert.ok(text.includes(`turn off "Tell me when a bot goes offline"`));
-    assert.ok(html.includes(`You get this because you run @trivia-toad on camel bots.`) && html.includes("turn off “Tell me when a bot goes offline”."), reason);
+    assert.ok(text.includes(`turn off "Tell me when a bot has a problem"`));
+    assert.ok(html.includes(`You get this because you run @trivia-toad on camel bots.`) && html.includes("turn off “Tell me when a bot has a problem”."), reason);
   }
   const token = offlineNotice(down("needs_token"), publicUrl).html;
   assert.ok(token.includes(`href="${portalUrl("500000000000000001")}"`), "step 1 links to Discord's Bot page");

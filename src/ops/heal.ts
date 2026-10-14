@@ -1,0 +1,237 @@
+import type { Db } from "../db.ts";
+import type { BotEvent, Json } from "../types.ts";
+import { providerRefusal } from "../app/refusal.ts";
+import { clip, redactSecrets } from "./events.ts";
+import { ERROR_KIND_SQL, TEAM_SQL } from "./queries.ts";
+
+/**
+ * Self-healing bots, phase 0 (docs/operations/self-heal.md): what a later fixer needs, and nothing that changes a bot
+ * yet.
+ *
+ * - `capturePayload`: the event a handler received, kept with every failed event and a sample of successful ones
+ *   (bot_event_payloads, written by Dispatcher.record), so a fix can be replayed against both.
+ * - `classifyFailure`: whether a failure is one a change to the bot's code could fix, and of which kind.
+ * - `healCandidates`: what an attempt would be made on now, and why not when not (`scripts/ops.ts heal --dry`).
+ */
+
+/** How long captured payloads are kept. */
+export const PAYLOAD_RETENTION_DAYS = 3;
+/** Successful events kept per bot, kind and name a UTC day: the regression check's sample. */
+export const SUCCESS_SAMPLE_PER_DAY = 2;
+
+/** Bounds on a captured payload: each string, each array and object, the depth, and the whole as JSON. */
+const LIMITS = { chars: 2_000, items: 50, depth: 8, bytes: 32_000 } as const;
+
+/**
+ * The event as its handler received it (BotVisibleEvent), fit to keep: without the interaction's token, the delivery
+ * or an alarm's claim; an attachment as its metadata (id, name, type, size, a voice message's length), never its URL
+ * (signed on Discord's CDN) or bytes; every string scrubbed of tokens, emails and keys (`redactSecrets`) and cut to
+ * 2,000 characters; at most 50 items an array or object and 8 levels deep. Over 32 KB as JSON, only what identifies
+ * it is kept (`truncated`).
+ */
+export function capturePayload(event: BotEvent): Json {
+  const visible: Record<string, unknown> = { ...event };
+  delete visible.delivery;
+  delete visible.claim;
+  if ("interaction" in event) visible.interaction = { id: event.interaction.id, ...(event.interaction.ephemeral ? { ephemeral: true } : {}) };
+  const kept = scrubJson(visible, 0);
+  const size = Buffer.byteLength(JSON.stringify(kept));
+  if (size <= LIMITS.bytes) return kept;
+  return { kind: event.kind, bot: event.bot, at: event.at, truncated: size };
+}
+
+const isAttachment = (value: Record<string, unknown>) =>
+  typeof value.url === "string" && typeof value.id === "string" && typeof value.name === "string" && typeof value.size === "number";
+
+function scrubJson(value: unknown, depth: number): Json {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const text = redactSecrets(value.length > LIMITS.chars + 512 ? value.slice(0, LIMITS.chars + 512) : value);
+    return text.length > LIMITS.chars ? `${text.slice(0, LIMITS.chars)}…` : text;
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean") return value;
+  if (depth >= LIMITS.depth) return "[too deep]";
+  if (Array.isArray(value)) return value.slice(0, LIMITS.items).map(item => scrubJson(item, depth + 1));
+  if (typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    const attachment = isAttachment(object);
+    const out: Record<string, Json> = {};
+    for (const [key, item] of Object.entries(object).slice(0, LIMITS.items)) {
+      if (attachment && (key === "url" || key === "proxyUrl")) continue;
+      if (item === undefined) continue;
+      out[key] = scrubJson(item, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Which failures a change to the bot's code could fix (the memo's section 2):
+ * - validation: the host refused what the code asked for (a message's shape: `ephemeral` outside a reply, an emoji in a
+ *   layout). Replay reproduces it exactly.
+ * - ai_timeout: the event ran past its 30 s while `ctx.ai` was still running. Replay reproduces it roughly.
+ * - placement: the code used a channel or thread the host doesn't allow there (a thread inside a thread,
+ *   fetchMessages outside its channels, a channel it isn't added to). Replay doesn't reproduce it yet.
+ * - state: it depends on what the event or the bot's data held (an exception, SQL, CPU or memory, the AI's output).
+ * - not_fixable: ours, Discord's, or a setting: permissions, the AI budget, the provider's filter, the runtime (host).
+ */
+export type FixClass = "validation" | "ai_timeout" | "placement" | "state" | "not_fixable";
+export const FIX_CLASSES: readonly FixClass[] = ["validation", "ai_timeout", "placement", "state", "not_fixable"];
+
+export interface FailureClass { class: FixClass; kind: string }
+
+/** The classes a first attempt is made on (the memo's phase 1); the others are listed, never attempted. */
+export const ATTEMPTED_CLASSES: ReadonlySet<FixClass> = new Set(["validation", "ai_timeout"]);
+
+/** In order: the first that matches decides. `reason` is bot_events.reason, `error` its text. */
+const RULES: Array<[FailureClass, (reason: string, error: string) => boolean]> = [
+  [{ class: "not_fixable", kind: "host" }, reason => reason === "host"],
+  [{ class: "not_fixable", kind: "discord_permissions" }, (_, error) => /\(50013\)|Missing Permissions|lacks the .{1,60} permission/.test(error)],
+  [{ class: "not_fixable", kind: "ai_budget" }, (_, error) => /used today's AI budget|daily AI budget/i.test(error)],
+  [{ class: "not_fixable", kind: "content_filter" }, (_, error) => /\bcontent_filter\b/.test(error) || providerRefusal(error)],
+  [{ class: "not_fixable", kind: "rate_limited" }, (_, error) => /rate.?limit/i.test(error)],
+  [{ class: "not_fixable", kind: "discord_timeout" }, (_, error) => /Discord .{0,200} timed out after \d+ ?ms/.test(error)],
+  [{ class: "not_fixable", kind: "not_in_server" }, (_, error) => /only in servers it is added to/.test(error)],
+  [{ class: "not_fixable", kind: "not_saved" }, (_, error) => /^The event's writes were not saved/.test(error) && !/SQLITE|constraint|syntax/i.test(error)],
+  [{ class: "ai_timeout", kind: "ai_wall" }, (reason, error) => reason === "wall" && /while (?:[\w.]+, )*ai\b.{0,40} still running/.test(error)],
+  [{ class: "state", kind: "wall" }, reason => reason === "wall"],
+  [{ class: "state", kind: "cpu" }, reason => reason === "cpu"],
+  [{ class: "state", kind: "memory" }, reason => reason === "memory"],
+  [{ class: "validation", kind: "ephemeral" }, (_, error) => /ephemeral is only for replies/.test(error)],
+  [{ class: "validation", kind: "emoji" }, (_, error) => /emoji must be a unicode emoji/.test(error)],
+  [{ class: "validation", kind: "invalid_message" }, (_, error) => /^(?:\w*Error: )?invalid (?:message|modal|components?|layout|embed)\b/i.test(error)],
+  [{ class: "placement", kind: "thread_in_thread" }, (_, error) => /makes threads in its own channels .{0,40}not in a thread/.test(error)],
+  [{ class: "placement", kind: "fetch_messages" }, (_, error) => /fetchMessages reads the bot's own channels/.test(error)],
+  [{ class: "placement", kind: "not_added" }, (_, error) => /isn't added to channel \d+/.test(error)],
+  [{ class: "state", kind: "ai_output" }, (_, error) => /without calling final_output|has no output in its schema/.test(error)],
+  [{ class: "not_fixable", kind: "ai_failed" }, (_, error) => /The AI run failed/.test(error)],
+  // Discord refusing what the host passed on (a 4xx the host has no words of its own for), or failing (5xx).
+  [{ class: "not_fixable", kind: "discord_5xx" }, (_, error) => /Discord .{0,200} failed: 5\d\d/.test(error)],
+  [{ class: "not_fixable", kind: "discord_4xx" }, (_, error) => /Discord .{0,200} failed: 4\d\d|Discord refused it:/.test(error)],
+  [{ class: "state", kind: "sql" }, (_, error) => /SQLITE_|no such (?:table|column)|constraint failed|syntax error/i.test(error)],
+  [{ class: "state", kind: "exception" }, reason => reason === "code"],
+];
+
+/** A failed event's class and kind, from its reason and error text (bot_events). A pure function. */
+export function classifyFailure(reason: string | null | undefined, error: string | null | undefined): FailureClass {
+  const r = reason ?? "", text = error ?? "";
+  for (const [found, matches] of RULES) if (matches(r, text)) return found;
+  return { class: "not_fixable", kind: "unknown" };
+}
+
+/** `class:kind`, as candidates and the audit name an error kind. */
+export const kindKey = (found: FailureClass) => `${found.class}:${found.kind}`;
+
+/** Remove payloads past their retention. */
+export async function prunePayloads(db: Db): Promise<void> {
+  await db.query(`delete from bot_event_payloads where at < now() - interval '${PAYLOAD_RETENTION_DAYS} days'`);
+}
+
+/** The thresholds an attempt waits for (the memo's section 3 and 4). */
+export const HEAL_RULES = Object.freeze({
+  /** No builder activity on the bot (messages, saves, previews, publishes, its worker) for this long. */
+  idleMin: 30,
+  /** A moderation breaker tripped this recently rules a bot out. */
+  breakerDays: 7,
+  /** Failures of one kind before it's worth an attempt. */
+  minFailures: 2,
+});
+
+export interface HealCandidate {
+  bot: string;
+  name: string | null;
+  owner: string | null;
+  ownerName: string | null;
+  /** `class:kind` (classifyFailure). */
+  kind: string;
+  class: FixClass;
+  version: number;
+  liveVersion: number | null;
+  count: number;
+  /** The events' payloads captured (bot_event_payloads), of `count`. */
+  captured: number;
+  lastAt: string;
+  example: string;
+  /** Minutes since the owner or their camel-builder last touched the bot; null when never. */
+  ownerIdleMin: number | null;
+  eligible: boolean;
+  /** Why not, when not eligible; empty when it is. */
+  reasons: string[];
+  eventIds: string[];
+}
+
+/**
+ * What a self-healing attempt would be made on now, and why not when not: failed events since `seconds` ago grouped
+ * by bot, version and error kind (classifyFailure). Nothing is attempted or written. `team`: the team's Discord user
+ * ids (OPS_MCP_USERS), whose bots are never attempted.
+ */
+export async function healCandidates(db: Db, seconds: number, team: string[] = []): Promise<{ since: string; rules: typeof HEAL_RULES; candidates: HealCandidate[]; payloads: { failed: number; sampled: number } }> {
+  const { rows: groups } = await db.query(`
+    select e.bot, e.version, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind, count(*)::int as n,
+      count(p.event_id)::int as captured, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example,
+      (array_agg(e.id::text order by e.id desc))[1:20] as ids
+    from bot_events e left join bot_event_payloads p on p.event_id = e.id
+    where not e.ok and e.at > now() - make_interval(secs => $1)
+    group by 1, 2, 3, 4 order by n desc limit 2000`, [seconds]);
+  // Groups of one bot, version and class:kind merge (their texts differ only in ids the SQL didn't fold).
+  const merged = new Map<string, { bot: string; version: number; found: FailureClass; count: number; captured: number; lastAt: Date; example: string; ids: string[] }>();
+  for (const row of groups) {
+    const found = classifyFailure(row.reason, row.example);
+    const key = `${row.bot}\n${row.version}\n${kindKey(found)}`;
+    const entry = merged.get(key);
+    if (!entry) {
+      merged.set(key, { bot: row.bot, version: row.version, found, count: row.n, captured: row.captured, lastAt: row.last_at, example: row.example ?? row.reason, ids: row.ids });
+      continue;
+    }
+    entry.count += row.n;
+    entry.captured += row.captured;
+    if (row.last_at > entry.lastAt) entry.lastAt = row.last_at;
+    entry.ids = [...entry.ids, ...row.ids].slice(0, 20);
+  }
+  const bots = [...new Set([...merged.values()].map(entry => entry.bot))];
+  const { rows: facts } = await db.query(`
+    select x.bot, d.name, b.bot is not null as exists, b.owner, u.name as owner_name, coalesce(b.paused, false) as paused,
+      coalesce(${TEAM_SQL("b.owner")}, false) as team, r.version as live_version, i.risk, i.status as insight_status,
+      m.tripped_at as breaker_at,
+      exists (select 1 from ops_events o where o.kind = 'builder_turn_error' and o.subject = b.owner and (o.detail->>'refusal')::boolean) as refusals,
+      greatest(b.updated_at, b.saved_at, w.started_at,
+        (select max(p.at) from preview_runs p where p.bot = x.bot),
+        (select max(v.created_at) from bot_versions v where v.bot = x.bot),
+        (select max(s.at) from builder_sends s where s.owner = b.owner)) as touched_at
+    from unnest($2::text[]) as x(bot)
+    left join app_bots b on b.bot = x.bot left join discord_bots d on d.bot = x.bot left join users u on u.id = b.owner
+    left join bot_releases r on r.bot = x.bot left join bot_insights i on i.bot = x.bot
+    left join moderation_breakers m on m.bot = x.bot left join bot_workers w on w.bot = x.bot`, [team, bots]);
+  const factOf = new Map(facts.map(row => [row.bot as string, row]));
+  const now = Date.now();
+  const candidates: HealCandidate[] = [...merged.values()].map(entry => {
+    const fact = factOf.get(entry.bot) ?? {};
+    const reasons: string[] = [];
+    if (!ATTEMPTED_CLASSES.has(entry.found.class)) reasons.push(entry.found.class === "not_fixable" ? "not fixable by code" : `${entry.found.class}: not attempted yet`);
+    if (!fact.exists) reasons.push("bot deleted");
+    if (fact.paused) reasons.push("paused");
+    if (fact.team) reasons.push("team bot");
+    if (fact.live_version === null || fact.live_version === undefined) reasons.push("not released");
+    else if (fact.live_version !== entry.version) reasons.push(`failed on v${entry.version}, live is v${fact.live_version}`);
+    if (fact.risk === "review" || fact.insight_status === "refused") reasons.push("risk flag (bot_insights)");
+    if (fact.breaker_at && now - new Date(fact.breaker_at).getTime() < HEAL_RULES.breakerDays * 86_400_000) reasons.push(`moderation breaker in ${HEAL_RULES.breakerDays} d`);
+    if (fact.refusals) reasons.push("owner had builder refusals");
+    if (entry.count < HEAL_RULES.minFailures) reasons.push(`${entry.count} failure${entry.count === 1 ? "" : "s"} (< ${HEAL_RULES.minFailures})`);
+    const ownerIdleMin = fact.touched_at ? Math.floor((now - new Date(fact.touched_at).getTime()) / 60_000) : null;
+    if (ownerIdleMin !== null && ownerIdleMin < HEAL_RULES.idleMin) reasons.push(`owner active ${ownerIdleMin} min ago (< ${HEAL_RULES.idleMin})`);
+    return {
+      bot: entry.bot, name: fact.name ?? null, owner: fact.owner ?? null, ownerName: fact.owner_name ?? null,
+      kind: kindKey(entry.found), class: entry.found.class, version: entry.version, liveVersion: fact.live_version ?? null,
+      count: entry.count, captured: entry.captured, lastAt: entry.lastAt.toISOString(), example: clip(redactSecrets(entry.example.split("\n")[0]), 200),
+      ownerIdleMin, eligible: reasons.length === 0, reasons, eventIds: entry.ids,
+    };
+  });
+  // Eligible first, then the fixable classes, then by count.
+  const rank = (candidate: HealCandidate) => (candidate.eligible ? 0 : 2) + (ATTEMPTED_CLASSES.has(candidate.class) ? 0 : 1);
+  candidates.sort((a, b) => rank(a) - rank(b) || b.count - a.count);
+  const { rows: [payloads] } = await db.query(`
+    select count(*) filter (where not ok)::int as failed, count(*) filter (where ok)::int as sampled from bot_event_payloads where at > now() - make_interval(secs => $1)`, [seconds]);
+  return { since: new Date(now - seconds * 1000).toISOString(), rules: HEAL_RULES, candidates, payloads };
+}

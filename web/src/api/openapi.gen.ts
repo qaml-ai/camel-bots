@@ -899,7 +899,7 @@ export interface components {
              * @enum {string|null}
              */
             emailSource?: "discord" | "added" | null;
-            /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs on their own Discord app goes offline */
+            /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;

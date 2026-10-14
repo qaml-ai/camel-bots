@@ -6,7 +6,7 @@ import { YourEmail } from "./email-verify";
 import { ModalClose, modalContent, modalFooter } from "./get-help-dialog";
 
 /**
- * "Your email", from the account menu: the one address help replies and offline alerts go to, and changing it (or
+ * "Your email", from the account menu: the one address help replies and bot alerts go to, and changing it (or
  * adding one) with a code, as Get help does. There's no settings page (docs/discord-ui.md).
  */
 export function EmailDialog({ open, onOpenChange, returnFocus }: {

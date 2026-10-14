@@ -268,8 +268,9 @@ export class Auth {
 
   /**
    * What /api/me adds to the user: their effective email (one they added, else the verified one Discord gave; or null),
-   * where help replies and offline notices go, and where it came from; and whether they're told when a bot of theirs
-   * goes offline (src/ops/owner-notices.ts). `notifyOffline` changes it first. The email stays a plain address, as
+   * where help replies and bot alerts go, and where it came from; and whether they're told when a bot of theirs has a
+   * problem (src/ops/owner-notices.ts: offline, or sends refused for Missing Permissions; `notifyOffline` and
+   * users.notify_offline keep the name from when it covered going offline only). `notifyOffline` changes it first. The email stays a plain address, as
    * before its source was sent: a page already open still reads it.
    */
   async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean }> {
