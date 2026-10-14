@@ -34,8 +34,9 @@ Await each call before the next (or use `transaction`): calls run one at a time.
   name or prefix (`@camelBot mochi roll`, `mochi, roll`, `m!roll`) or replies to its message. A bare `@camelBot hi` is
   the one bot that could answer it (bots with a `message` handler, those in the channel first); of several, the last
   to post in that channel (or the thread's parent), else the first added to the server. Every other bot in the
-  channel still gets the message, with `mentionsBot: false` and `forOtherBot: true`. A bot that answers every message
-  in its channel (a chat bot) skips those, or two of them in one channel both answer everything:
+  channel still gets the message, with `mentionsBot: false` and `forOtherBot: true`. A bot answering messages starts
+  its `message` handler with this, always (another may join later), unless it should see every message (moderation,
+  logging):
 
   ```js
   async message(event, ctx) {
@@ -44,8 +45,8 @@ Await each call before the next (or use `transaction`): calls run one at a time.
   }
   ```
 
-  Under its own app a bot has its own @name, and `forOtherBot` is never set. On either app, `forOtherBot` is absent
-  when the server has only this bot.
+  There each bot's channel messages show its own name and picture, and `ctx.reply` starts with a link to the message
+  (not a Discord reply). Under its own app a bot has its own @name, and `forOtherBot` is never set. On either app, `forOtherBot` is absent when the server has only this bot.
 - **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and the like happen
   when called, and stay done if the handler then throws (or, rarely, its writes can't be saved). Write first, then
   reply, when the reply announces a write ("Saved!"). An event whose save fails isn't run again.

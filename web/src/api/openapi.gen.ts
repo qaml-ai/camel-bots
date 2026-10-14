@@ -1151,7 +1151,7 @@ export interface components {
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
             handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted")[];
             problems: components["schemas"]["Problem"][];
-            /** @description What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it */
+            /** @description What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {

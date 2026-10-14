@@ -19,6 +19,7 @@ import {
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
+import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
@@ -78,11 +79,17 @@ export interface DiscordHostOptions {
   breaker?: BreakerLimits;
   /**
    * Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them), and, as
-   * warnings, what the host did other than asked so the event could go on (an ephemeral reply sent as a DM).
+   * warnings, what the host did other than asked so the event could go on (an ephemeral reply sent as a DM, a persona
+   * Discord refused).
    */
   log?: (message: string, level?: "info" | "warn") => void;
   /** Where a line for the team goes (an interaction's webhook Discord didn't know); default: stderr as JSON. */
   report?: (line: Record<string, unknown>) => void;
+  /**
+   * Webhook personas (personas.ts): a shared-app bot's channel messages in a server with other camel bots go under its
+   * own name and picture. Without them every message is the app's.
+   */
+  personas?: Personas;
 }
 
 /** A new SendLimiter for creates, at MANAGE_LIMITS' rate. */
@@ -148,6 +155,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #breaker: BreakerLimits;
   readonly #log: (message: string, level?: "info" | "warn") => void;
   readonly #report: (line: Record<string, unknown>) => void;
+  readonly #personas: Personas | null;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
   #moderations = 0;
@@ -176,6 +184,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
     this.#report = options.report ?? (line => console.error(JSON.stringify(line)));
+    this.#personas = options.personas ?? null;
   }
 
   /**
@@ -297,6 +306,16 @@ export class DiscordBotHost implements DiscordHost {
     return id;
   }
 
+  /**
+   * The persona the bot posts as in `channel` (personas.ts), or null: as the app. The server is the event's for its
+   * own channel, else worked out only for a bot that shares a server with another camel bot.
+   */
+  async #persona(channel: Snowflake): Promise<Persona | null> {
+    if (!this.#personas) return null;
+    const guild = channel === this.#event.channel ? this.#event.guild : () => this.#guildOf(channel).catch(() => null);
+    return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"));
+  }
+
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
   async reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }> {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
@@ -317,8 +336,17 @@ export class DiscordBotHost implements DiscordHost {
 
     // A message's reply, a reaction's (to the message reacted to) and an edit's (to the message edited).
     if (e.kind === "message" || e.kind === "reaction" || e.kind === "messageEdited") {
+      const nonce = this.#nonce();
+      // As a persona it can't be a Discord reply: a line linking the message answered, and naming its author, instead.
+      const persona = e.guild ? await this.#persona(e.channel) : null;
+      if (persona) {
+        // A reaction's message may be a bot's (the app's, or a webhook's): only a message's or an edit's author is named.
+        const author = e.kind === "reaction" ? null : e.user.id;
+        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce);
+        if (id) { this.#acted = true; return { id }; }
+      }
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
-        body: { ...payload, ...this.#nonce(), message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
+        body: { ...payload, ...nonce, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
       return { id: await this.#record(e.channel, sent) };
     }
@@ -364,7 +392,13 @@ export class DiscordBotHost implements DiscordHost {
     }
     const { files, ...payload } = this.#message(message, false);
     this.#take();
-    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...this.#nonce() }, ...uploading(files) });
+    const nonce = this.#nonce();
+    const persona = await this.#persona(target);
+    if (persona) {
+      const id = await this.#personas!.send(persona, payload, files, nonce.nonce);
+      if (id) { this.#acted = true; return { id }; }
+    }
+    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...nonce }, ...uploading(files) });
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
     return { id };
@@ -381,12 +415,16 @@ export class DiscordBotHost implements DiscordHost {
     const { files, ...payload } = this.#message(message, false);
     const body = editBody(payload);
     this.#take();
+    // A persona's message is its webhook's to change (personas.ts).
+    const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
     try {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
       if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) }));
+      else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files);
       else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body, ...uploading(files) });
       this.#acted = true;
     } catch (error) {
+      if (error instanceof PersonaGone) throw new HostError(error.message);
       // Discord can't turn a layout message back into content: the likeliest 400 for an edit without one.
       if (error instanceof DiscordApiError && error.status === 400 && !isLayout(payload)) {
         throw new HostError(`${error.message}. If that message was sent with \`layout\`, edit it with \`layout\` too: a layout message can't go back to content and embeds`);
@@ -403,11 +441,14 @@ export class DiscordBotHost implements DiscordHost {
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only delete its own messages");
     this.#take();
+    const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
     try {
       if (componentMessage) await this.#viaHook("delete", () => this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false }));
+      else if (webhook) await this.#personas!.delete(webhook, target, messageId);
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
       this.#acted = true;
     } catch (error) {
+      if (error instanceof PersonaGone) throw new HostError(error.message);
       // Already gone (a retried event's delete, or a moderator's): what was asked is done, but not by this run, as far
       // as it can tell (nothing records a delete), so it hasn't acted.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;

@@ -82,13 +82,12 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   (a PNG, JPEG or GIF the person attached, or one you drew). Offer one once for a new bot. Never a look that copies a
   bot, a person or Discord (Discord's rules).
   - The camel app's member is camelBot (camelBot#8972). In a server a look shows within seconds: members, messages
-    (old ones too), replies, the `/` list (its heading stays camelBot), its profile (camelBot#8972 in small print).
-    Without a banner, camelBot's shows; without an About me, just the made-with line. DMs, other servers and Discord's
-    add screen show camelBot (a look is per server). Status and activity are camelBot's, shared.
-  - One look per server: all Camel bots there show the first one added with a look (no choosing). Another bot's look
-    shows where it was added first (`list_installs` says which, why, and `withLook`); clearing its look or removing it
-    from the server changes that. After `set_bot_profile`, say where the look shows, naming servers that show another
-    (its result's `servers`, `notShown`).
+    (old ones too), replies, the `/` list, its profile. Without a banner, camelBot's shows; without an About me, just
+    the made-with line. DMs, other servers and Discord's add screen show camelBot. Status is camelBot's.
+  - The member has one look per server: the first bot added there with one (no choosing; `list_installs` says which
+    and `withLook`); clearing its look or removing it changes that. With 2+ camel-app bots there, each one's messages
+    show its own name and picture (needs Manage Webhooks). After `set_bot_profile`, say where the look shows (its
+    result's `servers`, `notShown`).
   - The name needs Change Nickname there (server admins can change it too); the rest needs none.
   - A DM to camelBot goes to the Camel bot whose message it replies to, else the one they used last, else to you.
 - Camel adds "Made with camelAI · bots.camelai.com" at the end of every bot's About me, on either app: never write it.
@@ -108,6 +107,8 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   (slash commands still work). Once fixed, say so.
 - "It doesn't get my messages" in a channel: `list_installs` first. Not in it: say so; offer to add it (`add_channel`;
   on the camel app, `request_install`). In it already: its role may lack View Channel.
+- Adding a bot that answers messages where another camel-app bot does: say briefly they share one @camelBot, so people
+  talk to each by name or by replying; offer its own channel, or its own Discord app for its own @.
 - A bot posts only in channels it's added to (and the event's). Before publishing one that posts elsewhere (a log or
   panel channel), check it's in each (`list_installs`) or ask to add it. `notAdded` (`list_bots`, `open_bot`, `logs`)
   names one its live code tried: tell them; offer to add it there or change the code.

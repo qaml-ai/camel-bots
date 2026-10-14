@@ -50,8 +50,12 @@ test("a reaction reaches the bots that ask for reactions in its channel (a threa
   // A removal doesn't say who by name or who wrote the message: the ledger does.
   const removed = await routeReaction(directory, APP_USER, "remove", { ...own, member: undefined, message_author_id: undefined }, threads);
   assert.deepEqual(removed.map(e => [e.bot, e.action, e.user]), [["rex1", "remove", { id: ANA, name: "" }]]);
-  // Someone else's message there: nobody's.
-  assert.deepEqual(await routeReaction(directory, APP_USER, "add", { ...own, message_author_id: ANA }, threads), []);
+  // rex's persona's message (personas.ts): its author is the app's webhook, and the ledger says it's rex's.
+  await directory.recordSent("rex1", "200000000000000099", "900000000000000003");
+  const persona = { ...own, message_id: "900000000000000003", message_author_id: "500000000000000077" };
+  assert.deepEqual((await routeReaction(directory, APP_USER, "add", persona, threads)).map(e => e.bot), ["rex1"]);
+  // Someone else's message there: nobody's (the ledger has only bots' messages).
+  assert.deepEqual(await routeReaction(directory, APP_USER, "add", { ...own, message_id: "900000000000000004", message_author_id: ANA }, threads), []);
 });
 
 test("reactions by the app (a bot's own react) or by other bots, in DMs, or where no bot asks, reach nobody", async () => {

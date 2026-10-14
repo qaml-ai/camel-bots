@@ -3568,7 +3568,7 @@
             }
           },
           "warnings": {
-            "description": "What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it",
+            "description": "What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it",
             "type": "array",
             "items": {
               "type": "string"

@@ -15,7 +15,7 @@ import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, un
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import type { Bots } from "./bots.ts";
+import { crowdWarnings, type Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
@@ -1728,9 +1728,10 @@ export class Builder {
         },
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
-          const { draft, handlers, warnings } = checked!;
+          const { draft, handlers } = checked!;
+          const warnings = [...(checked!.warnings ?? []), ...crowdWarnings(handlers, draft.files, await bots.channelCompany(found.id))];
           const saved = await bots.saveDraft(found.id, draft.files, version);
-          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), handlers, ...(warnings ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
         published: ({ stored }) => stored,
       }),

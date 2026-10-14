@@ -5,7 +5,7 @@
  * no mentions allowed.
  */
 import type { Snowflake } from "../types.ts";
-import { FILE_LIMITS, MessageFlags, checkFiles, type BotDirectory, type DiscordRest } from "../discord/index.ts";
+import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
 import type { StreamTarget } from "./agents.ts";
 
 export const STREAM_LIMITS = Object.freeze({
@@ -56,7 +56,8 @@ const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": 
 /** What a stream has written, as the turn's row keeps it (so another node can go on with it). */
 export interface StreamState {
   target: StreamTarget;
-  messages: Array<{ id: Snowflake; via: "hook" | "channel" }>;
+  /** `webhook`: posted as the bot's persona (src/discord/personas.ts), through that webhook. */
+  messages: Array<{ id: Snowflake; via: "hook" | "channel" | "webhook"; webhook?: Snowflake }>;
   /** Images presented so far, and whether they are attached (once, when the turn finishes). */
   images?: PresentedImage[];
   attached?: boolean;
@@ -73,6 +74,12 @@ export interface TurnStreamOptions {
   interaction?: { applicationId: Snowflake; token: string; until: number };
   /** Keep the state (a new message was written). */
   save: (state: StreamState) => Promise<void>;
+  /**
+   * A shared-app bot's personas (src/discord/personas.ts): in a server with other camel bots its channel messages go
+   * under its own name and picture. `guild`: its channel's server (or how to find it); `replyLine`: what a reply's first message starts with,
+   * as a persona's can't be a Discord reply.
+   */
+  personas?: { sends: Pick<Personas, "persona" | "send" | "edit" | "delete">; guild: Parameters<Personas["persona"]>[1]; replyLine?: string };
   /** A presented image's bytes (its signed link), at most `maxBytes`. */
   download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
   now?: () => number;
@@ -92,6 +99,7 @@ export class TurnStream {
   private lastFlush = 0;
   private flushing: Promise<void> = Promise.resolve();
   private stopped = false;
+  private persona?: Promise<Persona | null>;
 
   constructor(options: TurnStreamOptions) {
     this.options = options;
@@ -207,6 +215,7 @@ export class TurnStream {
           await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
         }
       } else if (first?.via === "channel") await rest.patch(`/channels/${target.channel}/messages/${first.id}`, { body, files: checked });
+      else if (first?.via === "webhook") await this.options.personas!.sends.edit(first.webhook!, target.channel, first.id, { ...body, allowed_mentions: NONE }, checked);
       // The interaction's token has run out (or nothing was written): a message of their own, unless it was private.
       else if (!(target.kind === "interaction" && target.ephemeral)) {
         const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
@@ -272,6 +281,10 @@ export class TurnStream {
           // The token has expired: what it wrote stays as it is.
           if (!hook) continue;
           await rest.patch(`${hook}/messages/${index === 0 ? "@original" : message.id}`, { auth: false, body: { content, allowed_mentions: NONE } });
+        } else if (message.via === "webhook") {
+          // Its webhook deleted: what it wrote stays as it is.
+          await this.options.personas!.sends.edit(message.webhook!, target.channel, message.id, { content: this.withLine(index, content), allowed_mentions: NONE })
+            .catch(error => { if (!(error instanceof PersonaGone)) throw error; });
         } else {
           await rest.patch(`/channels/${target.channel}/messages/${message.id}`, { body: { content, allowed_mentions: NONE } });
         }
@@ -291,13 +304,25 @@ export class TurnStream {
     for (const message of this.state.messages.splice(Math.max(1, pieces.length))) {
       const hook = this.hook;
       if (message.via === "hook" && !hook) continue;
-      await (message.via === "hook" ? rest.delete(`${hook}/messages/${message.id}`, { auth: false }) : rest.delete(`/channels/${target.channel}/messages/${message.id}`)).catch(() => {});
+      await (message.via === "hook" ? rest.delete(`${hook}/messages/${message.id}`, { auth: false })
+        : message.via === "webhook" ? this.options.personas!.sends.delete(message.webhook!, target.channel, message.id)
+        : rest.delete(`/channels/${target.channel}/messages/${message.id}`)).catch(() => {});
     }
     await this.options.save(this.state);
   }
 
-  /** A new message: the interaction's response or a follow-up while its token lasts, else in the channel. */
-  private async post(index: number, content: string): Promise<{ id: Snowflake; via: "hook" | "channel" } | null> {
+  /** A persona's reply's first message's text, with its reply line on top (when it fits). */
+  private withLine(index: number, content: string): string {
+    const line = this.options.personas?.replyLine;
+    if (index !== 0 || !line || this.state.target.kind !== "reply") return content;
+    return asPersonaReply({ content, allowed_mentions: NONE }, line).content ?? content;
+  }
+
+  /**
+   * A new message: the interaction's response or a follow-up while its token lasts, else in the channel (as the bot's
+   * persona, in a server with other camel bots).
+   */
+  private async post(index: number, content: string): Promise<StreamState["messages"][number] | null> {
     const { rest } = this.options;
     const target = this.state.target;
     const body = { content, allowed_mentions: NONE };
@@ -313,6 +338,13 @@ export class TurnStream {
       if (target.ephemeral) return null;
     }
     const first = this.state.messages.length === 0;
+    const personas = this.options.personas;
+    if (personas) {
+      this.persona ??= personas.sends.persona(this.options.bot, personas.guild, target.channel);
+      const persona = await this.persona;
+      const id = persona && await personas.sends.send(persona, { content: this.withLine(index, content), allowed_mentions: NONE });
+      if (persona && id) return { id, via: "webhook", webhook: persona.webhook };
+    }
     const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
       body: { ...body, ...(first && target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) },
     });
