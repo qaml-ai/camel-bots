@@ -34,7 +34,11 @@ async function toConnect(page: Page, mock = "seeded") {
 test("your own app: its token is checked and connected as it's pasted, then its name and picture go to Discord at Create", async ({ page }) => {
   await toConnect(page);
   await expect(page.getByText("You make Brainy in Discord, then paste its token here. About 5 minutes.")).toBeVisible();
-  await expect(page.getByText(/click New Application and name it Brainy/)).toBeVisible();
+  // Each click on Discord's developer site, with the name to give it one Copy away.
+  await expect(page.getByRole("listitem").filter({ hasText: /^Click New Application/ })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Name it Brainy/ })).toBeVisible();
+  await expect(button(page, "Copy name")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Click Reset Token, then Yes, do it!/ })).toBeVisible();
   await expect(button(page, "Continue")).toBeDisabled();
   expect((await server(page)).apps).toEqual([]);
 
@@ -52,11 +56,19 @@ test("your own app: its token is checked and connected as it's pasted, then its 
   const connected = (await server(page)).apps;
   expect(connected.map((app) => [app.id, app.name, app.botId])).toEqual([["1300000000000000042", appName, null]]);
 
-  // It chats, so Message Content matters, and it's off on a new app.
-  await expect(page.getByText(`only reads messages that mention it`)).toBeVisible();
-  await button(page, "Turn it on").click();
-  await expect(page.getByText(`Message Content is on: ${appName} reads every message in its channels.`)).toBeVisible();
+  // The live checks: token and endpoint done; both intents off on a new app. It chats, so Message Content is a warning.
+  const checks = page.locator("[data-slot=app-checks]");
+  const row = (id: string) => checks.locator(`[data-check=${id}]`);
+  await expect(checks).toContainText("3 of 5 set up");
+  await expect(row("presence")).toContainText("Not needed");
+  await expect(row("message-content")).toHaveAttribute("data-state", "warn");
+  await expect(row("message-content")).toContainText("Yours reads what people write, so it needs this.");
+  await row("message-content").getByRole("button", { name: "Turn on" }).click();
+  await expect(row("message-content")).toHaveAttribute("data-state", "ok");
+  await expect(row("message-content")).toContainText(`On: ${appName} can read what people write.`);
   expect((await server(page)).apps[0].messageContent).toBe(true);
+  await row("server-members").getByRole("button", { name: "Turn on" }).click();
+  await expect(checks).toContainText("Everything's set up");
 
   await button(page, "Continue").click();
   await expect(dots(page)).toContainText("Step 4 of 4");
@@ -92,14 +104,16 @@ test("a token Discord refuses says so; Requires OAuth2 Code Grant asks for a cha
   await expect(button(page, "Continue")).toBeDisabled();
 
   await token(page).fill(tokenFor("1300000000000000043", "codeGrantIsOnForThisOneSadly"));
-  await expect(page.getByText(/Requires OAuth2 Code Grant/)).toBeVisible();
+  await expect(page.getByText(/Requires OAuth2 Code Grant is on, so adding \w+ to a server won't work/)).toBeVisible();
+  await expect(page.locator("[data-check=code-grant]")).toHaveAttribute("data-state", "warn");
   await expect(button(page, "Continue anyway")).toBeEnabled();
   // Pasting its token again, after switching it off on Discord.
   await page.getByRole("button", { name: "paste its token again" }).click();
   await expect(token(page)).toBeFocused();
   await token(page).fill(tokenFor("1300000000000000043"));
   await expect(found(page)).toBeVisible();
-  await expect(page.getByText(/Requires OAuth2 Code Grant/)).toHaveCount(0);
+  await expect(page.getByText(/Requires OAuth2 Code Grant is on/)).toHaveCount(0);
+  await expect(page.locator("[data-check=code-grant]")).toHaveAttribute("data-state", "ok");
   await expect(button(page, "Continue")).toBeEnabled();
 });
 
@@ -139,7 +153,7 @@ test("at the limit of 5 apps, only one you connected before works", async ({ pag
   await expect(button(page, "Continue")).toBeDisabled();
   // A new app's token can't be connected.
   await token(page).fill(tokenFor("1300000000000000042"));
-  await expect(page.getByText("You've connected 5 Discord apps, the most one account can have.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^You've connected 5 Discord apps, the most one account can have\. Remove one you don't use/)).toBeVisible();
   await expect(button(page, "Continue")).toBeDisabled();
   await before.getByRole("button", { name: "Lantern" }).click();
   await expect(button(page, "Continue")).toBeEnabled();

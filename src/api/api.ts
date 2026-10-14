@@ -104,6 +104,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
     return config.apps;
   };
+  /**
+   * A step of connecting an own app (checking its token, connecting it), logged as `app_setup` with how it went: `ok`,
+   * or the error's code (invalid_token, not_owner, taken, limit, endpoint, ...), and once it worked the app's flags (its
+   * intents), for the setup funnel. Never the token.
+   */
+  const setupStep = async <T extends { applicationId: string; flags: number }>(step: "check" | "connect", user: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      const done = await run();
+      console.log(JSON.stringify({ type: "app_setup", step, user, outcome: "ok", app: done.applicationId, flags: done.flags }));
+      return done;
+    } catch (error) {
+      const outcome = error instanceof AppError || error instanceof ApiError ? error.code : "error";
+      console.log(JSON.stringify({ type: "app_setup", step, user, outcome }));
+      throw error;
+    }
+  };
   /** An app's view: its install link asks for what its bot needs. */
   const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot, "own") : undefined);
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
@@ -469,11 +485,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/apps/check", async (request, _params, context) => {
     const apps = appsOn(), user = signedIn(context).user.id;
-    const found = await apps.inspect(user, (await body(request, S.AppToken)).token);
+    const found = await setupStep("check", user, async () => apps.inspect(user, (await body(request, S.AppToken)).token));
     return ok(S.AppCheck, checkView(found, apps.interactionsUrl(found.applicationId), !!(await apps.get(user, found.applicationId))));
   });
   // Changes that can rename the app go through Bots: the bot it runs follows its name.
-  route("POST", "/api/apps", async (request, _params, context) => app(await bots.connectApp(signedIn(context).user.id, (await body(request, S.AppToken)).token)));
+  route("POST", "/api/apps", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    return app(await setupStep("connect", user, async () => bots.connectApp(user, (await body(request, S.AppToken)).token)));
+  });
   route("GET", "/api/apps/:app", async (_request, params, context) => app(await appsOn().owned(signedIn(context).user.id, params.app)));
   route("PATCH", "/api/apps/:app", async (request, params, context) => app(await bots.updateApp(signedIn(context).user.id, params.app, await body(request, S.UpdateApp))));
   route("PUT", "/api/apps/:app/token", async (request, params, context) =>
@@ -484,6 +503,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, null)));
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await appsOn().enableServerMembers(signedIn(context).user.id, params.app)));
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
     await bots.removeApp(signedIn(context).user.id, params.app);
@@ -738,6 +758,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/apps/{appId}/client-secret", summary: "Remove the app's client secret: its bot's page picks channels itself", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (until the app needs Discord's privileged-intent review)", response: S.DiscordApp },
+  { method: "POST", path: "/api/apps/{appId}/server-members", summary: "Switch the Server Members intent on (until the app needs Discord's privileged-intent review)", response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },

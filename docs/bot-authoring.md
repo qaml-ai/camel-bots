@@ -26,9 +26,9 @@ Await each call before the next (or use `transaction`): calls run one at a time.
 - Each handler run (a message, a command, a button, a schedule) is one **event**, and all its SQL one unit: saved
   together when the handler returns, none when it throws. `ctx.sql.transaction` is a smaller unit inside it (no
   nesting; one left open is rolled back).
-- Messages reach a bot only with a `message` handler: one of slash commands alone gets no events (nor Activity rows)
-  for its channels' chat, its DMs or replies to it. In its channels it gets every message, so one that should answer
-  only when addressed checks `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM).
+- Messages reach a bot only with a `message` handler (a commands-only bot gets no events, nor Activity rows, for
+  chat, DMs or replies). In its channels it gets every message: one answering only when addressed checks
+  `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM).
 - **Several camel bots in one server (the shared camel app).** They are one Discord user, @camelBot, so an
   @mention alone can't say which: `mentionsBot` is true for one bot only. A message is a bot's when it starts with its
   name or prefix (`@camelBot mochi roll`, `mochi, roll`, `m!roll`) or replies to its message. A bare `@camelBot hi` is
@@ -63,7 +63,7 @@ Await each call before the next (or use `transaction`): calls run one at a time.
 
 ## Rules for your SQL
 
-Each call takes one statement. These are refused, with a message saying why:
+Each call takes one statement. These are refused, saying why:
 
 - **Every table needs a `PRIMARY KEY`**: `id INTEGER PRIMARY KEY` (`AUTOINCREMENT` optional), or a key declared
   `NOT NULL` (`name TEXT PRIMARY KEY NOT NULL`, `PRIMARY KEY (a, b)` with both `NOT NULL`), or `WITHOUT ROWID`. A text
@@ -84,7 +84,7 @@ functions, CTEs. Create tables on first use: `create table if not exists ...`.
 A database holds 100 MB ("The database is full" past it). A statement runs 1 s at most (a write cut off undoes the
 whole event); a query returns 10,000 rows and 4 MB at most (add `LIMIT`, or page with `WHERE id > ?`). An event saves
 16 MB of changes at most (else none). Integers past ±2^53 read back as an error: store them as text. One `ctx` call's
-arguments (a row, a kv value, a message) are 128 KB of JSON at most (a `RangeError`: split it, or send less at once).
+arguments (a row, a kv value, a message) are 128 KB of JSON at most (else a `RangeError`: split it).
 
 ## Errors
 

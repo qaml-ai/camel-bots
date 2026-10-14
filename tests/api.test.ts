@@ -1006,6 +1006,53 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
 /** An API answer's status and error code. */
 const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
 
+test("own-app setup: the token checked, both intents switched on by the app itself, each step logged without the token", { timeout: 60_000 }, async t => {
+  const { apps, call, ana, bo } = await appsNode(t);
+  const logged: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); log(...args); };
+  t.after(() => { console.log = log; });
+  const setup = () => logged.filter(line => line.includes('"type":"app_setup"')).map(line => JSON.parse(line) as Record<string, unknown>);
+
+  // A new app: no privileged intent on yet.
+  const own = apps.add({ username: "Mochi", flags: 0 });
+  const check = await call(ana, "POST", "/api/apps/check", { token: own.token });
+  assert.equal(check.status, 200, JSON.stringify(check.body));
+  assert.deepEqual([check.body.messageContent, check.body.requiresCodeGrant, check.body.connected], [false, false, false]);
+  const connected = await call(ana, "POST", "/api/apps", { token: own.token });
+  assert.equal(connected.status, 200, JSON.stringify(connected.body));
+  assert.deepEqual([connected.body.messageContent, connected.body.serverMembers], [false, false]);
+
+  // Switched on as the portal's switches do: the "limited" flags, set by the app with its own token.
+  const members = await call(ana, "POST", `/api/apps/${own.id}/server-members`);
+  assert.equal(members.status, 200, JSON.stringify(members.body));
+  assert.deepEqual([members.body.messageContent, members.body.serverMembers], [false, true]);
+  assert.equal(own.flags, 1 << 15);
+  const content = await call(ana, "POST", `/api/apps/${own.id}/message-content`);
+  assert.deepEqual([content.body.messageContent, content.body.serverMembers], [true, true]);
+  assert.equal(own.flags, (1 << 15) | (1 << 19));
+  // Switching on what's on already changes nothing; another account can't.
+  assert.equal((await call(ana, "POST", `/api/apps/${own.id}/server-members`)).body.serverMembers, true);
+  assert.equal(own.flags, (1 << 15) | (1 << 19));
+  assert.deepEqual(code(await call(bo, "POST", `/api/apps/${own.id}/server-members`)), [404, "not_found"]);
+
+  // The common failures, each with its own code: a reset token, an app another Discord account owns.
+  const reset = `${own.token.slice(0, -4)}zzzz`;
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps/check", { token: reset })), [400, "invalid_token"]);
+  const theirs = apps.add({ owner: USERS.bo.id });
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: theirs.token })), [403, "not_owner"]);
+
+  assert.deepEqual(setup().map(entry => [entry.step, entry.outcome, entry.app ?? null, entry.user]), [
+    ["check", "ok", own.id, USERS.ana.id],
+    ["connect", "ok", own.id, USERS.ana.id],
+    ["check", "invalid_token", null, USERS.ana.id],
+    ["connect", "not_owner", null, USERS.ana.id],
+  ]);
+  assert.deepEqual(setup().slice(0, 2).map(entry => entry.flags), [0, 0]);
+  const all = logged.join("\n");
+  for (const token of [own.token, reset, theirs.token]) assert.ok(!all.includes(token), "a token in the log");
+});
+
 test("an app deleted on Discord: found when the owner is at the limit, not counted, and removing it frees its bot, code kept", { timeout: 60_000 }, async t => {
   const { node, apps, db, call, create, ana, bo } = await appsNode(t);
   const gone = apps.add({ username: "Admin Abuse" });

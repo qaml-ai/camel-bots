@@ -1,20 +1,24 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, ExternalLink, Info, TriangleAlert } from "lucide-react";
+import { Check, Info, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type DiscordApp } from "@/api";
-import { errorText, storeApp } from "@/api/queries";
+import { errorText, storeApp, useApp } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { AppChecks, CreateAppHelp, SetupStep, TokenHelp } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { MAX_APPS, setupErrorText } from "@/lib/app-setup";
 import { cn } from "@/lib/utils";
 import { AppTag } from "./discord-bits";
 import { StepHead } from "./step-head";
 
-const PORTAL = "https://discord.com/developers/applications";
-/** The most Discord apps one account can connect (the server's MAX_APPS_PER_OWNER). */
-export const MAX_APPS = 5;
+
+/** Checking or connecting failed: Discord refusing the token as the token field says it, anything else in words that say what to click. */
+const setupFailed = (error: unknown): never => {
+  if (error instanceof ApiError && error.code === "invalid_token") throw error;
+  throw new Error(setupErrorText(error));
+};
 /** Mock mode only: a token the pretend Discord accepts. */
 const SAMPLE_TOKEN = import.meta.env.VITE_API === "mock" ? "MTMwMDAwMDAwMDAwMDAwMDA0Mg.GmOcK1.mockSecretPartOfTheTokenDoNotU" : null;
 
@@ -71,7 +75,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
 
   const connect = async (token: string) => {
     const mine = ++round.current;
-    const check = await api.checkAppToken(token);
+    const check = await api.checkAppToken(token).catch(setupFailed);
     if (mine !== round.current) return;
     const runsABot = `${check.name} already runs one of your bots, and one app runs one bot. Use another app, or Camel's app.`;
     if (apps?.some((candidate) => candidate.id === check.id && candidate.botId)) throw new Error(runsABot);
@@ -83,8 +87,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
     try {
       app = await api.connectApp(token);
     } catch (error) {
-      if (error instanceof ApiError && error.code === "limit") throw new Error(`You've connected ${MAX_APPS} Discord apps, the most one account can have.`);
-      throw error;
+      return setupFailed(error);
     }
     storeApp(client, app);
     // Connected before, to a bot: its token is fresh now, but it can't run this one too.
@@ -134,33 +137,13 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
         <Found found={found} reads={reads} onClear={clear} />
       ) : (
         <ol className="mt-1 grid">
-          <Item n={1} state={found ? "done" : "todo"} title="Create an application">
-            <p>
-              In the{" "}
-              <a href={PORTAL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-dc-link hover:underline">
-                Discord Developer Portal
-                <ExternalLink aria-hidden className="size-3" />
-              </a>
-              , click <strong className="text-dc-strong">New Application</strong> and name it <strong className="text-dc-strong">{appName}</strong>.
-            </p>
-          </Item>
-          <Item n={2} state={found ? "done" : "todo"} title="Copy its bot token">
-            <p>
-              Open <strong className="text-dc-strong">Bot</strong> in the side menu, click <strong className="text-dc-strong">Reset Token</strong>, then{" "}
-              <strong className="text-dc-strong">Copy</strong>.
-            </p>
-            <Collapsible>
-              <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                How do I find my token?
-                <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-              </CollapsibleTrigger>
-              <CollapsibleContent className="mt-2 rounded-lg bg-muted px-3.5 py-3 text-sm">
-                It's on your application's <strong className="text-dc-strong">Bot</strong> page. Discord shows a token only once, so Reset Token makes a new one (it may
-                ask for your password or 2FA code). It's a long line of letters and numbers with two dots in it.
-              </CollapsibleContent>
-            </Collapsible>
-          </Item>
-          <Item n={3} state={found && !found.codeGrant ? "done" : "current"} title={found ? "Checked with Discord" : "Paste it here"} last keepBody>
+          <SetupStep n={1} state={found ? "done" : "todo"} title="Create an application">
+            <CreateAppHelp appName={appName} />
+          </SetupStep>
+          <SetupStep n={2} state={found ? "done" : "todo"} title="Copy its bot token">
+            <TokenHelp />
+          </SetupStep>
+          <SetupStep n={3} state={found && !found.codeGrant ? "done" : "current"} title={found ? "Checked with Discord" : "Paste it here"} last keepBody>
             {found ? (
               <Found found={found} reads={reads} onClear={clear} />
             ) : (
@@ -198,7 +181,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
                 ) : null}
               </>
             )}
-          </Item>
+          </SetupStep>
         </ol>
       )}
       <CamelInstead onCamel={onCamel} />
@@ -212,52 +195,14 @@ const CamelInstead = ({ onCamel }: { onCamel: () => void }) => (
   </Button>
 );
 
-/** One of the three steps: a number (a check once done) on a line down to the next. */
-function Item({ n, state, title, last, keepBody, children }: { n: number; state: "done" | "todo" | "current"; title: string; last?: boolean; keepBody?: boolean; children: ReactNode }) {
-  return (
-    <li className={cn("relative flex gap-3.5", !last && "pb-5")}>
-      <span
-        aria-hidden
-        className={cn(
-          "relative z-[1] grid size-7 flex-none place-items-center rounded-full bg-secondary text-[13px] font-bold text-foreground transition-colors",
-          state === "current" && "bg-brand text-white",
-          state === "done" && "bg-dc-green text-white",
-        )}
-      >
-        {state === "done" ? <Check className="size-3.5" strokeWidth={3} /> : n}
-      </span>
-      <div className="grid min-w-0 flex-1 gap-1.5 pt-[3px]">
-        <span className={cn("text-[15px] font-semibold text-dc-strong", state === "done" && "font-medium text-muted-foreground")}>
-          {title}
-          {state === "done" ? <span className="sr-only"> (done)</span> : null}
-        </span>
-        {state !== "done" || keepBody ? <div className="grid min-w-0 gap-2 text-sm text-foreground">{children}</div> : null}
-      </div>
-      {last ? null : <span aria-hidden className={cn("absolute top-8 bottom-1 left-[13.5px] w-px bg-input", state === "done" && "bg-success/50")} />}
-    </li>
-  );
-}
-
 /** The app that was found: its picture and name, and only what applies (Code Grant, Message Content). */
 function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onClear: () => void }) {
   const { app, before, codeGrant } = found;
-  const client = useQueryClient();
-  const [turning, setTurning] = useState(false);
-  const [turnedOn, setTurnedOn] = useState(false);
+  // As the checks below change it (an intent switched on).
+  const live = useApp(app.id).data ?? app;
   // Found (pasted, or picked from before): focus goes to it, so it's read out.
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => card.current?.focus(), []);
-  const turnOn = async () => {
-    setTurning(true);
-    try {
-      storeApp(client, await api.enableMessageContent(app.id));
-      setTurnedOn(true);
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setTurning(false);
-    }
-  };
   return (
     <div className="grid gap-2.5">
       <div
@@ -308,25 +253,7 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
           .
         </p>
       ) : null}
-      {reads && (!app.messageContent || turnedOn) ? (
-        turnedOn ? (
-          <p className="flex items-center gap-1.5 text-sm text-dc-green-text">
-            <Check aria-hidden className="size-3.5 shrink-0" /> Message Content is on: {app.name} reads every message in its channels.
-          </p>
-        ) : (
-          <Notice
-            tone="info"
-            action={
-              <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" disabled={turning} onClick={() => void turnOn()}>
-                Turn it on
-              </Button>
-            }
-          >
-            Discord's <strong className="text-dc-strong">Message Content</strong> setting is off, so {app.name} only reads messages that mention it, reply to it, or are
-            DMs.
-          </Notice>
-        )
-      ) : null}
+      <AppChecks app={live} codeGrant={codeGrant} reads={reads} />
       <Button variant="text-link" className="h-auto justify-self-start p-0 text-[13px] text-dc-link" onClick={onClear}>
         {before ? "Use a different app" : "Use a different token"}
       </Button>

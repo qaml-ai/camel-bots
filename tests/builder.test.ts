@@ -160,7 +160,7 @@ test("the system prompt fits a definition's 32,000 characters: the SDK's types a
 
 test("the builder and its workers are told a bot gets every message in its channels, and to check mentionsBot", () => {
   // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot.
-  const said = /In its channels it gets every message, so one that should answer\s+only when addressed checks `event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
+  const said = /In its channels it gets every message: one answering only when addressed checks\s+`event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
   assert.match(BUILDER_INSTRUCTIONS, said);
   assert.match(WORKER_INSTRUCTIONS, said);
 });
@@ -171,7 +171,7 @@ test("chat bots skip other camel bots' messages, and a second chatting bot in a 
   const rule = /A bot answering messages starts its\s+`message` handler with this \(another may join later\), unless it must see every message \(moderation, logging\)/;
   assert.match(BUILDER_INSTRUCTIONS, rule);
   assert.match(WORKER_INSTRUCTIONS, rule);
-  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: say they share one @camelBot \(people address each by name or reply\); offer its own channel, or its own app for its own @\./);
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: say they share one @camelBot \(people address each by name or reply\); offer its own channel or its own app \(below\)\./);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
@@ -180,6 +180,12 @@ test("the builder never asks for a token or secret in the chat, warns at once wh
   assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
   assert.match(prompt, /A token pasted anyway .*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
   assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
+});
+
+test("the builder offers their own Discord app for a separate @name or a second chatty bot, through the guided setup", () => {
+  const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
+  assert.match(prompt, /Offer their own Discord app when they want a bot with its own @name, or a second bot chatting where one of theirs does: `request_bot_token`; in a DM, link `https:\/\/bots\.camelai\.com\/apps\/new`\./);
+  assert.match(prompt, /`request_bot_token` without `app` connects one of their apps \(`bot` when it's for one\) by a guided setup/);
 });
 
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
