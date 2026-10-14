@@ -20,6 +20,9 @@ const REFUSAL = [
   /\bResponsibleAIPolicyViolation\b/i,
   /(?:"code"\s*:\s*"|\bError Code )content_filter\b/i,
   /stop_reason"?\s*[:=]\s*"?refusal\b/i,
+  // DeepSeek's own API (OpenRouter's deepseek/ models, when it routes to DeepSeek) declining a prompt its moderation
+  // flags: an HTTP 400 whose message is "Content Exists Risk".
+  /\bcontent exists risk\b/i,
 ];
 
 /** Whether a failed turn's error (or its stop reason) is the provider refusing it. */
@@ -30,5 +33,9 @@ export function providerRefusal(error: unknown, stopReason?: unknown): boolean {
   );
 }
 
-/** What the person sees instead of the provider's words. */
-export const REFUSAL_MESSAGE = "camel-builder can't help with that request.";
+/**
+ * What the person sees instead of the provider's words: whose filter it was, and what to do when it's wrong (the filter
+ * judges the words, and a harmless bot idea worded like an attack can trip it).
+ */
+export const REFUSAL_MESSAGE =
+  "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words.";
