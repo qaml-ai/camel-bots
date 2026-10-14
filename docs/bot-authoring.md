@@ -87,7 +87,7 @@ kv value, a message) are 128 KB of JSON at most (a `RangeError`: send less at on
 ## Errors
 
 Storage refuses a call for `quota` (a limit above), `timeout`, `refused` (listed above) or `lost_claim` (the bot
-moved mid-event; nothing saved): the event's outcome says which. Other errors are SQLite's (a typo, a constraint) and
+moved mid-event; nothing saved). Other errors are SQLite's (a typo, a constraint) and
 fail only that statement: catch them to carry on.
 
 ## Threads, channels and history
@@ -110,7 +110,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions(c.id, { user }, { deny: ["send"] })` change
   a made channel's people later; its app gives only permissions it has. There, only messages addressing the bot reach
   it (commands and buttons work anywhere).
-- 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
+- 200 live channels per server (50 per category), 10 creates per 20 s (more: go on from `ctx.schedule.at`). A retried
+  create returns the same: store its id.
 - `manageChannels: true`: any channel in its servers. `getChannel`, `editChannel`, `lockChannel`, `hideChannel`,
   `cloneChannel`, `deleteChannel`, `setPermissions` (@everyone: `{ role: event.guild }`). /nuke: clone, then delete.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
