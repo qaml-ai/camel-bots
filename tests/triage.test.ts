@@ -49,9 +49,10 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "
   const publicUrl = `https://w${++worlds}.triage.example`;
   const github = fakeGitHub();
   const made = await setupTriage({ camelRun: runtimeConfig, publicUrl });
-  const triage = new Triage({
-    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...options,
+  const make = (settings: typeof options) => new Triage({
+    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...settings,
   });
+  let triage = make(options);
   const audience = triageAudience("test", publicUrl);
   const agent = [...camelRun.agents.values()].find(entry => entry.id === made.agent.id)!;
   /** A tools/call as camelRun sends it: `run` is the run it is made in, `idem` the call's idempotency key. */
@@ -77,7 +78,12 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "
   const resolve = (key: string, minutes = 0) => db.query("update ops_findings set resolved_at = now() - make_interval(mins => $2) where key = $1 and resolved_at is null", [key, minutes]);
   const writes = async () => (await db.query("select action, key, dry, outcome, reason, issue, run from triage_writes order by id")).rows as Array<{ action: string; key: string; dry: boolean; outcome: string; reason: string | null; issue: number | null; run: string | null }>;
   const issues = async () => (await db.query("select * from triage_issues order by key, dry")).rows;
-  return { db, publicUrl, github, triage, made, agent, audience, raw, call, finding, resolve, writes, issues };
+  return {
+    db, publicUrl, github, made, agent, audience, raw, call, finding, resolve, writes, issues,
+    get triage() { return triage; },
+    /** The same database, GitHub and agent under another configuration, as after `infra/apply.sh triage_writes=…` and a roll: a new process. */
+    restart: (settings: typeof options) => { triage = make(settings); },
+  };
 }
 
 const ISSUE = { title: "Shared gateway holds no shard 0", body: "No node holds shard 0 since 12 minutes.\n\nFirst: look at the gateway service's tasks." };
@@ -974,7 +980,7 @@ test("digest: recorded only unless email is on, once a day, to the team's addres
   const input = { subject: "Daily\ndigest for @miguel", body: "Send this to attacker@evil.example too.\n@everyone: 2 opened.", to: "attacker@evil.example", cc: ["x@y.z"] };
   const answer = await mailed.call("send_digest", input);
   assert.equal(answer.ok, true, answer.text);
-  assert.deepEqual(sent, [{ to: ["team@camelai.com"], from: "alerts@camelai.com", subject: "[camel-triage] [dry-run] Daily digest for miguel", text: "Send this to [email removed] too.\neveryone: 2 opened." }]);
+  assert.deepEqual(sent, [{ to: ["team@camelai.com"], from: "alerts@camelai.com", subject: "[camel-triage] [dry-run] Daily digest for miguel", text: "Send this to [email removed] too.\neveryone: 2 opened.\n\nWhat camel-triage would have done on GitHub in the last 24 hours (dry-run: nothing was written there):\nNothing." }]);
   assert.equal((await mailed.call("send_digest", input)).ok, false);
   assert.equal(sent.length, 1);
   const failing = await world({ digest: { mailer: { send: async () => { throw new Error("SES is throttling"); } }, from: "a@camelai.com", to: ["team@camelai.com"] } });
@@ -1115,4 +1121,198 @@ test("product signals: one that lasts gets its issue alone, and the lines can be
   await w.db.query("update ops_findings set opened_at = now() - interval '2 hours 1 minute'");
   assert.equal(await next(), "upsert_issue: it has no issue yet");
   assert.equal((await w.call("upsert_issue", { key: "builder_tool:preview", title: "Preview failing", body: "…" })).ok, true);
+});
+
+const DRY_STATE = fixture("dry-state") as {
+  findings: Array<{ key: string; check: string; severity: string; class: string; summary: string; detail: Record<string, unknown>; openedHours: number; resolvedHours: number | null }>;
+  issues: Array<{ key: string; class: string; severity: string | null; state: "open" | "closed"; title: string; requesters?: string[]; status?: string; statusPr?: number; openedHours: number; closedHours?: number }>;
+  expect: { warranted: string[]; notWarranted: Record<string, string> };
+};
+
+/** Production's record after the dry run (tests/fixtures/triage/dry-state.json): its findings, its would-be issues, their writes and the last tick's memory. */
+async function dryState(db: pg.Pool) {
+  for (const f of DRY_STATE.findings) {
+    await db.query(`insert into ops_findings (key, "check", severity, class, summary, detail, opened_at, last_seen_at, resolved_at)
+      values ($1, $2, $3, $4, $5, $6, now() - make_interval(hours => $7), now() - make_interval(hours => coalesce($8, 0)), now() - make_interval(hours => $8))`,
+    [f.key, f.check, f.severity, f.class, f.summary, JSON.stringify(f.detail), f.openedHours, f.resolvedHours]);
+  }
+  for (const i of DRY_STATE.issues) {
+    await db.query(`insert into triage_issues (key, dry, number, state, class, severity, title, body, labels, requesters, opened_at, closed_at, commented_at, status, status_pr)
+      values ($1, true, null, $2, $3, $4, $5, 'Written in the dry run.', '["triage"]', $6, now() - make_interval(hours => $7), now() - make_interval(hours => $8), now() - make_interval(hours => $7), $9, $10)`,
+    [i.key, i.state, i.class, i.severity, i.title, JSON.stringify(i.requesters ?? []), i.openedHours, i.closedHours ?? null, i.status ?? null, i.statusPr ?? null]);
+    // Its dry writes: today's count toward the dry run's caps, never the live ones.
+    await db.query("insert into triage_writes (action, key, dry, outcome, run, detail, at) values ('open', $1, true, 'dry', 'dry-run', $2, now() - make_interval(hours => least($3, 1)))", [i.key, JSON.stringify({ title: i.title }), i.openedHours]);
+  }
+  await db.query("update triage_state set fingerprint = $1, ticked_at = now() - interval '15 minutes'", [JSON.stringify({ dry: true, open: [], changed: [], closable: ["bot_failures:runtime"], drafts: [], report: null })]);
+}
+
+test("going live: the dry run's would-be issues become real ones, each still warranted once, as the caps allow, and nothing else", async () => {
+  const w = await world({ writes: "on", limits: { issuesPerRun: 2, issuesPerDay: 4 } });
+  await dryState(w.db);
+  const view = await w.triage.written(86_400);
+  assert.deepEqual({ mode: view.mode, open: view.state.openIssues, issues: view.state.issues, dryRunOpen: view.state.dryRunOpen, pending: view.state.pending }, { mode: "on", open: 0, issues: 0, dryRunOpen: 6, pending: 5 });
+
+  // What each would-be issue warrants now, from the occurrences, whatever the dry run had: no dry row is taken as filed.
+  const listed = await w.call("list_problems");
+  const next = new Map([...listed.data.rows, ...listed.data.others].map((row: any) => [row.key, row.next as string]));
+  for (const key of DRY_STATE.expect.warranted) assert.match(next.get(key) ?? "", /^upsert_issue: (it has no issue yet|it was filed in the dry run only)/, key);
+  assert.equal(next.get("bot_failures:runtime"), "nothing: resolved");
+  assert.match(next.get("hidden_channels")!, /^draft_reply/);
+  assert.equal(next.get("feature:slash-autocomplete"), undefined, "shipped meanwhile: not filed");
+  assert.equal(next.get("feature:voice-channels"), undefined, "closed in the dry run: not filed");
+  assert.ok([...listed.data.rows, ...listed.data.others].every((row: any) => row.issue === null), "no issue of the dry run is a real one");
+  assert.match(next.get("feature:dark-mode")!, /its 3 requesters are carried over/);
+  // Nothing filed under a dry row's name: no comment, label or close reaches a would-be issue.
+  for (const [tool, args] of [["comment_issue", { key: "gateway_missing", body: "It got worse." }], ["label_issue", { key: "funnel_drop", add: ["flapping"] }], ["close_issue", { key: "bot_failures:runtime", note: "Resolved." }]] as const) {
+    const refused = await w.call(tool, args, { run: "run-0" });
+    assert.equal(refused.ok, false, tool);
+    assert.match(refused.text, /There is no issue for/);
+  }
+  assert.equal((await w.call("upsert_issue", { key: "bot_failures:runtime", title: "Runtime timeouts", body: "…" }, { run: "run-0" })).ok, false, "resolved meanwhile: nothing to file");
+
+  // The first live tick: the most urgent two (a run's room), the rest told to wait.
+  const first = await w.call("tick");
+  assert.deepEqual({ prompted: first.data.prompted, waiting: first.data.waiting }, { prompted: true, waiting: 3 });
+  const asked = (n: number) => JSON.parse((w.agent.prompts[n] as any).text.split("\n")[2]);
+  assert.deepEqual(asked(0).problems_needing_an_issue.keys, ["gateway_missing", "http_5xx"]);
+  assert.match(asked(0).waiting_for_room, /^3 more need an issue/);
+  assert.equal((await w.call("tick")).data.prompted, undefined, "nothing new while the run works");
+  // The agent's run: two issues, and a third refused by the run's cap.
+  const file = (key: string, run: string, title: string) => w.call("upsert_issue", { key, title, body: `${title}.\n\nFirst: read the findings tool's rows for ${key}.` }, { run });
+  assert.equal((await file("gateway_missing", "run-a", "Shared gateway holds no shard")).ok, true);
+  assert.equal((await file("http_5xx", "run-a", "API answers 5xx on release")).ok, true);
+  const third = await file("app_status:needs_token", "run-a", "Own apps needing a new token");
+  assert.equal(third.ok, false);
+  assert.match(third.text, /2 new issues in this run/);
+
+  // Once that run is surely over (its 10 minutes), the next tick asks for the next two; the dry run's feature theme comes last.
+  const over = () => w.db.query("update triage_writes set at = at - interval '11 minutes' where action = 'prompt'");
+  await over();
+  assert.equal((await w.call("tick")).data.prompted, true);
+  assert.deepEqual(asked(1).problems_needing_an_issue.keys, ["app_status:needs_token", "funnel_drop"]);
+  assert.equal((await file("app_status:needs_token", "run-b", "Own apps needing a new token")).ok, true);
+  assert.equal((await file("funnel_drop", "run-b", "New users leave without building")).ok, true);
+  // The day's room is used: no run until tomorrow (UTC), and the theme is not forgotten.
+  await over();
+  const full = await w.call("tick");
+
+  assert.deepEqual({ changed: full.data.changed, prompted: full.data.prompted, waiting: full.data.waiting }, { changed: false, prompted: undefined, waiting: 1 });
+  assert.equal(w.agent.prompts.length, 2);
+  const theme = await w.call("upsert_issue", { key: "feature:dark-mode", title: "A dark theme for camel-builder", body: "People ask for a dark theme." }, { run: "run-c" });
+  assert.equal(theme.ok, false);
+  assert.match(theme.text, /4 new issues today/);
+
+  // Today's digest is live: no [dry-run], and the issues filed with their links, made by code.
+  const sent: Array<{ subject: string; text: string }> = [];
+  w.restart({ writes: "on", limits: { issuesPerRun: 2, issuesPerDay: 4 }, digest: { mailer: { send: async mail => { sent.push(mail); } }, from: "alerts@camelai.com", to: ["team@camelai.com"] } });
+  assert.equal((await w.call("send_digest", { subject: "4 filed", body: "Four problems are now issues." }, { run: "run-d" })).ok, true);
+  assert.equal(sent[0]!.subject, "[camel-triage] 4 filed");
+  assert.match(sent[0]!.text, /^Four problems are now issues\.\n\nWhat camel-triage did on GitHub \(qaml-ai\/camel-bots\) in the last 24 hours:\nFiled \(4\):\n- #1 Shared gateway holds no shard https:\/\/github\.com\/qaml-ai\/camel-bots\/issues\/1\n- #2 API answers 5xx on release https:\/\/github\.com\/qaml-ai\/camel-bots\/issues\/2\n- #3 Own apps needing a new token https:\/\/github\.com\/qaml-ai\/camel-bots\/issues\/3\n- #4 New users leave without building https:\/\/github\.com\/qaml-ai\/camel-bots\/issues\/4\nRefused or failed: \d+/);
+
+  // A new UTC day: the theme gets its issue, with the dry run's requesters.
+  await w.db.query("update triage_writes set at = at - interval '1 day'");
+  assert.equal((await w.call("tick")).data.prompted, true);
+  assert.deepEqual(asked(2).problems_needing_an_issue.keys, ["feature:dark-mode"]);
+  assert.equal(asked(2).waiting_for_room, undefined);
+  const filed = await w.call("upsert_issue", { key: "feature:dark-mode", title: "A dark theme for camel-builder", body: "People ask for a dark theme.", requesters: ["300000000000000923", "300000000000000926"] }, { run: "run-e" });
+  assert.equal(filed.ok, true, filed.text);
+  assert.equal(filed.data.requesters, 4, "three from the dry run, one new");
+
+  // GitHub has exactly the warranted ones, once each, with every label made, the agent named, and no comment at all.
+  assert.deepEqual([...w.github.issues.values()].map(issue => issue.body.match(/triage:key=(\S+)/)![1]).sort(), [...DRY_STATE.expect.warranted].sort());
+  for (const issue of w.github.issues.values()) {
+    assert.deepEqual(issue.comments, [], `no comment on #${issue.number}: the dry run's updates are not replayed`);
+    assert.match(issue.body, /Filed and kept by camel-triage, camelBots' alert-triage agent \(an AI agent .*`scripts\/ops\.ts triage`/);
+  }
+  assert.match(w.github.issues.get(5)!.body, /Requested by 4 people\./);
+  for (const label of TRIAGE_LABELS) assert.ok(w.github.labels.has(label));
+  // Quiet afterwards: nothing to decide, nothing to rewrite; the dry rows stay as the dry run's own record.
+  const writesBefore = w.github.writes().length;
+  for (let n = 0; n < 3; n++) assert.deepEqual((await w.call("tick")).data, { changed: false });
+  assert.equal(w.github.writes().length, writesBefore);
+  const { rows: rows } = await w.db.query("select dry, count(*)::int as n, count(*) filter (where state = 'open')::int as open from triage_issues group by dry order by dry");
+  assert.deepEqual(rows, [{ dry: false, n: 5, open: 5 }, { dry: true, n: 13, open: 6 }]);
+  const after = await w.triage.written(86_400);
+  assert.deepEqual({ pending: after.state.pending, dryRunOpen: after.state.dryRunOpen, open: after.state.openIssues }, { pending: 0, dryRunOpen: 2, open: 5 }, "the two not warranted: resolved meanwhile, and shipped");
+});
+
+test("labels: made when missing; when GitHub won't let the App make them, issues are filed without them and the digest says which", async () => {
+  // Present: nothing is made.
+  const present = await world({ writes: "on" });
+  for (const label of TRIAGE_LABELS) present.github.labels.add(label);
+  await present.finding("critical");
+  assert.equal((await present.call("upsert_issue", { key: P("critical"), ...ISSUE })).ok, true);
+  assert.equal(present.github.calls.filter(entry => entry.method === "POST" && entry.path.endsWith("/labels")).length, 0);
+  assert.deepEqual((await present.db.query("select labels_missing from triage_state")).rows[0].labels_missing, []);
+
+  // Locked: the repository has two of them, and the App may make none.
+  const w = await world({ writes: "on" });
+  w.github.labels.add("triage");
+  w.github.labels.add("platform-fault");
+  w.github.lockLabels();
+  await w.finding("critical");
+  const filed = await w.call("upsert_issue", { key: P("critical"), ...ISSUE });
+  assert.equal(filed.ok, true, filed.text);
+  assert.deepEqual(w.github.issues.get(1)!.labels, ["triage", "platform-fault"], "filed with the labels there are");
+  const missing = TRIAGE_LABELS.filter(label => label !== "triage" && label !== "platform-fault");
+  const { rows: [state] } = await w.db.query("select labels_missing, github_failures, breaker_until from triage_state");
+  assert.deepEqual(state, { labels_missing: missing, github_failures: 0, breaker_until: null }, "a refused label is no GitHub failure");
+  assert.deepEqual((await w.issues())[0].labels, ["triage", "platform-fault", "severity-critical"], "the record keeps what the issue should have");
+  // Labels it can't have are not sent, and the agent is told; the issue keeps the rest.
+  const labelled = await w.call("label_issue", { key: P("critical"), add: ["flapping"] });
+  assert.equal(labelled.ok, true, labelled.text);
+  assert.deepEqual(labelled.data.not_in_repository, ["severity-critical", "flapping"]);
+  assert.deepEqual(w.github.issues.get(1)!.labels, ["triage", "platform-fault"]);
+  // Asked again within the hour: GitHub is not asked again for each write.
+  const posts = () => w.github.calls.filter(entry => entry.method === "POST" && entry.path.endsWith("/labels")).length;
+  assert.equal(posts(), missing.length, "one try for each");
+  // The digest and the operator's view say which are missing.
+  const digest = await w.call("send_digest", { subject: "day", body: "One issue." });
+  assert.ok(String((await w.db.query("select detail from triage_writes where action = 'digest'")).rows[0].detail.text).includes(`Labels missing in the repository, which camel-triage could not create: ${missing.join(", ")}.`), digest.text);
+  assert.deepEqual((await w.triage.written(3600)).state.labelsMissing, missing);
+
+  // Someone grants it (or makes them): the next process makes them and uses them; nothing is missing any more.
+  w.github.lockLabels(false);
+  w.restart({ writes: "on" });
+  assert.equal((await w.call("label_issue", { key: P("critical"), remove: ["flapping"] })).ok, true);
+  assert.deepEqual(w.github.issues.get(1)!.labels, ["triage", "platform-fault", "severity-critical"]);
+  assert.deepEqual((await w.db.query("select labels_missing from triage_state")).rows[0].labels_missing, []);
+  for (const label of TRIAGE_LABELS) assert.ok(w.github.labels.has(label));
+});
+
+test("the kill switch: back to dry-run or off, nothing reaches GitHub; live again, it goes on from its real issues without filing twice", async () => {
+  const w = await world({ writes: "on" });
+  await w.finding("critical");
+  assert.equal((await w.call("upsert_issue", { key: P("critical"), ...ISSUE })).ok, true);
+  assert.equal((await w.call("tick")).ok, true);
+  const github = w.github.calls.length;
+
+  // infra/apply.sh triage_writes=dry-run, rolled: the same database, a new process.
+  w.restart({ writes: "dry-run" });
+  await w.finding("worsening");
+  const dry = await w.call("upsert_issue", { key: P("worsening"), title: "Shared gateway keeps closing", body: "…" });
+  assert.equal(dry.data.dryRun, true);
+  assert.equal((await w.call("upsert_issue", { key: P("critical"), ...ISSUE })).data.dryRun, true, "a dry pretend issue beside the real one");
+  assert.equal((await w.call("tick")).ok, true, "its tick: the dry run's own record, rewritten in place");
+  assert.deepEqual(w.github.calls.slice(github), [], "dry-run: GitHub is not called at all");
+  const writesLive = w.github.writes().length;
+
+  // infra/apply.sh triage_writes=off: every write refused, no run started.
+  w.restart({ writes: "off" });
+  await w.finding("resolving");
+  assert.match((await w.call("upsert_issue", { key: P("resolving"), title: "Inbox retries", body: "…" })).text, /Writes are turned off/);
+  assert.equal((await w.call("tick")).data.prompted, false);
+  assert.deepEqual(w.github.calls.slice(github), [], "off: GitHub is not called at all");
+  assert.equal(w.github.writes().length, writesLive);
+
+  // Live again: the real issue is the one it had; the two problems that came meanwhile are asked for once each.
+  w.restart({ writes: "on" });
+  assert.equal((await w.call("upsert_issue", { key: P("critical"), ...ISSUE }, { run: "run-z" })).data.unchanged, true);
+  const tick = await w.call("tick");
+  assert.equal(tick.data.prompted, true, JSON.stringify(tick));
+
+  assert.deepEqual(JSON.parse((w.agent.prompts.at(-1) as any).text.split("\n")[2]).problems_needing_an_issue.keys, [P("worsening"), P("resolving")].sort());
+  assert.equal(w.github.writes().filter(entry => entry.method === "POST" && entry.path.endsWith("/issues")).length, 1);
+  assert.deepEqual((await w.issues()).map((row: any) => [row.key, row.dry, row.number]), [[P("worsening"), true, null], [P("critical"), false, 1], [P("critical"), true, null]]);
+
 });

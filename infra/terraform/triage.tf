@@ -9,12 +9,12 @@ variable "triage" {
 }
 
 variable "triage_writes" {
-  description = "What the triage tools write (TRIAGE_WRITES). dry-run: nothing reaches GitHub, each write is recorded as what it would have been. off: every write is refused. Writing for real is not a value yet: it takes a reviewed change here first (docs/operations/triage-agent.md, \"Leaving dry-run\")."
+  description = "What the triage tools write (TRIAGE_WRITES). on: real issues in TRIAGE_REPO as the camel-triage GitHub App, within the caps (docs/operations/triage-agent.md, \"Going live\"). dry-run: nothing reaches GitHub, each write is recorded as what it would have been. off: every write is refused. infra/apply.sh refuses on without triage = true. Then roll the services."
   type        = string
   default     = "dry-run"
   validation {
-    condition     = contains(["dry-run", "off"], var.triage_writes)
-    error_message = "triage_writes is dry-run or off."
+    condition     = contains(["on", "dry-run", "off"], var.triage_writes)
+    error_message = "triage_writes is on, dry-run or off."
   }
 }
 

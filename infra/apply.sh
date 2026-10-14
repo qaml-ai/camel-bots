@@ -73,6 +73,10 @@ fi
 if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.variables.inject_github_app.value' "$plan.json")" != true ]]; then
   echo "!! triage=true without inject_github_app=true: the triage tool server would stay off. Not applying." >&2; exit 1
 fi
+# Real issues only from a server that is on, with the App's credentials (triage=true needs inject_github_app=true, above).
+if [[ "$(jq -r '.variables.triage_writes.value' "$plan.json")" == on && "$(jq -r '.variables.triage.value' "$plan.json")" != true ]]; then
+  echo "!! triage_writes=on without triage=true: nothing would be written. Not applying." >&2; exit 1
+fi
 if [[ "$(jq -r '.variables.triage_alarms.value' "$plan.json")" == true && "$(jq -r '.variables.triage.value' "$plan.json")" != true ]]; then
   echo "!! triage_alarms=true without triage=true: no alarm would be read. Not applying." >&2; exit 1
 fi

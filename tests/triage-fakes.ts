@@ -3,7 +3,9 @@
 // rely on them:
 // - POST /app/installations/:id/access_tokens takes the App's JWT (RS256, signed with its private key, `iss` its id,
 //   not expired, at most ten minutes long) and answers a token good for an hour; every other call takes that token;
-// - an issue's `labels` on create or PATCH replace its labels whole; a label that does not exist is made;
+// - an issue's `labels` on create or PATCH replace its labels whole; a label that does not exist is made, unless
+//   `lockLabels()` was called: then the App may not make labels (POST /labels is a 403, "Resource not accessible by
+//   integration", as GitHub answers a missing permission) and an issue naming one that does not exist is a 422;
 // - GET /issues filters by label, state and `since`, 100 a page; a closed issue has a `state_reason`;
 // - errors are `{ message }`.
 // Every request is recorded (`calls`), with what it carried as authorization (`bearers`), so tests can say what was
@@ -32,6 +34,7 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
   const tokenRequests: any[] = [];
   const faults: Array<{ method: string; path: RegExp; status: number; headers?: Record<string, string> }> = [];
   let next = 1;
+  let locked = false;
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
   const view = (issue: FakeIssue) => ({
@@ -78,7 +81,12 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       for (const name of list) labels.add(name);
       return list;
     };
-    if (rest === "/labels" && method === "GET") return json(200, [...labels].map(name => ({ name })));
+    const unknownLabel = (names: unknown) => locked && Array.isArray(names) && names.some(name => !labels.has(String(name)));
+    if (rest === "/labels" && method === "GET") {
+      const page = Number(url.searchParams.get("page") ?? 1), per = Number(url.searchParams.get("per_page") ?? 30);
+      return json(200, [...labels].slice((page - 1) * per, page * per).map(name => ({ name })));
+    }
+    if (rest === "/labels" && method === "POST" && locked) return json(403, { message: "Resource not accessible by integration" });
     if (rest === "/labels" && method === "POST") {
       if (labels.has(body.name)) return json(422, { message: "Validation Failed" });
       labels.add(body.name);
@@ -93,7 +101,7 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       return json(200, found.slice((page - 1) * 100, page * 100).map(view));
     }
     if (rest === "/issues" && method === "POST") {
-      if (typeof body?.title !== "string" || !body.title) return json(422, { message: "Validation Failed" });
+      if (typeof body?.title !== "string" || !body.title || unknownLabel(body.labels)) return json(422, { message: "Validation Failed" });
       const issue: FakeIssue = { number: next++, state: "open", state_reason: null, title: body.title, body: body.body ?? "", labels: withLabels(body.labels), comments: [], created_at: now, updated_at: now };
       issues.set(issue.number, issue);
       return json(201, view(issue));
@@ -107,6 +115,7 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       return json(201, { id: issue.comments.length, body: body.body });
     }
     if (issue && !one![2] && method === "GET") return json(200, view(issue));
+    if (issue && !one![2] && method === "PATCH" && unknownLabel(body.labels)) return json(422, { message: "Validation Failed" });
     if (issue && !one![2] && method === "PATCH") {
       if (body.title !== undefined) issue.title = body.title;
       if (body.body !== undefined) issue.body = body.body;
@@ -125,6 +134,8 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
     /** Answer the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status: number, headers?: Record<string, string>) => { faults.push({ method, path, status, ...(headers ? { headers } : {}) }); },
     heal: () => { faults.length = 0; },
+    /** The App may no longer make labels (an installation without the permission); `false` lets it again. */
+    lockLabels: (on = true) => { locked = on; },
     /** The writes so far: every call but GETs and token requests. */
     writes: () => calls.filter(call => call.method !== "GET" && !call.path.startsWith("/app/")),
     /** What a person does on github.com. */
