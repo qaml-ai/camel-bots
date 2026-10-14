@@ -31,7 +31,8 @@ import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
-import { REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
+import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
+import { shownReply } from "./reply-text.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -50,6 +51,11 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   /** Questions a card shows (one select each, and a submit button: Discord allows 5 rows), and options per select. */
   questions: 4,
   options: 25,
+  /**
+   * Messages one answer takes at most: past them it is cut, pointing to the web chat (it is asked for 1,500 characters,
+   * and wrote 25-item lists).
+   */
+  answerMessages: 3,
 });
 
 /** What a DM holding a bot token gets back (it never reaches camel-builder). */
@@ -755,6 +761,8 @@ export class BuilderDm {
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
       // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
       download: (image, maxBytes) => this.options.camelRun.download(turn.agent, image, maxBytes),
+      messages: BUILDER_DM_LIMITS.answerMessages,
+      cut: `-# (cut short: the whole answer is in the web chat, ${this.options.publicUrl})`,
     });
   }
 
@@ -834,7 +842,7 @@ export class BuilderDm {
           }
         }
         if (turn.state === "running") {
-          stream!.show(folded.text, folded.status);
+          stream!.show(shownReply(folded.text), folded.status);
           // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
           let record: RequestRecord | null = null;
           if (ending) {
@@ -973,7 +981,7 @@ export class BuilderDm {
     const result = record.outcome?.result;
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
-      await stream.finish(streamed);
+      await stream.finish(shownReply(streamed));
       const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
@@ -981,7 +989,8 @@ export class BuilderDm {
       await this.postCards(turn, shown);
       return;
     }
-    const text = result?.reply || streamed;
+    // As shown: no closing "publish it?" when the Publish card follows (a save), no tables.
+    const text = shownReply(result?.reply || streamed, { publishCard: saved });
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
     const shown = stopped === "spend_limit" || result?.code === "spend_limit"
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }
@@ -991,7 +1000,7 @@ export class BuilderDm {
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
     // An answer may be the image it presented alone.
-    await stream.finish(shown.text || (shown.note || stream.hasImages ? "" : "(no answer)"), shown.note);
+    await stream.finish(shown.text.trim() || (shown.note || stream.hasImages ? "" : NO_ANSWER_MESSAGE), shown.note);
     turn.state = "ended";
     await this.save(turn);
     await this.offerAdd(turn, published);

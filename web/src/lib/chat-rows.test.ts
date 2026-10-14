@@ -1,6 +1,7 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
 import { cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { NO_ANSWER_MESSAGE } from "./refusal";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -97,12 +98,41 @@ describe("the chat's rows", () => {
       ],
       bots,
     );
-    expect(rows.map((row) => row.kind)).toEqual(["day", "user", "builder", "work", "builder"]);
-    const [, , words, work, card] = rows;
-    expect(words).toMatchObject({ grouped: false, blocks: [{ kind: "text", text: "On it." }] });
-    expect(work).toMatchObject({ bot: "mochi", live: false, parts: [{ id: "p1" }, { id: "p2" }] });
+    // "On it." leads to a step: working text, folded into the steps (DeepSeek wrote whole paragraphs of it).
+    expect(rows.map((row) => row.kind)).toEqual(["day", "user", "work", "builder"]);
+    const [, , work, card] = rows;
+    expect(work).toMatchObject({ bot: "mochi", live: false, parts: [{ id: "p1" }, { id: "p2" }], notes: [{ before: 0, text: "On it." }] });
     // After its steps, the builder's message starts again with its header.
     expect(card).toMatchObject({ grouped: false, blocks: [{ kind: "card", card: "approval" }, { kind: "text", text: "Say the word." }] });
+  });
+
+  it("fold working text into the steps, show the answer as Discord would, and say so when a turn ended with nothing", () => {
+    const rows = chatRows(
+      [
+        user("u1", "@mochi add /flip", at),
+        builder("a1", [text("t1", "Let me check the SDK."), tool("p1", "read", { path: "/bot/bot.ts" })], at + 1),
+        builder("a2", [text("t2", "\n\n"), text("t3", "Now saving it."), tool("p2", "bot__save", {}), tool("p3", "bot__check", {})], at + 2),
+        builder("a3", [text("t4", "Done.\n\n\n\n| Command | Does |\n|---|---|\n| /flip | Flips a coin |\n\nWant me to publish it?")], at + 3),
+      ],
+      bots,
+    );
+    expect(rows.map((row) => row.kind)).toEqual(["day", "user", "work", "builder"]);
+    expect(rows[2]).toMatchObject({ parts: [{ id: "p1" }, { id: "p2" }, { id: "p3" }], notes: [{ before: 0, text: "Let me check the SDK." }, { before: 1, text: "Now saving it." }] });
+    // It saved, so the Publish card asks: not its words too. A table is a list.
+    expect(rows[3]).toMatchObject({ blocks: [{ kind: "text", text: "Done.\n\n- **/flip**: Flips a coin" }] });
+
+    // Ended on a step, its only text working text: that text is its answer.
+    const cut = chatRows([user("u1", "fix it", at), builder("a1", [text("t1", "Checking the logs."), tool("p1", "bot__logs", { bot: "b1" })], at + 1)], bots);
+    expect(cut.map((row) => row.kind)).toEqual(["day", "user", "builder", "work"]);
+    expect(cut[2]).toMatchObject({ blocks: [{ kind: "text", text: "Checking the logs." }] });
+    // While it still works, it is working text.
+    expect(chatRows([user("u1", "fix it", at), builder("a1", [text("t1", "Checking the logs."), tool("p1", "bot__logs", { bot: "b1" })], at + 1, true)], bots).map((row) => row.kind)).toEqual(["day", "user", "work"]);
+
+    // Nothing at all (a model declining in silence): said so. Not for a stopped one, nor while it works.
+    const blank = chatRows([user("u1", "make a raid bot", at), builder("a1", [text("t1", "  ")], at + 1)], bots);
+    expect(blank.at(-1)).toMatchObject({ kind: "builder", blocks: [{ kind: "text", text: NO_ANSWER_MESSAGE }] });
+    expect(chatRows([user("u1", "hi", at), { ...builder("a1", [], at + 1), stopReason: "aborted" }], bots).map((row) => row.kind)).toEqual(["day", "user"]);
+    expect(chatRows([user("u1", "hi", at), builder("a1", [], at + 1, true)], bots).map((row) => row.kind)).toEqual(["day", "user"]);
   });
 
   it("show an image the builder drew in its message, after the step that drew it, and its own app's picture as an approval", () => {

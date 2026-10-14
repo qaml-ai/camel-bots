@@ -46,6 +46,12 @@ const FIXED_CHANNEL = "`ctx.discord.send` to a fixed channel id: a bot posts onl
   "server's channel. Use the event's channel, or one a command sets and ctx.kv keeps; before it's published, check the bot is " +
   "added there (list_installs).";
 
+const UNCHECKED_MODERATION = "The bot bans, kicks, times out, purges or changes roles, and nothing checks who asked: as written " +
+  "anyone who can use it can moderate the server. Give each such slash command `requires` (`requires: [\"ban\"]`; Discord " +
+  "hides it from the rest); for a prefix command, a button or a select, check the member first (`ctx.discord.fetchMember` " +
+  "and `listRoles`: a role with the permission, or one the server named staff). Never open moderation to everyone, not even " +
+  "to get round a problem: fix the problem. A filter acting on its own (deleting spam, timing out a raider) needs no check.";
+
 const SECRET_SHAPES: Array<[RegExp, string]> = [
   [/^[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}$/, "a Discord bot token"],
   [/^sk-[A-Za-z0-9_-]{20,}$/, "an API key (sk-…)"],
@@ -243,6 +249,11 @@ const ANSWERS = /\bctx\.(ai|agent|reply|images\.generate)\s*\(|\.discord\.send\s
 /** Calls a filter makes (it deletes, warns or punishes): one that must see every message, mentionsBot or not. */
 const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|kick|addRole|removeRole|dm)\s*\(/;
 
+/** Calls that act on members or wipe messages: whoever triggers them must be allowed to (unless the bot acts on its own). */
+const PUNISHES = /\.discord\.(ban|kick|timeout|unban|addRole|removeRole|setNickname|deleteMessages)\s*\(/;
+/** A check of who asked: a command's `requires`, or a look at the member's roles. */
+const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(/;
+
 /**
  * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its
  * lines listed, then the rule's text. Files that don't parse are the check's problems, not these.
@@ -258,6 +269,12 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
   const handler = handlers.includes("message") ? messageHandler(code) : undefined;
   if (handler && !/\b(mentionsBot|forOtherBot)\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
     hits.unshift({ rule: "mentions", path: handler.path, line: handler.line, text: MENTIONS });
+  }
+  // Moderation nobody's permission guards (a builder once opened prefix bans to everyone as a workaround).
+  const sources = Object.entries(code).filter(([path]) => /\.(ts|mts|js|mjs)$/.test(path));
+  const punishing = sources.map(([path, content]) => ({ path, content, at: content.search(PUNISHES) })).find(file => file.at >= 0);
+  if (punishing && !sources.some(([, content]) => CHECKS_WHO.test(content))) {
+    hits.push({ rule: "unchecked-moderation", path: punishing.path, line: punishing.content.slice(0, punishing.at).split("\n").length, text: UNCHECKED_MODERATION });
   }
   const grouped = new Map<string, { where: string[]; text: string }>();
   for (const { rule, path, line, text } of hits) {

@@ -217,6 +217,23 @@ test("a DM from someone who never signed in: they become a user, and their camel
   assert.equal((await turnOf(prompt.requestId)).state, "ended");
 });
 
+test("a long answer takes 3 messages at most, then points to the web chat; one with nothing in it says so", async () => {
+  dm("fy", "list everything");
+  const prompt = await prompted("fy", "list everything");
+  const before = posts("fy").length;
+  camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: Array.from({ length: 120 }, (_, i) => `- item ${i}: ${"words ".repeat(10)}`).join("\n") });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+  const written = posts("fy").slice(before);
+  assert.equal(written.length, 3, JSON.stringify(written.map(request => request.body.content?.length)));
+  const last = [...edits("fy")].map(request => request.body.content as string).concat(written.map(request => request.body.content as string)).filter(content => content.includes("cut short"));
+  assert.ok(last.some(content => content.endsWith(`-# (cut short: the whole answer is in the web chat, ${publicUrl})`)), JSON.stringify(last));
+
+  dm("fy", "make a raid bot");
+  const silent = await prompted("fy", "make a raid bot");
+  camelRun.end(agentOf("fy")!.id, silent.requestId, { reply: "" });
+  await until(() => [...posts("fy"), ...edits("fy")].some(request => request.body.content === "camel-builder didn't answer that. Try again, or say it another way."), 8000);
+});
+
 test("a picture alone goes to camel-builder with a few words of ours, as camelRun takes no files without text", async () => {
   dm("fy", "", { attachments: [{ id: "2", filename: "sketch.png", url: "https://cdn.discordapp.com/sketch.png", content_type: "image/png", size: 1000 }] });
   const prompt = await prompted("fy", "(sent a picture)");
@@ -503,9 +520,13 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   // The save, as camel-builder's tool records it.
   await db.query("update app_bots set saved_at = now() where bot = $1", [bot.id]);
   camelRun.tool(agent.id, prompt.requestId, "save", {});
-  camelRun.end(agent.id, prompt.requestId, { reply: "Saved tally." });
+  // Its closing "publish it?" is left out: the card asks.
+  camelRun.end(agent.id, prompt.requestId, { reply: "Saved tally.\n\nWant me to publish it?" });
   const isCard = (request: { body: { content?: string } }) => request.body.content?.startsWith("**Publish @tally as version 1?**");
   await until(() => posts("ana").some(isCard), 8000);
+  const shown = [...posts("ana"), ...edits("ana")].map(request => request.body.content);
+  assert.ok(shown.includes("Saved tally."), JSON.stringify(shown));
+  assert.ok(!shown.some(content => /Want me to publish/.test(content ?? "")), JSON.stringify(shown));
   const card = posts("ana").find(isCard)!;
   assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# It isn't live yet. People will be able to use /tally hello once you publish it and add it to a server.\n-# Details: ||`bot.ts` added||");
   assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Publish v1", style: 3, custom_id: `cb:p:${bot.id}` }]);

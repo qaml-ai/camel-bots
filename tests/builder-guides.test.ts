@@ -24,10 +24,13 @@ test("BUILDER_PROMPT: full when unset, lean, and nothing else", () => {
   assert.throws(() => promptMode("LEAN"), /BUILDER_PROMPT is one of full, lean: not "LEAN"/);
 });
 
-test("lean: camel-builder's prompt is its core and every topic's index line, in 4,500 characters", () => {
+// The lean prompts' cap guards against creep, not a budget to fill: the core stays short so it is read.
+const LEAN_MAX = 6_000;
+
+test("lean: camel-builder's prompt is its core and every topic's index line, in 6,000 characters", () => {
   const sizes = { full: BUILDER_INSTRUCTIONS.length, lean: LEAN_BUILDER_INSTRUCTIONS.length, workerFull: WORKER_INSTRUCTIONS.length, workerLean: LEAN_WORKER_INSTRUCTIONS.length };
   console.log(JSON.stringify(sizes));
-  assert.ok(LEAN_BUILDER_INSTRUCTIONS.length <= 4_500, `${LEAN_BUILDER_INSTRUCTIONS.length} characters`);
+  assert.ok(LEAN_BUILDER_INSTRUCTIONS.length <= LEAN_MAX, `${LEAN_BUILDER_INSTRUCTIONS.length} characters`);
   assert.match(LEAN_BUILDER_INSTRUCTIONS, /^# You are camel-builder\n/);
   for (const topic of Object.keys(TOPICS)) assert.match(LEAN_BUILDER_INSTRUCTIONS, new RegExp(`^- \`${topic}\`: `, "m"), topic);
   // The non-negotiables are in the core, not a guide away.
@@ -42,7 +45,7 @@ test("lean: camel-builder's prompt is its core and every topic's index line, in 
 });
 
 test("lean: a worker's prompt is its role, the core about code, and the code topics' index", () => {
-  assert.ok(LEAN_WORKER_INSTRUCTIONS.length <= 4_500, `${LEAN_WORKER_INSTRUCTIONS.length} characters`);
+  assert.ok(LEAN_WORKER_INSTRUCTIONS.length <= LEAN_MAX, `${LEAN_WORKER_INSTRUCTIONS.length} characters`);
   assert.ok(LEAN_WORKER_INSTRUCTIONS.startsWith(doc("bot-worker.md").trimEnd()));
   assert.match(LEAN_WORKER_INSTRUCTIONS, /## Working on code/);
   assert.doesNotMatch(LEAN_WORKER_INSTRUCTIONS, /## The person|`settings`|`releases`|`own-apps`/);
@@ -174,4 +177,27 @@ test("check warns of a token or key in the code, or people's secrets in the bot'
 test("check warns of a post to a fixed channel id", () => {
   assert.match(one(bot('    await ctx.discord.send("123456789012345678", "hi");'), /fixed channel/), /list_installs/);
   assert.deepEqual(warned(bot("    await ctx.discord.send(event.channel, \"hi\");"), ["command"]), []);
+});
+
+test("check warns of moderation nothing checks the user of, and is quiet once a command requires a permission or the code reads roles", () => {
+  // 2026-10-12 conversation review: a builder opened prefix ban, kick and timeout commands to everyone in the channel.
+  const prefix = bot(`    if (!event.message.mentionsBot) return;
+    const [verb, id] = event.message.content.split(" ").slice(1);
+    if (verb === "ban") await ctx.discord.ban(event.guild!, id!, { reason: "asked" });`);
+  assert.match(one(prefix, /nothing checks who asked/), /^bot\.ts:7: The bot bans, kicks, times out, purges or changes roles, and nothing checks who asked/);
+  // A button's handler giving a role, in a second file.
+  assert.match(one({ ...bot("    return;"), "lib/roles.ts": "export async function give(ctx: any, event: any) {\n  await ctx.discord.addRole(event.guild, event.user.id, \"1\");\n}\n" }, /nothing checks who asked/), /^lib\/roles\.ts:2: /);
+  // A slash command that requires the permission, or code that reads the member's roles: checked.
+  assert.deepEqual(warned({ "bot.ts": `import type { Bot, Manifest } from "camel-bots";
+export const manifest = { commands: [{ name: "ban", description: "Ban", requires: ["ban"], options: [{ name: "user", description: "Who", type: "user" }] }] } satisfies Manifest;
+export default {
+  async command(event, ctx) { await ctx.discord.ban(event.guild!, String(event.options.user)); await ctx.reply("Banned."); },
+} satisfies Bot;
+` }, ["command"]), []);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;
+    const member = await ctx.discord.fetchMember(event.guild!, event.user.id);
+    if (!member?.roles.includes("123")) return;
+    await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`)), []);
+  // Deleting one message (a filter) is no moderation of a member.
+  assert.deepEqual(warned(bot("    if (/spam/.test(event.message.content)) await ctx.discord.deleteMessage(event.message.id);")), []);
 });

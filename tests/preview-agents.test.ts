@@ -101,9 +101,10 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   const volume = camelRun.volumes.get(volumeId)!;
   volume.files.set("/bot.ts", { content: Buffer.from(DRAFT), version: ++volume.seq });
 
-  // The builder says something that addresses the bot: its handler sends it to the agent, which starts a turn.
-  const asked = await tool("preview", { bot: "helper", kind: "message", content: "helper, where is order a-1?" });
-  assert.equal(asked.outcome.ok, true, asked.outcome.error);
+  // The builder says something that addresses the bot: its handler sends it to the agent, which starts a turn. The
+  // preview waits for the turn's answer (below).
+  const asking = tool("preview", { bot: "helper", kind: "message", content: "helper, where is order a-1?" });
+  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.prompts.length > 0), 10_000);
   const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
   assert.deepEqual(agent.body.context, { bot: bot.id, agent: "helper", key: PREVIEW_CHANNEL, preview: 1, code: "draft" });
   assert.equal(agent.body.subject, ANA.id);
@@ -143,6 +144,10 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   await until(async () => (await answer()).outcome !== null, 10_000);
   const done = await answer();
   assert.equal(done.outcome.ok, true, done.outcome.error);
+  // The preview that started it returns with its answer, so camel-builder reads what the bot said.
+  const asked = await asking;
+  assert.equal(asked.outcome.ok, true, asked.outcome.error);
+  assert.deepEqual(asked.agentAnswers, [{ agent: "helper", turn: prompt.requestId, answer: "Order A-1 is on its way.\nturn done: 24 characters" }]);
   assert.deepEqual(done.actions.map(action => [action.type, action.message.content]), [["reply", "Order A-1 is on its way."], ["send", "turn done: 24 characters"]]);
   assert.equal(done.costUsd, 0.05);
   assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = $1", [ANA.id])).rows[0].usd), 0.05);
@@ -161,7 +166,10 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
   assert.equal(camelRun.agent(agent.id), undefined);
   assert.equal((await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot.id])).rows[0].n, 0);
-  await tool("preview", { bot: "helper", kind: "message", content: "helper, again?" });
+  // Not waiting: it returns at once, the answer to come in the transcript.
+  const again = await tool("preview", { bot: "helper", kind: "message", content: "helper, again?", waitForAgent: false });
+  assert.equal(again.agentAnswers, undefined);
+  assert.equal(again.actions.filter((action: { type: string }) => action.type === "agent").length, 1);
   const next = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 2)!;
   assert.ok(next && next.id !== agent.id);
 });

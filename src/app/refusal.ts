@@ -36,3 +36,10 @@ export function providerRefusal(error: unknown, stopReason?: unknown): boolean {
  * judges the words, and a harmless bot idea worded like an attack can trip it).
  */
 export const REFUSAL_MESSAGE = "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words.";
+
+/**
+ * What the person sees for a turn that ended with nothing to show (no text, no card, no image): a model declining in
+ * silence looked like the app had broken (one person got 9 blank replies). docs/builder-lean.md asks for a one-line
+ * refusal instead; this is for when it doesn't.
+ */
+export const NO_ANSWER_MESSAGE = "camel-builder didn't answer that. Try again, or say it another way.";

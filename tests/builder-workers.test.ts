@@ -115,6 +115,13 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
   await tool("open_bot", { bot: "dice" });
   assert.equal(mountedAt(asAna.agent), await draftVolume(dice));
 
+  // A stand-in for a task is refused, and no worker gets the bot.
+  for (const task of ["placeholder", " <task> ", "TODO", "..."]) {
+    const refused = await tool("work_on_bot", { bot: "dice", task }, asAna, `call-p-${task.trim()}`);
+    assert.equal(refused.error, true, task);
+    assert.match(refused.value, /not a placeholder/, task);
+  }
+  assert.equal(camelRun.agent(workerKey(publicUrl, dice)), undefined);
   const handed = await tool("work_on_bot", { bot: "dice", task: "Add a /roll d20 command" }, asAna, "call-1");
   assert.equal(handed.error, false, handed.value);
   const directive = handed.result._meta["camelrun/spawn"];

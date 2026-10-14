@@ -21,6 +21,7 @@ import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import type { PreviewAction } from "../app/preview.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { SPEND_LIMITS, recordBuilderSpend } from "../ops/spend.ts";
@@ -153,6 +154,11 @@ const MAX_PROBLEMS = 20;
 const TRANSCRIPT_LIMIT = 50;
 const MAX_VERSIONS = 20;
 const LOG_LENGTH = 500;
+/** A work_on_bot task that is a stand-in for one: too short to say anything, or a placeholder word. */
+const PLACEHOLDER_TASK = /^(?:[\s\S]{0,5}|\W*(?:placeholder|todo|tbd|task|the task|lorem ipsum|<[^>]*>)\W*)$/i;
+/** How long a preview waits for the agent turns it started to answer (within its 120 s), and what of an answer it returns. */
+const AGENT_ANSWER_WAIT_MS = 60_000;
+const AGENT_ANSWER_CHARS = 1_500;
 const KEY = /^[A-Za-z0-9_-]{1,80}$/;
 /** A token request's page, which its url input opens (request_bot_token): `<publicUrl>/connect/<id>`. */
 const CONNECT_PATH = "/connect/";
@@ -529,6 +535,23 @@ export class Builder {
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
     if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
     return value;
+  }
+
+  /**
+   * What the agent turns a preview started (agent.send) answered, waited on together for up to AGENT_ANSWER_WAIT_MS:
+   * camel-builder used to say it hadn't read a new chat bot's first reply (4 people in a week), so the preview brings it.
+   */
+  private async agentAnswers(bot: string, actions: readonly PreviewAction[]) {
+    const started = actions.filter((action): action is Extract<PreviewAction, { type: "agent" }> => action.type === "agent");
+    return Promise.all(started.map(async ({ agent, turn }) => {
+      const answer = await this.config.bots.runs.agentAnswer(bot, turn, AGENT_ANSWER_WAIT_MS);
+      return {
+        agent, turn,
+        ...(answer?.text ? { answer: clip(answer.text, AGENT_ANSWER_CHARS) } : {}),
+        ...(answer?.error ? { error: clip(answer.error, LOG_LENGTH) } : {}),
+        ...(answer?.done ? {} : { stillAnswering: "read the rest with preview_transcript" }),
+      };
+    }));
   }
 
   /**
@@ -1327,7 +1350,8 @@ export class Builder {
    */
   private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string }, context: ToolContext) {
     const task = args.task.trim();
-    if (!task) throw new Error("task: what the worker should do");
+    // A stand-in, not a task ("placeholder" was sent once, and held the bot for the worker's whole run).
+    if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: what the worker should do, in full (what the person asked, and what you know it needs), not a placeholder");
     const found = await this.botFor(caller.owner, args.bot);
     const draft = await this.drafts.volume(found.id);
     const worker = await this.workers.ensure(caller.owner, found.id, draft);
@@ -1736,7 +1760,7 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -1759,6 +1783,7 @@ export class Builder {
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
+          waitForAgent: schema.Optional(schema.Boolean({ description: "When it starts agent turns (agent.send): wait up to 60 s for their answers and return them as agentAnswers (true, the default), or return at once (false)" })),
           attachments: schema.Optional(schema.Array(schema.Object({
             path: schema.String({ description: "A file of yours, under /workspace or /bot" }),
             voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
@@ -1766,7 +1791,7 @@ export class Builder {
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
-        execute: async ({ bot: ref, attachments, ...event }, context) => {
+        execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
           const { owner, agent, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
@@ -1775,8 +1800,9 @@ export class Builder {
             ids.push((await bots.uploadPreviewFile(owner, found.id, { name: file.path.split("/").pop()!, contentType, data, ...(file.voice ? { voiceSeconds: file.voice } : {}) })).id);
           }
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, { draft: await this.drafts.read(found.id), actor: "builder" });
+          const answers = waitForAgent === false ? [] : await this.agentAnswers(found.id, run.actions ?? []);
           return {
-            bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
+            bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
           };

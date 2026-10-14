@@ -82,6 +82,9 @@ export interface TurnStreamOptions {
   personas?: { sends: Pick<Personas, "persona" | "send" | "edit" | "delete">; guild: Parameters<Personas["persona"]>[1]; replyLine?: string };
   /** A presented image's bytes (its signed link), at most `maxBytes`. */
   download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
+  /** Messages the answer may take (STREAM_LIMITS.messages by default), and the line ending the last when it's cut. */
+  messages?: number;
+  cut?: string;
   now?: () => number;
 }
 
@@ -259,10 +262,11 @@ export class TurnStream {
     const body = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
     const pieces = splitMessage(body);
-    if (pieces.length <= STREAM_LIMITS.messages) return pieces;
-    const kept = pieces.slice(0, STREAM_LIMITS.messages);
-    const last = kept[kept.length - 1];
-    kept[kept.length - 1] = `${last.slice(0, STREAM_LIMITS.chunk - 60)}\n-# (cut: the answer is longer than Discord can show)`;
+    const most = this.options.messages ?? STREAM_LIMITS.messages;
+    if (pieces.length <= most) return pieces;
+    const kept = pieces.slice(0, most);
+    const cut = this.options.cut ?? "-# (cut: the answer is longer than Discord can show)";
+    kept[most - 1] = `${kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2)}\n${cut}`;
     return kept;
   }
 
