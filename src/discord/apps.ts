@@ -246,6 +246,9 @@ export const TOKEN_IN_MESSAGE = "That looks like a Discord bot token, so it wasn
  */
 export const TOKEN_RESET_DETAIL = "Discord stopped accepting this app's bot token, so its bot is offline. Discord resets a token when it shows up somewhere public (a Discord message, a public GitHub repo, a paste site), or when someone clicks Reset Token in the Developer Portal. Reset it on the app's Bot page and paste the new token into camel's token card or the app's settings, never into a chat message.";
 
+/** How often an app deleted on Discord is looked up again (`checkDue`). */
+export const DELETED_CHECK_MS = 24 * 3600_000;
+
 /** An app's status detail once it was deleted on Discord (`checkGone`), for its owner and camel-builder. */
 export const APP_DELETED_DETAIL = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it. Remove it from camel bots: that frees its place among your apps, and a bot it ran keeps its code and history and can move to Camel's app or another of your apps.";
 
@@ -652,15 +655,16 @@ export class DiscordApps {
 
   /**
    * Check the apps `checkGone` looks at, due once every `everyMs`, `limit` at a time, oldest check first: those whose
-   * token Discord refused, deleted ones (found again?), and ready ones that run no bot (no gateway checks their
-   * token). A ready app that runs a bot has its token checked by its gateway: refused, it is due at once.
+   * token Discord refused, deleted ones (found again? only once every `deletedEveryMs`, a day: Discord doesn't bring a
+   * deleted app back, so this only undoes a lookup that was wrong), and ready ones that run no bot (no gateway checks
+   * their token). A ready app that runs a bot has its token checked by its gateway: refused, it is due at once.
    */
-  async checkDue({ everyMs, limit }: { everyMs: number; limit: number }): Promise<number> {
+  async checkDue({ everyMs, limit, deletedEveryMs = DELETED_CHECK_MS }: { everyMs: number; limit: number; deletedEveryMs?: number }): Promise<number> {
     const { rows } = await this.#options.db.query<{ application_id: string }>(`
       select a.application_id from discord_apps a
       where a.status <> 'disabled' and (a.status <> 'ready' or not exists (select 1 from discord_bots b where b.app = a.application_id))
-        and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => $1))
-      order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit]);
+        and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => case when a.status = 'deleted' then greatest($1::float8, $3::float8) else $1::float8 end))
+      order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit, deletedEveryMs / 1000]);
     for (const row of rows) await this.checkGone(row.application_id);
     return rows.length;
   }

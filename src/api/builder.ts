@@ -24,7 +24,7 @@ import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { SPEND_LIMITS, recordBuilderSpend } from "../ops/spend.ts";
-import { tokenPageUrl } from "../ops/owner-notices.ts";
+import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -341,18 +341,33 @@ export class Builder {
 
   /**
    * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
-   * messages waiting for them (each taken once: claimTeamMessages), then what they tried in their bots' test channels
-   * (previewNews). `team` is what was taken, for the entrance to show them. Never fails the message: what can't be
-   * read is left out (and a team message left waiting).
+   * messages waiting for them (each taken once: claimTeamMessages), then problems with their bots they may not know
+   * about (appNews), then what they tried in their bots' test channels (previewNews). `team` is what was taken, for
+   * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
+   * waiting).
    */
   async lead(owner: string): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const news = await this.previewNews(owner);
-    const blocks = [...team.map(teamMessageBlock), ...(news ? [news] : [])];
+    const [news, apps] = await Promise.all([this.previewNews(owner), this.appNews(owner)]);
+    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * Problems with the person's bots they may not know about (an own app deleted on Discord or whose token it refused,
+   * a channel a bot can't view: src/ops/owner-notices.ts `appNews`), each told once; null when none, or when it can't
+   * be read (never stops the message).
+   */
+  async appNews(owner: string): Promise<string | null> {
+    try {
+      return await appNews(this.config.db, owner);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "app_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**

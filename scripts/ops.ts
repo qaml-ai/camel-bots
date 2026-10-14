@@ -241,8 +241,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, notices, permissions = [] } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, notices, permissions }, null, 2));
+    const { sending, notices, permissions = [], hidden = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, notices, permissions, hidden }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -263,6 +263,13 @@ const commands: Record<string, () => Promise<void> | void> = {
       email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
     })), 90);
     if (permissions[0]) console.log(`\n--- message (missing permissions, for @${permissions[0].bot.name}) ---\nSubject (email): ${permissions[0].message.subject}\n\n${permissions[0].message.text}`);
+    table(`${hidden.length} bots added to channels their app can't view, due a notice now`, hidden.map((notice: any) => ({
+      user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, since: ago(notice.since),
+      channels: notice.channels.join(", "),
+      dm: notice.dm.state === "would_send" ? `would send; ${notice.dm.reach.likely ? "likely reachable" : "likely NOT reachable"}: ${notice.dm.reach.why}` : `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`,
+      email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
+    })), 90);
+    if (hidden[0]) console.log(`\n--- message (channels it can't view, for @${hidden[0].bot.name}) ---\nSubject (email): ${hidden[0].message.subject}\n\n${hidden[0].message.text}`);
   },
   async heal() {
     if (!dry) die("usage: scripts/ops.ts heal --dry [--since 3d]: phase 0 only lists candidates; nothing is attempted (docs/operations/self-heal.md)");

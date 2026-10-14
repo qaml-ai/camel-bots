@@ -14,10 +14,14 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
 1. Every own app that runs a bot and is down is an **incident** (`app_incidents`, one open per app): `needs_token` (its
    token stopped working), `disabled`, or its gateway `offline` or `reconnecting`. A later reason replaces an earlier one
    (the gateway's 4004 first, then `needs_token`). An app `deleted` on Discord is not down: its owner deleted it, and
-   its bot's page says to remove it; an incident opened while its token was refused closes quietly.
+   its bot's page says to remove it, and camel-builder tells them when they next write to it (below); an incident
+   opened while its token was refused closes quietly. Its gateway isn't connected, and Discord is asked whether it
+   exists again only once a day (`DiscordApps.checkDue`).
 2. Once an incident has lasted **10 minutes**, its owner is told, once per channel:
    - **A DM from the shared camel app.** Discord allows it only when they share a server with camel, or added camel to
-     their apps. A 50007 ("Cannot send messages to this user") is recorded as `unreachable` and not tried again.
+     their apps. A 50007 ("Cannot send messages to this user") or 50278 ("no mutual guilds": they share no server with
+     camel, the usual case for an own app's owner) is recorded as `unreachable` and not tried again. Until 2026-10-14
+     a 50278 was tried three times as `failed`: 32 of 33 offline DMs in the week before failed so.
    - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), to their effective address: one they added
      and confirmed, else the verified address Discord gave us at sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
      in again. It has the DM's text, and HTML in the users' email look (src/api/user-email.ts; `scripts/email-preview.ts`
@@ -62,8 +66,32 @@ the owner of such a bot (`deliverPermissions`), for bots on the camel app and on
 - Owners who turned the notices off ("Tell me when a bot has a problem") aren't told; a `skipped` row records it.
 
 Every attempt is a row in `permission_notices` (bot, user, the channel ids it named, the permission, `via` dm or email,
-result: `pending` while it sends, then `sent`, `unreachable` (50007), `failed` or `skipped`). The watcher's
+result: `pending` while it sends, then `sent`, `unreachable` (50007, 50278), `failed` or `skipped`). The watcher's
 `missing_permissions` finding is unchanged.
+
+## Bots added to channels their app can't view
+
+A bot added to a private channel its app can't view (the gateway sends it obfuscated: src/discord/visibility.ts,
+`discord_hidden_channels`; the watcher's `hidden_channels`) hears nothing there and can't post there, while its slash
+commands still work. The same round tells its owner (`deliverHidden`), for bots on their own app (when ready) and on
+the camel app alike:
+
+- **When**: the channel has been hidden for 10 minutes or more, and the bot is added to it (`discord_bindings`). Paused
+  bots, and bots whose own app isn't ready (it has its own notice), are left out.
+- **What it says**: which channels (up to 3, by name and server when known, else by id), that its role (its own app's
+  name, or camelBot) can't view them, and how someone who manages the server allows View Channel, Send Messages and
+  Read Message History there; or to take the channel off on the bot's page. Text and look: `hiddenNotice`.
+- **How often**, and the ledger: as Missing Permissions, in `permission_notices` with the permission `View Channel`. A
+  bot heard about (for either) in the last 6 hours waits, and a channel named once isn't named again for 7 days.
+
+## camel-builder hears it too
+
+DMs reach few own-app owners (camel shares no server with them) and many have no email, so camel-builder tells them
+when they next write to it (web, DM or the ChatGPT app): `appNews` leads their next message with an `<app-news>` block
+naming each problem that lasted 10 minutes and that it wasn't told of yet: an own app running one of their bots whose
+token Discord refused (each token once), or that was deleted on Discord, and a channel a bot can't view. Each is told
+once (`builder_app_news`, by key). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
+channels' reach).
 
 ## Sending is on by default
 
