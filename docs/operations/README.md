@@ -146,8 +146,9 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+| `BUILDER_PROMPT` | `lean` | What they're told (src/api/guides.ts): `lean`, a short prompt with guides read on demand and `check` warnings; `full` (the default when unset), docs/builder.md and docs/bot-authoring.md whole |
 
-`BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
+`BUILDER_DELEGATE` (workers write every bot, PR #189) is not merged.
 
 **To change one**:
 
