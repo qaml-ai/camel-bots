@@ -189,7 +189,7 @@ unset op
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
-- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `azure/gpt-6-luna`), a camelRun model id: what
+- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
   every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
   it. Unset, camelRun's default. Changing it takes a deploy: `ctx.ai` uses it at once, and each bot's agents move to
   it at their next turn (docs/agents.md).
