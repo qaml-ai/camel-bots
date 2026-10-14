@@ -13,7 +13,7 @@ const footer = (page: Page) => page.locator("main footer");
 /** camelBot's own About me, as demo mode has it. */
 const CAMEL_BIO = "The easiest way to build a full scale Discord bot. Get started bots.camelai.com";
 /** The line Camel adds at the end of every bot's About me (src/shared/made-with.ts). */
-const MADE_WITH = "Made with camelBots · bots.camelai.com";
+const MADE_WITH = "Made with camelAI · bots.camelai.com";
 /** An emoji's choice in the picture picker, as drawn: on the colour picking it gives. */
 const chip = (page: Page, emoji: string) => page.getByRole("radio", { name: `Picture ${emoji}` }).locator("xpath=following-sibling::span");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -395,7 +395,7 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(button(page, "Change the banner")).toBeVisible();
   await expect(banner).toHaveCSS("background-image", /data:image\/png;base64,/);
   await about.fill("Rolls dice for the table.");
-  await expect(profile).toContainText(/Rolls dice for the table\.\s+Made with camelBots/);
+  await expect(profile).toContainText(/Rolls dice for the table\.\s+Made with camelAI/);
   await expect(profile).not.toContainText(CAMEL_BIO);
   // Near the limit, a quiet count.
   await about.fill("x".repeat(140));

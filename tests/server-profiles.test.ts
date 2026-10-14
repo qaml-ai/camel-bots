@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { migrate } from "../src/db.ts";
-import { DiscordRest, MADE_WITH_LINE, PgBotDirectory, ProfileError, ServerProfiles, aboutMeForDiscord, botPermissions, cleanText, identityOf, lookAhead, parseImage, PROFILE_LIMITS, sharedAppPermissions } from "../src/discord/index.ts";
+import { DiscordRest, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PgBotDirectory, ProfileError, ServerProfiles, aboutMeForDiscord, botPermissions, cleanText, identityOf, lookAhead, parseImage, PROFILE_LIMITS, sharedAppPermissions } from "../src/discord/index.ts";
 import { FakeRest, type FakeResponse } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -39,9 +39,11 @@ test("images, names and bios are checked as Discord takes them", () => {
   refused(() => cleanText("x".repeat(191), "bio"), "invalid_request");
   // Room for the made-with line Camel adds at the end: 150 characters, an emoji one.
   assert.equal(cleanText("🎲".repeat(150), "bio"), "🎲".repeat(150));
-  // The line typed (or pasted) by the person is taken off first: it neither counts nor shows twice.
+  // The line typed (or pasted) by the person is taken off first, the one from before too: it neither counts nor shows twice.
   assert.equal(cleanText(`${"x".repeat(150)}\n\n${MADE_WITH_LINE}\n${MADE_WITH_LINE}`, "bio"), "x".repeat(150));
   assert.equal(cleanText(MADE_WITH_LINE, "bio"), null);
+  assert.equal(cleanText(`Rolls dice.\n\n${LEGACY_MADE_WITH_LINES[0]}`, "bio"), "Rolls dice.");
+  assert.equal(cleanText(LEGACY_MADE_WITH_LINES[0]!, "bio"), null);
   assert.throws(() => cleanText("x".repeat(151), "bio"), { message: `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.` });
   for (const name of ["camel", "Camel Builder", "camel-bots", "Discord", "clyde", "MEE6", "Carl-bot", "Dank Memer"]) refused(() => cleanText(name, "displayName"), "known_name");
   assert.equal(cleanText("camelot", "displayName"), "camelot");
@@ -410,6 +412,77 @@ test("the made-with line: servers whose look was set before it get it once after
     // Once: the next start changes nothing.
     await profiles.backfill({ delayMs: 0 });
     assert.equal((await profiles.get(pebble))!.bio, fitted);
+  } finally {
+    await discord.stop();
+  }
+});
+
+test("the line changed (camelBots to camelAI): servers that show the old one get the new one once after the deploy, show as applied meanwhile, and then it settles", { timeout: 60_000 }, async () => {
+  const OLD = LEGACY_MADE_WITH_LINES[0]!;
+  const discord = await new FakeRest().start();
+  const { pool } = await testDatabase();
+  const db = pool();
+  const rest = new DiscordRest({ token: "bot-token", baseUrl: discord.url });
+  const directory = new PgBotDirectory(db);
+  const profiles = new ServerProfiles({ db, rest });
+  discord.handler = req => req.method === "PATCH" && /^\/guilds\/\d+\/members\/@me$/.test(req.path) ? { body: { user: { id: "999" } } } : undefined;
+  const patches = (guild: string) => discord.find("PATCH", `/guilds/${guild}/members/@me`).map(req => req.body);
+  const G3 = "100000000000000013";
+  const dueNow = () => db.query("update guild_bot_profiles set due_at = now() where due_at is not null");
+  const runAll = async () => { await dueNow(); while (await profiles.runDue()) await dueNow(); };
+  try {
+    await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
+    const bot = async (id: string, name: string, guild: string, channel: string) => {
+      await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, ANA]);
+      await directory.createBot({ id, name });
+      await directory.guildInstalled(guild, `Server ${guild.slice(-2)}`);
+      await directory.bind(id, guild, [channel]);
+      return id;
+    };
+    const pebble = await bot("b0000000000000001", "pebble", G1, "200000000000000001");
+    const mochi = await bot("b0000000000000002", "mochi", G2, "200000000000000002");
+    const kit = await bot("b0000000000000003", "kit", G3, "200000000000000003");
+    await profiles.save(pebble, ANA, { displayName: "Pebble", bio: "I keep score." });
+    await profiles.save(mochi, ANA, { displayName: "Mochi" });
+    await profiles.save(kit, ANA, { displayName: "Kit", bio: "Purrs." });
+    await runAll();
+    // As the release before applied them: pebble's bio and mochi's line alone with the old line; kit's with the new one already.
+    const applied = async (guild: string, nick: string, bio: string) =>
+      db.query("update guild_bot_profiles set applied = jsonb_set(applied, '{bio}', to_jsonb($2::text)), due_at = null where guild = $1 and applied->>'nick' = $3", [guild, bio, nick]);
+    await applied(G1, "Pebble", `I keep score.\n\n${OLD}`);
+    await applied(G2, "Mochi", OLD);
+    assert.equal(patches(G3).at(-1)!.bio, `Purrs.\n\n${MADE_WITH_LINE}`);
+    const sent = (guild: string) => patches(guild).length;
+    const before = [sent(G1), sent(G2), sent(G3)];
+
+    // With the old line, a server is applied, not on its way: the same bio either way.
+    assert.deepEqual((await profiles.servers(pebble, ANA)).map(server => server.state), ["applied"]);
+    assert.deepEqual((await profiles.servers(mochi, ANA)).map(server => server.state), ["applied"]);
+
+    // At start: the two with the old line are queued (due later), not the one with the new line.
+    assert.equal(await profiles.backfill({ delayMs: 60_000 }), 2);
+    assert.equal(await profiles.runDue(), 0, "not before then");
+    await runAll();
+    // Each gets its bio again with the new line, and nothing else.
+    assert.deepEqual(patches(G1).slice(before[0]), [{ bio: `I keep score.\n\n${MADE_WITH_LINE}` }]);
+    assert.deepEqual(patches(G2).slice(before[1]), [{ bio: MADE_WITH_LINE }]);
+    assert.equal(sent(G3), before[2]);
+    assert.deepEqual((await profiles.servers(pebble, ANA)).map(server => server.state), ["applied"]);
+    // Then it settles: the next start (and its second look) queues nothing, and nothing is sent.
+    assert.equal(await profiles.backfill(), 0);
+    assert.equal(await profiles.backfill({ delayMs: 0 }), 0);
+    await runAll();
+    assert.deepEqual([sent(G1), sent(G2), sent(G3)], [before[0] + 1, before[1] + 1, before[2]]);
+
+    // A node of the release before, still running in the deploy's overlap, applied a change with its line after the
+    // start's look: the second look sends the new one, once.
+    await applied(G1, "Pebble", `I keep score.\n\n${OLD}`);
+    assert.equal(await profiles.backfill({ delayMs: 0 }), 1);
+    await runAll();
+    assert.deepEqual(patches(G1).at(-1), { bio: `I keep score.\n\n${MADE_WITH_LINE}` });
+    assert.equal(await profiles.backfill({ delayMs: 0 }), 0);
+    // Read back, the bio as written: no line, either one.
+    assert.equal((await profiles.get(pebble))!.bio, "I keep score.");
   } finally {
     await discord.stop();
   }

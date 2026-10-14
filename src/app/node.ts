@@ -13,6 +13,7 @@ import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../d
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
 import { recordUnheard } from "../discord/reach.ts";
+import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
@@ -589,7 +590,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   turns.start();
   builderDm?.start();
   const gatewayShards = config.discord.gateway === false ? "none" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
-  await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways) }, config.node);
+  // `madeWith`: the made-with line this release adds; while a live node says another (or none: a release from before
+  // it said), own apps get the line before (DiscordApps' #madeWithLine).
+  await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways), madeWith: MADE_WITH_LINE }, config.node);
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({

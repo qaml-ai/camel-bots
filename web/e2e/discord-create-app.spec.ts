@@ -141,7 +141,7 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print (the label says
   // why), its own About me with camelBots' line after it, no status of its own, and the message box.
   await expect(stage(page)).toContainText("its profile in this server: camelBot in small print");
-  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelBots\s·\sbots\.camelai\.com\s*Message @brainy/);
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelAI\s·\sbots\.camelai\.com\s*Message @brainy/);
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
   // DMs are with camelBot: a look is per server.
   await tab(page, "DMs").click();
@@ -151,7 +151,7 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await pickCard(page, "Your own app");
   await expect(stage(page)).toHaveAccessibleName("Profile, with your own app");
   await expect(stage(page)).toContainText("its profile everywhere");
-  await expect(stage(page)).toContainText("Made with camelBots · bots.camelai.com");
+  await expect(stage(page)).toContainText("Made with camelAI · bots.camelai.com");
   await expect(stage(page)).toContainText("🎯 Playing trivia");
   await tab(page, "Profile").press("End");
   await expect(stage(page)).toContainText("straight to Brainy");
@@ -181,7 +181,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   // The token, once, in plain words.
   await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once. A token is the key Discord gives you for your app.");
   // The made-with line goes on both apps' About me, so both cells say it.
-  await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelBots” line to its About me.")).toHaveCount(2);
+  await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelAI” line to its About me.")).toHaveCount(2);
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
   await dialog.getByRole("button", { name: "More differences (5)" }).click();

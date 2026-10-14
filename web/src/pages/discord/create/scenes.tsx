@@ -292,7 +292,7 @@ function Chatting(props: SceneProps) {
  * 3. Profile: clicking its name opens its profile in this server. On Camel's app: its picture and name, camelBot's tag
  * (camelBot#8972) with the commands badge in small print, and camelBot's banner, which a look without one of its own
  * shows; no status of its own. On its own app, its own profile everywhere. Either way its About me, then the greyed
- * line camelBots adds after every bot's (AboutMeText, @shared/made-with). Mutual servers and roles are left out.
+ * line Camel adds after every bot's (AboutMeText, @shared/made-with). Mutual servers and roles are left out.
  */
 function Profile(props: SceneProps) {
   const { own, kind, camel } = props;

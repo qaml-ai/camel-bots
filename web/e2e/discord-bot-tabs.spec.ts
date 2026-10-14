@@ -370,8 +370,14 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // Refused: no look made.
   expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
+  // The line from before 2026-10-14, pasted from Discord with the text, isn't part of it: the preview shows the line
+  // once, the new one.
+  await look.getByLabel("About me").fill("Rolls dice for the table.\n\nMade with camelBots · bots.camelai.com");
+  await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelAI/);
+  await expect(look.getByLabel("Preview")).not.toContainText("camelBots");
+  await look.getByLabel("About me").fill("Rolls dice for the table.");
   // The preview follows the About me as it's typed, before Save, with the line under it.
-  await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelBots/);
+  await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelAI/);
   await expect(look.getByRole("alert")).toHaveCount(0);
   await look.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
@@ -379,11 +385,11 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
   // Camel adds the made-with line at the end of the About me: the preview shows it, and a hint under the field says so. 150
   // characters leave it room.
-  await expect(look.getByLabel("Preview")).toContainText("Made with camelBots · bots.camelai.com");
+  await expect(look.getByLabel("Preview")).toContainText("Made with camelAI · bots.camelai.com");
   // Never broken at its "·": non-breaking spaces around it.
-  expect(await look.getByLabel("Preview").getByText(/^Made with camelBots/).textContent()).toBe("Made with camelBots\u00a0·\u00a0bots.camelai.com");
+  expect(await look.getByLabel("Preview").getByText(/^Made with camelAI/).textContent()).toBe("Made with camelAI\u00a0·\u00a0bots.camelai.com");
   await expect(look.getByLabel("About me")).toHaveAttribute("maxlength", "150");
-  await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
   await expect(look.getByLabel("About me")).toHaveValue("Rolls dice for the table.");
   // A look made here takes its picture from above (its emoji, drawn on its colour).
   await expect.poll(lookPicture).toMatch(/^data:image\/png;base64,/);
@@ -499,11 +505,11 @@ test("About me stops at its limit, with a quiet count near it; an own app's writ
   await own.getByRole("button", { name: "More profile options" }).click();
   await expect(own.getByLabel("About me")).toHaveValue(long);
   await expect(own.getByLabel("About me")).toHaveAccessibleDescription(
-    `Too long: ${long.length} of 360 characters. Cut ${long.length - 360} to save. Camel adds “Made with camelBots · bots.camelai.com” after your text.`);
+    `Too long: ${long.length} of 360 characters. Cut ${long.length - 360} to save. Camel adds “Made with camelAI · bots.camelai.com” after your text.`);
   // Save shows, off, until it fits.
   await expect(own.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
   await own.getByLabel("About me").fill("Says hi to new members.");
-  await expect(own.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  await expect(own.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
   await expect(own.getByRole("button", { name: "Save to Discord" })).toBeEnabled();
 });
 
@@ -572,7 +578,7 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await panel.getByLabel("About me").fill("I welcome people.");
   // 360 characters, plus the made-with line Camel adds at the end, as the hint says.
   await expect(panel.getByLabel("About me")).toHaveAttribute("maxlength", "360");
-  await expect(panel.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
+  await expect(panel.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
   await panel.getByLabel("Custom status").fill("👋 Saying hi");
   await panel.getByRole("button", { name: "Save to Discord" }).click();
   await expect(page.getByText("Juniper Three's profile is updated in Discord")).toBeVisible();

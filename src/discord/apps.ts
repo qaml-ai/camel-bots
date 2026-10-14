@@ -24,7 +24,7 @@ import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } f
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
-import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, ownAboutMe } from "../shared/made-with.ts";
+import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, ownAboutMe } from "../shared/made-with.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -166,7 +166,7 @@ export interface AppInspection {
   banner: string | null;
   /** The application's name in the developer portal. */
   appName: string;
-  /** Its About me on Discord, without the made-with line (made-with.ts). */
+  /** Its About me on Discord, without the made-with line, the current one or an earlier one (made-with.ts). */
   description: string;
   publicKey: string;
   flags: number;
@@ -414,7 +414,7 @@ const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.b
 function record(row: Record<string, any>): AppRecord {
   return {
     applicationId: row.application_id, owner: row.owner, botUserId: row.bot_user_id, name: row.name, avatar: row.avatar, banner: row.banner,
-    // The owner's own text, as saved; one a release before this one read back from Discord has the line taken off.
+    // The owner's own text, as saved; one an earlier release read back from Discord has the line taken off (any line).
     description: ownAboutMe(row.description), publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity,
     presenceStatus: row.presence_status ?? "online", activityType: row.activity_type ?? "custom", activityUrl: row.activity_url ?? null, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
@@ -756,7 +756,8 @@ export class DiscordApps {
    * Change what Discord shows: the bot user's name, avatar and banner (PATCH /users/@me), the application's description
    * (PATCH /applications/@me), and its presence: status and activity (the gateway sends it). Discord's refusals (a name taken or changed
    * too often) come back as they are, without retrying. The description Discord gets ends with the made-with line
-   * (made-with.ts); a change to its name, avatar or banner adds the line when Discord's description hasn't it yet.
+   * (made-with.ts); a change to its name, avatar or banner adds the line when Discord's description hasn't it yet, or
+   * has an earlier one.
    */
   async updateProfile(owner: string, applicationId: Snowflake, input: AppProfileInput): Promise<AppRecord> {
     const user: Record<string, unknown> = {};
@@ -799,7 +800,8 @@ export class DiscordApps {
         [applicationId, updated.username, updated.avatar ?? null, updated.banner ?? null]);
     }
     if (description !== undefined) {
-      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp") }, retries: 0 }).catch(fail("About me"));
+      const madeWith = await this.#madeWithLine(applicationId);
+      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp", { madeWith }) }, retries: 0 }).catch(fail("About me"));
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [applicationId, description]);
     } else if (Object.keys(user).length) {
       // Its name, picture or banner saved (the presence alone goes by the gateway: no call for it).
@@ -827,9 +829,10 @@ export class DiscordApps {
   }
 
   /**
-   * Read the app's description from Discord, and send it again with the made-with line when it hasn't it. One too long
-   * for the line (from before it, or written in the developer portal) is never cut: it's the owner's. It stays as it
-   * is, without the line, until they save one that fits (Settings says so).
+   * Read the app's description from Discord, and send it again with the made-with line when it hasn't it (or has an
+   * earlier one: it gets the current one). One too long for the line (from before it, or written in the developer
+   * portal) is never cut: it's the owner's. It stays as it is, without the line, until they save one that fits
+   * (Settings says so).
    */
   async #addMadeWith(rest: DiscordRest, app: AppRecord): Promise<boolean> {
     const shown = (await rest.get<RawApplication>("/applications/@me")).description ?? "";
@@ -838,12 +841,31 @@ export class DiscordApps {
       if (own !== app.description) await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
       return false;
     }
-    const sent = aboutMeForDiscord(own, "ownApp");
+    const sent = aboutMeForDiscord(own, "ownApp", { madeWith: await this.#madeWithLine(app.applicationId) });
     if (shown !== sent) await rest.patch<RawApplication>("/applications/@me", { body: { description: sent }, retries: 0 });
     if (shown !== sent || own !== app.description) {
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
     }
     return shown !== sent;
+  }
+
+  /**
+   * The made-with line an own app's About me gets now. The line changed (camelBots to camelAI, made-with.ts), and a node
+   * of a release from before takes only the old one off what it reads back from Discord: it would show the new one in
+   * the owner's text, save it so, add its own after it (a name saved there), or leave it on an app camel left. So while
+   * such a node is live (a deploy's overlap, or a rollback), the line before goes out, which every node takes off; that
+   * app gets the new one at its next save after. A node says which line it adds as it starts (node_started's
+   * `madeWith`, node.ts): one that hasn't said yet, or whose start ops_events no longer keeps, counts as this release.
+   */
+  async #madeWithLine(applicationId: Snowflake): Promise<string> {
+    const { rows } = await this.#options.db.query<{ older: boolean }>(`
+      select exists (
+        select 1 from nodes n cross join lateral (
+          select e.detail from ops_events e where e.kind = 'node_started' and e.node = n.node order by e.id desc limit 1) started
+        where n.expires_at > now() and started.detail->>'madeWith' is distinct from $1) as older`, [MADE_WITH_LINE]);
+    if (!rows[0]?.older) return MADE_WITH_LINE;
+    console.log(JSON.stringify({ type: "app_made_with_previous_line", app: applicationId }));
+    return LEGACY_MADE_WITH_LINES[0]!;
   }
 
   /**

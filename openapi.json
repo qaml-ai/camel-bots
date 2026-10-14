@@ -4720,7 +4720,7 @@
           },
           "description": {
             "type": "string",
-            "description": "The application's description (its About me), as its owner wrote it: Camel adds \"Made with camelBots · bots.camelai.com\" at its end in Discord"
+            "description": "The application's description (its About me), as its owner wrote it: Camel adds \"Made with camelAI · bots.camelai.com\" at its end in Discord"
           },
           "activity": {
             "nullable": true,
@@ -5124,7 +5124,7 @@
             "maxLength": 1000000
           },
           "description": {
-            "description": "Its About me: it fits 360 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
+            "description": "Its About me: it fits 360 characters, plus \"Made with camelAI · bots.camelai.com\", which Camel adds at the end",
             "type": "string",
             "maxLength": 800
           },
@@ -5173,7 +5173,7 @@
             "maxLength": 64
           },
           "bio": {
-            "description": "Its About me in its servers: it fits 150 characters, plus \"Made with camelBots · bots.camelai.com\", which Camel adds at the end",
+            "description": "Its About me in its servers: it fits 150 characters, plus \"Made with camelAI · bots.camelai.com\", which Camel adds at the end",
             "nullable": true,
             "type": "string",
             "maxLength": 400
