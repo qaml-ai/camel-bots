@@ -91,6 +91,31 @@ test("check warns of a message handler that answers without checking mentionsBot
   assert.match(warning, /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`\. In a channel the bot is added to it gets every message/);
   assert.match(one(bot(`    await ctx.agent(event.channel).send(event.message.content, { stream: true });`), /mentionsBot/), /if \(!event\.message\.mentionsBot\) return;/);
   assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`)), []);
+  // A handler named by the default export, declared apart.
+  assert.match(one({ "bot.ts": 'import type { Bot } from "camel-bots";\nasync function onMessage(event, ctx) {\n  await ctx.reply("hi");\n}\nexport default { message: onMessage } satisfies Bot;\n' }, /mentionsBot/), /^bot\.ts:2: /);
+  // 2026-10-14 eval, herald: the message handler only records the channel; the /remind command answers. Not the handler's.
+  assert.deepEqual(warned({ "bot.ts": `import type { Bot } from "camel-bots";
+export default {
+  async message(event, ctx) {
+    await ctx.kv.set(\`last:\${event.channel}\`, event.at);
+  },
+  async command(event, ctx) {
+    await ctx.schedule.at(\`remind:\${event.user.id}\`, 60_000, { channel: event.channel });
+    await ctx.reply("I'll remind you.");
+  },
+} satisfies Bot;
+` }, ["message", "command"]), []);
+  // 2026-10-14 eval, modbot: a filter deletes and warns on every message it must see; it answers, but isn't a chat bot.
+  assert.deepEqual(warned({ "bot.ts": `import type { Bot } from "camel-bots";
+export default {
+  async message(event, ctx) {
+    if (!/\\bdarn\\b/i.test(event.message.content)) return;
+    await ctx.discord.deleteMessage(event.channel, event.message.id);
+    await ctx.sql.exec("insert into warnings (user, count) values (?, 1) on conflict(user) do update set count = count + 1", event.user.id);
+    await ctx.reply(\`<@\${event.user.id}>, please keep it clean.\`);
+  },
+} satisfies Bot;
+` }), []);
   // No message handler, or one that doesn't answer (a counter): nothing to say.
   assert.deepEqual(warned(bot(`    await ctx.reply("hi");`), ["command"]), []);
   assert.deepEqual(warned(bot(`    await ctx.kv.set("count", 1);`)), []);
@@ -123,6 +148,9 @@ test("check warns of state kept in memory between events", () => {
   assert.match(one(bot('    await ctx.kv.get("x");', "let count = 0;"), /fresh sandbox/), /^bot\.ts:2: `let` at a module's top level/);
   assert.match(one(bot('    await ctx.kv.get("x");', "const cooldowns = new Map<string, number>();"), /fresh sandbox/), /`const cooldowns = new Map<string, number>\(\)`/);
   assert.deepEqual(warned(bot('    await ctx.kv.get("x");', 'const COLORS = ["red", "blue"];\nconst LIMITS = { max: 3 } as const;')), []);
+  // 2026-10-14 eval: a bot with no commands yet declares an empty manifest; an exported const is never state.
+  assert.deepEqual(warned(bot('    await ctx.kv.get("x");', 'export const manifest = {} satisfies Manifest;\nexport const tools = {};')), []);
+  assert.match(one(bot('    await ctx.kv.get("x");', "export let seen = 0;"), /fresh sandbox/), /`let`/);
 });
 
 test("check warns of a token or key in the code, or people's secrets in the bot's data, never repeating it", () => {

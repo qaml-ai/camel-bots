@@ -115,10 +115,13 @@ function fileHits(path: string, content: string): Hit[] {
   const hit = (node: ts.Node, text: string, rule: string) => hits.push({ rule, path, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, text });
   const sqlCalls = new Set<ts.Node>();
 
-  // Top-level state: `let`/`var`, or a `const` holding an empty Map, Set, array or object.
+  // Top-level state: `let`/`var`, or a `const` holding an empty Map, Set, array or object. An exported const is the
+  // bot's to declare (`export const manifest = {} satisfies Manifest`), not state.
   for (const statement of source.statements) {
     const declarations = ts.isVariableStatement(statement) ? statement.declarationList : undefined;
     if (!declarations) continue;
+    const exported = ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
+    if (exported && declarations.flags & ts.NodeFlags.Const) continue;
     if (!(declarations.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let | ts.NodeFlags.Using))) hit(statement, MEMORY("`var`"), "memory");
     else if (declarations.flags & ts.NodeFlags.Let) hit(statement, MEMORY("`let`"), "memory");
     else for (const declaration of declarations.declarations) {
@@ -170,17 +173,48 @@ function fileHits(path: string, content: string): Hit[] {
   return hits;
 }
 
-/** Where a `message` handler is: the first `message(` method or `message:` property. */
-function messageHandlerAt(code: Record<string, string>): { path: string; line: number } | undefined {
+/**
+ * The `message` handler: an object's `message` method or function property (or a function it names, declared in the
+ * same file), its file and line, and its body's text. The first one found.
+ */
+function messageHandler(code: Record<string, string>): { path: string; line: number; body: string } | undefined {
   for (const [path, content] of Object.entries(code)) {
-    const index = content.search(/\b(async\s+)?message\s*(\(|:\s*(async\b|\())/);
-    if (index >= 0) return { path, line: content.slice(0, index).split("\n").length };
+    if (!/\.(ts|mts|js|mjs)$/.test(path)) continue;
+    const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2023, true, /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+    const named = (name: string): ts.Node | undefined => {
+      for (const statement of source.statements) {
+        if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
+        if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) {
+          if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) return declaration.initializer;
+        }
+      }
+      return undefined;
+    };
+    let found: ts.Node | undefined;
+    const visit = (node: ts.Node): void => {
+      if (found) return;
+      if (node.parent && ts.isObjectLiteralExpression(node.parent)) {
+        const name = (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : "";
+        if (name === "message") {
+          if (ts.isMethodDeclaration(node)) found = node;
+          else if (ts.isPropertyAssignment(node)) found = ts.isIdentifier(node.initializer) ? named(node.initializer.text) : node.initializer;
+          else if (ts.isShorthandPropertyAssignment(node)) found = named("message");
+          if (found && !(ts.isMethodDeclaration(found) || ts.isFunctionLike(found) || ts.isFunctionDeclaration(found))) found = undefined;
+          if (found) return;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (found) return { path, line: source.getLineAndCharacterOfPosition(found.getStart(source)).line + 1, body: found.getText(source) };
   }
   return undefined;
 }
 
 /** Calls that answer or spend: a message handler without a mentionsBot check that makes one answers every message. */
 const ANSWERS = /\bctx\.(ai|agent|reply|images\.generate)\s*\(|\.discord\.send\s*\(/;
+/** Calls a filter makes (it deletes, warns or punishes): one that must see every message, mentionsBot or not. */
+const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|kick|addRole|removeRole|dm)\s*\(/;
 
 /**
  * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its
@@ -191,10 +225,11 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
   for (const [path, content] of Object.entries(code)) {
     if (/\.(ts|mts|js|mjs)$/.test(path)) hits.push(...fileHits(path, content));
   }
-  const all = Object.values(code).join("\n");
-  if (handlers.includes("message") && !/\bmentionsBot\b/.test(all) && ANSWERS.test(all)) {
-    const at = messageHandlerAt(code) ?? { path: "bot.ts", line: 1 };
-    hits.unshift({ rule: "mentions", ...at, text: MENTIONS });
+  // The message handler's own body: one that answers, doesn't check mentionsBot, and isn't a filter (deleting, warning,
+  // punishing). One that only records or counts messages answers nothing.
+  const handler = handlers.includes("message") ? messageHandler(code) : undefined;
+  if (handler && !/\bmentionsBot\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
+    hits.unshift({ rule: "mentions", path: handler.path, line: handler.line, text: MENTIONS });
   }
   const grouped = new Map<string, { where: string[]; text: string }>();
   for (const { rule, path, line, text } of hits) {
