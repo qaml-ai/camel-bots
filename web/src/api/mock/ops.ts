@@ -3,21 +3,23 @@ import {
   ApiError, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsFinding,
   type OpsHealth, type OpsHour, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
 } from "../types";
+import { triageOf, triageProblemOf } from "./ops-triage";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
  * screenshots and tests see the same page). The mock's person is on the team only with `?mockOps=team` (this page
  * load); without, they aren't (403), as most people aren't. `fail`: on the team, but every tool fails; `slow`: they
  * take a few seconds; `fresh`: just after a release, before the profiler's first rounds and the servers' first count
- * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet); `busy`: a week like
- * production's, with many bots flagged by the profiler and many more people stuck.
+ * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet; the triage agent in its dry
+ * run); `busy`: a week like production's, with many bots flagged by the profiler and many more people stuck;
+ * `triage-off`: the alert-triage agent off on this node.
  */
 export const opsMode = new URLSearchParams(window.location.search).get("mockOps");
 /** Whether the mock's person is on the team (OPS_MCP_USERS). */
-export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy";
+export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy" || opsMode === "triage-off";
 const fresh = opsMode === "fresh";
 const busy = opsMode === "busy";
-/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers): they answer 404, as a half-done deploy's would. */
+/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage): they answer 404, as a half-done deploy's would. */
 const old = opsMode === "old";
 
 const HOUR = 3_600_000;
@@ -664,6 +666,19 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     blockerDays: (days) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No blockers");
       return blockersOf(from, Math.min(14, days), Date.now()).days;
+    }),
+    triage: () => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No triage");
+      if (opsMode === "triage-off") {
+        return { summary: { mode: "off_on_this_node", note: "The alert-triage agent is off on this node (it needs TRIAGE=on and its GitHub App's credentials: docs/operations/triage-agent.md)" }, rows: [], others: [] };
+      }
+      return triageOf(from.bots, fresh, Date.now());
+    }),
+    triageProblem: (key) => answer((from) => {
+      if (old || opsMode === "triage-off") throw new ApiError(404, old ? "not_found" : "triage_off", "No triage");
+      const found = triageProblemOf(key, from, fresh, Date.now());
+      if (!found) throw new ApiError(404, "not_found", `No triage problem or issue ${key}`);
+      return found;
     }),
     botInsights: (filter = {}) => answer((from) => {
       const rows = fresh

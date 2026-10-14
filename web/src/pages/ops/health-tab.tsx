@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { api, type OpsFinding, type OpsHealth, type OpsSpendBot } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
-import { count, shortAgo, spend } from "@/lib/ops";
+import { CHECKS, CLASS_LABELS, count, shortAgo, spend } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { Meter, Stat } from "./charts";
 import { Card, Figure, OPS_OPTIONS, SectionHead, opsKey } from "./parts";
@@ -15,18 +15,6 @@ import { SpendSection, type SpendView } from "./spend-section";
  */
 
 const FINDINGS_DAYS = 7;
-
-/** The watcher's checks (src/ops/watcher.ts), in plain words. */
-const CHECKS: Record<string, string> = {
-  bot_failures: "Bot events failing", mass_moderation: "A bot moderating many people at once", missing_permissions: "A bot missing Discord permissions",
-  silent_bot: "Bot went quiet", app_status: "Own app needs a fix", app_gateway: "Own app can't connect", app_loop: "Own app keeps reconnecting",
-  gateway: "Shared gateway trouble", gateway_missing: "Shared gateway not running",
-  inbox_backlog: "Events waiting too long", inbox_retries: "Events retried many times", inbox_dropped: "Events given up on", builder_tool: "camel-builder tool errors",
-  builder_turns: "camel-builder replies failed", builder_refusals: "camel-builder blocked by the AI provider", http_5xx: "Server errors",
-  funnel_drop: "New user stuck", builder_budget: "Hit the daily builder budget", slow_drain: "Slow handover on a deploy", camelrun_spend: "camelRun spend",
-  guild_count: "Shared app nearing Discord's server limit", signin_failures: "Sign-in with Discord failing", signups_quiet: "No sign-ups for a while",
-  hidden_channels: "A bot can't see some of its channels", privileged_intents: "Shared app nearing Discord's review line",
-};
 
 function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
   if (health.isError) return null;
@@ -82,10 +70,7 @@ function ReachTile({ summary, loading }: { summary: OpsHealth["summary"] | undef
   );
 }
 
-/** The watcher's classes (src/ops/watcher.ts CHECK_CLASS): who hears of a finding. */
-const CLASS_LABELS: Record<string, string> = { platform_fault: "platform fault", user_fault: "user fault", product_signal: "product signal", quiet: "quiet" };
-
-function FindingClass({ finding }: { finding: OpsFinding }) {
+export function FindingClass({ finding }: { finding: Pick<OpsFinding, "class"> }) {
   return (
     <span className={cn("rounded-full border px-1.5 text-[11px] leading-4", finding.class === "platform_fault" ? "border-dc-red-text/40 text-dc-red-text" : "text-muted-foreground")}>
       {CLASS_LABELS[finding.class] ?? finding.class}
@@ -93,7 +78,7 @@ function FindingClass({ finding }: { finding: OpsFinding }) {
   );
 }
 
-function Severity({ finding }: { finding: OpsFinding }) {
+export function Severity({ finding }: { finding: Pick<OpsFinding, "state" | "severity"> }) {
   if (finding.state === "resolved")
     return (
       <span className="inline-flex items-center gap-1 text-xs text-dc-green-text">

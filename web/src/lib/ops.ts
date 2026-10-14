@@ -1,4 +1,4 @@
-import type { OpsBlocker, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsFailingBot, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsUser } from "@/api";
+import type { OpsBlocker, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsFailingBot, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsTriage, OpsTriageIssue, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
@@ -228,7 +228,7 @@ export interface Sort<K extends string> {
   dir: SortDir;
 }
 /** Text columns sort A to Z first; numbers and times, highest and newest first. */
-const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list", "happened", "problem"];
+const TEXT_KEYS = ["name", "owner", "ref", "runs_on", "own_apps", "apps", "came_from", "kind", "tags", "summary", "language", "app_list", "happened", "problem", "title", "state", "class", "next"];
 export function nextSort<K extends string>(sort: Sort<K>, key: K): Sort<K> {
   return { key, dir: sort.key === key ? (-sort.dir as SortDir) : TEXT_KEYS.includes(key) ? 1 : -1 };
 }
@@ -969,3 +969,98 @@ export const BLOCKER_PARTS = [
   { key: "refusals", label: "Refused by the AI", value: (day: OpsBlockerDay) => day.refusals },
   { key: "reports", label: "Issue reports", value: (day: OpsBlockerDay) => day.reports },
 ] as const;
+
+/** The watcher's checks (src/ops/watcher.ts), in plain words. */
+export const CHECKS: Record<string, string> = {
+  bot_failures: "Bot events failing", mass_moderation: "A bot moderating many people at once", missing_permissions: "A bot missing Discord permissions",
+  silent_bot: "Bot went quiet", app_status: "Own app needs a fix", app_gateway: "Own app can't connect", app_loop: "Own app keeps reconnecting",
+  gateway: "Shared gateway trouble", gateway_missing: "Shared gateway not running",
+  inbox_backlog: "Events waiting too long", inbox_retries: "Events retried many times", inbox_dropped: "Events given up on", builder_tool: "camel-builder tool errors",
+  builder_turns: "camel-builder replies failed", builder_refusals: "camel-builder blocked by the AI provider", http_5xx: "Server errors",
+  funnel_drop: "New user stuck", builder_budget: "Hit the daily builder budget", slow_drain: "Slow handover on a deploy", camelrun_spend: "camelRun spend",
+  guild_count: "Shared app nearing Discord's server limit", signin_failures: "Sign-in with Discord failing", signups_quiet: "No sign-ups for a while",
+  hidden_channels: "A bot can't see some of its channels", privileged_intents: "Shared app nearing Discord's review line",
+};
+/** The watcher's classes (src/ops/watcher.ts CHECK_CLASS): who hears of a finding. The triage agent's themes are `feature`. */
+export const CLASS_LABELS: Record<string, string> = { platform_fault: "platform fault", user_fault: "user fault", product_signal: "product signal", quiet: "quiet", feature: "feature" };
+
+/** A theme the triage agent made from people's reports, not from findings (src/ops/triage-view.ts THEME_KEY). */
+export const isTheme = (key: string) => /^(?:feature|report):/.test(key);
+/** A problem's key in words: its check's ("Bot events failing"), an alarm's name, or a theme's ("Feature: dark mode"). */
+export function problemLabel(key: string, check?: string | null): string {
+  const [kind, rest = ""] = key.split(/:(.*)/s);
+  if (isTheme(key)) return `${kind === "feature" ? "Feature" : "Report"}: ${rest.replaceAll("-", " ")}`;
+  if (kind === "alarm") return `Alarm: ${rest}`;
+  return CHECKS[check ?? kind] ?? check ?? kind;
+}
+
+/** What the triage agent will do next (its `next`: an action, then why), as a short label and the reason. */
+export function nextStep(next: string | null | undefined): { action: string; why: string } {
+  if (!next) return { action: "—", why: "" };
+  const match = /^([a-z_]+)(.*)$/s.exec(next);
+  if (!match) return { action: next, why: "" };
+  const [, verb, after] = match;
+  const colon = after.indexOf(": ");
+  const why = colon >= 0 ? after.slice(colon + 2) : after.replace(/^[\s,]+/, "");
+  const later = /^ in a later run/.test(after);
+  const labels: Record<string, string> = {
+    upsert_issue: after.startsWith(": it is back") ? "Reopen its issue" : after.startsWith(" with new requesters") ? "Add requesters" : "File an issue",
+    comment_issue: "Comment", close_issue: "Close its issue", label_issue: "Label", draft_reply: "Draft replies", draft_requester_note: "Note for requesters",
+    set_status: later ? "Check the code, later" : "Check the code", nothing: "Nothing",
+  };
+  return { action: labels[verb] ?? verb.replaceAll("_", " "), why };
+}
+
+/** Where an issue stands, in a word or two: open, closed (by a person), held by a person's label, filed in the dry run only. */
+export function issueState(issue: OpsTriageIssue | null, dryRunTitle?: string): { label: string; tone?: "ok" | "bad" } {
+  if (!issue) return { label: dryRunTitle ? "Dry run only" : "No issue" };
+  if (issue.held_label) return { label: `Held: ${issue.held_label}` };
+  if (issue.state === "open") return { label: "Open", tone: "bad" };
+  return { label: issue.closed_by ? `Closed by ${issue.closed_by}` : "Closed", tone: "ok" };
+}
+
+/** One row of the Triage tab's tables: a problem (from `rows`) or a theme or older issue (from `others`), flat for sorting. */
+export interface TriageRow {
+  id: string;
+  key: string;
+  /** The key in words (problemLabel): the first column, sorted A to Z. */
+  problem: string;
+  class: string;
+  severity: string | null;
+  /** The issue's title as the agent wrote it, or the dry run's would-be title; "" without one. */
+  title: string;
+  /** issueState's label. */
+  state: string;
+  open: number | null;
+  affected: number | null;
+  oldest_open: string | null;
+  last_seen: string | null;
+  requesters: number | null;
+  next: string;
+  issue: OpsTriageIssue | null;
+  dry_run_title?: string;
+}
+/**
+ * The Triage tab's three lists: problems with an issue (an open one, or closed within the window, the dry run's
+ * would-be ones included), problems without one, and the themes from people's reports. Issues whose findings are gone
+ * go with the problems that have one.
+ */
+export function triageLists(triage: OpsTriage): { filed: TriageRow[]; unfiled: TriageRow[]; themes: TriageRow[] } {
+  const problems = triage.rows.map((row): TriageRow => ({
+    id: row.key, key: row.key, problem: problemLabel(row.key, row.check), class: row.class, severity: row.severity, title: row.issue?.title ?? "", state: issueState(row.issue).label,
+    open: row.open, affected: row.affected, oldest_open: row.oldest_open, last_seen: row.last_seen ?? null, requesters: null, next: row.next, issue: row.issue,
+  }));
+  const others = triage.others.map((row): TriageRow => ({
+    id: row.key, key: row.key, problem: problemLabel(row.key), class: row.class, severity: null, title: row.issue?.title ?? row.dry_run_title ?? "",
+    state: issueState(row.issue, row.dry_run_title).label, open: null, affected: null, oldest_open: null, last_seen: null, requesters: row.requesters ?? null, next: row.next,
+    issue: row.issue, dry_run_title: row.dry_run_title,
+  }));
+  return {
+    filed: [...problems.filter((row) => row.issue), ...others.filter((row) => !isTheme(row.key))],
+    unfiled: problems.filter((row) => !row.issue),
+    themes: others.filter((row) => isTheme(row.key)),
+  };
+}
+/** The triage agent's mode in words; null where it is off on this node (summary.note says why). */
+export const triageMode = (mode: string) =>
+  mode === "off_on_this_node" ? null : mode === "dry-run" ? "Dry run" : mode === "on" ? "Live" : mode === "off" ? "Writes off" : mode;

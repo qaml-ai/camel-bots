@@ -46,7 +46,7 @@ function Link({ children, onClick }: { children: ReactNode; onClick: () => void 
 }
 
 /** A short label in a rounded outline; `title` says it in full. */
-function Chip({ children, title, tone }: { children: ReactNode; title?: string; tone?: "bad" }) {
+export function Chip({ children, title, tone }: { children: ReactNode; title?: string; tone?: "bad" }) {
   return (
     <span title={title} className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 text-[11px] leading-[18px] whitespace-nowrap text-foreground", tone === "bad" && "text-dc-red-text")}>
       {children}
@@ -267,7 +267,7 @@ export function SupportTab({ users, bots, view, setView, onPerson, onBot }: {
 }
 
 /** The latest reports, a few at first: what kind, whose (their row in Usage), its one line, and whether we answered. */
-function Reports({ reports, onPerson }: { reports: OpsReport[]; onPerson: (id: string, team: boolean) => void }) {
+export function Reports({ reports, onPerson }: { reports: OpsReport[]; onPerson: (id: string, team: boolean) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? reports : reports.slice(0, FIRST_REPORTS);
   return (

@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBlocker, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsHour,
-  type OpsServer, type OpsUser,
+  type OpsServer, type OpsTriage, type OpsUser,
 } from "@/api/types";
 import {
   ACTIVITY_RANGES, FAILING, activity, appStatus, blockerTiles, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
-  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, outsideReports, percent, reportKind,
-  runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople, takeaway, tokensLine, uniqueServers, untracked7d,
-  usedIn, userRows, weekChange, windowStart,
+  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, nextSort, nextStep,
+  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople,
+  takeaway, tokensLine, triageLists, triageMode, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -549,5 +549,66 @@ describe("quiet use, once", () => {
     expect(kpis([quietly], [bot({ id: "b", events_7d: 1, quiet_7d: 1 })])).toMatchObject({ activeBots: 1, events: 1 });
     expect(funnel([quietly]).at(-1)!.users).toBe(1);
     expect(growthTiles([quietly], [bot({ id: "b", events_7d: 1, quiet_7d: 1 })], undefined).find((tile) => tile.key === "reached")!.value).toBe(0);
+  });
+});
+
+describe("the triage agent's view", () => {
+  const issue = (fields: Partial<NonNullable<OpsTriage["rows"][number]["issue"]>> = {}) => ({ state: "open", number: 41, url: "https://github.com/o/r/issues/41", title: "A title", labels: ["triage"], opened_at: null, ...fields });
+  const row = (key: string, fields: Partial<OpsTriage["rows"][number]> = {}): OpsTriage["rows"][number] =>
+    ({ key, class: "user_fault", check: key.split(":")[0], severity: "warn", open: 1, affected: 1, occurrences: 1, oldest_open: null, undrafted: 0, issue: null, next: "nothing: resolved", ...fields });
+
+  it("says what the agent will do next in a word or two, then why in its words", () => {
+    expect(nextStep("nothing: its list keeps itself up to date")).toEqual({ action: "Nothing", why: "its list keeps itself up to date" });
+    expect(nextStep("upsert_issue: it has no issue yet")).toEqual({ action: "File an issue", why: "it has no issue yet" });
+    expect(nextStep("upsert_issue: it is back, and reopens its issue").action).toBe("Reopen its issue");
+    expect(nextStep("upsert_issue with new requesters when another report is the same theme")).toEqual({ action: "Add requesters", why: "with new requesters when another report is the same theme" });
+    expect(nextStep("draft_reply for each occurrence without one: below the line for an issue")).toEqual({ action: "Draft replies", why: "below the line for an issue" });
+    expect(nextStep("set_status in a later run: 3 looks at the code a run")).toEqual({ action: "Check the code, later", why: "3 looks at the code a run" });
+    expect(nextStep("draft_requester_note, then close_issue: it shipped")).toEqual({ action: "Note for requesters", why: "it shipped" });
+    expect(nextStep("comment_issue: it materially changed").action).toBe("Comment");
+    expect(nextStep("nothing")).toEqual({ action: "Nothing", why: "" });
+    expect(nextStep("Something new")).toEqual({ action: "Something new", why: "" });
+    expect(nextStep(null).action).toBe("—");
+  });
+
+  it("names a problem by its check, an alarm by its name and a theme by its slug", () => {
+    expect(problemLabel("bot_failures:handler", "bot_failures")).toBe("Bot events failing");
+    expect(problemLabel("alarm:bots-5xx", "aws_alarm")).toBe("Alarm: bots-5xx");
+    expect(problemLabel("feature:dark-mode")).toBe("Feature: dark mode");
+    expect(problemLabel("report:token-refused")).toBe("Report: token refused");
+    expect(problemLabel("new_check:x", "new_check")).toBe("new_check");
+  });
+
+  it("says where an issue stands: open, closed by a person, held by a person's label, or none", () => {
+    expect(issueState(issue())).toEqual({ label: "Open", tone: "bad" });
+    expect(issueState(issue({ state: "closed", closed_by: "a person" }))).toEqual({ label: "Closed by a person", tone: "ok" });
+    expect(issueState(issue({ state: "closed" })).label).toBe("Closed");
+    expect(issueState(issue({ held_label: "by-design" })).label).toBe("Held: by-design");
+    expect(issueState(null).label).toBe("No issue");
+    expect(issueState(null, "Would-be title").label).toBe("Dry run only");
+  });
+
+  it("splits problems with an issue from those without, themes apart; issues whose findings are gone go with the filed", () => {
+    const triage: OpsTriage = {
+      summary: { mode: "on" },
+      rows: [row("bot_failures:handler", { issue: issue(), last_seen: "2026-10-14T10:00:00.000Z" }), row("silent_bot:stopped")],
+      others: [
+        { key: "feature:dark-mode", class: "feature", requesters: 3, issue: issue({ number: 42, title: "Dark mode" }), next: "set_status: it has no status yet" },
+        { key: "report:token", class: "feature", requesters: 1, issue: null, next: "upsert_issue: it was filed in the dry run only", dry_run_title: "Tokens refused" },
+        { key: "app_status:gone", class: "user_fault", issue: issue({ number: 7, state: "open" }), next: "close_issue: its findings are gone" },
+      ],
+    };
+    const { filed, unfiled, themes } = triageLists(triage);
+    expect(filed.map((entry) => [entry.key, entry.title, entry.state, entry.open, entry.last_seen])).toEqual([
+      ["bot_failures:handler", "A title", "Open", 1, "2026-10-14T10:00:00.000Z"], ["app_status:gone", "A title", "Open", null, null],
+    ]);
+    expect(unfiled.map((entry) => [entry.key, entry.problem, entry.state])).toEqual([["silent_bot:stopped", "Bot went quiet", "No issue"]]);
+    expect(themes.map((entry) => [entry.key, entry.title, entry.requesters, entry.state])).toEqual([["feature:dark-mode", "Dark mode", 3, "Open"], ["report:token", "Tokens refused", 1, "Dry run only"]]);
+    // Sorted like the dashboard's other tables: text A to Z first, the newest and largest first otherwise.
+    expect(sortRows(themes, nextSort({ key: "requesters", dir: -1 }, "title")).map((entry) => entry.key)).toEqual(["feature:dark-mode", "report:token"]);
+  });
+
+  it("names the mode, and none where the agent is off on this node", () => {
+    expect([triageMode("on"), triageMode("dry-run"), triageMode("off"), triageMode("off_on_this_node")]).toEqual(["Live", "Dry run", "Writes off", null]);
   });
 });
