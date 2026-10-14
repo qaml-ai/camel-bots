@@ -204,7 +204,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const refusing = await call("message_builder", { message: "Something it won't do" });
   const refused = refusing.structuredContent.builder.requestId;
   camelRun.end(camelRun.agent(agentKey)!.id, refused, { reply: "", error: "This request triggered restrictions on violative cyber content and was blocked." }, { status: "failed" });
-  assert.deepEqual((await call("get_builder_reply", { requestId: refused })).structuredContent.builder, { requestId: refused, status: "failed", error: "camel-builder can't help with that request." });
+  assert.deepEqual((await call("get_builder_reply", { requestId: refused })).structuredContent.builder, { requestId: refused, status: "failed", error: "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words." });
 
   // camel-builder asks a question: the next message answers it, and the run that resumes the turn is followed.
   const asking = call("message_builder", { message: "Make the dice prettier" });

@@ -187,7 +187,7 @@ test("a turn the model provider refused says plainly that camel-builder can't he
   camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "", error: provider }, { status: "failed" });
   await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
   const shown = posts("fy").map(request => contentOf("fy", request).content);
-  assert.ok(shown.some(content => content === "-# camel-builder can't help with that request."), JSON.stringify(shown));
+  assert.ok(shown.some(content => content === "-# camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words."), JSON.stringify(shown));
   assert.ok(!shown.some(content => content.includes("violative") || content.includes("went wrong")));
   assert.equal(agentOf("fy")!.prompts.filter(entry => entry.text === "write me something nasty").length, 1);
 });

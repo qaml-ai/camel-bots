@@ -22,6 +22,9 @@ test("the provider's refusals are known by their words or stop reason", () => {
     "Azure OpenAI API error (400): {\"code\":\"content_filter\",\"status\":400,\"innererror\":{\"code\":\"ResponsibleAIPolicyViolation\",\"content_filter_result\":{\"violence\":{\"filtered\":true,\"severity\":\"medium\"}}}}",
     "400 {\"error\": {\"code\": \"content_filter\", \"param\": \"prompt\"}}",
     "Azure OpenAI API error: Error Code content_filter: The response was filtered",
+    // DeepSeek's moderation (OpenRouter's deepseek/ models routed to DeepSeek): its 400, alone or in OpenRouter's body.
+    "400 Content Exists Risk",
+    "400 {\"error\":{\"message\":\"Provider returned error\",\"code\":400,\"metadata\":{\"raw\":\"{\\\"error\\\":{\\\"message\\\":\\\"Content Exists Risk\\\",\\\"type\\\":\\\"invalid_request_error\\\"}}\",\"provider_name\":\"DeepSeek\"}}}",
   ]) assert.equal(providerRefusal(error), true, error);
   assert.equal(providerRefusal(undefined, "refusal"), true);
 });
@@ -38,6 +41,7 @@ test("anything else is a failure", () => {
     "Azure OpenAI API error (429): Requests to the Responses API have exceeded the rate limit.",
     "Azure OpenAI API error (404): DeploymentNotFound: The API deployment for this resource does not exist.",
     "No azure deployment is configured for azure/gpt-6-luna on this runtime",
+    "400 Provider returned error: the risk of this content is unknown",
     "Azure OpenAI API error (500): {\"code\":\"InternalServerError\",\"content_filter_results\":{\"hate\":{\"filtered\":false}}}",
     "",
   ]) assert.equal(providerRefusal(error), false, error);
