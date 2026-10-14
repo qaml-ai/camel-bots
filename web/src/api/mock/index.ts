@@ -435,6 +435,12 @@ export const mockApi: Api = {
     if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 20 MB at most, as on Discord");
     return mockRuns.upload(file, options);
   },
+  async uploadBuilderFile(file, options) {
+    await latency();
+    if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 20 MB at most, as on Discord");
+    const name = options.name.replace(/[^\w.-]+/g, "_") || "file";
+    return { path: `/workspace/uploads/web/${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}-${name}`, name: options.name, contentType: file.type || "application/octet-stream", size: file.size };
+  },
   // The test data, as a kv table of what the mock bot keeps.
   async previewData(id) {
     await latency();

@@ -6,7 +6,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -98,6 +98,17 @@ export const realApi: Api = {
       throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 20 MB at most, as on Discord." : "The file didn't upload. Try again."));
     }
     return previewFileSchema.parse(await response.json());
+  },
+  async uploadBuilderFile(file, options) {
+    const response = await fetch("/api/builder/files", {
+      method: "POST", credentials: "same-origin", body: file,
+      headers: { "X-Requested-With": "fetch", "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(options.name) },
+    });
+    if (!response.ok) {
+      const value = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 20 MB at most, as on Discord." : "The file didn't upload. Try again."));
+    }
+    return builderFileSchema.parse(await response.json());
   },
   previewData: (id) => json(previewTablesSchema, "GET", `/api/bots/${enc(id)}/preview/data`),
   queryPreviewData: (id, sql) => json(previewQueryResultSchema, "POST", `/api/bots/${enc(id)}/preview/data`, { sql }),

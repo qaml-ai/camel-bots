@@ -8,7 +8,8 @@ export interface BotRef {
   name: string;
 }
 
-const byRef = (bots: readonly BotRef[], ref: unknown): string | null => {
+/** A bot by its id or name (with or without @), as one of these bots' id. */
+export const byRef = (bots: readonly BotRef[], ref: unknown): string | null => {
   if (typeof ref !== "string" || !ref) return null;
   const name = ref.replace(/^@/, "").toLowerCase();
   return bots.find((bot) => bot.id === ref || bot.name.toLowerCase() === name)?.id ?? null;

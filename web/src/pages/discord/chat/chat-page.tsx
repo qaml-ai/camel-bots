@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { Bot, BuilderChat, Me } from "@/api";
+import type { Bot, BuilderChat, BuilderFile, Me } from "@/api";
 import { errorText, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cardPrompt } from "@/lib/cards";
+import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
+import { cardPrompt, typedApprovalOf } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
@@ -148,13 +149,32 @@ export function ChatPage({ me }: { me: Me }) {
   const onMention = useCallback((bot: Bot) => buildInChat({ id: bot.id, name: bot.name }), []);
   const sent = useRef(0);
   const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
-  const send = async (text: string) => {
+  const send = async (typed: string, files: BuilderFile[] = []) => {
     // Not connected yet: the message stays in the box.
     if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
+    // "yes" while an approval card waits answers that card (lib/cards.ts typedApprovalOf), rather than closing it.
+    const approving = files.length ? null : typedApprovalOf(typed, waiting, list);
+    if (approving) {
+      setDraftText("");
+      try {
+        await chat.answer(approving, true);
+      } catch (error) {
+        setDraftText(typed);
+        toast.error(errorText(error));
+      }
+      return;
+    }
+    // Keys pasted never leave the page: hidden, and the person told (the server refuses Discord tokens, with the token card).
+    const masked = maskSecrets(typed, { discordTokens: false });
+    const { hidden } = masked;
+    // Files alone go with a few words (a message has some): the server adds what they are.
+    const pictures = files.every((file) => file.contentType.startsWith("image/"));
+    const text = masked.text.trim() || !files.length ? masked.text : `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})`;
+    if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
     sent.current++;
     try {
-      await chat.send(text, { data: { viewing: panel?.id } });
+      await chat.send(text, { data: { viewing: panel?.id, ...(files.length ? { files: files.map(({ path, name }) => ({ path, name })) } : {}) } });
     } catch (error) {
       setDraftText(text);
       toast.error(errorText(error));
@@ -243,7 +263,7 @@ export function ChatPage({ me }: { me: Me }) {
               </Button>
             </div>
           ) : null}
-          <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text) => void send(text)} cue={ui.cue} />
+          <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text, files) => void send(text, files)} cue={ui.cue} />
           <Working on={working} onStop={() => void chat?.stop()} />
         </div>
       </div>

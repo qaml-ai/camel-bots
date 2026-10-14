@@ -25,6 +25,17 @@ describe("the app's cards after saves and releases", () => {
     ]);
   });
 
+  it("stand in for camel-builder's own Publish card when it closed unanswered (a new message, its expiry)", () => {
+    const closed = (id: string, text: string) => ({ ...tool(id, "bot__publish_bot", "b1"), args: { bot: "b1" }, state: "error", result: { text, content: [] } }) as ToolPart;
+    const anchors = releaseAnchors([builder("m1", [tool("s1", "bot__save", "b1"), closed("p1", "Not answered: the user sent a new message instead (next).")])], bots);
+    expect([...anchors.values()]).toEqual([{ bot: "b1", part: "p1", save: true }]);
+    const expired = releaseAnchors([builder("m1", [tool("s1", "bot__save", "b1"), closed("p1", "Not answered: the request for input expired.")])], bots);
+    expect([...expired.values()]).toEqual([{ bot: "b1", part: "p1", save: true }]);
+    // Declined: the person said no; nothing stands in for it.
+    const declined = releaseAnchors([builder("m1", [tool("s1", "bot__save", "b1"), closed("p1", "The user declined this call. It did not run.")])], bots);
+    expect([...declined.values()]).toEqual([{ bot: "b1", part: "s1", save: true }]);
+  });
+
   it("offer Publish while the saved code is ahead, after a save only; then Add to Discord while it's in no channel", () => {
     const save = { bot: "b1", part: "s1", save: true };
     const release = { bot: "b1", part: "p1", save: false };

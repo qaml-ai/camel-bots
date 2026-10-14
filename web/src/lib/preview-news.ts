@@ -2,8 +2,10 @@
  * What the server puts before the person's own words in their message to camel-builder: the camel team's messages to
  * them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), then what they tried in their bots' test
  * channels since their last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts). The chat shows the
- * team's messages as the team's, before the person's words, and the news folded away under them.
+ * team's messages as the team's, before the person's words, and the news folded away under them. After their words, the
+ * files they attached (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
  */
+import { splitAttached } from "@shared/attached";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
@@ -14,7 +16,8 @@ export interface TeamNote {
   report: { id: string; summary: string } | null;
 }
 
-export function splitPreviewNews(text: string): { team: TeamNote[]; news: string | null; text: string } {
+export function splitPreviewNews(message: string): { team: TeamNote[]; news: string | null; text: string; files: Array<{ path: string; name: string; contentType: string }> } {
+  const { text, files } = splitAttached(message);
   const team: TeamNote[] = [];
   let rest = text;
   for (let match = TEAM.exec(rest); match; match = TEAM.exec(rest)) {
@@ -24,7 +27,7 @@ export function splitPreviewNews(text: string): { team: TeamNote[]; news: string
     rest = rest.slice(match[0].length);
   }
   const match = NEWS.exec(rest);
-  return match ? { team, news: match[1], text: rest.slice(match[0].length) } : { team, news: null, text: rest };
+  return match ? { team, news: match[1], text: rest.slice(match[0].length), files } : { team, news: null, text: rest, files };
 }
 
 function teamNote(id: string, json: string): TeamNote | null {

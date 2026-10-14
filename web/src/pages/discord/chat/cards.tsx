@@ -1,4 +1,4 @@
-import type { ChatInput, ToolPart } from "@camelai/run/chat";
+import type { ChatInput, InputAnswer, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
+import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
@@ -103,7 +104,7 @@ function Mention({ bot, onMention }: { bot: Bot; onMention: (bot: Bot) => void }
  */
 function useAnswer(chat: BuilderChat) {
   const [problem, setProblem] = useState<string | null>(null);
-  const answer = async (input: ChatInput, value: boolean | string | null) => {
+  const answer = async (input: ChatInput, value: boolean | string | null | InputAnswer) => {
     setProblem(null);
     try {
       await (value === null ? chat.decline(input) : chat.answer(input, value));
@@ -273,11 +274,20 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
     if (!unknown || looked) return;
     void client.refetchQueries({ queryKey: keys.bots, exact: true }).finally(() => setLooked(true));
   }, [unknown, looked, client]);
+  // Still not in the list: camel-builder named a bot they don't have (an id it made up, one deleted). Declined once,
+  // with why, so it looks the bot up and asks again with a card that can be approved; Cancel stays, should that fail.
+  const declined = useRef(false);
+  const missing = unknown && looked && typeof args.bot === "string" ? args.bot : null;
+  useEffect(() => {
+    if (!missing || !input || declined.current) return;
+    declined.current = true;
+    void answer(input, { action: "decline", content: { reason: unknownBotReason(missing) } });
+  }, [missing, input, answer]);
   if (unknown)
     return looked ? (
       // Nothing to approve: only a way to tell camel-builder no.
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Resolved tone="muted">This bot is gone.</Resolved>
+        <Resolved tone="muted">camel-builder named a bot that isn't in your list, so it's looking again.</Resolved>
         <Button variant="grey" size="sm" className="px-3.5" disabled={input?.answering} onClick={() => input && void answer(input, false)}>
           Cancel
         </Button>
@@ -287,6 +297,14 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
       <p aria-busy="true" className="mt-1.5 flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground">
         <Dots /> Looking for this bot…
       </p>
+    );
+
+  // Declined for naming a bot they don't have (above): nothing was asked of them, so no card.
+  if (outcome === "declined" && (part.result?.text ?? "").includes(UNKNOWN_BOT))
+    return (
+      <div className="mt-1.5">
+        <Resolved tone="muted">camel-builder named a bot that isn't in your list, so it looked again.</Resolved>
+      </div>
     );
 
   // Done: green, except a bot deleted, which is nothing to celebrate.

@@ -1192,6 +1192,18 @@ export class Bots {
     return this.deps.previewFiles.put(bot, previewGeneration, file);
   }
 
+  /**
+   * A file in one of the owner's bots' test channels (what a person attached there, or a bot's), by its id or its link
+   * (`…/preview-files/<id>`), with its bytes: for camel-builder's save_file. Anyone else's, or one gone, is null.
+   */
+  async previewFileOf(owner: string, ref: string): Promise<{ bot: string; name: string; contentType: string; data: Uint8Array } | null> {
+    const id = /(pf_[0-9a-f]{32})(?:[?#].*)?$/.exec(ref)?.[1];
+    const file = id ? await this.deps.previewFiles?.read(id) : null;
+    if (!file) return null;
+    const { rowCount } = await this.deps.db.query("select 1 from app_bots where bot = $1 and owner = $2", [file.bot, owner]);
+    return rowCount ? file : null;
+  }
+
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
 /** The type of the component with this custom id on a message the preview showed (its latest version), if any. */
   private async componentType(bot: string, messageId: string, customId: string): Promise<string | undefined> {

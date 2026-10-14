@@ -833,6 +833,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows) */
+        post: operations["postApiBuilderFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/session": {
         parameters: {
             query?: never;
@@ -1506,6 +1523,14 @@ export interface components {
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        BuilderFile: {
+            /** @description Where camel-builder finds it (/workspace/uploads/web/…): name it in the message's `files` */
+            path: string;
+            name: string;
+            /** @description A picture's from its bytes */
+            contentType: string;
+            size: number;
         };
         BuilderBudget: {
             /** @description The day's budget (UTC) */
@@ -3776,6 +3801,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderBudget"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuilderFile"];
                 };
             };
             /** @description An error */

@@ -62,6 +62,14 @@ export class PreviewFiles {
     });
   }
 
+  /** A file by its id, with its bytes and the bot it is in; null when it's gone (or never was). */
+  async read(id: string): Promise<{ bot: string; name: string; contentType: string; data: Uint8Array } | null> {
+    if (!ID.test(id)) return null;
+    const { rows: [row] } = await this.db.query("select bot, name, content_type from preview_files where id = $1", [id]);
+    const data = row && await this.objects.get(this.key(row.bot, id));
+    return row && data ? { bot: row.bot as string, name: row.name as string, contentType: row.content_type as string, data: new Uint8Array(data) } : null;
+  }
+
   /** GET /preview-files/<id>: the file, as a browser may take it from our origin. */
   async serve(id: string): Promise<Response> {
     if (!ID.test(id)) return new Response("not found", { status: 404 });

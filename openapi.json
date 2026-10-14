@@ -2522,6 +2522,34 @@
         }
       }
     },
+    "/api/builder/files": {
+      "post": {
+        "summary": "A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows)",
+        "operationId": "postApiBuilderFiles",
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderFile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/session": {
       "post": {
         "summary": "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint",
@@ -4690,6 +4718,33 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "BuilderFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where camel-builder finds it (/workspace/uploads/web/…): name it in the message's `files`"
+          },
+          "name": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string",
+            "description": "A picture's from its bytes"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "contentType",
+          "size"
         ]
       },
       "BuilderBudget": {

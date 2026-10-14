@@ -1,7 +1,7 @@
 import { LoaderCircle, Mic, Paperclip, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, type PreviewFile } from "@/api";
+import type { PreviewFile } from "@/api";
 import { errorText } from "@/api/queries";
 import { cn } from "@/lib/utils";
 
@@ -14,17 +14,17 @@ const MAX_FILES = 10;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_VOICE_SECONDS = 1200;
 
-export interface Staged {
+export interface Staged<F = PreviewFile> {
   key: string;
   name: string;
-  file?: PreviewFile;
+  file?: F;
   failed?: string;
 }
 
 let counter = 0;
 
-export function useStaged(botId: string) {
-  const [staged, setStaged] = useState<Staged[]>([]);
+export function useStaged<F = PreviewFile>(upload: (file: File) => Promise<F>) {
+  const [staged, setStaged] = useState<Staged<F>[]>([]);
   const count = useRef(0);
   count.current = staged.length;
   const add = useCallback(
@@ -41,13 +41,13 @@ export function useStaged(botId: string) {
         const key = `f${counter++}`;
         count.current++;
         setStaged((list) => [...list, { key, name: file.name }]);
-        api.uploadPreviewFile(botId, file, { name: file.name }).then(
+        upload(file).then(
           (uploaded) => setStaged((list) => list.map((entry) => (entry.key === key ? { ...entry, file: uploaded } : entry))),
           (error) => setStaged((list) => list.map((entry) => (entry.key === key ? { ...entry, failed: errorText(error) } : entry))),
         );
       }
     },
-    [botId],
+    [upload],
   );
   return {
     staged,
@@ -60,11 +60,11 @@ export function useStaged(botId: string) {
   };
 }
 
-export function AttachButton({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled?: boolean }) {
+export function AttachButton({ onFiles, disabled, label = "Attach files" }: { onFiles: (files: File[]) => void; disabled?: boolean; label?: string }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <button type="button" aria-label="Attach files" disabled={disabled} onClick={() => input.current?.click()} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40 disabled:opacity-40">
+      <button type="button" aria-label={label} disabled={disabled} onClick={() => input.current?.click()} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40 disabled:opacity-40">
         <Paperclip className="size-3.5" />
       </button>
       <input
@@ -72,7 +72,7 @@ export function AttachButton({ onFiles, disabled }: { onFiles: (files: File[]) =
         type="file"
         multiple
         hidden
-        aria-label="Files to attach"
+        aria-label={label === "Attach files" ? "Files to attach" : `${label}: files`}
         onChange={(event) => {
           onFiles([...(event.target.files ?? [])]);
           event.target.value = "";
@@ -83,7 +83,7 @@ export function AttachButton({ onFiles, disabled }: { onFiles: (files: File[]) =
 }
 
 /** The files picked for the next message: each uploading, ready, or why it didn't upload, with a way to take it off. */
-export function StagedFiles({ staged, onRemove }: { staged: readonly Staged[]; onRemove: (key: string) => void }) {
+export function StagedFiles({ staged, onRemove }: { staged: readonly Staged<unknown>[]; onRemove: (key: string) => void }) {
   if (!staged.length) return null;
   return (
     <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">

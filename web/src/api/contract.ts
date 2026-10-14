@@ -2,7 +2,7 @@ import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type {
   OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, BotChanges, BuilderFile, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -10,7 +10,8 @@ export type BuilderSnapshot = ChatSnapshot & { loaded: boolean };
 
 /** What goes with a message: `viewing`, the bot the person has open in the app (the server passes it on as metadata). */
 export interface BuilderSend {
-  data?: { viewing?: string };
+  /** `files`: those attached (uploadBuilderFile), named by path; the server tells camel-builder of them. */
+  data?: { viewing?: string; files?: Array<{ path: string; name: string }> };
 }
 
 /**
@@ -81,6 +82,8 @@ export interface Api {
   resetPreview(id: string): Promise<void>;
   /** A file for the test channel, to attach to a message there; `voiceSeconds` makes it a voice message. */
   uploadPreviewFile(id: string, file: Blob, options: { name: string; voiceSeconds?: number }): Promise<PreviewFile>;
+  /** A file for the next message to camel-builder (20 MB at most): saved in its workspace, named in the message by path. */
+  uploadBuilderFile(file: Blob, options: { name: string }): Promise<BuilderFile>;
   /** The bot's test data: its tables; and what one SELECT finds in it (nothing is changed). */
   previewData(id: string): Promise<PreviewTables>;
   queryPreviewData(id: string, sql: string): Promise<PreviewQueryResult>;

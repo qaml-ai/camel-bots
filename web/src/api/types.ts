@@ -856,6 +856,9 @@ export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; lo
 
 export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
+/** A file attached to a message to camel-builder (POST /api/builder/files), named in the message by its path. */
+export const builderFileSchema = z.object({ path: z.string(), name: z.string(), contentType: z.string(), size: z.number() });
+export type BuilderFile = z.infer<typeof builderFileSchema>;
 /**
  * A browser token to watch one of camel-builder's workers: the chat's own (the agent handler's `token` action), whose
  * `children` scope reads camel-builder's workers by their ids; and where camelRun is.

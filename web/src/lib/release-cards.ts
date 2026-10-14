@@ -1,14 +1,15 @@
 import type { ChatMessage, ToolPart } from "@camelai/run/chat";
 import type { Bot, BotChanges } from "@/api/types";
 import { commandText } from "./commands";
-import { type BotRef, partBot } from "./current-bot";
+import { type BotRef, byRef, partBot } from "./current-bot";
 import { listed } from "./reach-problem";
+import { inputOutcome } from "./inputs";
 import { toolName } from "./steps";
 
 /**
  * The app's own cards in the chat, after camel-builder's work, not the model's (docs/discord-ui.md): "Publish vN" after
- * a save that leaves the draft ahead of what's live, and "Add to Discord" after a release that left the bot in no
- * channel. Each bot gets at most one, after the newest of its saves and releases in the chat, so a newer save replaces
+ * a save that leaves the draft ahead of what's live (or camel-builder's own Publish card closed unanswered), and "Add
+ * to Discord" after a release that left the bot in no channel. Each bot gets at most one, after the newest of its saves and releases in the chat, so a newer save replaces
  * an older card.
  */
 
@@ -28,11 +29,15 @@ export function releaseAnchors(messages: readonly ChatMessage[], bots: readonly 
   for (const message of messages) {
     if (message.role !== "assistant") continue;
     for (const part of message.parts) {
-      if (part.type !== "tool" || part.state !== "done" || !part.name.startsWith("bot__")) continue;
+      if (part.type !== "tool" || !part.name.startsWith("bot__")) continue;
       const name = toolName(part.name);
-      if (!AFTER.has(name)) continue;
-      const bot = partBot(part as ToolPart, bots);
-      if (bot) newest.set(bot, { bot, part: part.id, save: name === "save" });
+      // camel-builder's own Publish card closed unanswered (a new message, its expiry): the app's card stands in for it
+      // there, so what was saved isn't left unpublished without a word.
+      const unanswered = name === "publish_bot" && ["superseded", "expired"].includes(inputOutcome(part as ToolPart));
+      if ((part.state !== "done" && !unanswered) || !AFTER.has(name)) continue;
+      // A closed call isn't about its bot to partBot (it may have named a wrong one): its argument, if it's theirs.
+      const bot = unanswered ? byRef(bots, part.args?.bot) : partBot(part as ToolPart, bots);
+      if (bot) newest.set(bot, { bot, part: part.id, save: name === "save" || unanswered });
     }
   }
   return new Map([...newest.values()].map((anchor) => [anchor.part, anchor]));

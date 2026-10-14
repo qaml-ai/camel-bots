@@ -25,7 +25,10 @@ import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
+import { typedApproval } from "../shared/card-answers.ts";
+import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
+import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
@@ -56,6 +59,19 @@ export const BUILDER_DM_LIMITS = Object.freeze({
    * and wrote 25-item lists).
    */
   answerMessages: 3,
+  /**
+   * Messages a person sends close together are one turn (Discord splits a long paste into several; people send the
+   * text, then its screenshots): each waits this long for the next, the first at most `gatherMaxMs`, and one this long
+   * (near Discord's 2,000 characters, so likely cut) `longWaitMs`.
+   */
+  gatherMs: 2_000,
+  longWaitMs: 4_000,
+  gatherMaxMs: 10_000,
+  longMessage: 1_800,
+  /** A text file sent along (Discord makes a long paste message.txt) up to this size is read into the message. */
+  textFileBytes: 64 * 1024,
+  /** After this long without an answer, its status line says it's still working, and for how long. */
+  progressMs: 45_000,
 });
 
 /** What a DM holding a bot token gets back (it never reaches camel-builder). */
@@ -92,6 +108,21 @@ const LOOK_BYTES = Math.max(PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES);
 export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
   const given = [["picture", args.avatar], ["banner", args.banner]].filter(([, value]) => typeof value === "string") as Array<[string, string]>;
   return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
+}
+
+/**
+ * The names camelRun gives a message's files in the agent's workspace (uploads/<request>/<name>: its safeName, the
+ * last part of the name without control characters or leading dots; a second one of a name gets -2, and so on).
+ */
+export function uploadNames(names: string[]): string[] {
+  const taken = new Set<string>();
+  return names.map((given, index) => {
+    const base = (given.split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().replace(/^\.+/, "") || `attachment-${index + 1}`;
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = base.replace(/(\.[^.]*)?$/, extension => `-${n}${extension}`);
+    taken.add(name);
+    return name;
+  });
 }
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -206,6 +237,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
       return `🖼 ${removes ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} ${what}`;
     }
     case "draw_picture": return "🎨 drawing an image";
+    case "save_file": return "📥 saving a file";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -218,9 +250,9 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
 
 /**
  * A card's state, as builder_dm_turns.inputs keeps it, by input id. An approval's card keeps its tool and the bot it
- * names, for the status line once it's approved.
+ * names, for the status line once it's approved, and the bot's id (`target`), for a Publish card once it closes unanswered.
  */
-interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string; tool?: string; bot?: string }
+interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string; tool?: string; bot?: string; target?: string }
 
 /**
  * A tool call's status line in the DM, as it starts. A call that asks first (an approval: publishing, deleting, a
@@ -232,6 +264,12 @@ export function callStatus(name: string, args: unknown, cards: Iterable<Pick<Car
   if (!(tool in APPROVALS)) return builderToolStatus(name, args);
   const approved = [...cards].find(card => card.tool === tool && card.state === "answered");
   return approved ? builderToolStatus(name, args, approved.bot) : "";
+}
+
+/** A long answer's status line: how long it has been working, and what it does now ("⏳ still working (2 min): ✏️ editing bot.ts"). */
+export function progressLine(ms: number, status: string): string {
+  const took = ms >= 60_000 ? `${Math.floor(ms / 60_000)} min` : `${Math.floor(ms / 1000)} s`;
+  return `⏳ still working (${took})${status ? `: ${status}` : ""}`;
 }
 
 /** A worker a DM turn handed a bot to (builder_dm_turns.worker): its agent and run, its bot, its status line. */
@@ -260,6 +298,11 @@ export interface BuilderDmOptions {
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
   tickMs?: number;
+  /** How long a DM waits for the person's next one before it goes (BUILDER_DM_LIMITS.gatherMs; 0: at once), at most. */
+  gatherMs?: number;
+  gatherMaxMs?: number;
+  /** How text files sent along are read (Discord's attachment links). */
+  fetch?: typeof fetch;
 }
 
 const NONE = { parse: [] as string[] };
@@ -275,6 +318,8 @@ type Question = { question: string; header?: string; options: { label: string; d
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  /** DMs held for the person's next one (receive), by channel and author. */
+  private readonly gathering = new Map<string, { messages: RawMessage[]; first: number; timer: ReturnType<typeof setTimeout> | undefined }>();
   private timer?: ReturnType<typeof setTimeout>;
   /** The tick under way, if any: stop and crash wait for it, so none of its lease writes lands after theirs. */
   private ticking: Promise<void> = Promise.resolve();
@@ -284,33 +329,114 @@ export class BuilderDm {
 
   // --- Messages ---
 
+  /**
+   * A DM as the gateway hands it over: held a moment for the person's next one (BUILDER_DM_LIMITS.gatherMs), so what
+   * they send close together (a long paste Discord split, a text and then its screenshots) is one message to
+   * camel-builder. Without a wait (`gatherMs` 0), at once.
+   */
+  async receive(message: RawMessage): Promise<void> {
+    const wait = this.options.gatherMs ?? BUILDER_DM_LIMITS.gatherMs;
+    if (wait <= 0) return this.message(message);
+    const key = `${message.channel_id}:${message.author.id}`;
+    const now = Date.now();
+    const held = this.gathering.get(key) ?? { messages: [], first: now, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    held.messages.push(message);
+    this.gathering.set(key, held);
+    clearTimeout(held.timer);
+    const long = message.content.length >= BUILDER_DM_LIMITS.longMessage;
+    const left = held.first + (this.options.gatherMaxMs ?? BUILDER_DM_LIMITS.gatherMaxMs) - now;
+    held.timer = setTimeout(() => void this.release(key), Math.max(0, Math.min(long ? Math.max(wait, BUILDER_DM_LIMITS.longWaitMs) : wait, left)));
+  }
+
+  /** The DMs held for `key`, as one message. */
+  private async release(key: string) {
+    const held = this.gathering.get(key);
+    if (!held) return;
+    this.gathering.delete(key);
+    clearTimeout(held.timer);
+    const last = held.messages.at(-1)!;
+    // Pieces of one long text join as they were cut (Discord cuts anywhere); separate messages go on new lines.
+    const content = held.messages.reduce((text, next, index) => !index ? next.content
+      : `${text}${held.messages[index - 1]!.content.length >= BUILDER_DM_LIMITS.longMessage || !text ? "" : "\n"}${next.content}`, "");
+    const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []) };
+    if (held.messages.length > 1) console.log(JSON.stringify({ type: "builder_dm_gathered", owner: last.author.id, messages: held.messages.length }));
+    await this.message(combined).catch(error => console.error(JSON.stringify({ type: "builder_dm_message_failed", owner: last.author.id, error: (error as Error).message })));
+  }
+
+  /**
+   * Text files sent along that fit in the message (a long paste Discord made message.txt): read into its text, so
+   * camel-builder reads them as the person's words. The rest stay files. What it reads, and the files left.
+   */
+  private async readTextFiles(text: string, attached: NonNullable<RawMessage["attachments"]>): Promise<{ text: string; rest: NonNullable<RawMessage["attachments"]> }> {
+    const rest: NonNullable<RawMessage["attachments"]> = [];
+    let read = text;
+    for (const file of attached) {
+      const plain = /^text\/(plain|markdown)\b/.test(file.content_type ?? "") || (!file.content_type && /\.(txt|md)$/i.test(file.filename));
+      if (!plain || file.size > BUILDER_DM_LIMITS.textFileBytes || read.length + file.size + 2 > MAX_MESSAGE) { rest.push(file); continue; }
+      try {
+        const response = await (this.options.fetch ?? fetch)(file.url, { signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = (await response.text()).trim();
+        if (read.length + body.length + 2 > MAX_MESSAGE) { rest.push(file); continue; }
+        // Discord's own name for a long paste says nothing: only another file's name goes with its text.
+        read = [read, file.filename === "message.txt" ? body : `${file.filename}:\n${body}`].filter(Boolean).join("\n\n");
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_dm_text_file_failed", error: (error as Error).message }));
+        rest.push(file);
+      }
+    }
+    return { text: read, rest };
+  }
+
   /** A DM for camel-builder: sent to the person's agent (or answering its question), and its turn followed here. */
   async message(message: RawMessage): Promise<void> {
     const { builder } = this.options;
     const author = message.author;
     const channel = message.channel_id;
-    const attached = message.attachments ?? [];
-    const files = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files)
-      .map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
+    const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
+    const attached = read.rest;
+    const kept = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files);
+    const files = kept.map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
     const skipped = attached.length - files.length;
-    const text = message.content.trim();
-    if (!text && !files.length) {
+    if (!read.text && !files.length) {
       if (skipped) await this.say(channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
       return;
     }
-    if (text.length > MAX_MESSAGE) return void await this.say(channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most.`);
-    if (containsToken(text)) {
+    if (read.text.length > MAX_MESSAGE) {
+      return void await this.say(channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most. Send it as a .txt file.`);
+    }
+    if (containsToken(read.text)) {
       // Never to the model; and a token posted in a Discord message is one to reset (scanners find them).
       console.error(JSON.stringify({ type: "builder_token_refused", owner: author.id, via: "discord" }));
       return void await this.say(channel, DM_TOKEN_REFUSED(this.options.publicUrl));
     }
+    // Other keys are hidden, and the message goes on without them; they're in a Discord message now, so to reset.
+    const masked = maskSecrets(read.text, { discordTokens: false });
+    const text = masked.text;
     await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
     if (refused) return void await this.say(channel, refused);
+    if (masked.hidden.length) {
+      console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
+      await this.say(channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
+    }
     if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
-
+    // Pictures camel-builder's model can't see: described for it, by a model that can (Builder.describePicture), after
+    // the person's words. They go along all the same (a picture can be a bot's look). One that can't be described is
+    // said to the person, to describe in words.
     const id = `dm_${randomBytes(12).toString("hex")}`;
+    let described = "";
+    const names = uploadNames(kept.map(file => file.filename));
+    const seen = kept.flatMap((file, index) => /^image\/(png|jpeg|gif|webp)$/.test(file.content_type?.split(";")[0] ?? "") ? [{ file, name: names[index]! }] : []);
+    if (seen.length && !await builder.seesImages()) {
+      const shown = await Promise.all(seen.map(({ file, name }) => builder.describePicture(author.id, { name, contentType: file.content_type!.split(";")[0]!, url: file.url, size: file.size })));
+      described = attachedBlock(seen.map(({ file, name }, index) => ({
+        path: `/workspace/uploads/${id}/${name}`, name, contentType: file.content_type!.split(";")[0]!, size: file.size, shows: shown[index] ?? "(couldn't be described: ask the person what it shows)",
+      })), false);
+      if (shown.some(text => text === null)) await this.say(channel, "-# camel-builder can't see pictures right now, and this one couldn't be described for it. Say in words what it should take from it.");
+    }
+
     const stream: StreamState = { target: { kind: "channel", channel }, messages: [] };
     await this.options.db.query(`
       insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
@@ -323,27 +449,38 @@ export class BuilderDm {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
     }
-    const own = ownWords(text);
+    const own = [ownWords(text), described].filter(Boolean).join("\n\n");
     const said = skipped ? `${own}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : own;
     // Files alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
     // them. A stopgap until it takes image-only prompts (as agents' sends, src/app/agents.ts).
     const pictures = files.every(file => file.contentType?.startsWith("image/"));
     const alone = !led(lead, said).trim() && files.length && !files.some(file => /^(audio|video)\//.test(file.contentType ?? ""))
       ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
+    let sending = files;
     const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: led(lead, said) || alone,
+      text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
       requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
-      ...(files.length ? { files } : {}),
+      ...(sending.length ? { files: sending } : {}),
     });
     try {
       try { await prompt(agent); }
       catch (error) {
-        if ((error as { status?: number }).status !== 404) throw error;
-        // camelRun no longer has the agent (deleted, say): made again, and sent once more.
-        await builder.forgetAgent(author.id, agent);
-        agent = await builder.ensureAgent(author.id);
-        await this.options.db.query("update builder_dm_turns set agent = $2 where id = $1", [id, agent]);
-        await prompt(agent);
+        const status = (error as { status?: number }).status;
+        // Files camelRun couldn't fetch (a link Discord no longer serves, one too big): the words go without them, and
+        // the person hears so. Files alone have nothing left to send.
+        if ((status === 400 || status === 413) && sending.length && said) {
+          console.error(JSON.stringify({ type: "builder_dm_files_failed", owner: author.id, status, error: (error as Error).message }));
+          sending = [];
+          await this.say(channel, `-# ${files.length === 1 ? "Your file" : "Your files"} couldn't be passed on to camel-builder, only your words. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`);
+          await prompt(agent);
+        } else {
+          if (status !== 404) throw error;
+          // camelRun no longer has the agent (deleted, say): made again, and sent once more.
+          await builder.forgetAgent(author.id, agent);
+          agent = await builder.ensureAgent(author.id);
+          await this.options.db.query("update builder_dm_turns set agent = $2 where id = $1", [id, agent]);
+          await prompt(agent);
+        }
       }
     } catch (error) {
       await this.options.db.query("delete from builder_dm_turns where id = $1", [id]);
@@ -352,9 +489,43 @@ export class BuilderDm {
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
-        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
+        : status === 429 ? "camel-builder is busy; try again in a moment."
+        : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
+        : "camel-builder couldn't be reached. Try again in a minute.");
     }
     await this.watch(id);
+  }
+
+  /**
+   * A clear yes ("yes", "do it", "delete it") while an approval card waits: the person's approval of that card, the
+   * newest still open, as if they had clicked it (src/shared/card-answers.ts). Never of a card for another action (its
+   * words don't fit), nor of one past its expiry. Its card says so; with none posted here (it waits in the web chat, or
+   * couldn't be posted), a line does. Whether it was approved.
+   */
+  private async approveWithWords(user: RawUser, agent: string, channel: Snowflake, text: string, pending: AgentInput[]): Promise<boolean> {
+    const approval = pending.filter(input => input.kind === "approval" && input.expiresAt > Date.now()).sort((a, b) => b.createdAt - a.createdAt)[0];
+    // One about a bot they don't have is declined instead (camel-builder looks again), and the words go to it.
+    if (!approval || await this.options.builder.declineUnknownBot(user.id, approval)) return false;
+    const args = (approval.detail.arguments ?? {}) as { bot?: unknown };
+    const name = typeof args.bot === "string"
+      ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, user.id])).rows[0]?.name as string | undefined
+      : undefined;
+    if (!typedApproval(text, String(approval.detail.tool ?? ""), name ? [name] : [])) return false;
+    const by = user.global_name || user.username;
+    const outcome = `✅ Approved by ${by}`;
+    const card = await this.cardOf(user.id, approval.id);
+    if (card) await this.answering(card.turn, approval.id, outcome);
+    try { await this.options.builder.answerInput(agent, approval.id, { action: "accept" }, { id: user.id, name: by }); }
+    catch (error) {
+      if (card) await this.answering(card.turn, approval.id, null);
+      // Answered or closed just now: the words go to camel-builder as a message instead.
+      if ((error as { status?: number }).status === 409) return false;
+      throw error;
+    }
+    console.log(JSON.stringify({ type: "builder_dm_typed_approval", owner: user.id, input: approval.id, tool: approval.detail.tool }));
+    if (card) await this.settleCard(card.turn, approval.id, "answered", outcome);
+    else await this.say(channel, `-# ✅ Approved: ${(await this.card(user.id, approval)).content.split("\n")[0]!.replace(/\*\*/g, "")}`);
+    return true;
   }
 
   /**
@@ -362,7 +533,9 @@ export class BuilderDm {
    * it asks (an option's label, or the person's own words where it takes them). Whether it was answered.
    */
   private async answerWithWords(user: RawUser, agent: string, channel: Snowflake, text: string): Promise<boolean> {
-    const asked = (await this.options.builder.pendingInputs(agent)).find(input => input.kind === "question");
+    const pending = await this.options.builder.pendingInputs(agent);
+    if (await this.approveWithWords(user, agent, channel, text, pending)) return true;
+    const asked = pending.find(input => input.kind === "question");
     const questions = (asked?.detail.questions ?? []) as Question[];
     if (!asked || !questions.length) return false;
     const answers: Record<string, string | string[]> = {};
@@ -463,7 +636,7 @@ export class BuilderDm {
   // --- Cards ---
 
   /** The card posted for an input: what it asks, with its buttons or selects (or a link where Discord can't ask it). */
-  private async card(owner: string, input: AgentInput): Promise<{ content: string; components: Component[]; tool?: string; bot?: string }> {
+  private async card(owner: string, input: AgentInput): Promise<{ content: string; components: Component[]; tool?: string; bot?: string; target?: string }> {
     const id = input.id;
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
@@ -506,7 +679,7 @@ export class BuilderDm {
         ])],
         // For its status line once it's approved (callStatus).
         ...(tool ? { tool } : {}),
-        ...(name ? { bot: name } : {}),
+        ...(name ? { bot: name, target: args.bot as string } : {}),
       };
     }
     if (input.kind === "url") {
@@ -517,7 +690,11 @@ export class BuilderDm {
       return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];
-    const fits = input.kind === "question" && questions.length > 0 && questions.length <= BUILDER_DM_LIMITS.questions && questions.every(question => question.options.length <= BUILDER_DM_LIMITS.options);
+    // Questions answered in words only (no options): asked as they are, and a reply answers them (answerWithWords).
+    if (input.kind === "question" && questions.length > 0 && questions.every(question => !question.options.length && question.allowOther)) {
+      return { content: [...questions.map(question => `**${clipText(question.question, 300)}**`), "-# Reply here with your answer."].join("\n"), components: [] };
+    }
+    const fits = input.kind === "question" && questions.length > 0 && questions.length <= BUILDER_DM_LIMITS.questions && questions.every(question => question.options.length > 0 && question.options.length <= BUILDER_DM_LIMITS.options);
     if (!fits) {
       return { content: `**${clipText(input.message || "camel-builder has a question for you.", 300)}**\n-# Answer it in the web chat.`, components: [row([button("Open the chat", ButtonStyle.link, { url: this.options.publicUrl })])] };
     }
@@ -536,20 +713,31 @@ export class BuilderDm {
     return { content, components: questions.length > 1 ? [...selects, row([button("Send", ButtonStyle.primary, { customId: `cb:sub:${id}` })])] : selects };
   }
 
-  /** Post the cards of the inputs the turn's run waits on that have none yet. */
-  private async postCards(turn: TurnRow, shown = new Set<string>()) {
-    const pending = (await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request).reverse();
+  /**
+   * Post the cards of the inputs the turn's run waits on that have none yet (after its run, and again while it waits:
+   * one that couldn't be posted is tried again). An approval about a bot the person doesn't have gets no card: it's
+   * declined, and camel-builder asks again (Builder.declineUnknownBot). A card Discord refuses is posted as words
+   * pointing to the web chat, so the person always sees what is asked.
+   */
+  private async postCards(turn: TurnRow, shown = new Set<string>(), inputs?: AgentInput[]) {
+    const pending = (inputs ?? await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request).reverse();
     for (const input of pending) {
       if (turn.inputs[input.id]) continue;
-      const { content, components, tool, bot } = await this.card(turn.owner, input);
-      // With the pictures it sets; if Discord won't take them, the card all the same.
+      if (await this.options.builder.declineUnknownBot(turn.owner, input)) continue;
+      const { content, components, tool, bot, target } = await this.card(turn.owner, input);
+      // With the pictures it sets; if Discord won't take them, the card all the same; if not that, in words.
       const pictures = await this.cardPictures(turn, input, shown);
       const sent = await this.say(turn.channel, content, components, pictures).catch(error => {
         if (!pictures.length) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_pictures_failed", turn: turn.id, error: (error as Error).message }));
         return this.say(turn.channel, content, components);
+      }).catch(error => {
+        if (error instanceof DiscordApiError && error.status === 403) throw error;
+        console.error(JSON.stringify({ type: "builder_dm_card_post_failed", turn: turn.id, input: input.id, error: (error as Error).message }));
+        const where = input.kind === "approval" ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
+        return this.say(turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
       });
-      turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}) };
+      turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}), ...(target ? { target } : {}) };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
     }
     return pending.length;
@@ -611,7 +799,7 @@ export class BuilderDm {
 
   /** How a card reads once its input is settled elsewhere (the web chat, a new message, its expiry). */
   private static outcome(state: string) {
-    return state === "answered" ? "✅ Answered" : state === "declined" ? "❌ Declined" : state === "expired" ? "-# Expired" : "-# Closed";
+    return state === "answered" ? "✅ Answered" : state === "declined" ? "❌ Declined" : state === "expired" ? "-# Expired" : state === "superseded" ? "-# Closed: you sent a new message" : "-# Closed";
   }
 
   // --- Components ---
@@ -793,10 +981,15 @@ export class BuilderDm {
      * are read first (a few short polls at most), so the answer written is all of it.
      */
     let ending: { record: RequestRecord; polls: number } | null = null;
+    /** When the run streaming now began (as far as this node saw), and its latest status line. */
+    let begunAt = Date.now();
+    let lastStatus = "";
     const begin = () => {
       stream = this.streamOf(turn);
       stream.start();
       folded = new TurnText();
+      begunAt = Date.now();
+      lastStatus = "";
     };
     // A worker's turn: its notification's run streams once the worker ended (or the turn ends there).
     if (turn.state === "queued" && !await this.workerEnded(turn, signal)) return;
@@ -811,8 +1004,14 @@ export class BuilderDm {
           if (data.type === "response" && data.id === turn.request) { settled = true; continue; }
           if (data.type !== "event") continue;
           const event = data.event ?? {};
-          if (event.type === "input_resolved" && turn.inputs[event.id]) {
+          // Any input settled (one with no card here too: declined for naming a bot they don't have) is a look at the turn.
+          if (event.type === "input_resolved" && !turn.inputs[event.id]) { resolved = true; continue; }
+          if (event.type === "input_resolved") {
             await this.settleCard(turn, event.id, String(event.state), BuilderDm.outcome(String(event.state)));
+            // A Publish card closed unanswered (a new message, its expiry) is offered again as the app's own, which
+            // never expires: the changes stay unpublished until the person says.
+            const card = turn.inputs[event.id]!;
+            if (card.tool === "publish_bot" && card.target && ["expired", "superseded"].includes(String(event.state))) await this.offerPublish(turn, [card.target]);
             resolved = true;
             continue;
           }
@@ -842,7 +1041,10 @@ export class BuilderDm {
           }
         }
         if (turn.state === "running") {
-          stream!.show(shownReply(folded.text), folded.status);
+          // A long answer says it's still at it, and how long, with what it does now (or did last).
+          if (folded.status) lastStatus = folded.status;
+          const working = Date.now() - begunAt;
+          stream!.show(shownReply(folded.text), working >= BUILDER_DM_LIMITS.progressMs ? progressLine(working, folded.status || lastStatus) : folded.status);
           // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
           let record: RequestRecord | null = null;
           if (ending) {
@@ -867,7 +1069,13 @@ export class BuilderDm {
         // Waiting on its cards: once none is pending, the run that resumes it (if they were answered) goes on.
         if (!resolved && settledAt === null && Date.now() - checked < 60_000) continue;
         checked = Date.now();
-        if ((await this.options.builder.pendingInputs(turn.agent)).some(input => input.requestId === turn.request)) { settledAt = null; continue; }
+        const pending = (await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request);
+        if (pending.length) {
+          // A card that couldn't be posted (or wasn't, on a node that stopped) is posted now.
+          if (pending.some(input => !turn.inputs[input.id])) await this.postCards(turn, new Set(), pending);
+          settledAt = null;
+          continue;
+        }
         // Every card closed unanswered (a new message superseded them): nothing resumes it.
         const cards = Object.values(turn.inputs);
         if (cards.length && cards.every(card => card.state && !["answered", "declined"].includes(card.state))) {
@@ -994,13 +1202,20 @@ export class BuilderDm {
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
     const shown = stopped === "spend_limit" || result?.code === "spend_limit"
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }
-      : stopped === "turn_limit" || result?.code === "turn_limit" ? { text, note: "stopped: this answer reached its time limit" }
+      : stopped === "turn_limit" || result?.code === "turn_limit" ? (text ? { text, note: `stopped: this answer reached its time limit. Say "continue" to go on.` } : { text: TURN_LIMIT_REPLY, note: "" })
       : result?.code === "aborted" || result?.code === "cancelled" ? { text, note: "Stopped." }
       : failed && providerRefusal(result?.error) ? { text, note: REFUSAL_MESSAGE }
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
     // An answer may be the image it presented alone.
-    await stream.finish(shown.text.trim() || (shown.note || stream.hasImages ? "" : NO_ANSWER_MESSAGE), shown.note);
+    const written = shown.text.trim() || (shown.note || stream.hasImages ? "" : NO_ANSWER_MESSAGE);
+    await stream.finish(written, shown.note);
+    // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
+    // without a word.
+    if (!stream.messages.length && !stream.hasImages) {
+      await this.say(turn.channel, clipText([written, shown.note ? `-# ${shown.note}` : ""].filter(Boolean).join("\n\n"), 1_900))
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
+    }
     turn.state = "ended";
     await this.save(turn);
     await this.offerAdd(turn, published);
@@ -1032,14 +1247,17 @@ export class BuilderDm {
   }
 
   /**
-   * After a turn that saved code: for each of the owner's bots saved since the turn began whose code is now ahead of
-   * what's live (or never released), a card to publish it as its next version, saying what that changes for people
+   * After a turn that saved code (or for `only` these bots: camel-builder's own Publish card for them closed unanswered):
+   * for each of the owner's bots saved since the turn began whose code is now ahead of what's live (or never released),
+   * a card to publish it as its next version, saying what that changes for people
    * using it (publishSummary), with the files changed behind a spoiler.
    */
-  private async offerPublish(turn: TurnRow) {
+  private async offerPublish(turn: TurnRow, only?: string[]) {
     const { bots } = this.options;
     if (!bots) return;
-    const { rows } = await this.options.db.query("select bot from app_bots where owner = $1 and saved_at >= $2", [turn.owner, turn.created_at]);
+    const { rows } = only
+      ? await this.options.db.query("select bot from app_bots where owner = $1 and bot = any($2)", [turn.owner, only])
+      : await this.options.db.query("select bot from app_bots where owner = $1 and saved_at >= $2", [turn.owner, turn.created_at]);
     for (const { bot: id } of rows as Array<{ bot: string }>) {
       try {
         const bot = await bots.get(turn.owner, id);
@@ -1082,6 +1300,8 @@ export class BuilderDm {
 
   /** Stop following and hand this node's turns to the others at once (a drain): they go on from their rows. */
   async stop() {
+    // DMs held for the person's next one go now, before this node stops following turns.
+    await Promise.all([...this.gathering.keys()].map(key => this.release(key)));
     this.stopped = true;
     clearTimeout(this.timer);
     for (const { controller } of this.following.values()) controller.abort();
@@ -1094,6 +1314,8 @@ export class BuilderDm {
   /** Stop following, as a dead node would, without releasing leases; resolves once the tick under way is done. */
   crash(): Promise<void> {
     this.stopped = true;
+    for (const held of this.gathering.values()) clearTimeout(held.timer);
+    this.gathering.clear();
     clearTimeout(this.timer);
     for (const { controller } of this.following.values()) controller.abort();
     return this.ticking.catch(() => {});

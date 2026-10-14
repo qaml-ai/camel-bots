@@ -1,0 +1,62 @@
+/**
+ * Answers to camel-builder's approval cards that don't come from their buttons.
+ *
+ * A person typing "yes" while camel-builder's approval card waits (publish, delete, roll back…): that is their answer to
+ * that card, not a new message, which would close the card unanswered and leave camel-builder asking again. The web
+ * chat and Discord DMs answer the card with it.
+ *
+ * Only a clear yes counts: short, no question, no "no"/"wait"/"but", and every word either a yes ("yes", "ok", "do
+ * it", "confirm"), filler ("please", "now"), the card's own action ("delete", "publish"), or the bot's name. A word
+ * naming another action ("publish" while the card deletes) makes it not a yes to this card: it goes to camel-builder
+ * as a message. An expired card is never answered (camelRun's own expiry; the caller checks `expiresAt`).
+ *
+ * No imports: the web app imports this file too, as `@shared/card-answers`.
+ */
+
+const YES = new Set([
+  "y", "yes", "yeah", "yea", "yep", "yup", "ya", "yah", "yess", "yesss", "ok", "okay", "okey", "k", "kk", "sure", "confirm", "confirmed",
+  "approve", "approved", "agreed", "absolutely", "definitely", "proceed", "go", "👍", "✅", "si", "sí", "oui", "ja", "tak", "sim", "da", "evet",
+]);
+const FILLER = new Set(["please", "pls", "plz", "now", "it", "that", "this", "the", "just", "then", "and", "do", "for", "ahead", "one", "bot", "lets", "let", "s", "go", "on", "i", "want", "to", "my"]);
+const NO = new Set(["no", "nope", "nah", "not", "dont", "don't", "never", "wait", "stop", "cancel", "keep", "but", "instead", "hold", "later", "first", "before", "after", "nie", "nein", "non"]);
+
+/** The words naming each approved tool's action (its card's verb, and how people say it). */
+const VERBS: Record<string, readonly string[]> = {
+  publish_bot: ["publish", "release", "ship", "live", "deploy"],
+  rollback_bot: ["roll", "back", "rollback", "revert"],
+  delete_bot: ["delete", "remove", "destroy"],
+  uninstall: ["remove", "uninstall"],
+  enable_server_members: ["enable", "turn", "server", "members"],
+  remove_app: ["remove", "delete", "app"],
+  set_bot_profile: ["change", "set", "update", "apply", "look"],
+  set_app_pictures: ["change", "set", "update", "apply", "picture", "pictures", "banner"],
+};
+const ACTIONS = new Set(Object.values(VERBS).flat());
+
+/**
+ * Whether `text` is the person's clear yes to an approval card for `tool` (with or without `bot__`) about the bot
+ * `names` (its name; any of them may be typed, with or without @).
+ */
+export function typedApproval(text: string, tool: string, names: readonly string[] = []): boolean {
+  const said = text.trim().toLowerCase();
+  if (!said || said.length > 80 || said.includes("?")) return false;
+  const verbs = VERBS[tool.replace(/^bot__/, "")];
+  if (!verbs) return false;
+  const bots = new Set(names.map(name => name.toLowerCase().replace(/^@/, "")));
+  const words = said.replace(/[’']/g, "").replace(/[^\p{L}\p{N}@_\-\s👍✅]/gu, " ").split(/\s+/).filter(Boolean).map(word => word.replace(/^@/, ""));
+  if (!words.length || words.some(word => NO.has(word))) return false;
+  const versioned = tool.endsWith("publish_bot") || tool.endsWith("rollback_bot");
+  const fits = (word: string) => YES.has(word) || FILLER.has(word) || verbs.includes(word) || bots.has(word) || (versioned && /^(?:v|version)?\d+$/.test(word)) || (versioned && word === "version");
+  if (!words.every(fits)) return false;
+  // Another action's word ("publish" on a delete card) never gets here: it doesn't fit. Something must say yes.
+  return words.some(word => YES.has(word) || ACTIONS.has(word)) || /\b(?:do it|go ahead|go for it)\b/.test(words.join(" "));
+}
+
+/**
+ * Why an approval about a bot the person doesn't have was declined without asking them (camel-builder named an id it
+ * made up, or a bot deleted since): what camel-builder reads in the call's result.
+ */
+export const unknownBotReason = (bot: string) =>
+  `${UNKNOWN_BOT} "${bot}", so they weren't asked. Call list_bots, then call again with the right bot's id.`;
+/** How that reason begins: a card whose call was declined with it says so (the chat finds it in the call's result). */
+export const UNKNOWN_BOT = "the person has no bot";
