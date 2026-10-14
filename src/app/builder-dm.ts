@@ -28,6 +28,7 @@ import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_IMAGE_BYTES, 
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
+import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
@@ -107,6 +108,21 @@ const LOOK_BYTES = Math.max(PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES);
 export function pictureWords(args: { avatar?: unknown; banner?: unknown }): { what: string; removes: boolean } {
   const given = [["picture", args.avatar], ["banner", args.banner]].filter(([, value]) => typeof value === "string") as Array<[string, string]>;
   return { what: given.map(([word]) => word).join(" and ") || "picture", removes: given.length > 0 && given.every(([, value]) => value === "none") };
+}
+
+/**
+ * The names camelRun gives a message's files in the agent's workspace (uploads/<request>/<name>: its safeName, the
+ * last part of the name without control characters or leading dots; a second one of a name gets -2, and so on).
+ */
+export function uploadNames(names: string[]): string[] {
+  const taken = new Set<string>();
+  return names.map((given, index) => {
+    const base = (given.split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().replace(/^\.+/, "") || `attachment-${index + 1}`;
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = base.replace(/(\.[^.]*)?$/, extension => `-${n}${extension}`);
+    taken.add(name);
+    return name;
+  });
 }
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -221,6 +237,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
       return `🖼 ${removes ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} ${what}`;
     }
     case "draw_picture": return "🎨 drawing an image";
+    case "save_file": return "📥 saving a file";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
@@ -378,8 +395,8 @@ export class BuilderDm {
     const channel = message.channel_id;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
     const attached = read.rest;
-    const files = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files)
-      .map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
+    const kept = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files);
+    const files = kept.map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
     const skipped = attached.length - files.length;
     if (!read.text && !files.length) {
       if (skipped) await this.say(channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
@@ -405,13 +422,21 @@ export class BuilderDm {
       await this.say(channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
     }
     if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
-    // Pictures camel-builder's model can't see: they still go along (a picture can be a bot's look), and the person is
-    // told to say in words what matters in them.
-    if (files.some(file => file.contentType?.startsWith("image/")) && !await builder.seesImages()) {
-      await this.say(channel, "-# camel-builder can't see pictures right now, only keep them (one can still be a bot's picture). Describe in words what it should take from them.");
+    // Pictures camel-builder's model can't see: described for it, by a model that can (Builder.describePicture), after
+    // the person's words. They go along all the same (a picture can be a bot's look). One that can't be described is
+    // said to the person, to describe in words.
+    const id = `dm_${randomBytes(12).toString("hex")}`;
+    let described = "";
+    const names = uploadNames(kept.map(file => file.filename));
+    const seen = kept.flatMap((file, index) => /^image\/(png|jpeg|gif|webp)$/.test(file.content_type?.split(";")[0] ?? "") ? [{ file, name: names[index]! }] : []);
+    if (seen.length && !await builder.seesImages()) {
+      const shown = await Promise.all(seen.map(({ file, name }) => builder.describePicture(author.id, { name, contentType: file.content_type!.split(";")[0]!, url: file.url, size: file.size })));
+      described = attachedBlock(seen.map(({ file, name }, index) => ({
+        path: `/workspace/uploads/${id}/${name}`, name, contentType: file.content_type!.split(";")[0]!, size: file.size, shows: shown[index] ?? "(couldn't be described: ask the person what it shows)",
+      })), false);
+      if (shown.some(text => text === null)) await this.say(channel, "-# camel-builder can't see pictures right now, and this one couldn't be described for it. Say in words what it should take from it.");
     }
 
-    const id = `dm_${randomBytes(12).toString("hex")}`;
     const stream: StreamState = { target: { kind: "channel", channel }, messages: [] };
     await this.options.db.query(`
       insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
@@ -424,7 +449,7 @@ export class BuilderDm {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
     }
-    const own = ownWords(text);
+    const own = [ownWords(text), described].filter(Boolean).join("\n\n");
     const said = skipped ? `${own}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : own;
     // Files alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
     // them. A stopgap until it takes image-only prompts (as agents' sends, src/app/agents.ts).

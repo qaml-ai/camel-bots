@@ -119,6 +119,16 @@ export class Outbound {
 
   /** BotHost.fetch for `bot`. Refusals and failures are HostErrors: the bot's to catch. */
   async fetch(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    const response = await this.fetchBytes(bot, input, init);
+    return { ...response, body: response.body.toString("utf8") };
+  }
+
+  /**
+   * As fetch, its body as the bytes it was (a picture, a file), within `maxBytes` (default the policy's). `bot` is whose
+   * rate it counts against (camel-builder's save_file: `builder:<owner>`).
+   */
+  async fetchBytes(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number } = {}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    const maxResponseBytes = init.maxBytes ?? this.maxResponseBytes;
     let url: URL;
     try { url = new URL(input); } catch { throw new HostError(`Invalid URL: ${String(input).slice(0, 200)}`); }
     if (url.protocol !== "https:" && !(url.protocol === "http:" && this.allowHttp)) throw new HostError(`Only https:// URLs are allowed, not ${url.protocol}//`);
@@ -152,14 +162,14 @@ export class Outbound {
         let size = 0;
         response.on("data", (chunk: Buffer) => {
           size += chunk.byteLength;
-          if (size > this.maxResponseBytes) return request.destroy(new HostError(`The response is over ${this.maxResponseBytes} bytes`));
+          if (size > maxResponseBytes) return request.destroy(new HostError(`The response is over ${maxResponseBytes} bytes`));
           chunks.push(chunk);
         });
         response.on("end", () => {
           clearTimeout(deadline);
           const flat: Record<string, string> = {};
           for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) flat[name] = Array.isArray(value) ? value.join(", ") : value;
-          resolve({ status: response.statusCode ?? 0, headers: flat, body: Buffer.concat(chunks).toString("utf8") });
+          resolve({ status: response.statusCode ?? 0, headers: flat, body: Buffer.concat(chunks) });
         });
         response.on("error", error => request.destroy(error));
       });

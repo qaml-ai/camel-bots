@@ -324,7 +324,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal(uploaded.outcome.ok, true, uploaded.outcome.error);
   assert.equal(uploaded.actions[0].message.content, "upload cat.png:image/png:4:true");
   assert.equal(uploaded.request.attachments[0].name, "cat.png");
-  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png\)/);
+  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", options: { file: "cat.png" } }), /file is a file: attach one/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", attachments: [{ path: "/bot/cat.png" }, { path: "/bot/cat.png" }] }), /takes 1 file \(its attachment options\), not 2/);
   // An option's fileTypes: only those files, as Discord's picker offers them.
@@ -598,7 +598,7 @@ test("forms and pickers in previews: a button opens its form by name, the submit
     files: { proof: ["cat.png"] },
     resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
   });
-  assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png\)/);
+  assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)\)/);
   // Checked as Discord's modal would be.
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "hi", team: "mods" } }), /Why\? takes 3 to 4000 characters/);
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because" } }), /The form needs Team/);

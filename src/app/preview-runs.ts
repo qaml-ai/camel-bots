@@ -324,22 +324,28 @@ const quote = (text: string, length = 160) => `“${clip(text.replace(/\s+/g, " 
 /** Who said it and where, when not the owner in the test channel. */
 const placeOf = (request: PreviewRunRequest) => `${request.as ? ` as ${request.as}` : ""}${request.channel ? ` in #${request.channel}` : ""}`;
 
+/**
+ * A file sent in the test channel: its name, type and link, which camel-builder's save_file takes (the bytes, into its
+ * workspace: a picture for a bot's look, say).
+ */
+const fileText = (file: { name: string; contentType: string | null; url: string }) => `${file.name} (${file.contentType ?? "file"}, ${file.url})`;
+
 /** What the run was asked, in a few words: “hi”, /roll sides=6, clicked roll-again. */
 function triggerText(request: PreviewRunRequest): string {
   switch (request.kind) {
     case "message": {
       const files = request.attachments ?? [];
-      const attached = files.map(file => file.voice ? `a voice message (${Math.round(file.voice.seconds)} s)` : `${file.name} (${file.contentType ?? "file"})`).join(", ");
+      const attached = files.map(file => file.voice ? `a voice message (${Math.round(file.voice.seconds)} s)` : fileText(file)).join(", ");
       const said = request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
       return `${said}${request.replyTo ? ` (a reply to message ${request.replyTo})` : ""}${request.blank ? " (the bot got it with no text or files: its app lacks Message Content, and it didn't mention the bot)" : ""}${placeOf(request)}`;
     }
-    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${(request.attachments ?? []).map(file => ` with ${file.name} (${file.contentType ?? "file"})`).join("")}${placeOf(request)}`;
+    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${(request.attachments ?? []).map(file => ` with ${fileText(file)}`).join("")}${placeOf(request)}`;
     case "interaction": return request.fields
       ? `submitted ${request.modal ? `form ${request.modal} (from ${request.customId})` : `/${request.customId}'s form`} (${[
         ...Object.entries(request.fields).map(([name, value]) => `${name}=${JSON.stringify(clip(value, 60))}`),
         ...Object.entries(request.selected ?? {}).map(([name, values]) => `${name}=[${values.join(", ")}]`),
         ...Object.entries(request.checked ?? {}).map(([name, value]) => `${name}=${value}`),
-        ...(request.attachments ?? []).map(file => `file ${file.name}`),
+        ...(request.attachments ?? []).map(file => `file ${fileText(file)}`),
       ].join(", ")})${placeOf(request)}`
       : `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}${placeOf(request)}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;

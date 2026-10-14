@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type {
-  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
@@ -30,6 +30,7 @@ export type Contract = [
   Check<Fits<S["PreviewRuns"], z.input<typeof previewRunsSchema>>>,
   Check<Fits<S["PreviewSchedule"], z.input<typeof previewScheduleSchema>>>,
   Check<Fits<S["PreviewFile"], z.input<typeof previewFileSchema>>>,
+  Check<Fits<S["BuilderFile"], z.input<typeof builderFileSchema>>>,
   Check<Fits<S["PreviewTables"], z.input<typeof previewTablesSchema>>>,
   Check<Fits<S["PreviewQueryResult"], z.input<typeof previewQueryResultSchema>>>,
   Check<Fits<S["Version"], z.input<typeof versionSchema>>>,

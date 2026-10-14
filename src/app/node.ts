@@ -56,8 +56,8 @@ import { GitHubApp } from "../ops/triage-github.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
 import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
 
-/** The route that takes a test channel's file uploads (src/api/api.ts). */
-const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
+/** The routes that take file uploads (src/api/api.ts): a test channel's, and the camel-builder chat's. */
+const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
   /** This node's name in the cluster (ownership, events). */
@@ -86,6 +86,8 @@ export interface NodeConfig {
   directory?: BotDirectory;
   camelRun: {
     url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    /** Says what pictures show for a camel-builder model that can't see them (BUILDER_VISION_MODEL; Builder's default otherwise). */
+    builderVisionModel?: string;
     /** How hard camel-builder's model thinks (BUILDER_THINKING); the model's own default without it. */
     builderThinking?: BuilderThinking;
     /** What camel-builder and its workers are told (BUILDER_PROMPT): `full` by default. */
@@ -287,9 +289,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
+  // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
+  const outbound = new Outbound(config.outbound);
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
-    outbound: new Outbound(config.outbound),
+    outbound,
     ai,
     previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
@@ -417,6 +421,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+      ...(config.camelRun.builderVisionModel ? { visionModel: config.camelRun.builderVisionModel } : {}),
+      outbound,
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),

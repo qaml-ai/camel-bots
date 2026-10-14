@@ -23,7 +23,9 @@ import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
+import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { SPEND_LIMITS, recordBuilderSpend } from "../ops/spend.ts";
@@ -77,6 +79,13 @@ export interface BuilderConfig {
   /** What each person may use of their camel-builder, from the web and Discord alike (admit): BUILDER_LIMITS by default. */
   limits?: Partial<BuilderLimits>;
   /**
+   * The model that says what a picture shows when camel-builder's own can't see pictures (BUILDER_VISION_MODEL); by
+   * default the cheapest one in camelRun's catalog that sees pictures and has a key.
+   */
+  visionModel?: string;
+  /** Fetches save_file's links from the public internet (the bots' outbound policy); without it, only test-channel files. */
+  outbound?: Pick<Outbound, "fetchBytes">;
+  /**
    * What camel-builder and its workers are told (BUILDER_PROMPT): `full` (the default) their whole guide; `lean` a core
    * and an index, with read_guide for the rest and check's warnings about the draft's code (src/api/guides.ts).
    */
@@ -115,6 +124,19 @@ export const BUILDER_CONTEXT_TOKENS = 250_000;
  * worker (work_on_bot), which has its own limits.
  */
 export const BUILDER_TURN_SECONDS = 300;
+/**
+ * Pictures for a camel-builder whose model can't see them (Builder.seesImages): what one shows, said by a model that
+ * can (describePicture), within these, out of the person's camel-builder budget. And the files it takes: a person's
+ * attachments in the web chat, and what save_file saves (a test channel's file, a Discord attachment, a link), 20 MB
+ * at most as on Discord, into these folders of its workspace.
+ */
+export const PICTURE_LIMITS = Object.freeze({
+  usd: 0.02, seconds: 60, characters: 1_200, bytes: 5 * 1024 * 1024,
+  fileBytes: PREVIEW_FILE_LIMITS.bytes, files: 10, uploads: "uploads/web", saved: "files",
+});
+const DESCRIBE_PROMPT = "Say what this picture shows, for someone building a Discord bot from it who can't see it: what it is (a screenshot of a Discord bot, a logo, a photo, a drawing…), every piece of text in it word for word, the layout, colors and style. Plain sentences, at most 150 words.";
+const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+
 /** What a turn stopped at BUILDER_TURN_SECONDS says, where camel-builder couldn't write its own answer. */
 export const TURN_LIMIT_REPLY = `I ran out of time on this one (${BUILDER_TURN_SECONDS / 60} minutes an answer). Anything I saved is kept. Say "continue" and I'll pick up where I stopped.`;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
@@ -243,6 +265,9 @@ const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
 const WORKSPACE = "/workspace";
 /** A WebP file, by its bytes ("RIFF", its length, "WEBP"): own apps' pictures may be one. */
 const isWebp = (bytes: Uint8Array) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
+/** A file's type: a picture's from its bytes (what it says it is may be wrong), else what it was given as. */
+const fileType = (data: Uint8Array, given?: string | null) =>
+  imageType(data) ?? (isWebp(data) ? "image/webp" : ((given ?? "").split(";")[0]!.trim().toLowerCase() || "application/octet-stream"));
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -282,6 +307,7 @@ export class Builder {
   readonly drafts: Drafts;
   private definition?: Promise<{ id: string; revision: number }>;
   private vision?: Promise<boolean>;
+  private looker?: Promise<string | null>;
   private tenant?: Promise<string>;
   /** This app's camelRun tenant, which names the builder tools' audience and is the only one whose tokens they take. */
   private tenantId(): Promise<string> {
@@ -358,7 +384,10 @@ export class Builder {
     const own = ownWords(masked.text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
-    return { ...(lead.text || own !== text ? { text: led(lead, own) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+    // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
+    const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
+    const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
+    return { ...(lead.text || words !== text ? { text: led(lead, words) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
   }
 
   /**
@@ -1033,6 +1062,143 @@ export class Builder {
         return true;
       }
     })();
+  }
+
+  /**
+   * The model that says what pictures show (describePicture): BuilderConfig.visionModel, else the cheapest in camelRun's
+   * catalog that sees pictures and has a key; null when there is none. Asked once per process.
+   */
+  private describer(): Promise<string | null> {
+    return this.looker ??= (async () => {
+      if (this.config.visionModel) return this.config.visionModel;
+      try {
+        const models = await this.operatorCall("GET", "/v1/models?available=true", undefined, INPUTS_CALL_MS, "list the models") as Array<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>;
+        const price = (model: { cost?: { input?: number; output?: number } }) => (model.cost?.input ?? Infinity) + (model.cost?.output ?? 0);
+        const seeing = (Array.isArray(models) ? models : []).filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
+        return seeing[0]?.id ?? null;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
+        this.looker = undefined;
+        return null;
+      }
+    })();
+  }
+
+  /**
+   * What a picture shows, in a few sentences, for a camel-builder whose model can't see it (seesImages): one run of the
+   * describer's model, its cost out of the person's camel-builder budget (builder_preview_spend, as drawings are).
+   * Null when it can't be said (no such model, the day's budget used, the run failed, a picture over 5 MB): the person
+   * is then told to describe it.
+   */
+  async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number })): Promise<string | null> {
+    if (("data" in picture ? picture.data.byteLength : picture.size ?? 0) > PICTURE_LIMITS.bytes) return null;
+    const model = await this.describer();
+    if (!model) return null;
+    const { db } = this.config;
+    const outside = Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner])).rows[0]?.usd ?? 0);
+    const left = this.limits.dailyUsd - await this.builderSpent(owner) - outside;
+    if (left < PICTURE_LIMITS.usd) return null;
+    try {
+      const run = await this.agents.run({
+        input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
+        model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false,
+        signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
+      });
+      const cost = Number(run.usage?.costUsd ?? 0);
+      if (cost > 0) {
+        await db.query(`
+          insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+          on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
+      }
+      if (run.error || !run.text?.trim()) {
+        console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: run.error?.code ?? "empty" }));
+        return null;
+      }
+      return clip(run.text.trim(), PICTURE_LIMITS.characters);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: clipError(error, 200) }));
+      return null;
+    }
+  }
+
+  /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
+  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string): Promise<string> {
+    const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
+    if (!mount) throw new Error("No workspace to save into");
+    const safe = `${randomBytes(4).toString("hex")}-${name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file"}`;
+    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), folder, safe].join("/");
+    await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType });
+    return `${WORKSPACE}/${folder}/${safe}`;
+  }
+
+  /**
+   * POST /api/builder/files: a file the person attaches in the web chat, saved into their camel-builder's workspace
+   * (uploads/web/), for the message that names it (onSend's `files`). 20 MB at most, as on Discord.
+   */
+  async uploadFile(owner: string, file: { name: string; contentType?: string; data: Uint8Array }): Promise<{ path: string; name: string; contentType: string; size: number }> {
+    if (!file.data.byteLength) throw new ApiError(400, "invalid_request", "The file is empty");
+    if (file.data.byteLength > PICTURE_LIMITS.fileBytes) throw new ApiError(413, "file_too_large", `A file is ${sizeText(PICTURE_LIMITS.fileBytes)} at most, as on Discord`);
+    const agent = await this.ensureAgent(owner);
+    const contentType = fileType(file.data, file.contentType);
+    const name = file.name.replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
+    const path = await this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType);
+    return { path, name, contentType, size: file.data.byteLength };
+  }
+
+  /**
+   * The files a web chat message names (`files`: what uploadFile answered), as its block (src/shared/attached.ts): each
+   * read back from the agent's workspace (only its uploads/web/ folder), and a picture its model can't see described.
+   */
+  private async attachedFiles(owner: string, agent: string, given: unknown): Promise<string> {
+    const wanted = (Array.isArray(given) ? given : []).filter((file): file is { path: string; name?: unknown } =>
+      typeof file?.path === "string" && new RegExp(`^${WORKSPACE}/${PICTURE_LIMITS.uploads}/[0-9a-f]{8}-[\\w.-]+$`).test(file.path)).slice(0, PICTURE_LIMITS.files);
+    if (!wanted.length) return "";
+    const sees = await this.seesImages();
+    const files = await Promise.all(wanted.map(async (file): Promise<AttachedFile | null> => {
+      try {
+        const read = await this.agentFile(agent, file.path, PICTURE_LIMITS.fileBytes);
+        const contentType = fileType(read.data, read.contentType);
+        const name = typeof file.name === "string" && file.name.trim() ? file.name.trim().slice(0, 100) : file.path.split("/").pop()!.slice(9);
+        const shows = PICTURE_TYPES.test(contentType) && !sees
+          ? await this.describePicture(owner, { name, contentType, data: read.data }) ?? "(couldn't be described: ask the person what it shows)" : undefined;
+        return { path: file.path, name, contentType, size: read.data.byteLength, ...(shows ? { shows } : {}) };
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_attached_unread", owner, error: clipError(error, 200) }));
+        return null;
+      }
+    }));
+    return attachedBlock(files.filter((file): file is AttachedFile => !!file), sees);
+  }
+
+  /**
+   * save_file: a link's file saved into the agent's workspace (files/) as the bytes it is: a file in one of the person's
+   * bots' test channels (its `…/preview-files/<id>` link, read here), or a public https link (a Discord attachment's),
+   * fetched under the bots' outbound policy. What it is, and for a picture whether it fits a look, and, for a model that
+   * can't see it, what it shows.
+   */
+  private async saveFile(actor: { owner: string; agent: string }, args: { url: string; name?: string | undefined }) {
+    const url = args.url.trim();
+    let file: { name: string; contentType: string; data: Uint8Array };
+    const preview = await this.config.bots.previewFileOf(actor.owner, url);
+    if (preview) file = preview;
+    else if (/\/preview-files\/pf_[0-9a-f]{32}/.test(url)) throw new Error("That test-channel file is gone (they are kept a week, and a reset drops them), or it's another person's: ask the person to attach it again");
+    else {
+      if (!this.config.outbound) throw new Error("Saving files from links isn't available here: ask the person to attach it");
+      const response = await this.config.outbound.fetchBytes(`builder:${actor.owner}`, url, { maxBytes: PICTURE_LIMITS.fileBytes });
+      if (response.status < 200 || response.status >= 300) throw new Error(`${new URL(url).host} answered ${response.status}${response.status === 403 || response.status === 404 ? ": the link may have expired (Discord's do after about a day); ask the person to send the file again" : ""}`);
+      const fromPath = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+      file = { name: fromPath || "file", contentType: (response.headers["content-type"] ?? "").split(";")[0]!.trim(), data: new Uint8Array(response.body) };
+    }
+    if (!file.data.byteLength) throw new Error("That link's file is empty");
+    const contentType = fileType(file.data, file.contentType);
+    const name = (args.name?.trim() || file.name).replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
+    const path = await this.intoWorkspace(actor.agent, PICTURE_LIMITS.saved, name, file.data, contentType);
+    const picture = PICTURE_TYPES.test(contentType);
+    const look = !picture ? {} : file.data.byteLength > PROFILE_LIMITS.imageBytes
+      ? { look: `Too large for a look (over ${sizeText(PROFILE_LIMITS.imageBytes)}): the person uploads it in the bot's Settings, which shrink it to fit` }
+      : contentType === "image/webp" ? { look: "A WebP: set_app_pictures takes it; set_bot_profile needs a PNG, JPEG or GIF" } : { look: "Fits a look: pass this path to set_bot_profile or set_app_pictures" };
+    const shows = picture && !await this.seesImages() ? await this.describePicture(actor.owner, { name, contentType, data: file.data }) : null;
+    return { path, name, contentType, kb: Math.ceil(file.data.byteLength / 1024), ...look, ...(shows ? { shows } : picture && !await this.seesImages() ? { shows: "(couldn't be described: ask the person what it shows)" } : {}) };
   }
 
   /** Forget how the owner's agent was set up, so the next ensureAgent asks camelRun again (it said the agent is gone). */
@@ -2016,6 +2182,15 @@ export class Builder {
             emoji: after.avatarEmoji, description: after.description, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
           };
         },
+      }),
+      save_file: tool({
+        description: `Save a file from a link into your workspace (/workspace/${PICTURE_LIMITS.saved}/) as the bytes it is: a picture or file the person sent in a bot's test channel (its link in preview_transcript, …/preview-files/…), a Discord attachment's link (cdn.discordapp.com), or another public https link; ${sizeText(PICTURE_LIMITS.fileBytes)} at most. Returns its path, type and size; for a picture, whether it fits a look (\`look\`: pass the path to set_bot_profile or set_app_pictures) and, when you can't see pictures, what it shows (\`shows\`). Never download files with js_exec's fetch: it reads them as text, which breaks pictures.`,
+        input: schema.Object({
+          url: schema.String({ description: "The file's link", maxLength: 2_000 }),
+          name: schema.Optional(schema.String({ description: "A name for it (default: the link's)", maxLength: 100 })),
+        }),
+        timeoutMs: 90_000,
+        execute: async (args, context) => this.saveFile(await this.caller(context.identity), args),
       }),
       draw_picture: tool({
         description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs about 1¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. A banner is drawn at \`quality: "low"\`, a picture at "medium"; "low" draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,

@@ -1,12 +1,13 @@
 import { SendHorizontal } from "lucide-react";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Bot } from "@/api";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, type Bot, type BuilderFile } from "@/api";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { completeMention, findMentions, typingMention } from "@/lib/mentions";
 import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
+import { AttachButton, StagedFiles, useStaged } from "../../bot/preview/attachments";
 import type { ChatUi } from "./chat-store";
 
 /** The box's text with its @mentions as pills, drawn under the (transparent) text the person types. */
@@ -29,15 +30,20 @@ function mirror(text: string, names: readonly string[]): ReactNode[] {
 /**
  * The message box to camel-builder (docs/discord-ui.md): @mentions of your bots show as pills, and typing "@" suggests
  * them, in the flow above the box (so they push the chat up rather than cover a card's buttons). Enter sends, Shift+Enter
- * starts a new line. `cue` gives it focus, with the caret where asked and, for a bot opened for building, a soft glow.
+ * starts a new line. Files (picked, pasted or dropped) upload at once into camel-builder's workspace and go with the
+ * next message (`onSend`'s `files`): a screenshot to build from, a picture for a bot's look. `cue` gives it focus, with the caret where asked and, for a bot opened for building, a soft glow.
  */
 export function Composer({ bots, value, onChange, onSend, cue }: {
   bots: readonly Bot[];
   value: string;
   onChange: (text: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, files: BuilderFile[]) => void;
   cue: ChatUi["cue"];
 }) {
+  const upload = useCallback((file: File) => api.uploadBuilderFile(file, { name: file.name }), []);
+  const staged = useStaged(upload);
+  // Waiting on an upload: not sent until it's in (or taken off).
+  const uploading = staged.staged.some((entry) => !entry.file && !entry.failed);
   const field = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const list = useId();
@@ -87,10 +93,24 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
     onChange(next.text);
     field.current?.focus();
   };
+  const sendable = (!!value.trim() || staged.staged.length > 0) && !tooLong;
+  // Sent while a file still uploads: it goes once the upload is in (one that failed is left out).
+  const [queued, setQueued] = useState(false);
   const send = () => {
-    if (!value.trim() || tooLong) return;
-    onSend(value);
+    if (!sendable) return;
+    if (uploading) return setQueued(true);
+    onSend(value, staged.files);
+    staged.clear();
   };
+  useEffect(() => {
+    if (!queued || uploading) return;
+    setQueued(false);
+    if (value.trim() || staged.files.length) {
+      onSend(value, staged.files);
+      staged.clear();
+    }
+    // Only as the uploads finish.
+  }, [queued, uploading]);
 
   return (
     <div className="relative">
@@ -121,7 +141,19 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
           </div>
         </div>
       ) : null}
-      <div ref={box} className={cn("flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
+      <StagedFiles staged={staged.staged} onRemove={staged.remove} />
+      <div
+        ref={box}
+        onDragOver={(event) => event.dataTransfer.types.includes("Files") && event.preventDefault()}
+        onDrop={(event) => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          staged.add([...event.dataTransfer.files]);
+        }}
+        className={cn("flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
+        <div className="mb-2.5 ml-3 flex-none">
+          <AttachButton onFiles={staged.add} label="Attach files for camel-builder" />
+        </div>
         <div className="grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
           <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere]">
             {mirror(value, names)}
@@ -147,6 +179,13 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
               setDismissed(null);
             }}
             onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+            onPaste={(event) => {
+              // A pasted screenshot is a file to attach, not text.
+              const files = [...event.clipboardData.files];
+              if (!files.length) return;
+              event.preventDefault();
+              staged.add(files);
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (open && matches.length) {
@@ -178,7 +217,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
         <button
           type="button"
           aria-label="Send"
-          disabled={!value.trim() || tooLong}
+          disabled={!sendable}
           onClick={send}
           className="mr-1.5 mb-1.5 grid size-8 flex-none place-items-center rounded-md text-muted-foreground hover:text-dc-strong disabled:opacity-40 md:hidden"
         >

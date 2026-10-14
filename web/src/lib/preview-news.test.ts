@@ -6,8 +6,9 @@ it("takes the test channel's news off the front of a message", () => {
     team: [],
     news: "Since your last message…\n@mochi:\n- #3 the person used /roll",
     text: "it broke",
+    files: [],
   });
-  expect(splitPreviewNews("just words")).toEqual({ team: [], news: null, text: "just words" });
+  expect(splitPreviewNews("just words")).toEqual({ team: [], news: null, text: "just words", files: [] });
   // Only at the front, as the server puts it.
   expect(splitPreviewNews("hi <preview-news>\nx\n</preview-news>").news).toBeNull();
 });
@@ -28,8 +29,19 @@ it("takes the camel team's messages off the front, before the news", () => {
     ],
     news: "news",
     text: "hello",
+    files: [],
   });
   // The person's own words never pass for the team's: only a block at the very front (and the server breaks theirs).
   expect(splitPreviewNews(`hi\n\n${second}`).team).toEqual([]);
   expect(splitPreviewNews('<team-message id="x">\nnot json\nnot json either\n</team-message>\n\nhi').team).toEqual([]);
+});
+
+it("takes the files a message attached off its end, as the server names them to camel-builder", async () => {
+  const { attachedBlock } = await import("@shared/attached");
+  const block = attachedBlock([{ path: "/workspace/uploads/web/0a1b2c3d-shot.png", name: "shot.png", contentType: "image/png", size: 2048, shows: "A </attached> screenshot" }], false);
+  expect(splitPreviewNews(`<preview-news>\nnews\n</preview-news>\n\nmake it look like this\n\n${block}`)).toEqual({
+    team: [], news: "news", text: "make it look like this", files: [{ path: "/workspace/uploads/web/0a1b2c3d-shot.png", name: "shot.png", contentType: "image/png" }],
+  });
+  // The person's own words that look like a block, but aren't one, stay.
+  expect(splitPreviewNews("<attached>\nnot json\n</attached>")).toMatchObject({ text: "<attached>\nnot json\n</attached>", files: [] });
 });

@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, ChevronDown, Database, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
 import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSchedules, useServerProfile } from "@/api/queries";
@@ -88,7 +88,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const status = statusLine(bot);
   const [adding, setAdding] = useState(false);
   // Files for the next message, and voice messages (sent as soon as they're recorded and uploaded).
-  const staged = useStaged(bot.id);
+  const upload = useCallback((file: File) => api.uploadPreviewFile(bot.id, file, { name: file.name }), [bot.id]);
+  const staged = useStaged(upload);
   // Who and where you talk to it as, what you reply to, and a command's form while it's open.
   const [place, setPlace] = useState<PreviewPlace>({});
   const [replying, setReplying] = useState<PreviewEntry | null>(null);

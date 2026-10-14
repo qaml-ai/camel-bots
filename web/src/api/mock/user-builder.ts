@@ -1,5 +1,6 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
 import { emojiPicture } from "@/lib/image";
+import { attachedBlock } from "@shared/attached";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
 import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
@@ -197,11 +198,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
   const byName = (name: string) => bots().find((entry) => entry.bot.name.toLowerCase() === name.replace(/^@/, "").toLowerCase());
   const byId = (id?: string | null) => (id ? bots().find((entry) => entry.bot.id === id) : undefined);
 
-  async function turn(id: string, text: string, viewing: string | undefined, at: number) {
+  async function turn(id: string, text: string, viewing: string | undefined, at: number, attached = "") {
     stopped = false;
-    // As the server sends it: led by the camel team's messages waiting, and what the person tried in test channels since.
+    // As the server sends it: led by the camel team's messages waiting, and what the person tried in test channels since;
+    // the files attached after the person's words.
     const lead = [actions.team(), actions.news()].filter(Boolean).join("\n\n");
-    const sent = lead ? `${lead}\n\n${text}` : text;
+    const sent = [lead, text, attached].filter(Boolean).join("\n\n");
     set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, sent, at, viewing) : message)) });
     await wait(400 * speed());
 
@@ -571,8 +573,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       }
       // A new message closes what the agent waits on.
       if (waiting) settle({ closed: SUPERSEDED });
+      // Its files follow its words, as the server names them to camel-builder (src/shared/attached.ts).
+      const files = options?.data?.files ?? [];
+      const attached = attachedBlock(files.map((file) => ({ ...file, contentType: "", size: 0 })), true);
       set({ messages: [...snapshot.messages, userMessage(id, text, at, viewing, "sending")] });
-      queue = queue.then(() => turn(id, text, viewing, at));
+      queue = queue.then(() => turn(id, text, viewing, at, attached));
       return { id };
     },
     async answer(target, value: InputValue | InputAnswer) {

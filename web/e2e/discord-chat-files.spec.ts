@@ -36,3 +36,17 @@ test("a voice message: recorded here, sent when stopped, playable, and the bot h
   await expect(channel.getByText(/^Voice message · 0:0\d$/)).toBeVisible();
   await expect(channel.getByRole("article", { name: "camel" }).last()).toContainText(/Got your voice message \(\d s\)\./);
 });
+
+test("files for camel-builder: attached in the chat's box (a screenshot pasted or picked), sent with the message, shown on it", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await page.getByLabel("Attach files for camel-builder: files").setInputFiles([{ name: "screenshot.png", mimeType: "image/png", buffer: PNG }]);
+  const staged = page.getByRole("list", { name: "Files to send" });
+  await expect(staged.getByRole("listitem")).toHaveCount(1);
+  await message(page).fill("make mochi look like this");
+  await message(page).press("Enter");
+  await expect(staged).toHaveCount(0);
+  const sent = page.getByRole("list", { name: "Attached files" }).last();
+  await expect(sent).toContainText("screenshot.png");
+  // The block that names the file to camel-builder isn't shown as words.
+  await expect(page.getByRole("log", { name: "Messages with camel-builder" })).not.toContainText("<attached>");
+});

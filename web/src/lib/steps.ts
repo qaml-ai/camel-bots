@@ -40,6 +40,7 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   }
   // Its drawing tool, and how it shows what it drew (the image then shows in its message).
   if (name === "draw_picture") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
+  if (name === "save_file") return failed ? "Couldn't save a file" : done ? "Saved a file" : "Saving a file";
   if (name === "present_file") {
     const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
     return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;

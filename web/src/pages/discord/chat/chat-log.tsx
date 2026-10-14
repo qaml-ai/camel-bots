@@ -1,5 +1,5 @@
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
-import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Square, Users, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
@@ -285,10 +285,22 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
 
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
-  const { news, text } = splitPreviewNews(message.text);
+  const { news, text, files } = splitPreviewNews(message.text);
   return (
     <>
       <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(text, message.id)}</div>
+      {files.length ? (
+        <ul aria-label="Attached files" className="mt-1 flex flex-wrap gap-2">
+          {files.map((file) => (
+            <li key={file.path} className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-input bg-dc-embed px-2 py-1 text-xs text-dc-text">
+              <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" />
+              <span className="truncate" title={file.name}>
+                {file.name}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {news ? (
         <details className="group mt-0.5 text-xs text-muted-foreground">
           <summary className="w-fit cursor-pointer list-none rounded-sm hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">

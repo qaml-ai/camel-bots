@@ -302,6 +302,10 @@ export const BuilderSession = z.object({
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
+export const BuilderFile = z.object({
+  path: z.string().describe("Where camel-builder finds it (/workspace/uploads/web/…): name it in the message's `files`"),
+  name: z.string(), contentType: z.string().describe("A picture's from its bytes"), size: z.number().int(),
+}).meta({ id: "BuilderFile" });
 export const BuilderBudget = z.object({
   dailyUsd: z.number().describe("The day's budget (UTC)"),
   spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),
