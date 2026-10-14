@@ -95,7 +95,8 @@ SQLite's own (a typo, a constraint) and fails only that statement: catch it to c
 
 The manifest declares `channels: true` (threads and channels: Manage Channels, Manage Threads) and `history: true`
 (reading messages); the person sees them when publishing. The bot's channels: those it is in or made, and their
-threads. A ticket is a private thread in the bot's channel: every message there reaches the bot.
+threads. A ticket is a private thread in the bot's channel: every message there reaches the bot. One asked for in a
+thread is made in that thread's channel. `fetchMessages` reads only the bot's channels, not a command's others.
 
 ```ts
 const t = await ctx.discord.createThread(event.channel, { name: `ticket-${n}`, members: [event.user.id] }); // private

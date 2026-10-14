@@ -91,7 +91,7 @@ const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabi
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
-    threads: new ThreadMap(), ...(options.logs ? { log: (message: string) => options.logs!.push(message) } : {}), ...(options.breaker ? { breaker: options.breaker } : {}),
+    threads: new ThreadMap(), ...(options.logs ? { log: (message: string, level?: string) => options.logs!.push(level === "warn" ? `warn: ${message}` : message) } : {}), ...(options.breaker ? { breaker: options.breaker } : {}),
   });
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
 const writes = () => fake.requests.filter((r) => r.method !== "GET");
@@ -237,6 +237,50 @@ test("dm: found in another of the bot's servers; refused for strangers, the app 
   await assert.rejects(host().dm(ANA, "your DMs are closed"), refused(/won't deliver a DM to that user: they turned off DMs/));
   await assert.rejects(host().dm(ANA, { content: "" }), refused(/invalid message/));
   assert.equal(fake.find("POST", "/users/@me/channels").length, 2);
+});
+
+test("an ephemeral reply to a message goes to its author as a DM, never to the channel; without `messages`, said as a warning", async () => {
+  const logs: string[] = [];
+  const event = messageEvent({ user: { id: BO, name: "Bo" } });
+  const { id } = await host(event, { capabilities: {}, logs }).reply(event, { content: "Only you: your ticket is #4", ephemeral: true });
+  assert.deepEqual(writes().map((r) => `${r.method} ${r.path}`), ["POST /users/@me/channels", `POST /channels/${DM_CHANNEL}/messages`]);
+  assert.deepEqual(fake.find("POST", "/users/@me/channels")[0]!.body, { recipient_id: BO });
+  const [dm] = fake.find("POST", `/channels/${DM_CHANNEL}/messages`);
+  assert.equal(dm!.body.content, "Only you: your ticket is #4");
+  assert.equal(dm!.body.flags, undefined);
+  assert.equal(await directory.sentBy(DM_CHANNEL, id!), "mod1");
+  assert.deepEqual(logs, [`sent a DM to user ${BO}`, `warn: ctx.reply: ephemeral is only for replies to commands and interactions, so this message went to user ${BO} as a DM instead of the channel`]);
+  // ctx.discord.send to the event's own channel is the same; to another channel it is refused.
+  fake.requests.length = 0;
+  assert.ok((await host(event, { capabilities: {} }).send(BOUND, { content: "psst", ephemeral: true })).id);
+  assert.deepEqual(writes().map((r) => r.path), ["/users/@me/channels", `/channels/${DM_CHANNEL}/messages`]);
+  await assert.rejects(host(messageEvent({ channel: ELSEWHERE }), { capabilities: {} }).send(BOUND, { content: "psst", ephemeral: true }), refused(/ephemeral is only for replies to commands and interactions: a message posted in a channel/));
+  // A message the bot got wrong still fails as such.
+  await assert.rejects(host(event).reply(event, { content: "", ephemeral: true }), refused(/invalid message/));
+  assert.ok(!fake.requests.some((r) => r.method === "POST" && /^\/channels\/\d+\/messages$/.test(r.path) && r.path !== `/channels/${DM_CHANNEL}/messages`), "nothing is posted in a channel");
+});
+
+test("an ephemeral reply whose DM fails is not sent (a warning says why); in a DM it is a plain reply", async () => {
+  const logs: string[] = [];
+  const event = messageEvent();
+  const { id } = await host(event, { logs }).reply(event, { content: "your DMs are closed", ephemeral: true });
+  assert.equal(id, null);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0]!, /^warn: ctx\.reply: ephemeral is only for replies to commands and interactions, and the DM to user 300000000000000001 instead failed \(.*turned off DMs.*\): the message was not sent$/);
+  assert.ok(!fake.requests.some((r) => r.path === `/channels/${BOUND}/messages`));
+  // ctx.discord.send must return an id: there it throws.
+  await assert.rejects(host(event).send(BOUND, { content: "your DMs are closed", ephemeral: true }), refused(/it was to go to the person as a DM instead, which failed/));
+  // The DM rate: past it, dropped too.
+  const dms = new SendLimiter({ limit: 0, windowMs: 60_000 });
+  assert.equal((await host(event, { dms }).reply(event, { content: "hi", ephemeral: true })).id, null);
+
+  fake.requests.length = 0;
+  const inDm = messageEvent({ guild: null, channel: DM_CHANNEL });
+  const dmLogs: string[] = [];
+  await host(inDm, { logs: dmLogs }).reply(inDm, { content: "here", ephemeral: true });
+  assert.deepEqual(writes().map((r) => r.path), [`/channels/${DM_CHANNEL}/messages`]);
+  assert.equal(writes()[0]!.body.flags, undefined);
+  assert.deepEqual(dmLogs, ["warn: ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees"]);
 });
 
 test("setNickname: the member's nick with the reason; null resets it; never the app; the hierarchy said plainly", async () => {

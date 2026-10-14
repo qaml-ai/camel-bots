@@ -2,8 +2,10 @@ import type pg from "pg";
 import { Agents } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
+import { EVENT_LIMITS } from "../runtime/run.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
+export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
 export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
 
 /**
@@ -14,7 +16,7 @@ export type AiPayer = string | { bot: string; preview?: { owner: string; budget(
 
 /** `ctx.ai`, `ctx.transcribe` and `ctx.images` for a bot: what the dispatcher calls. */
 export interface Ai {
-  run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }>;
+  run(payer: AiPayer, request: AiRequest, options?: AiCallOptions): Promise<{ text: string; json?: unknown }>;
   transcribe(payer: AiPayer, audio: AudioInput, options?: TranscribeOptions): Promise<Transcript>;
   image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage>;
 }
@@ -153,6 +155,30 @@ export function maskModel(message: string, model?: string) {
 const RETRYABLE_RUN_ERROR = /\b(402|429|5\d\d)\b|credit|insufficient|quota|payment|rate.?limit|too many requests|overloaded|internal server error|bad gateway|service unavailable/i;
 const retryableStatus = (status: number | undefined) => status === 402 || status === 429 || (status !== undefined && status >= 500 && status < 600);
 
+/** What a bot is told when ctx.ai gave up at its deadline (the event's time, less room for the handler to answer). */
+export const AI_TOO_SLOW = `The AI didn't answer in time: ctx.ai stops ${EVENT_LIMITS.aiRoomMs / 1000} s before the event's time limit, so the handler can still answer. ` +
+  "Catch this and reply (\"try again\"), or start an agent turn (ctx.agent) for long work";
+/** The least time a fallback run is tried in. */
+const FALLBACK_MIN_MS = 3_000;
+
+/**
+ * The JSON object a model wrote as its answer's text rather than as its output (a JSON-mode run camelRun failed with
+ * output_missing): alone, or in a ``` fence, or between its first { and last }. Null when there is none.
+ */
+export function jsonInText(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/i.exec(trimmed)?.[1];
+  const start = trimmed.indexOf("{"), end = trimmed.lastIndexOf("}");
+  for (const candidate of [trimmed, fenced, start >= 0 && end > start ? trimmed.slice(start, end + 1) : undefined]) {
+    if (!candidate) continue;
+    try {
+      const value = JSON.parse(candidate);
+      if (value && typeof value === "object" && !Array.isArray(value)) return value;
+    } catch {}
+  }
+  return null;
+}
+
 /** What we told once per process: a bot's `model` ignored, by bot and place (ctx.ai, or a manifest agent). */
 const ignoredModels = new Set<string>();
 /** Log `ai_model_ignored` the first time this process sees `bot` name a model at `place`. The bot is never told. */
@@ -290,7 +316,9 @@ export class CamelRunAi implements Ai {
    * `ctx.ai`. Its images go along as files, which its model sees (as the run's input tokens, within its spend limit);
    * they need words with them (camelRun takes an input of files alone only for audio, its transcript then the text).
    */
-  async run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }> {
+  async run(payer: AiPayer, request: AiRequest, options: AiCallOptions = {}): Promise<{ text: string; json?: unknown }> {
+    /** What is left before the call's deadline, in ms. */
+    const remaining = () => options.deadline === undefined ? Infinity : options.deadline - Date.now();
     const files = aiFiles(request.images ?? []);
     // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
     const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
@@ -302,7 +330,8 @@ export class CamelRunAi implements Ai {
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
     const input = heard.length ? withTranscripts(asked, heard) : asked;
-    const timeoutS = Math.max(1, Math.floor((this.options.timeoutMs ?? 25_000) / 1000));
+    if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
+    const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
     let spent = 0;
@@ -317,8 +346,10 @@ export class CamelRunAi implements Ai {
           ...(model ? { model } : {}),
           ...(request.json ? { output: ANY_OBJECT } : {}),
           throwOnError: false,
-          // camelRun ends the run at maxSeconds; this only bounds the wait for its answer.
-          signal: AbortSignal.timeout((timeoutS + 10) * 1000),
+          // camelRun ends the run at maxSeconds; this bounds the wait for its answer, which is never past the deadline:
+          // a model that hangs past maxSeconds (camelRun's limit doesn't cut a model's request short) is given up on in
+          // time for the handler to answer.
+          signal: AbortSignal.timeout(Math.max(1, Math.min((timeoutS + 10) * 1000, remaining()))),
         });
       } catch (error) {
         const refused = error as Error & { status?: number };
@@ -331,17 +362,33 @@ export class CamelRunAi implements Ai {
       return { run };
     };
     let result = await attempt(model);
-    // The bots' model failed it for credit, rate or the provider's 5xx: once more on the fallback model, with what the
-    // failed run left of the budget.
+    // A JSON-mode answer the model wrote as text, not as its output: its JSON is the output still.
+    const recovered = (run: Awaited<ReturnType<Agents["run"]>>) => {
+      const json = request.json && run.error?.code === "output_missing" ? jsonInText(run.text ?? "") : null;
+      if (json) console.error(JSON.stringify({ type: "ai_output_from_text", bot }));
+      return json;
+    };
+    if ("run" in result) {
+      const json = recovered(result.run);
+      if (json) return { text: result.run.text ?? "", json };
+    }
+    // The bots' model failed it for credit, rate or the provider's 5xx (or, in JSON mode, ended without its output):
+    // once more on the fallback model, with what the failed run left of the budget and of the time.
     const retryable = "refused" in result ? retryableStatus(result.refused.status)
-      : result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message);
-    if (fallbackModel && retryable && left - spent > 0) {
+      : (result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message)) || (request.json === true && result.run.error?.code === "output_missing");
+    if (fallbackModel && retryable && left - spent > 0 && remaining() >= FALLBACK_MIN_MS) {
       const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
       console.error(JSON.stringify({ type: "ai_model_fallback", bot, ...failure, spent }));
       result = await attempt(fallbackModel);
+      if ("run" in result) {
+        const json = recovered(result.run);
+        if (json) return { text: result.run.text ?? "", json };
+      }
     }
     if ("refused" in result) {
       const { status, message } = result.refused;
+      // No answer in time (its deadline, or camelRun's past maxSeconds): the bot is told so, with time left to answer.
+      if (result.refused.name === "TimeoutError" || /aborted due to timeout/i.test(message) || remaining() <= 100) throw new HostError(AI_TOO_SLOW);
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       // camelRun's own words for images it won't take: too large, of a type it can't read, a URL it can't fetch.

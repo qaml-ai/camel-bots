@@ -254,8 +254,9 @@ export class Dispatcher {
       manageChannels: manifest.manageChannels === true,
     };
     const modals = Object.keys(manifest.modals ?? {});
-    // Its moderation and role actions go in its logs, with the handler's own.
-    const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
+    // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
+    // asked so the event could go on (as warnings).
+    const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
     if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
@@ -294,7 +295,7 @@ export class Dispatcher {
       discord,
       sql: database.sql,
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
-      ai: request => working(ai.run(event.bot, request)),
+      ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
       images: { generate: request => working(ai.image(event.bot, request)) },
       schedule: {
@@ -436,13 +437,14 @@ export class Dispatcher {
     const database = await store.open(request.store);
     const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
+    const previewLogs: EventOutcome["logs"] = [];
     const discord = new RecordingDiscordHost(event, {
+      warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options),
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
       sent: messageId => previewSent(this.options.db, bot, messageId),
     });
-    const previewLogs: EventOutcome["logs"] = [];
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
     let costUsd = 0;
     const { previewBudget } = this.options;
@@ -464,7 +466,7 @@ export class Dispatcher {
       discord,
       sql: database.sql,
       fetch: (url, init) => outbound.fetch(bot, url, init),
-      ai: req => ai.run(payer, req),
+      ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
       images: { generate: request => ai.image(payer, request) },
       // A preview's schedules are its test data's own: they never fire the live bot.

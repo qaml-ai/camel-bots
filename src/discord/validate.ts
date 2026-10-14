@@ -83,8 +83,11 @@ export interface DiscordMessagePayload {
 /** Bot output may ping users it names, never roles, @everyone or @here. */
 export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
-/** `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). */
-type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string> };
+/**
+ * `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). `warn`: where a
+ * part left out is said (a button's emoji Discord wouldn't take); without it, that part fails the message.
+ */
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void };
 /** The message's file names, which an embed's image or thumbnail may show as `attachment://<name>`. */
 type Attached = ReadonlySet<string>;
 
@@ -221,7 +224,14 @@ function button(item: Record<string, unknown>, at: string, customId: CustomIds, 
     if (item.url !== undefined) throw new ValidationError(`${at}: only link buttons have a url`);
     out.custom_id = customId(item.customId, `${at}.customId`, modalName(item.modal, `${at}.modal`, ctx));
   }
-  if (item.emoji !== undefined) out.emoji = parseEmoji(item.emoji, `${at}.emoji`);
+  if (item.emoji !== undefined) {
+    // A button is whole without its emoji: one Discord wouldn't take (":fire:", a word) is left out, not the message.
+    try { out.emoji = parseEmoji(item.emoji, `${at}.emoji`); }
+    catch (error) {
+      if (!(error instanceof ValidationError) || !ctx.warn) throw error;
+      ctx.warn(`${at}.emoji ${JSON.stringify(String(item.emoji).slice(0, 40))} isn't an emoji Discord takes (a unicode emoji or <:name:id>): the button was sent without it`);
+    }
+  }
   if (bool(item.disabled, `${at}.disabled`)) out.disabled = true;
   return out;
 }
@@ -492,6 +502,16 @@ function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<Outg
 /** For modals.ts: a component's fields, only those it takes. */
 export { fields as onlyFields };
 
+/** What Discord makes private: only a command's or a component's reply; said where a bot asks for it elsewhere. */
+export const EPHEMERAL_ONLY = "ephemeral is only for replies to commands and interactions";
+
+/** Whether a bot's message asks to be ephemeral, and the message without that. */
+export function ephemeralOf(message: OutgoingMessage | string): { ephemeral: boolean; message: OutgoingMessage | string } {
+  if (typeof message !== "object" || message === null || (message as { ephemeral?: unknown }).ephemeral !== true) return { ephemeral: false, message };
+  const { ephemeral: _, ...rest } = message;
+  return { ephemeral: true, message: rest as OutgoingMessage };
+}
+
 /** Validate a bot's message and build the Discord payload. Throws `ValidationError` with a message meant for the bot. */
 export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context): DiscordMessagePayload {
   const message: Record<string, unknown> = typeof input === "string" ? { content: input } : object(input, "message");
@@ -519,7 +539,7 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
   }
   if (message.components !== undefined) out.components = components(message.components, ctx);
   if (bool(message.ephemeral, "ephemeral")) {
-    if (!ctx.allowEphemeral) throw new ValidationError("ephemeral is only for replies to commands and interactions");
+    if (!ctx.allowEphemeral) throw new ValidationError(EPHEMERAL_ONLY);
     out.flags = (out.flags ?? 0) | MessageFlags.EPHEMERAL;
   }
   if (!out.content && !out.embeds?.length && !out.components?.length && !out.files?.length) throw new ValidationError("a message needs content, embeds, components or files (or a layout)");

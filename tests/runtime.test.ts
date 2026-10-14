@@ -654,6 +654,29 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
   assert.equal(pool.running, 0);
 });
 
+test("ctx.ai's deadline: 5 s before the event's wall time ends, so a handler that catches its error still answers", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        try { await ctx.ai("slow"); }
+        catch (error) { await ctx.reply("Sorry, try again: " + error.message); }
+      },
+    };
+  `);
+  let deadline: number | undefined;
+  // As the host's ai does: it gives up at the deadline it is given.
+  const { host, calls } = fakeHost({ ai: async (_request, options) => {
+    deadline = options?.deadline;
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, deadline! - Date.now())));
+    throw new Error("The AI didn't answer in time");
+  } });
+  const started = Date.now();
+  const outcome = await run(bot, events.message, host, { wallMs: 6_500 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.ok(deadline! >= started + 1_300 && deadline! <= started + 1_700, `deadline ${deadline! - started} ms after the start`);
+  assert.deepEqual(calls, [["reply", "message", "Sorry, try again: The AI didn't answer in time"]]);
+});
+
 test("memory: a handler past the heap limit ends with reason memory", { skip, timeout: 60_000 }, async () => {
   const bot = await version(`export default { async message() { const keep = []; for (;;) keep.push(new Array(1e6).fill(Math.random())); } };`);
   const outcome = await run(bot, events.message, fakeHost().host, { cpuMs: 10_000 });

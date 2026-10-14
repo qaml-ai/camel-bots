@@ -4,7 +4,7 @@ import type {
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, CHANNEL_KINDS, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, isLayout, isSnowflake, parseCustomId,
+  ButtonStyle, CHANNEL_KINDS, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
   parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
@@ -86,11 +86,15 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly made = new Set<Snowflake>();
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
+  /** Where it warns of what it did other than asked, as the live host does (the run's logs). */
+  private readonly warn: (message: string) => void;
   constructor(event: BotEvent, options: {
     manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
+    warn?: (message: string) => void;
   } = {}) {
     this.event = event;
+    this.warn = options.warn ?? (() => {});
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
     this.sent = options.sent ?? null;
@@ -112,7 +116,7 @@ export class RecordingDiscordHost implements DiscordHost {
 
   private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, modals: new Set(Object.keys(this.manifest.modals ?? {})) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -148,6 +152,11 @@ export class RecordingDiscordHost implements DiscordHost {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
+    // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
+    if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited") && this.event.guild) {
+      const asked = ephemeralOf(message);
+      if (asked.ephemeral) return { id: this.dmInstead("ctx.reply", asked.message) };
+    }
     const id = fakeId();
     this.responded = true;
     const written = this.message(message, this.event.kind !== "message");
@@ -158,8 +167,17 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   async send(channel: Snowflake, message: OutgoingMessage | string) {
-    const id = fakeId();
     const target = this.channel(channel);
+    // As live: ephemeral in the event's own channel is the command's private reply, or the author's DM.
+    const asked = ephemeralOf(message);
+    if (asked.ephemeral && target === this.event.channel && this.event.guild) {
+      if (this.event.kind === "command" || this.event.kind === "interaction") {
+        this.warn("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)");
+        return { id: (await this.reply(this.event, message)).id };
+      }
+      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited") return { id: this.dmInstead("ctx.discord.send", asked.message) };
+    }
+    const id = fakeId();
     this.actions.push({ type: "send", id, channel: target, message: this.message(message, false), ...await this.warning(target) });
     return { id };
   }
@@ -216,6 +234,16 @@ export class RecordingDiscordHost implements DiscordHost {
     const target = this.channel(channel);
     const warning = await this.warning(target);
     for (const messageId of ids) this.actions.push({ type: "delete", channel: target, messageId, ...warning });
+  }
+
+  /** A message's ephemeral reply, as live: a DM to the person the event is from, with a warning in the run's logs. */
+  private dmInstead(call: string, message: OutgoingMessage | string): Snowflake {
+    const written = this.message(message, false);
+    const id = fakeId();
+    const who = this.event.user ? this.person(this.event.user.id) : "the user";
+    this.note(`Sent ${who} a DM instead: ephemeral is only for replies to commands and components${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
+    this.warn(`${call}: ephemeral is only for replies to commands and interactions, so this message went to ${who} as a DM instead of the channel`);
+    return id;
   }
 
   async dm(user: Snowflake, message: OutgoingMessage | string) {
