@@ -15,6 +15,9 @@ ahead it is p50 4.5–5.2 ms on the Mac. A ~220 KB script takes about 8.5 ms at 
 
 Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/README.md](infra/terraform/README.md).
 
+Coding agents (and people new to the repo): start with [AGENTS.md](AGENTS.md), which covers building, testing, the
+conventions and the alert-triage agent's GitHub issues.
+
 ## Run locally
 
 A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite

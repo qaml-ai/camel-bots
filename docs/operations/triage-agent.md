@@ -2,9 +2,13 @@
 
 For operators. An agent on camelRun that reads what the ops watcher finds and what people report, and keeps GitHub
 issues in qaml-ai/camel-bots in step with it. It files issues only: no pull requests, no code, and nothing ever sent to
-a user (a reply to a user is a draft kept in our own table for the team to read). It ships **off**, and when turned on it runs in **dry-run**:
-nothing reaches GitHub, and every write is recorded as what it would have been. **Live** (`triage_writes=on`) it files
-real issues, under the same rules and caps: see [Going live](#going-live).
+a user (a reply to a user is a draft kept in our own table for the team to read).
+
+**Production is live since 2026-10-14** (PR #193, `triage_writes = "on"`): it files real issues in qaml-ai/camel-bots
+as `camel-triage[bot]`, under the rules and caps below. To stop it, see [The kill switch](#the-kill-switch). The code's
+defaults are unchanged, for any other environment: off without `TRIAGE=on`, and in **dry-run** once on (nothing reaches
+GitHub, and every write is recorded as what it would have been) until `TRIAGE_WRITES=on`: see
+[Going live](#going-live). Coding agents working on its issues: [AGENTS.md](../../AGENTS.md#triage-where-to-find-work-and-what-is-known).
 
 ## What there is
 
@@ -47,7 +51,9 @@ gives it with each row (`problem`), so the agent never invents one.
   and its owner, first seen, last seen, resolved, how many times it opened.
 - **The issue shows them**, under the agent's words: a table of which bots, since when, open or resolved, rewritten in
   place as they come and go, and the count of bots affected in the title ("Own apps needing a new token (5)"). The
-  tick does this in code, with no model and **no comment**. Owners' ids stay in our table.
+  tick does this in code, with no model and **no comment**. Owners' ids stay in our table. It writes the whole title
+  and text from its own record, so an edit by hand to either is lost at the next change. Nothing reads the issues'
+  comments: only each issue's state (a person's close or reopen is taken as it is) and, to find a lost one, its marker.
 - **A comment only for a material change**: the problem got worse (warn to critical) or twice as many are affected as
   when the issue was opened or last commented. Still at most one in 6 hours unless it got worse.
 - **By class**: a platform fault gets its issue with its first occurrence; a product signal one issue per signal,
@@ -113,7 +119,7 @@ one alone (setting it again would start it from zero).
 | Variable | Default | Meaning |
 |---|---|---|
 | `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. |
-| `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub. `off` refuses every write and starts no run. |
+| `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
 | `TRIAGE_DIGEST` | unset | `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run the subject says `[dry-run]`. Under the agent's text, code adds what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
@@ -131,7 +137,8 @@ variable of their own, nor do the product signal's three: set them in `app_env` 
 
 ## Turning it on (dry-run)
 
-Steps 2, 3 and 5 need credentials and are the operator's to run; nothing here was run against production.
+Done in production (the first dry run was 2026-10-13); kept for another environment, or to start again. Steps 2, 3 and
+5 need credentials and are the operator's to run.
 
 1. **Merge** the PR. Its deploy applies migrations/067_triage.sql and changes nothing else: `TRIAGE` is unset, so the
    route stays a 404.
@@ -441,7 +448,7 @@ person's close and a lost write can't be found by its marker: make it by hand if
 
 ### Steps
 
-Steps 2 to 4 need credentials and are the operator's; nothing here was run against production.
+Done in production on 2026-10-14. Steps 2 to 4 need credentials and are the operator's.
 
 1. **Merge.** Its deploy applies migrations/076_triage_live.sql (one column) and changes nothing else: still dry-run.
    The issue footer changed, so the first tick rewrites each open dry issue's text once (dry: nothing reaches GitHub).
@@ -477,6 +484,8 @@ writes `open done #N`, and anything refused with its rule. The next 13:00 UTC di
 and lists the issues filed, updated and closed, with links.
 
 ### The kill switch
+
+Production is live; these stop it:
 
 - **Stop writing**: `infra/apply.sh triage_writes=dry-run` (or `off`), with the same `ALLOW_DESTROY`, then roll. From
   then GitHub is not called at all. Real issues stay as they are, and so does their record; `on` again later goes on
