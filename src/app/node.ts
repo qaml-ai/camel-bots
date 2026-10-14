@@ -372,6 +372,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
+  let triage: Triage | undefined;
+  const triageReader = () => triage;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
@@ -449,7 +452,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
-    opsMcp = createOpsMcp({ db, oauth, team });
+    opsMcp = createOpsMcp({ db, oauth, team, triage: triageReader });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -459,7 +462,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -471,7 +474,6 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
   // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
-  let triage: Triage | undefined;
   if (config.triage && config.web) {
     try {
       const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);

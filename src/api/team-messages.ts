@@ -116,15 +116,18 @@ export function teamMessageDm(message: TeamMessage): string {
   return `**Message from the camel team**${about}:\n>>> ${message.text}`.slice(0, 2_000);
 }
 
-/** Recent issue reports, the newest first, with their sender and whether the team has replied (and if it was seen). */
-export async function recentReports(db: Db, sinceSeconds: number, limit = 100) {
+/**
+ * Recent issue reports, the newest first, with their sender and whether the team has replied (and if it was seen).
+ * With `owners`, only theirs.
+ */
+export async function recentReports(db: Db, sinceSeconds: number, limit = 100, owners?: string[]) {
   const { rows } = await db.query(`
     select r.id, r.kind, r.summary, r.created_at, r.emailed_at, r.owner, u.name as owner_name,
       (select coalesce(json_agg(json_build_object('id', m.id, 'at', m.created_at, 'author', m.author, 'seenAt', m.seen_at, 'deliveredAt', m.delivered_at) order by m.created_at), '[]')
         from team_messages m where m.report = r.id) as replies
     from issue_reports r left join users u on u.id = r.owner
-    where r.created_at > now() - $1 * interval '1 second'
-    order by r.created_at desc limit $2`, [sinceSeconds, limit]);
+    where r.created_at > now() - $1 * interval '1 second' and ($3::text[] is null or r.owner = any($3))
+    order by r.created_at desc limit $2`, [sinceSeconds, limit, owners ?? null]);
   return rows.map(row => ({
     id: row.id as string, kind: row.kind as string, summary: row.summary as string, at: (row.created_at as Date).toISOString(),
     emailed: !!row.emailed_at, user: row.owner ? { id: row.owner as string, name: row.owner_name as string } : null,

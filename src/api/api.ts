@@ -14,7 +14,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
-import { opsTools } from "../ops/mcp.ts";
+import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
@@ -40,7 +40,7 @@ export interface ApiConfig {
    * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
    * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null; triage?: OpsToolsOptions["triage"] };
   /** Get help (src/api/help.ts): absent, POST /api/help answers 503. */
   help?: Help;
   /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
@@ -129,7 +129,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team) : [];
+  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, config.ops.triage ? { triage: config.ops.triage } : {}) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);
@@ -711,7 +711,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend and blockers): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
