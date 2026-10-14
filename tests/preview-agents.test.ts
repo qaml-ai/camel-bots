@@ -217,7 +217,11 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   assert.equal(tick.actions[0].message.content, "fired tick null once=false");
   assert.ok((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt >= before);
   assert.equal((await tool("preview", { bot: "timer", kind: "schedule", schedule: "daily" })).actions[0].message.content, "fired daily null once=false");
-  assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "nope" }), /No schedule or alarm named "nope"/);
+  assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "nope" }),
+    /No schedule or alarm named "nope" is set in the preview\. Set now: "tick"; in the manifest: "daily"\. An alarm the code sets/);
+  // An alarm that went off already: the builder is told so, not that the bot never set it.
+  assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "remind" }),
+    /One of that name went off already \(run \d+, by itself when due\): an alarm fires once.*Set now: "tick"; in the manifest: "daily"\.$/);
   // The builder sees them with the transcript.
   assert.deepEqual((await tool("preview_transcript", { bot: "timer" })).schedules.map((entry: { name: string }) => entry.name), ["tick"]);
   assert.match((await tool("preview_transcript", { bot: "timer" })).runs, /the bot's alarm remind went off \[draft\] → sent to channel/);
@@ -507,9 +511,9 @@ test("who and where: others in the server, the other channel, replies to the bot
   });
   const pinged = await tool("preview", { bot: "people", kind: "command", command: "give", options: { who: "@sam", role: "123456789012345678" } });
   assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } } } });
-  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: one of the test server's \(Moderator or Member\), or a Discord id/);
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: "admins" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
   // Alex has no permissions in the test server: a command that requires some is refused, as Discord would.
-  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" }), /Alex can't use \/give: it needs Manage Roles/);
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" }), /Alex can't use \/give: it needs Manage Roles, and Alex has no permissions in the test server.*Preview it without as/);
 
   // Under its own app without Message Content, Discord blanks a message that doesn't mention the bot; a mention gets through.
   await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, flags) values ('900000000000000001', $1, '900000000000000002', 'Pebble', 'k', 't', 'ready', 0)`, [ANA.id]);

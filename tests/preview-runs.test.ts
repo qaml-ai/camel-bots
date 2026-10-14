@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PreviewRest, RecordingDiscordHost, previewMentionsBot, type PreviewAction } from "../src/app/preview.ts";
-import { PREVIEW_KEEP, PreviewRuns, previewLayout, previewSent, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
+import { PREVIEW_KEEP, PreviewRuns, jsonb, previewLayout, previewSent, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
 import type { MessageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -217,6 +217,24 @@ test("the transcript: runs as they start and end, news waited for, kept to the n
   await db.query("delete from discord_bots where bot = 'dice'");
   await db.query("delete from app_bots where bot = 'dice'");
   assert.equal((await db.query("select count(*)::int as n from preview_runs where bot = 'dice'")).rows[0].n, 0);
+});
+
+test("a run whose bot wrote a NUL (its logs, a reply, a command's option) is saved, the NUL shown as U+FFFD", async () => {
+  // Postgres refuses \u0000 in jsonb ("unsupported Unicode escape sequence"): the run failed after it had run.
+  assert.equal(jsonb({ a: "x\0y", [`k\0`]: ["\0"] }), '{"a":"x\\ufffdy","k\\ufffd":["\\ufffd"]}');
+  // A backslash before the text "u0000" is not a NUL, and stays as it was.
+  assert.deepEqual(JSON.parse(jsonb({ a: "\\u0000", b: "\\\0" })), { a: "\\u0000", b: "\\\ufffd" });
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('ana', 'Ana')");
+  await db.query("insert into app_bots (bot, owner) values ('dice', 'ana')");
+  await db.query("insert into discord_bots (bot, name) values ('dice', 'dice')");
+  const runs = new PreviewRuns(db);
+  const seq = await runs.start({ bot: "dice", owner: "ana", actor: "builder", code: "draft", request: { kind: "command", command: "roll", options: { note: "a\0b" } } });
+  await runs.progress("dice", seq, [{ type: "send", id: "2", channel: "1", message: { content: "\0" } }]);
+  const done = await runs.finish("dice", seq, { ok: true, wallMs: 1, logs: [{ level: "info", message: "log\0line", at: 1 }] }, [{ type: "reply", id: "3", message: { content: "🎲\0" } }]);
+  assert.deepEqual([done.request?.options, done.outcome?.logs, done.actions?.[0]], [{ note: "a\ufffdb" }, [{ level: "info", message: "log\ufffdline", at: 1 }], { type: "reply", id: "3", message: { content: "🎲\ufffd" } }]);
 });
 
 test("an agent's stream in a preview: its Discord calls become the run's messages, saved as they change", async () => {
