@@ -108,8 +108,8 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 ```
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions(c.id, { user }, { deny: ["send"] })` change
-  a made channel's people later; its app gives only permissions it has. There, only messages addressing the bot reach
-  it (commands and buttons work anywhere).
+  a made channel's people later; its app gives only permissions it has. Every message there
+  reaches it, as in its threads.
 - 200 live channels per server (50 per category), 10 creates per 20 s (more: go on from `ctx.schedule.at`). A retried
   create returns the same: store its id.
 - `manageChannels: true`: any channel in its servers. `getChannel`, `editChannel`, `lockChannel`, `hideChannel`,

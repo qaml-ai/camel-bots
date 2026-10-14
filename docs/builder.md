@@ -220,7 +220,7 @@ Each call's options and limits: `read_sdk_reference`.
 - A message is a string or `{ content, embeds, components, files, ephemeral }` (`ephemeral` only answering commands and
   components; elsewhere its event's user gets it as a DM). `components`: rows of buttons (`customId`, or a `url` link), selects, `userSelect`, `roleSelect`,
   `mentionableSelect` and `channelSelect` (`values`: ids `event.resolved` names).
-- Forms: `manifest.modals: { apply: { title, fields } }`, opened by a button with `modal: "apply"` (not by a
+- Forms: `manifest.modals: { apply: { title, fields } }`, opened by a button or select with `modal: "apply"` (not by a
   handler), or a command's `modal`. 1-5 fields: input, select, member/role/channel selects, file, radio, checkboxes,
   checkbox, or shown text. The submit: `event.modal`, the button's `customId`, `fields`, `selected`, `checked`, `files`.
 - Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (Components V2), not embeds unless asked:

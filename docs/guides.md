@@ -62,3 +62,17 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 - `createChannel({ type: "category" | "voice" | "stage" | "announcement" | "forum" })` (text by default; `category: id`
   puts it under one).
 - Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
+
+## Tickets
+
+- A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
+  reaches its `message` handler. That is how a ticket reads plain messages.
+- Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
+  everything. Don't switch between them.
+
+## Forms from selects
+
+- A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing
+  opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
+  was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
+- Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
