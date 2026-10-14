@@ -418,20 +418,33 @@ async function gateway(db: Db): Promise<Finding[]> {
   return findings;
 }
 
+/**
+ * The inbox's health. Events of bots whose own Discord app can't be used now (needs a new token, disabled, deleted)
+ * are left out of every count: they fail because of that app, which app_status reports as the owner's to fix, and the
+ * dispatcher no longer retries them (src/app/dispatcher.ts); how many there were is in the detail. Everything else, a
+ * database or a node of ours failing included, counts as before.
+ */
 async function inbox(db: Db): Promise<Finding[]> {
   const { stale, confirmMin, attempts } = THRESHOLDS.inbox;
   const { rows: [row] } = await db.query(`
-    select count(*) filter (where done_at is null and created_at < now() - interval '2 minutes')::int as stale,
-      count(*) filter (where done_at is null and attempts >= $1)::int as retrying,
-      coalesce(max(attempts) filter (where done_at is null), 0)::int as max_attempts,
-      count(*) filter (where dropped is not null and done_at > now() - interval '1 hour')::int as dropped,
-      min(created_at) filter (where done_at is null) as oldest
-    from event_inbox where done_at is null or done_at > now() - interval '1 hour'`, [attempts]);
+    with recent as (
+      select i.*, exists (
+        select 1 from discord_bots d join discord_apps a on a.application_id = d.app
+        where d.bot = i.events->0->>'bot' and a.status <> 'ready') as app_down
+      from event_inbox i where done_at is null or done_at > now() - interval '1 hour')
+    select count(*) filter (where not app_down and done_at is null and created_at < now() - interval '2 minutes')::int as stale,
+      count(*) filter (where not app_down and done_at is null and attempts >= $1)::int as retrying,
+      coalesce(max(attempts) filter (where not app_down and done_at is null), 0)::int as max_attempts,
+      count(*) filter (where not app_down and dropped is not null and done_at > now() - interval '1 hour')::int as dropped,
+      min(created_at) filter (where not app_down and done_at is null) as oldest,
+      count(*) filter (where app_down and (done_at is null or dropped is not null))::int as own_app_down
+    from recent`, [attempts]);
   const findings: Finding[] = [];
   const oldest = row.oldest ? (row.oldest as Date).toISOString() : null;
-  if (row.stale >= stale) findings.push({ key: "inbox:backlog", check: "inbox_backlog", severity: "critical", confirmMs: confirmMin * 60_000, summary: `Event inbox: ${row.stale} events pending over 2 minutes`, detail: { stale: row.stale, oldest } });
-  if (row.retrying > 0) findings.push({ key: "inbox:retries", check: "inbox_retries", severity: "warn", summary: `Event inbox: ${row.retrying} events retried ${attempts}+ times (max ${row.max_attempts})`, detail: { retrying: row.retrying, maxAttempts: row.max_attempts, oldest } });
-  if (row.dropped > 0) findings.push({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped } });
+  const left = row.own_app_down ? { ownAppDown: row.own_app_down } : {};
+  if (row.stale >= stale) findings.push({ key: "inbox:backlog", check: "inbox_backlog", severity: "critical", confirmMs: confirmMin * 60_000, summary: `Event inbox: ${row.stale} events pending over 2 minutes`, detail: { stale: row.stale, oldest, ...left } });
+  if (row.retrying > 0) findings.push({ key: "inbox:retries", check: "inbox_retries", severity: "warn", summary: `Event inbox: ${row.retrying} events retried ${attempts}+ times (max ${row.max_attempts})`, detail: { retrying: row.retrying, maxAttempts: row.max_attempts, oldest, ...left } });
+  if (row.dropped > 0) findings.push({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped, ...left } });
   return findings;
 }
 

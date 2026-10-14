@@ -296,6 +296,31 @@ test("the watcher opens one finding per issue; only a platform fault is emailed,
   await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
 });
 
+test("#198: the inbox's drops of a bot whose own app is down are its app's problem (app_status), not a platform fault; anyone else's still page", async () => {
+  // As on 2026-10-14: Discord refused one bot's own token (4004: needs_token), and its 5-minute schedule was retried 20
+  // times and given up on, again and again. Ana's app is needs_token here, so her bot is that bot.
+  const keys: string[] = [];
+  const row = async (key: string, bot: string, given: boolean) => {
+    keys.push(key);
+    await db.query(`insert into event_inbox (key, events, attempts, done_at, dropped) values ($1, $2, $3, case when $4 then now() end, case when $4 then 'out of attempts' end)`,
+      [key, JSON.stringify([{ kind: "schedule", bot, name: "takt", guild: null, channel: null, user: null }]), given ? 21 : 7, given]);
+  };
+  for (let n = 0; n < 6; n++) await row(`schedule:b0123456789abcdef:takt:${1_760_400_000_000 + n * 300_000}`, "b0123456789abcdef", true);
+  await row("schedule:b0123456789abcdef:takt:1760401800000", "b0123456789abcdef", false);
+  const inbox = async () => (await detect(db)).filter(finding => finding.check.startsWith("inbox_"));
+  assert.deepEqual(await inbox(), [], "no inbox finding: not ours");
+  const app = (await detect(db)).find(finding => finding.key === "app_status:600000000000000001")!;
+  assert.deepEqual([app.check, classOf(app), app.detail?.status], ["app_status", "user_fault", "needs_token"], "the app's own finding is the owner's, as it was");
+
+  // A bot on the shared app (or our database or nodes failing for everyone): critical and ours, as before.
+  await row("schedule:bshared000000000001:tick:1760400000000", "bshared000000000001", true);
+  await row("app:600000000000000777:MESSAGE_CREATE:1", "bshared000000000002", false);
+  const found = await inbox();
+  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["inbox:retries", "warn", "platform_fault"], ["inbox:dropped", "critical", "platform_fault"]]);
+  assert.deepEqual(found.map(finding => finding.detail), [{ retrying: 1, maxAttempts: 7, oldest: found[0]!.detail!.oldest, ownAppDown: 7 }, { dropped: 1, ownAppDown: 7 }]);
+  await db.query("delete from event_inbox where key = any($1)", [keys]);
+});
+
 test("every check has a class; a finding's own class wins; bot failures the runtime caused are a platform fault", async () => {
   const source = readFileSync(new URL("../src/ops/watcher.ts", import.meta.url), "utf8");
   const checks = new Set([...source.matchAll(/check: "([a-z0-9_]+)"/g)].map(match => match[1]));

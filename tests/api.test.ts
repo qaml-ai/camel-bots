@@ -896,6 +896,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: stranger.token })).status, 400);
   // A token that stopped working, a release meanwhile (its commands can't reach the app), then a new token: they do.
   await db.query("update discord_apps set status = 'needs_token', token_at = now() - interval '5 minutes', token_refused_at = now() where application_id = $1", [own.id]);
+  // Meanwhile its events are not run and not retried: the inbox would only retry them 20 times and give them up (#198).
+  const now = Date.now();
+  const waiting = await node.dispatcher.dispatch({ kind: "schedule", bot: bot.id, name: "tick", at: now, firedAt: now, scheduledAt: now, guild: null, channel: null, user: null });
+  assert.deepEqual(waiting, { ran: false, reason: "the bot's own Discord app needs a new bot token" });
   // Refused 5 minutes after it was added: the bot's app says so, for its page to explain.
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.app.tokenLastedMinutes, 5);
   own.commands = [];

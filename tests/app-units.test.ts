@@ -120,6 +120,43 @@ test("schedules: manifest ones sync on release, bots set their own, and due ones
   assert.ok(third.every(event => event.kind === "schedule" && event.bot === "b" && event.channel === null));
 });
 
+test("#198: a bot whose own app is down gets no schedule events: its schedules skip their times and its alarms wait, until the app is ready", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const schedules = new Schedules(db);
+  await db.query("insert into users (id, name) values ('300000000000000001', 'owner')");
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status)
+    values ('600000000000000009', '300000000000000001', '600000000000000010', 'Waves', 'ab', 'sealed', 'needs_token')`);
+  await db.query("insert into discord_bots (bot, name, app) values ('b1cf9575e872e02c4', 'waves-intime-roleplay', '600000000000000009'), ('bshared', 'shared', null)");
+  await schedules.sync("b1cf9575e872e02c4", { schedules: [{ name: "takt", every: 300_000 }] });
+  await schedules.sync("bshared", { schedules: [{ name: "tick", every: 300_000 }] });
+  await schedules.at("b1cf9575e872e02c4", "remind", 1_000);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second'");
+
+  // Only the shared bot's runs. The other's repeating schedule moves to its next time; its alarm waits a minute, unclaimed
+  // and with no attempt used; nothing is due again at once, so the scheduler does not spin.
+  assert.deepEqual((await schedules.claimDue()).map(event => [event.bot, event.name]), [["bshared", "tick"]]);
+  const row = async (name: string) => (await db.query("select extract(epoch from next_at - now())::float as due_in, attempts, claim from bot_schedules where name = $1", [name])).rows[0];
+  const takt = await row("takt"), remind = await row("remind");
+  assert.ok(takt.due_in > 290 && takt.due_in <= 300, String(takt.due_in));
+  assert.ok(remind.due_in > 55 && remind.due_in <= 60, String(remind.due_in));
+  assert.deepEqual([remind.attempts, remind.claim], [0, null]);
+  assert.ok((await schedules.nextDueMs())! > 50_000);
+  // However long it stays down, the alarm is never given up on for it.
+  for (let n = 0; n < SCHEDULE_LIMITS.alarmAttempts + 2; n++) {
+    await db.query("update bot_schedules set next_at = now() - interval '1 second' where name = 'remind'");
+    assert.deepEqual(await schedules.claimDue(), []);
+  }
+  assert.equal((await row("remind")).attempts, 0);
+
+  // A new token: the next times fire, and the alarm with them (late).
+  await db.query("update discord_apps set status = 'ready'");
+  await db.query("update bot_schedules set next_at = now() - interval '1 second' where bot = 'b1cf9575e872e02c4'");
+  const fired = await schedules.claimDue();
+  assert.deepEqual(fired.map(event => [event.name, event.once === true]).sort(), [["remind", true], ["takt", false]]);
+});
+
 test("alarms: when (a delay, a Date's ISO string or an ISO time) and data, checked", () => {
   const now = Date.parse("2026-10-08T12:00:00Z");
   assert.equal(alarmTime(1_000, now).toISOString(), "2026-10-08T12:00:01.000Z");

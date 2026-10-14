@@ -141,8 +141,19 @@ export class Dispatcher {
     // Routing gives a bot without a message handler no messages (src/discord/messages.ts); this catches what it can't
     // tell: a DM's bot, and a release since. Before its database is opened or its code loaded, and no Activity row.
     if (event.kind === "message" && !hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
-    const { rows } = await db.query("select paused from app_bots where bot = $1", [event.bot]);
+    const { rows } = await db.query(`
+      select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
+      where b.bot = $1`, [event.bot]);
     if (rows[0]?.paused) return { ran: false, reason: "the bot is paused" };
+    // Its own app can't be used (Discord refused its token: needs_token; or disabled, deleted): the handler could not
+    // reach Discord (discordHost), and trying again changes nothing until its owner fixes the app, which they are told
+    // (src/ops/owner-notices.ts). So it is not retried, and is no inbox retry or drop; an interaction still waiting on
+    // "thinking…" is told it failed. Its schedules wait in the scheduler meanwhile (Schedules.claimDue).
+    if (rows[0]?.app_status && rows[0].app_status !== "ready") {
+      if ("interaction" in event && event.interaction) await this.giveUp(event);
+      const status = rows[0].app_status === "needs_token" ? "needs a new bot token" : rows[0].app_status === "deleted" ? "was deleted on Discord" : `is ${rows[0].app_status}`;
+      return { ran: false, reason: `the bot's own Discord app ${status}` };
+    }
     try {
       return await this.onOwner(event.bot, hops, () => this.runHere(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
     } catch (error) {
