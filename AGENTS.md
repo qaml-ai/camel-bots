@@ -82,8 +82,8 @@ in code), `src/ops/triage-agent.ts` (its instructions); the operator runbook is
 ### Finding its issues
 
 ```sh
-gh issue list -R qaml-ai/camel-bots --author app/camel-triage                 # open ones
-gh issue list -R qaml-ai/camel-bots --author app/camel-triage --label platform-fault
+gh issue list -R qaml-ai/camel-bots --author 'camel-triage[bot]'      # open ones (gh's `--author app/camel-triage` matches nothing)
+gh issue list -R qaml-ai/camel-bots --author 'camel-triage[bot]' --label platform-fault
 gh issue view <n> -R qaml-ai/camel-bots
 ```
 

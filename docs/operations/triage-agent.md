@@ -496,7 +496,7 @@ Production is live; these stop it:
   writes, or a later run may file again):
 
   ```sh
-  gh issue list -R qaml-ai/camel-bots --author app/camel-triage --state open --limit 500 --json number --jq '.[].number' \
+  gh issue list -R qaml-ai/camel-bots --author 'camel-triage[bot]' --state open --limit 500 --json number --jq '.[].number' \
     | xargs -I{} gh issue close {} -R qaml-ai/camel-bots --reason "not planned" --comment "Closed in bulk: camel-triage was switched off."
   ```
 
