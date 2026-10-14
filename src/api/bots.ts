@@ -19,7 +19,7 @@ import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
+import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
@@ -903,11 +903,14 @@ export class Bots {
     const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
     const person = input.as ? PREVIEW_PEOPLE[input.as] : undefined;
-    const channel = input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
-    if ((input.as && !person) || !channel) throw badRequest("as: alex or sam; channel: try or general");
+    if ((input.as && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex or sam; channel: try or general");
+    // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
+    const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
+      ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
+    const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const base = { bot, guild: PREVIEW_GUILD, channel, user: person ?? { id: user.id, name: user.name }, at: Date.now() };
     // Who and where, as the run records it, when not the owner in the test channel.
-    const where = { ...(person ? { as: person.name } : {}), ...(input.channel && input.channel !== "try" ? { channel: input.channel } : {}) };
+    const where = { ...(person ? { as: person.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;

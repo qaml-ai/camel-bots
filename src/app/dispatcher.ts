@@ -495,9 +495,10 @@ export class Dispatcher {
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
     if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };
-    // The files it attached, kept where the test channel can show them.
+    // The files it attached, kept where the test channel can show them; a failed run's too (live, what it sent before
+    // it failed went out).
     const { previewFiles } = this.options;
-    if (outcome.ok && previewFiles && request.preview) {
+    if (previewFiles && request.preview) {
       const generation = request.preview.generation;
       await discord.keep(async file => (await previewFiles.put(bot, generation, file)).url);
     }

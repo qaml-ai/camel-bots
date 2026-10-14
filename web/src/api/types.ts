@@ -651,6 +651,10 @@ export const previewActionSchema = z.object({
   channel: z.string().optional(),
   agent: z.string().optional(),
   note: z.string().optional(),
+  /** discord: what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`). */
+  name: z.string().optional(),
+  /** What would go wrong live: a channel the live bot isn't added to. */
+  warning: z.string().optional(),
 });
 export type PreviewAction = Omit<z.output<typeof previewActionSchema>, "message"> & { message?: OutgoingMessage };
 

@@ -130,6 +130,24 @@ export async function previewSent(db: Db, bot: string, messageId: string): Promi
   return rows.length > 0;
 }
 
+/**
+ * Where a message of a bot's test channel runs is: the channel the bot sent it to (a thread it made, another channel),
+ * else the test channel its run was in (`home`). Null for a message the runs don't have. A click or reaction on it
+ * happens there, as on Discord.
+ */
+export async function previewMessageChannel(db: Db, bot: string, messageId: string): Promise<{ sent?: string; home: "try" | "general" } | null> {
+  const { rows } = await db.query<{ sent: string | null; home: string | null }>(`
+    select a->>'channel' as sent, r.request->>'channel' as home
+    from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->>'type' in ('reply', 'send') and a->>'id' = $2
+    union all
+    select null, r.request->>'channel' from preview_runs r
+    where r.bot = $1 and r.kind = 'run' and r.request->>'kind' = 'message' and r.request->>'messageId' = $2
+    limit 1`, [bot, messageId]);
+  if (!rows[0]) return null;
+  return { ...(rows[0].sent ? { sent: rows[0].sent } : {}), home: rows[0].home === "general" ? "general" : "try" };
+}
+
 export class PreviewRuns {
   private readonly db: Db;
   /** Who waits on each bot's runs in this process. */
@@ -347,7 +365,6 @@ function messageText(message: PreviewMessage): string {
 function resultText(run: PreviewRun): string {
   const { outcome, actions, request } = run;
   if (!outcome) return "still running";
-  if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}`;
   const done: string[] = [];
   for (const action of actions ?? []) {
     if (action.type === "react") done.push(`reacted ${action.emoji}`);
@@ -355,8 +372,10 @@ function resultText(run: PreviewRun): string {
     else if (action.type === "delete") done.push(`deleted message ${action.messageId}`);
     else if (action.type === "edit") done.push(`edited message ${action.messageId}: ${messageText(action.message)}`);
     else if (action.type === "discord") done.push(`${action.note}${action.id ? ` (id ${action.id})` : ""}`);
-    else done.push(`${action.type === "reply" ? "replied" : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
+    else done.push(`${action.type === "reply" ? `replied${action.channel ? ` in channel ${action.channel}` : ""}` : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
   }
+  // What it did before it failed happened, as live.
+  if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}${done.length ? `; before it failed: ${done.join("; ")}` : ""}`;
   if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
   if (outcome.result !== undefined) done.push(`result ${clip(JSON.stringify(outcome.result), 200)}`);
   return done.join("; ");

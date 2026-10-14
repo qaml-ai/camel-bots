@@ -162,3 +162,40 @@ it("a reaction and a member joining say what happened, and what the bot did abou
     ["bot", undefined, "left the server", "someone leaving"],
   ]);
 });
+
+it("every message the bot sends shows, labelled with where it goes on Discord: a tool's, a schedule's, a thread's", () => {
+  const image = { name: "art.png", contentType: "image/png", size: 4, url: "https://files.example/art.png" };
+  // An agent's tool posts a drawing to another channel: shown under the tool's line, not just the line.
+  const drawn = run({
+    request: { kind: "tool", tool: "draw", agent: "artist" },
+    actions: [{ type: "send", id: "81", channel: "200000000000000077", message: { content: "Here it is", files: [image] }, warning: "the live bot isn't added to channel 200000000000000077" }],
+  });
+  const daily = run({ request: { kind: "schedule", schedule: "daily" }, actions: [{ type: "send", id: "82", channel: "100000000000000002", message: { embeds: [{ title: "Daily" }] } }] });
+  const here = run({ request: { kind: "command", command: "ping" }, actions: [{ type: "send", id: "83", channel: "100000000000000001", message: { content: "pong" } }] });
+  // A ticket: a thread made, a panel sent into it; its button's reply goes there too.
+  const ticket = run({
+    request: { kind: "command", command: "ticket" },
+    actions: [
+      { type: "discord", id: "90", channel: "100000000000000001", name: "thread “Ticket 1”", note: "Made a public thread “Ticket 1” in #try (a preview changes nothing in Discord)" },
+      { type: "send", id: "91", channel: "90", message: { content: "Staff will be with you", components: [{ type: "row", components: [{ type: "button", customId: "close", label: "Close" }] }] } },
+      { type: "reply", id: "92", message: { content: "Opened your ticket", ephemeral: true } },
+    ],
+  });
+  const closed = run({ request: { kind: "interaction", customId: "close", messageId: "91" }, actions: [{ type: "reply", id: "93", channel: "90", message: { content: "Closing" } }] });
+  const entries = previewEntries([drawn, daily, here, ticket, closed], [], words);
+  expect(entries.find((entry) => entry.messageId === "81")).toMatchObject({ author: "bot", byBot: true, to: "channel 200000000000000077", warning: expect.stringMatching(/isn't added/), message: { files: [image] } });
+  expect(entries.find((entry) => entry.messageId === "82")).toMatchObject({ to: "#general", trigger: "ran the ⏰ schedule “daily”" });
+  expect(entries.find((entry) => entry.messageId === "83")?.to).toBeUndefined();
+  expect(entries.find((entry) => entry.messageId === "91")).toMatchObject({ to: "thread “Ticket 1”", trigger: "used /mochi ticket" });
+  expect(entries.find((entry) => entry.messageId === "92")?.to).toBeUndefined();
+  expect(entries.find((entry) => entry.messageId === "93")).toMatchObject({ to: "thread “Ticket 1”", trigger: "clicked “Close”" });
+});
+
+it("what a failed run sent before it failed shows, then the error", () => {
+  const failed = run({
+    request: { kind: "command", command: "art" }, outcome: { ok: false, error: "boom", reason: "code", wallMs: 1, logs: [] },
+    actions: [{ type: "send", id: "95", channel: "100000000000000001", message: { content: "drawing…", files: [{ name: "a.png", contentType: "image/png", size: 1 }] } }],
+  });
+  const entries = previewEntries([failed], [], words);
+  expect(entries.map((entry) => [entry.messageId, entry.trigger, entry.outcome?.ok])).toEqual([["95", "used /mochi art", undefined], [undefined, undefined, false]]);
+});

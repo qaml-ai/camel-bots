@@ -104,6 +104,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
             {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted">sent by camel-builder</span> : null}
             <time className="text-xs text-dc-muted">{discordTime(entry.at)}</time>
             {entry.channel ? <span className="text-xs text-dc-muted">in #{entry.channel}</span> : null}
+            {entry.to ? <span className="text-xs font-medium text-dc-text/80" title="Where this goes on Discord: the test channel shows it here">→ {entry.to}</span> : null}
             {entry.code ? <CodeTag code={entry.code} /> : null}
             {entry.costUsd ? <CostTag usd={entry.costUsd} /> : null}
           </div>
@@ -130,6 +131,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
               ))}
             </div>
           ) : null}
+          {entry.warning ? <div className="mt-1 text-xs text-warning">Live: {entry.warning}</div> : null}
           {entry.blank ? (
             <div className="mt-1 text-xs text-dc-muted">The bot got this with no text or files: without Message Content, Discord blanks a message that doesn't mention it.</div>
           ) : null}
