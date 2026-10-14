@@ -26,15 +26,19 @@ export type KeepFile = (file: { name: string; contentType: string; data: Uint8Ar
 
 /** What a previewed handler did on Discord, instead of doing it. */
 export type PreviewAction =
-  | { type: "reply"; id: Snowflake; message: PreviewMessage }
+  /** `channel`: where it went when not the test channels' own (a click on a message in a thread replies there). */
+  | { type: "reply"; id: Snowflake; channel?: Snowflake; message: PreviewMessage }
   | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage; warning?: string }
   | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage; warning?: string }
   | { type: "delete"; channel: Snowflake; messageId: Snowflake; warning?: string }
   | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string; warning?: string }
   /** A turn its agent.send started, whose answer is a run of its own. */
   | { type: "agent"; agent: string; key: string; turn: string }
-  /** A thread, channel, permission, role or moderation change it asked for, which a preview only describes (`note`). */
-  | { type: "discord"; id?: Snowflake; channel?: Snowflake; note: string };
+  /**
+   * A thread, channel, permission, role or moderation change it asked for, which a preview only describes (`note`);
+   * `name` is what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`), for what is sent there.
+   */
+  | { type: "discord"; id?: Snowflake; channel?: Snowflake; name?: string; note: string };
 
 /** The test channel's messages, read back for `fetchMessages` (src/app/dispatcher.ts reads them from its runs). */
 export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limit: number }) => Promise<FetchedMessage[]>;
@@ -162,7 +166,9 @@ export class RecordingDiscordHost implements DiscordHost {
     const written = this.message(message, this.event.kind !== "message");
     // An ephemeral command's response is private, whatever the reply says (the edge deferred it privately).
     if ((this.event.kind === "command" || this.event.kind === "interaction") && this.event.interaction.ephemeral) written.ephemeral = true;
-    this.actions.push({ type: "reply", id, message: written });
+    // A reply goes to the event's channel: said when that's not one of the test channels (a thread the bot made).
+    const where = this.event.channel && !this.labels.get(this.event.channel)?.startsWith("#") ? { channel: this.event.channel } : {};
+    this.actions.push({ type: "reply", id, ...where, message: written });
     return { id };
   }
 
@@ -265,7 +271,7 @@ export class RecordingDiscordHost implements DiscordHost {
   // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview
   // has no server, so any channel is the bot's, but the test channels (testChannel).
 
-  private note(note: string, fields: { id?: Snowflake; channel?: Snowflake } = {}) {
+  private note(note: string, fields: { id?: Snowflake; channel?: Snowflake; name?: string } = {}) {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
   }
 
@@ -282,8 +288,8 @@ export class RecordingDiscordHost implements DiscordHost {
     const parent = snowflake(channel, "channel");
     const opts = checkThreadOptions(options);
     const id = fakeId();
-    this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.people(opts.members)}`, { id, channel: parent });
     this.labels.set(id, `thread “${opts.name}”`);
+    this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.people(opts.members)}`, { id, channel: parent, name: this.place(id) });
     return { id };
   }
 
@@ -292,7 +298,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const opts = checkChannelOptions(options);
     const id = fakeId();
     const own = opts.permissions.map(entry => `${"user" in entry ? this.person(entry.user) : this.role(entry.role)} ${allowed(entry.permissions) || "none"}`);
-    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id });
+    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id, name: `#${opts.name}` });
     this.labels.set(id, `#${opts.name}`);
     this.made.add(id);
     return { id };
@@ -418,7 +424,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const label = this.labels.get(where);
     const name = opts.name ?? (label?.startsWith("#") ? label.slice(1) : "channel");
     const id = fakeId();
-    this.note(`Copied ${this.place(where)} as #${name}, with its settings and permissions (not its messages)${this.why(opts)}`, { id, channel: where });
+    this.note(`Copied ${this.place(where)} as #${name}, with its settings and permissions (not its messages)${this.why(opts)}`, { id, channel: where, name: `#${name}` });
     this.labels.set(id, `#${name}`);
     this.made.add(id);
     return { id };
@@ -563,7 +569,7 @@ export function previewMessages(runs: Array<{ request: Record<string, any> | nul
     }
     for (const action of run.actions ?? []) {
       if ((action.type !== "reply" && action.type !== "send") || action.message.ephemeral || !isSnowflake(action.id)) continue;
-      if ((action.type === "send" ? action.channel : home) !== channel) continue;
+      if ((action.channel ?? home) !== channel) continue;
       messages.push({ id: action.id, content: action.message.content ?? "", author: { ...bot, bot: true }, at: run.at });
     }
   }

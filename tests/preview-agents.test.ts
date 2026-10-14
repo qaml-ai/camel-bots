@@ -627,6 +627,71 @@ const DATA = `
     },
   } satisfies Bot;`;
 
+const TICKETS = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "ticket", description: "Open a ticket" }, { name: "art", description: "Draw" }],
+    channels: true, reactions: true,
+  } satisfies Manifest;
+  export default {
+    async command(event, ctx) {
+      if (event.name === "art") {
+        await ctx.discord.send(event.channel!, { content: "drawing", files: [{ name: "art.png", data: new Uint8Array([137, 80, 78, 71]), contentType: "image/png" }] });
+        throw new Error("the model timed out");
+      }
+      const thread = await ctx.discord.createThread(event.channel!, { name: "Ticket 1" });
+      await ctx.discord.send(thread.id, { content: "Staff will be with you", components: [{ type: "row", components: [{ type: "button", customId: "close", label: "Close" }] }] });
+      await ctx.reply({ content: "Opened your ticket", ephemeral: true });
+    },
+    async interaction(event, ctx) {
+      await ctx.discord.editThread(event.channel!, { archived: true, locked: true });
+      await ctx.reply("Closed in " + event.channel);
+    },
+    async reaction(event, ctx) {
+      await ctx.discord.send(event.channel!, "seen " + event.emoji + " in " + event.channel);
+    },
+  } satisfies Bot;`;
+
+test("a click or reaction on a message the bot sent to a thread happens in that thread, as on Discord (a ticket closed by its button); a failed run's files are kept", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "tickets", description: "Tickets" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "tickets" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(TICKETS), version: ++volume.seq });
+
+  const opened = await tool("preview", { bot: "tickets", kind: "command", command: "ticket" });
+  if (typeof opened === "string") assert.fail(opened);
+  assert.equal(opened.outcome.ok, true, opened.outcome.error);
+  const [made, panel] = opened.actions;
+  assert.deepEqual([made.type, made.name, made.channel], ["discord", "thread “Ticket 1”", PREVIEW_CHANNEL], "the thread says what it is called, for what is sent there");
+  assert.deepEqual([panel.type, panel.channel], ["send", made.id]);
+
+  // The button on the thread's message runs in the thread: editThread(event.channel) archives and locks it, as live.
+  const closed = await tool("preview", { bot: "tickets", kind: "interaction", customId: "close", messageId: panel.id });
+  assert.equal(closed.outcome.ok, true, closed.outcome.error);
+  assert.match(closed.actions[0].note, /archived it, locked it/);
+  assert.deepEqual([closed.actions[1].type, closed.actions[1].channel, closed.actions[1].message.content], ["reply", made.id, `Closed in ${made.id}`], "its reply goes to the thread");
+  // A reaction on it too; a click on the test channel's own message stays there.
+  const reacted = await tool("preview", { bot: "tickets", kind: "reaction", emoji: "👍", messageId: panel.id });
+  assert.equal(reacted.actions[0].message.content, `seen 👍 in ${made.id}`);
+  const ephemeral = opened.actions[2];
+  const here = await tool("preview", { bot: "tickets", kind: "interaction", customId: "close", messageId: ephemeral.id });
+  assert.match(here.outcome.error, /editThread takes a thread/, "the test channel isn't a thread, there as live");
+  assert.match((await tool("preview_transcript", { bot: "tickets", limit: 4 })).runs, /replied in channel \d+ \(message \d+\): “Closed in/);
+
+  // A run that fails after sending: what it sent went out, its picture kept to show, and the transcript says so.
+  const art = await tool("preview", { bot: "tickets", kind: "command", command: "art" });
+  assert.equal(art.outcome.ok, false);
+  assert.match(art.actions[0].message.files[0].url, new RegExp(`^${publicUrl}/preview-files/`));
+  assert.match((await tool("preview_transcript", { bot: "tickets", limit: 1 })).runs, /the model timed out[^]*; before it failed: sent to channel \d+ \(message \d+\): “drawing”; files: art\.png/);
+});
+
 test("the test data, read: its tables and rows, a SELECT, and nothing changed by reading", async () => {
   const bot = (await call("POST", "/api/bots", { name: "noter", description: "Notes" })).body as { id: string; name: string };
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };

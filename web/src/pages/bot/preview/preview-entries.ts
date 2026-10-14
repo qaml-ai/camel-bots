@@ -1,4 +1,4 @@
-import type { EventOutcome, OutgoingMessage, PreviewRequest, PreviewRun } from "@/api";
+import type { EventOutcome, OutgoingMessage, PreviewAction, PreviewRequest, PreviewRun } from "@/api";
 import { layoutControls, layoutWords } from "./layout";
 
 /**
@@ -38,7 +38,14 @@ export interface PreviewEntry {
   replyTo?: { id: string; author: string; text: string };
   /** The bot got this message with no text or files (its own app lacks Message Content). */
   blank?: boolean;
+  /** A bot message that went somewhere other than the test channel: where, as Discord would show it (`#general`, `thread “Ticket 1”`). */
+  to?: string;
+  /** What would go wrong live (a channel the live bot isn't added to). */
+  warning?: string;
 }
+
+/** The test channel's own channels (src/api/bots.ts PREVIEW_CHANNELS): what the bot sends there shows as its own. */
+export const PREVIEW_CHANNELS = { try: "100000000000000001", general: "100000000000000002" } as const;
 
 /** A run of the page's own, until the server has it. */
 export interface LocalRun {
@@ -113,6 +120,56 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
 export function previewEntries(runs: readonly PreviewRun[], locals: readonly LocalRun[], words: EntryWords): PreviewEntry[] {
   const out: PreviewEntry[] = [];
   const byMessage = new Map<string, PreviewEntry>();
+  // What the threads and channels the bot made are called, for what it sends there.
+  const names = new Map<string, string>([[PREVIEW_CHANNELS.general, "#general"]]);
+  /** Where a bot's message went, when not the test channel (or the run's own channel, for a reply without one). */
+  const destination = (channel?: string) => (!channel || channel === PREVIEW_CHANNELS.try ? undefined : names.get(channel) ?? `channel ${channel}`);
+  /**
+   * What a run's handler did, onto the channel: its messages (wherever they went, labelled), edits and reactions on the
+   * messages they name, deletes, and what it made. `first`: nothing was posted; `asked`: it did something else visible.
+   */
+  const apply = (run: PreviewRun, actions: readonly PreviewAction[], push: (entry: PreviewEntry) => PreviewEntry, trigger: string | undefined, outcome: EventOutcome | undefined, own?: PreviewEntry) => {
+    let first = true;
+    // A turn it started answers in a run of its own: no "no reply" here.
+    let asked = false;
+    for (const [index, action] of actions.entries()) {
+      if (action.type === "agent") {
+        asked = true;
+        continue;
+      }
+      // A thread or channel it made or changed: a preview only says so.
+      if (action.type === "discord") {
+        if (action.id && action.name) names.set(action.id, action.name);
+        if (action.note) push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: action.note } });
+        asked = true;
+        continue;
+      }
+      if (action.type === "react" && action.emoji) {
+        const target = (action.messageId && byMessage.get(action.messageId)) || own;
+        if (target) target.reactions = [...(target.reactions ?? []), action.emoji];
+      } else if (action.type === "edit" && action.message) {
+        const target = action.messageId ? byMessage.get(action.messageId) : undefined;
+        if (target) target.message = action.message;
+      } else if (action.type === "delete") {
+        // Gone, as on Discord, and a line says so (instead of "no reply").
+        const target = action.messageId ? byMessage.get(action.messageId) : undefined;
+        if (target) {
+          out.splice(out.indexOf(target), 1);
+          byMessage.delete(action.messageId!);
+        }
+        push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: !target || target.author === "bot" ? "The bot deleted its message." : "The bot deleted a message." } });
+        asked = true;
+      } else if (action.message) {
+        const to = destination(action.channel);
+        push({
+          id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message, messageId: action.id, trigger: first ? trigger : undefined, outcome: first ? outcome : undefined,
+          ...(to ? { to } : {}), ...(action.warning ? { warning: action.warning } : {}),
+        });
+        first = false;
+      }
+    }
+    return { first, asked };
+  };
   const shown = new Set(runs.map((run) => run.clientId).filter(Boolean));
 
   for (const run of [...runs].sort((a, b) => a.seq - b.seq)) {
@@ -128,6 +185,12 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       const who = request.agent ? `The ${request.agent} agent` : byBuilder ? "camel-builder" : "You";
       const failed = run.outcome && !run.outcome.ok ? `, which failed: ${run.outcome.error ?? run.outcome.reason}` : "";
       out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined, message: { content: `${who} used the tool ${request.tool}${run.outcome ? failed : "…"}` } });
+      // What the tool sent, edited or made shows too, as it does on Discord.
+      apply(run, run.actions ?? [], (entry) => {
+        out.push({ ...entry, byBuilder, ...(request.agent ? { byBot: true } : {}) });
+        if (entry.messageId) byMessage.set(entry.messageId, out[out.length - 1]);
+        return out[out.length - 1];
+      }, undefined, undefined);
       continue;
     }
     const code = run.code ?? undefined;
@@ -168,48 +231,18 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       const streamed = request.kind === "agent" ? (run.actions ?? []).filter((action) => action.message) : [];
       if (!streamed.length) push({ id: `${run.seq}-wait`, at: run.at, author: "bot", message: {}, pending: true, trigger });
       for (const [index, action] of streamed.entries()) {
-        push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message!, messageId: action.id, trigger: index === 0 ? trigger : undefined, streaming: index === streamed.length - 1 });
+        const to = destination(action.channel);
+        push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message!, messageId: action.id, trigger: index === 0 ? trigger : undefined, streaming: index === streamed.length - 1, ...(to ? { to } : {}) });
       }
       continue;
     }
     if (!run.outcome.ok) {
-      push({ id: `${run.seq}-error`, at: run.at, author: "bot", message: {}, trigger, outcome: run.outcome, failedOn: byBuilder && request.kind === "message" ? "camel-builder's message" : failedOn });
+      // What it sent before it failed went out, as on Discord: shown, then the error.
+      const { first } = apply(run, run.actions ?? [], push, trigger, undefined, own);
+      push({ id: `${run.seq}-error`, at: run.at, author: "bot", message: {}, trigger: first ? trigger : undefined, outcome: run.outcome, failedOn: byBuilder && request.kind === "message" ? "camel-builder's message" : failedOn });
       continue;
     }
-    let first = true;
-    // A turn it started answers in a run of its own: no "no reply" here.
-    let asked = false;
-    for (const [index, action] of (run.actions ?? []).entries()) {
-      if (action.type === "agent") {
-        asked = true;
-        continue;
-      }
-      // A thread or channel it made or changed: a preview only says so.
-      if (action.type === "discord") {
-        if (action.note) push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: action.note } });
-        asked = true;
-        continue;
-      }
-      if (action.type === "react" && action.emoji) {
-        const target = (action.messageId && byMessage.get(action.messageId)) || own;
-        if (target) target.reactions = [...(target.reactions ?? []), action.emoji];
-      } else if (action.type === "edit" && action.message) {
-        const target = action.messageId ? byMessage.get(action.messageId) : undefined;
-        if (target) target.message = action.message;
-      } else if (action.type === "delete") {
-        // Gone, as on Discord, and a line says so (instead of "no reply").
-        const target = action.messageId ? byMessage.get(action.messageId) : undefined;
-        if (target) {
-          out.splice(out.indexOf(target), 1);
-          byMessage.delete(action.messageId!);
-        }
-        push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: !target || target.author === "bot" ? "The bot deleted its message." : "The bot deleted a message." } });
-        asked = true;
-      } else if (action.message) {
-        push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message, messageId: action.id, trigger: first ? trigger : undefined, outcome: first ? run.outcome : undefined });
-        first = false;
-      }
-    }
+    const { first, asked } = apply(run, run.actions ?? [], push, trigger, run.outcome, own);
     if (first && !asked) {
       const content =
         request.kind === "agent" ? `The ${request.agent} agent's turn ended without a reply.`

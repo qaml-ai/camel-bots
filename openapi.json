@@ -3867,6 +3867,10 @@
           "note": {
             "type": "string"
           },
+          "name": {
+            "description": "discord: what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`)",
+            "type": "string"
+          },
           "warning": {
             "description": "What would go wrong live: a channel the live bot isn't added to",
             "type": "string"

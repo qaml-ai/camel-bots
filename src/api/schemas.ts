@@ -203,6 +203,7 @@ export const PreviewAction = z.object({
   message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
   agent: z.string().optional(), key: z.string().optional(), turn: z.string().optional(), note: z.string().optional(),
+  name: z.string().optional().describe("discord: what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`)"),
   warning: z.string().optional().describe("What would go wrong live: a channel the live bot isn't added to"),
 }).meta({ id: "PreviewAction" });
 export const PreviewRun = z.object({

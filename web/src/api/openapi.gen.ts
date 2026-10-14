@@ -1259,6 +1259,8 @@ export interface components {
             key?: string;
             turn?: string;
             note?: string;
+            /** @description discord: what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`) */
+            name?: string;
             /** @description What would go wrong live: a channel the live bot isn't added to */
             warning?: string;
         };
