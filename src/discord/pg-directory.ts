@@ -313,6 +313,13 @@ export class PgBotDirectory implements BotDirectory {
     return rows[0] ? created(rows[0]) : null;
   }
 
+  async madeBy(channels: Snowflake[]): Promise<Map<Snowflake, string>> {
+    if (!channels.length) return new Map();
+    const { rows } = await this.#db.query<{ bot: string; channel: string }>(
+      "select bot, channel from discord_created where channel = any($1) and kind <> 'role' and not deleted", [channels]);
+    return new Map(rows.map((row) => [row.channel, row.bot]));
+  }
+
   async createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Snowflake[]> {
     const { rows } = await this.#db.query<{ channel: string }>(
       "select channel from discord_created where bot = $1 and guild = $2 and kind = $3 and channel is not null and not deleted order by created_at",

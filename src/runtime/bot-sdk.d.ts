@@ -80,9 +80,9 @@ declare module "camel-bots" {
     kind: "interaction";
     /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
     customId: string;
-    /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
+    /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names; a form a select opened: what was chosen. */
     values?: string[];
-    /** A form's submit: the name of the manifest modal its button opened. */
+    /** A form's submit: the name of the manifest modal its button or select opened. */
     modal?: string;
     /** A form's text fields and radio groups' choices (absent when none was chosen), by field id. */
     fields?: Record<string, string>;
@@ -317,7 +317,12 @@ declare module "camel-bots" {
    * `emoji`: "🎫" or `<:name:id>`; one Discord wouldn't take (":ticket:", a word) is left out, with a warning in the logs.
    */
   export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string }
-  export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }
+  /**
+   * `modal`: one of the manifest's modals by name, which choosing opens (as a button's does); its submit is an interaction
+   * with this customId, the form's fields, and what was chosen as `values`. Its customId, the form's name and the
+   * longest choices must fit in about 90 characters.
+   */
+  export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string }
   export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
   /**
    * A select Discord fills with the server's members, roles, both (mentionable), or channels: `values` are their ids,
@@ -333,6 +338,8 @@ declare module "camel-bots" {
     defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
     channelTypes?: ChannelKind[];
     disabled?: boolean;
+    /** One of the manifest's modals, which choosing opens; its submit carries the ids chosen as `values` (unnamed). */
+    modal?: string;
   }
   export interface Row { type: "row"; components: Array<Button | Select | PickerSelect> }
 
@@ -516,7 +523,8 @@ declare module "camel-bots" {
        * Private by default, so only the bot, `members` and `roles` see it, and `permissions` sets anyone's own. With
        * `roles: true` too, addMember, removeMember and setPermissions change who is in it later. 200 the bot made per
        * server at most (deleted ones don't count; Discord holds 50 in a category); the same create in a retried event
-       * returns the first one's channel. Messages there reach the bot when they address it (or are commands and buttons).
+       * returns the first one's channel. It is the bot's own, as a channel it is added to: every message there (and in its
+       * threads) reaches its message handler, a ticket's included.
        * Creates (threads, channels, roles) go 10 per 20 s per bot: past that one waits for room while the event has time
        * (about 20 in a 30 s handler, 20 Discord actions per event at most); for a bigger setup, make the rest from an
        * alarm (`ctx.schedule.at("setup", 1000, { left })`).

@@ -549,6 +549,23 @@ test("a button that opens a form: the edge answers with the released version's m
   );
 });
 
+test("a select that opens a form: choosing opens it, the choices carried to its submit as values", async () => {
+  const opened = await post(component("f:mochi1:apply:role", { data: { custom_id: "f:mochi1:apply:role", component_type: 3, values: ["mods", "art"] } }));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "f:mochi1:apply:role\u001fmods\u001fart");
+  assert.equal(dispatched.length, 0, "the bot doesn't run to open it");
+  const submitted = await post({
+    ...component("f:mochi1:apply:role"), type: 5,
+    data: { custom_id: "f:mochi1:apply:role\u001fmods\u001fart", components: [{ type: 18, component: { type: 4, custom_id: "why", value: "I draw" } }] },
+  });
+  assert.deepEqual(submitted.body, { type: 6 });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual({ customId: event.customId, modal: event.modal, values: event.values, fields: event.fields }, { customId: "role", modal: "apply", values: ["mods", "art"], fields: { why: "I draw" } });
+  // Choices too long to carry: refused rather than lost.
+  assert.equal((await post(component("f:mochi1:apply:role", { data: { custom_id: "f:mochi1:apply:role", component_type: 3, values: ["x".repeat(90)] } }))).body.data.content, FORM_GONE);
+});
+
 test("a form the released version no longer has is gone; another bot's form never routes here; a command opens a form by name", async () => {
   assert.deepEqual((await post(component("f:mochi1:retired:x"))).body, { type: 4, data: { content: FORM_GONE, flags: 64 } });
   assert.equal((await post(component("f:away1:apply:x"))).body.data.content, NOT_AVAILABLE, "a bot not in the server");

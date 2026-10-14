@@ -628,6 +628,8 @@ const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, s
 
 const emojiText = (emoji: { name: string; id?: string; animated?: boolean }) => emoji.id ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>` : emoji.name;
 const ownId = (customId: string) => parseCustomId(customId)?.id ?? customId;
+/** A select that opens a form: its own id and the form's name. */
+const formOf = (customId: string) => parseFormCustomId(customId);
 
 type Built = Record<string, any>;
 
@@ -649,7 +651,7 @@ function writtenPicker(item: Built): MessagePickerSelect {
   const type = PICKER_NAMES[item.type]!;
   const kinds = item.channel_types as number[] | undefined;
   return {
-    type, customId: ownId(item.custom_id), min: item.min_values, max: item.max_values,
+    type, customId: formOf(item.custom_id)?.id ?? ownId(item.custom_id), min: item.min_values, max: item.max_values, ...(formOf(item.custom_id) ? { modal: formOf(item.custom_id)!.modal } : {}),
     ...(item.placeholder ? { placeholder: item.placeholder } : {}),
     ...(defaults.length ? { defaults: defaults.map(entry => (type === "mentionableSelect" ? (entry.type === "role" ? { role: entry.id } : { user: entry.id }) : entry.id)) } : {}),
     ...(kinds ? { channelTypes: CHANNEL_KIND_NAMES.filter(([, types]) => types.every(t => kinds.includes(t))).map(([name]) => name) } : {}),
@@ -663,8 +665,8 @@ function writtenRow(row: Built): MessageRow {
     components: (row.components as Built[]).map(item => item.type === ComponentType.BUTTON
       ? writtenButton(item)
       : item.type === ComponentType.STRING_SELECT ? {
-        type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
-        ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+        type: "select" as const, customId: formOf(item.custom_id)?.id ?? ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
+        ...(item.placeholder ? { placeholder: item.placeholder } : {}), ...(formOf(item.custom_id) ? { modal: formOf(item.custom_id)!.modal } : {}),
       } : writtenPicker(item)),
   };
 }

@@ -1212,7 +1212,7 @@ export interface components {
             };
             /** @description interaction: the component's own custom id */
             customId?: string;
-            /** @description interaction: a select's values */
+            /** @description interaction: a select's values; a form a select opened (modal): what was chosen */
             values?: string[];
             /** @description interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted */
             messageId?: string;

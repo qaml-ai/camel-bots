@@ -20,7 +20,7 @@ import { deniedCommand, modalCustomId, parseModalCustomId, readResolved, readSub
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
-import { ValidationError, parseCustomId, parseFormCustomId } from "./validate.ts";
+import { ValidationError, formChoices, parseCustomId, parseFormCustomId, withChoices } from "./validate.ts";
 import { interactionPublicKey, verifyInteraction } from "./verify.ts";
 
 export interface InteractionsOptions {
@@ -329,23 +329,30 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
 }
 
 /**
- * A component of the bot's (already checked as its): a button that opens one of the manifest's forms is answered with
- * it; a form's submit carries the button's id, the form's name and its values; anything else, its id and a select's
+ * A component of the bot's (already checked as its): a button or select that opens one of the manifest's forms is
+ * answered with it (a select's choices carried in the form's custom id); a form's submit carries the button's or
+ * select's id, the form's name, its values, and the select's choices as `values`; anything else, its id and a select's
  * values (with who and what a member, role or channel select's ids name).
  */
 async function component(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction): Promise<Routed> {
   const customId = interaction.data?.custom_id ?? "";
   const form = parseFormCustomId(customId);
   const submit = interaction.type === InteractionType.MODAL_SUBMIT;
-  if (form && !submit) return opened(customId, (await directory.manifest(bot))?.modals?.[form.modal]);
+  if (form && !submit) {
+    const chosen = interaction.data?.values?.map(String) ?? [];
+    const formId = chosen.length ? withChoices(customId, chosen) : customId;
+    if (!formId) return { ok: false, message: FORM_GONE };
+    return opened(formId, (await directory.manifest(bot))?.modals?.[form.modal]);
+  }
   const resolved = !submit ? readResolved(interaction.data?.resolved, interaction.guild_id) : undefined;
+  const own = form ? formChoices(form.id) : null;
   const event: InteractionEvent = {
     kind: "interaction",
     bot,
     ...base,
-    customId: form?.id ?? parseCustomId(customId)!.id,
+    customId: own?.id ?? parseCustomId(customId)!.id,
     ...(form ? { modal: form.modal } : {}),
-    ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : {}),
+    ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : own?.values ? { values: own.values } : {}),
     ...(submit ? readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id) : {}),
     ...(resolved ? { resolved } : {}),
     ...(interaction.message ? { message: { id: interaction.message.id } } : {}),

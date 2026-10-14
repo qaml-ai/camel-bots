@@ -181,7 +181,7 @@ export const PreviewRequest = z.object({
   command: z.string().max(32).optional().describe("command: the subcommand's name"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
-  values: z.array(z.string()).optional().describe("interaction: a select's values"),
+  values: z.array(z.string()).optional().describe("interaction: a select's values; a form a select opened (modal): what was chosen"),
   messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
   attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order"),

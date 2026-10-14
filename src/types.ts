@@ -77,9 +77,12 @@ export interface InteractionEvent extends EventBase {
    * the command's name.
    */
   customId: string;
-  /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
+  /**
+   * A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. A form a
+   * select opened: what was chosen there (ids unnamed).
+   */
   values?: string[];
-  /** A modal's submit: the manifest modal's name, when a button opened it. */
+  /** A modal's submit: the manifest modal's name, when a button or select opened it. */
   modal?: string;
   /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
@@ -314,7 +317,8 @@ export interface LayoutMessage {
 
 /** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
 export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string };
-export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number };
+/** `modal`: one of the manifest's modals, which choosing opens; its submit carries the choices as `values`. */
+export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string };
 /** The channel kinds a channel select may offer. */
 export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
 /** A select Discord fills with the server's members, roles, both, or channels: its values are their ids. */
@@ -329,6 +333,8 @@ export type MessagePickerSelect = {
   defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
   channelTypes?: ChannelKind[];
   disabled?: boolean;
+  /** One of the manifest's modals, which choosing opens; its submit carries the ids chosen as `values`. */
+  modal?: string;
 };
 export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect | MessagePickerSelect> };
 /** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */

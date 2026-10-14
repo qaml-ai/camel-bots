@@ -3727,7 +3727,7 @@
             "maxLength": 100
           },
           "values": {
-            "description": "interaction: a select's values",
+            "description": "interaction: a select's values; a form a select opened (modal): what was chosen",
             "type": "array",
             "items": {
               "type": "string"

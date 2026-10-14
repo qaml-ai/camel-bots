@@ -1066,7 +1066,7 @@ export class Bots {
         const files = await this.attachments(bot, previewGeneration, input.attachments);
         const uploads = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
         request = {
-          kind: "interaction", customId, ...(modal ? { modal, messageId } : {}), fields: fields ?? {}, ...(selected ? { selected } : {}), ...(checked ? { checked } : {}),
+          kind: "interaction", customId, ...(modal ? { modal, messageId } : {}), ...(modal && values?.length ? { values } : {}), fields: fields ?? {}, ...(selected ? { selected } : {}), ...(checked ? { checked } : {}),
           ...(uploads.length ? { attachments: uploads } : {}), ...where,
         };
         event = bundled => {
@@ -1075,7 +1075,8 @@ export class Bots {
           if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : `/${customId} has no form`);
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user);
           return {
-            ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            // A select's form carries what was chosen, as live.
+            ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
