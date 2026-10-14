@@ -131,7 +131,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
         <Chip>
           <KeyRound /> Token
         </Chip>,
-        "Make it on Discord's developer site (about 5 minutes), then paste its token here once: a token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
+        "Make it on Discord's developer site (about 5 minutes), then paste its token here once. A token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
     {
