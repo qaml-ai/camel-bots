@@ -14,6 +14,7 @@ import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
 import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { channelVisibility } from "../src/discord/visibility.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -113,6 +114,16 @@ test("the operator API answers only the operator's token, compared in constant t
   // Without OPS_TOKEN, /ops/ is not served at all.
   const off = opsHandler({ db });
   assert.equal(await off(new Request("http://x/ops/users", { headers: { authorization: `Bearer ${TOKEN}` } })), null);
+});
+
+test("a node says the made-with line it adds as it starts (node_started's madeWith), so its own line is never held back", async () => {
+  // Without it, every node of this release would count as one from before, and own apps would get the line before for
+  // good (src/discord/apps.ts, MADE_WITH_GATE_SQL).
+  const { rows: [started] } = await db.query("select detail from ops_events where kind = 'node_started' and node = 'ops-node' order by at desc limit 1");
+  assert.equal(started?.detail.madeWith, MADE_WITH_LINE);
+  const { rows: [live] } = await db.query("select count(*)::int as n from nodes where node = 'ops-node' and expires_at > now()");
+  assert.equal(live.n, 1, "it is a live node, so the gate reads its start");
+  assert.equal((await db.query(MADE_WITH_GATE_SQL, [MADE_WITH_LINE])).rows[0].older, false);
 });
 
 test("every command answers metadata, never tokens, secrets, sessions or messages", async () => {

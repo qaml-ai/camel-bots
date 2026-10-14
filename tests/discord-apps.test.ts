@@ -548,6 +548,56 @@ test("an own app with the line from before (camelBots) gets the new one at its n
   }
 });
 
+test("a live node counts by its latest start, by time: a name used again (a hostname reused) holds the line back only when it last started on a release before", { skip }, async () => {
+  const d = apps();
+  const OLD = LEGACY_MADE_WITH_LINES[0]!;
+  const start = (detail: Record<string, unknown>, minutesAgo: number) =>
+    pg!.db.query("insert into ops_events (kind, node, detail, at) values ('node_started', 'reused-node', $1, now() - make_interval(mins => $2))", [JSON.stringify(detail), minutesAgo]);
+  try {
+    await pg!.db.query("insert into nodes (node, session, expires_at) values ('reused-node', 's', now() + interval '1 minute')");
+    const app = fakes.add({ owner: ANA, description: "Hi" });
+    await d.connect(ANA, app.token);
+    // Started on a release before, then on this one: this line.
+    await start({ sha: "before" }, 60);
+    await start({ sha: "new", madeWith: MADE_WITH_LINE }, 30);
+    await d.updateProfile(ANA, app.id, { description: "One" });
+    assert.equal(app.description, `One\n\n${MADE_WITH_LINE}`);
+    // Then on a release before again (written first, so by id it would look older): the line before.
+    await pg!.db.query("delete from ops_events where kind = 'node_started'");
+    await start({ sha: "before" }, 1);
+    await start({ sha: "new", madeWith: MADE_WITH_LINE }, 30);
+    await d.updateProfile(ANA, app.id, { description: "Two" });
+    assert.equal(app.description, `Two\n\n${OLD}`);
+    // And the reverse: its latest start, on this release, written before an older one.
+    await pg!.db.query("delete from ops_events where kind = 'node_started'");
+    await start({ sha: "new", madeWith: MADE_WITH_LINE }, 1);
+    await start({ sha: "before" }, 30);
+    await d.updateProfile(ANA, app.id, { description: "Three" });
+    assert.equal(app.description, `Three\n\n${MADE_WITH_LINE}`);
+  } finally {
+    await pg!.db.query("delete from nodes");
+    await pg!.db.query("delete from ops_events where kind = 'node_started'");
+  }
+});
+
+test("a line pasted from a preview (non-breaking spaces around its \"·\") is the line: an own app's About me never gets it twice", { skip }, async () => {
+  const d = apps();
+  const pasted = (line: string) => line.replace(" · ", "\u00a0·\u00a0");
+  const app = fakes.add({ owner: ANA, description: `Rolls dice.\n\n${pasted(MADE_WITH_LINE)}` });
+  // Read back (connect, refresh): the text alone.
+  assert.equal((await d.connect(ANA, app.token)).description, "Rolls dice.");
+  assert.equal((await d.refresh(ANA, app.id)).description, "Rolls dice.");
+  // Saved with either line pasted after it: one line, the current one, and the text alone kept.
+  for (const line of [MADE_WITH_LINE, ...LEGACY_MADE_WITH_LINES]) {
+    const saved = await d.updateProfile(ANA, app.id, { description: `Rolls dice.\n\n${pasted(line)}` });
+    assert.deepEqual([app.description, saved.description], [`Rolls dice.\n\n${MADE_WITH_LINE}`, "Rolls dice."]);
+  }
+  // As Discord has it with the pasted one (from before this fix): a name saved mends it.
+  app.description = `Rolls dice.\n\n${pasted(MADE_WITH_LINE)}`;
+  await d.updateProfile(ANA, app.id, { name: "dicey" });
+  assert.equal(app.description, `Rolls dice.\n\n${MADE_WITH_LINE}`);
+});
+
 test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {
   const app = fakes.add({ owner: ANA, flags: 0 });
   const d = apps();

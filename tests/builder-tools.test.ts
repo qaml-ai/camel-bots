@@ -449,7 +449,8 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.equal((await api(ana, "POST", "/api/apps", { token: stale.token })).status, 200);
   await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [stale.id]);
   const unreachable = (await tool("remove_app", { app: stale.id }, { key: "rm-3", approvedBy: byAna })).value;
-  assert.match(unreachable.aboutMe, /^Camel couldn't reach Stale App to take "Made with camelAI · bots\.camelai\.com" off its About me\. Tell the person/);
+  // Either line: an app not saved since the line changed still has the one before.
+  assert.equal(unreachable.aboutMe, `Camel couldn't reach Stale App to remove the line Camel adds to its About me. Tell the person: if the app's About me still ends with "Made with camelAI · bots.camelai.com" (or the older "Made with camelBots · bots.camelai.com"), they can delete that line in Discord's developer portal, on the app's General Information page.`);
 });
 
 test("a known name a bot has already (its app's, Automod): update_bot keeps it with the rest; remove_app renames it, and says so", async () => {

@@ -124,6 +124,29 @@ test("the line before (camelBots) is taken off too: an About me from before the 
   assert.equal(fitAboutMe(`${"x".repeat(360)}\n\n${OLD_LINE}`, "ownApp"), "x".repeat(360));
 });
 
+test("a line copied with other spaces than plain ones (a preview's non-breaking ones around its \"·\") is the line too", () => {
+  // As a preview shows it (web/src/components/discord/made-with.tsx), and with the other Unicode spaces.
+  const spaced = (line: string, space: string) => line.replaceAll(" ", space);
+  const preview = (line: string) => line.replace(" · ", "\u00a0·\u00a0");
+  for (const line of [MADE_WITH_LINE, ...LEGACY_MADE_WITH_LINES]) {
+    for (const copy of [preview(line), ...["\u00a0", "\u202f", "\u2007", "\u2009", "\u3000"].map(space => spaced(line, space))]) {
+      assert.equal(ownAboutMe(`Rolls dice.\n\n${copy}`), "Rolls dice.", JSON.stringify(copy));
+      assert.equal(ownAboutMe(copy), "");
+      // Sent once, as the current line with plain spaces; and it doesn't count toward the limit.
+      assert.equal(aboutMeForDiscord(`Rolls dice.\n\n${copy}`, "ownApp"), `Rolls dice.\n\n${MADE_WITH_LINE}`);
+      assert.equal(aboutMeForDiscord(copy, "camelApp"), MADE_WITH_LINE);
+      assert.equal(aboutMeFits(`${"x".repeat(150)}\n\n${copy}`, "camelApp"), true);
+    }
+  }
+  // Mixed with plain ones, after the line from before, as often as it's pasted.
+  assert.equal(ownAboutMe(`Rolls dice.\n\n${OLD_LINE}\n\n${preview(MADE_WITH_LINE)}\n${preview(MADE_WITH_LINE)}`), "Rolls dice.");
+  // The person's own text keeps its spaces, and text that only ends the same way stays.
+  assert.equal(ownAboutMe(`Rolls\u00a0dice.\n\n${preview(MADE_WITH_LINE)}`), "Rolls\u00a0dice.");
+  assert.equal(ownAboutMe(`Not\u00a0${preview(MADE_WITH_LINE)}`), `Not\u00a0${preview(MADE_WITH_LINE)}`);
+  // Only spaces count: a bullet in place of its "·" is the person's text.
+  assert.equal(ownAboutMe(`Hi\n\n${MADE_WITH_LINE.replace("·", "•")}`), `Hi\n\n${MADE_WITH_LINE.replace("·", "•")}`);
+});
+
 test("a cut never splits an emoji or an accented letter", () => {
   // A family emoji is 5 code points, a flag 2, an é written as e and an accent 2: none of them is cut in two.
   const family = "👨‍👩‍👧";
