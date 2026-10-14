@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
@@ -545,14 +545,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let gateway: Gateway | undefined;
   if (config.discord.gateway !== false) {
     const shards = config.discord.gateway ?? {};
-    // Server Members only while Discord lets the camel app have it (its flags): asking without it would close the
-    // gateway (4014). A session resumes only with the intents it was made with, so they are in its key.
-    const flags = await rest.get<{ flags?: number }>("/applications/@me").then(app => app.flags ?? 0, error => {
+    // Message Content and Server Members only while Discord lets the camel app have them (its flags): asking without
+    // one closes the gateway (4014). A session resumes only with the intents it was made with, so they are in its key.
+    const readFlags = () => rest.get<{ flags?: number }>("/applications/@me").then(app => app.flags ?? 0, error => {
       console.error(JSON.stringify({ type: "app_flags_unread", error: (error as Error).message }));
-      return 0;
+      return null;
     });
-    const intents = sharedIntents(flags);
-    gateway = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });
     const handle = gatewayHandler({
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
@@ -560,28 +558,47 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       inbox: (key, events) => inbox.submit(`shared:${key}`, events),
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.message(message) } : {}),
     });
-    gateway.on("dispatch", (type: string, data: unknown) => {
-      const done = handle(type, data);
-      handling.add(done);
-      void done.finally(() => handling.delete(done));
-    });
-    gateway.on("resuming", (shard: number) => console.log(JSON.stringify({ type: "gateway_resuming", shard })));
-    gateway.on("fatal", (code: number) => {
-      console.error(JSON.stringify({ type: "gateway_fatal", code }));
-      void opsEvent(db, "gateway_fatal", "shared", { code }, config.node);
-    });
-    // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
-    gateway.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard })));
-    gateway.on("resumed", (shard: number) => console.log(JSON.stringify({ type: "gateway_resumed", shard })));
-    gateway.on("closed", (code: number, shard: number) => {
-      console.log(JSON.stringify({ type: "gateway_closed", shard, code }));
-      if (accepting) void opsEvent(db, "gateway_closed", "shared", { shard, code }, config.node);
-    });
-    gateway.on("stalled", (shard: number) => {
-      console.error(JSON.stringify({ type: "gateway_stalled", shard }));
-      void opsEvent(db, "gateway_stalled", "shared", { shard }, config.node);
-    });
-    await gateway.start();
+    const connect = async (intents: number): Promise<void> => {
+      const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });
+      gateway = shared;
+      let dropping = false;
+      shared.on("dispatch", (type: string, data: unknown) => {
+        const done = handle(type, data);
+        handling.add(done);
+        void done.finally(() => handling.delete(done));
+      });
+      shared.on("resuming", (shard: number) => console.log(JSON.stringify({ type: "gateway_resuming", shard })));
+      shared.on("fatal", (code: number) => {
+        console.error(JSON.stringify({ type: "gateway_fatal", code, intents }));
+        void opsEvent(db, "gateway_fatal", "shared", { code, intents }, config.node);
+        // 4014: Discord took a privileged intent away (past its review line, unapproved). Reconnect without it, so the
+        // bots keep hearing mentions, DMs, reactions and servers rather than the whole gateway going dark. Every shard
+        // closes alike, so the first one reconnects them all; each retry asks for fewer intents, so this ends.
+        if (code !== 4014 || !accepting || gateway !== shared || dropping) return;
+        dropping = true;
+        void (async () => {
+          const flags = await readFlags();
+          const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags));
+          if (next === intents) return;
+          shared.stop();
+          console.error(JSON.stringify({ type: "gateway_intents_dropped", from: intents, to: next }));
+          await connect(next);
+        })().catch(error => console.error(JSON.stringify({ type: "gateway_reconnect_failed", error: (error as Error).message })));
+      });
+      // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
+      shared.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard, intents })));
+      shared.on("resumed", (shard: number) => console.log(JSON.stringify({ type: "gateway_resumed", shard })));
+      shared.on("closed", (code: number, shard: number) => {
+        console.log(JSON.stringify({ type: "gateway_closed", shard, code }));
+        if (accepting) void opsEvent(db, "gateway_closed", "shared", { shard, code }, config.node);
+      });
+      shared.on("stalled", (shard: number) => {
+        console.error(JSON.stringify({ type: "gateway_stalled", shard }));
+        void opsEvent(db, "gateway_stalled", "shared", { shard }, config.node);
+      });
+      await shared.start();
+    };
+    await connect(sharedIntents(await readFlags()));
   }
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.
   let appGateways: AppGateways | undefined;
