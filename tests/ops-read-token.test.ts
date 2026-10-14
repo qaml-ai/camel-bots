@@ -80,19 +80,23 @@ const logged = async <T>(run: () => Promise<T>): Promise<{ result: T; lines: any
   }
 };
 
-test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend or blockers", async () => {
-  // What each person and bot cost, and who got stuck, are the team's alone: a read token is refused them, whatever it asks.
-  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend", "blockers"]);
+test("a read token answers every tool, the same rows as the team's session, and its arguments' limits; never spend, blockers or triage", async () => {
+  // What each person and bot cost, who got stuck, and the triage agent's issues and who asked for them, are the team's
+  // alone: a read token is refused them, whatever it asks.
+  assert.deepEqual([...READ_TOKEN_EXCLUDED], ["spend", "blockers", "triage", "triage_problem"]);
   for (const name of READ_TOKEN_EXCLUDED) {
-    for (const query of ["", "?days=7", "?team=true"]) {
+    for (const query of ["", "?days=7", "?team=true", "?key=42"]) {
       const refused = await get(`/api/ops/${name}${query}`, bearer(READ));
       assert.equal(refused.status, 403, name);
       const body = await refused.json();
       assert.deepEqual(Object.keys(body), ["error"]);
       assert.equal(body.error.code, "not_for_read_token");
     }
-    // The team's session still reads it.
-    assert.equal((await get(`/api/ops/${name}`, { cookie: miguel })).status, 200);
+    // The team's session still reads it (the triage agent is off on this node: triage says so, triage_problem is a 404).
+    const viaSession = await get(`/api/ops/${name}${name === "triage_problem" ? "?key=42" : ""}`, { cookie: miguel });
+    assert.equal(viaSession.status, name === "triage_problem" ? 404 : 200, name);
+    if (name === "triage") assert.equal((await viaSession.json()).summary.mode, "off_on_this_node");
+    if (name === "triage_problem") assert.equal((await viaSession.json()).error.code, "triage_off");
   }
   for (const name of OPS_TOOL_NAMES.filter(tool => !READ_TOKEN_EXCLUDED.includes(tool))) {
     // The session first: its first request marks the user seen.

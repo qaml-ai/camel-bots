@@ -1,7 +1,8 @@
 // The team's operations MCP endpoint (/ops/mcp, src/ops/mcp.ts) on a real node: Postgres, Discord faked at its REST
 // boundary, camelRun at its HTTP API. Only OPS_MCP_USERS may connect (everyone else gets a 403, at consent and at the
 // endpoint); its tokens are for /ops/mcp only and /mcp's for /mcp only; every tool is read-only and answers rows, and
-// none of them answers message text, tokens, secrets or sessions.
+// none of them answers message text, tokens, secrets or sessions. The triage agent is on here, live (its GitHub faked,
+// though its tools read no GitHub), so `triage` and `triage_problem` read its record.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { fakeGitHub } from "./triage-fakes.ts";
 
 const APP = "500000000000000001";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
@@ -67,6 +69,7 @@ const node: BotsNode = await createNode({
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   ops: { watch: false, mcpUsers: [MIGUEL.id] },
+  triage: { github: fakeGitHub().config, writes: "on", spend: false },
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -147,6 +150,22 @@ await db.query(`insert into ops_events (kind, subject, detail, node) values
   JSON.stringify({ method: "GET", route: "/api/bots/:id", status: 502 }),
 ]);
 await db.query(`insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('t1', $1, 'agent', 'dm', 'r1', 'ended')`, [EVE.id]);
+// The triage agent's record (src/ops/triage.ts): mochi's failures (finding bot_failures:mochi) are the problem
+// bot_failures:handler, with issue #41; Eve asked for a dark mode, issue #42 (its text carrying what a body may not
+// show); an AWS alarm is open with no issue yet; and #7 was closed long ago.
+await db.query(`insert into triage_issues (key, dry, number, state, class, severity, title, body, labels, requesters, opened_at) values
+  ('bot_failures:handler', false, 41, 'open', 'user_fault', 'warn', $1, $2, '["triage","user-code"]', '[]', now() - interval '1 day'),
+  ('feature:dark-mode', false, 42, 'open', 'feature', null, 'Dark mode for the dashboard', $3, '["triage","feature-request"]', $4, now() - interval '2 days'),
+  ('report:old-thing', false, 7, 'closed', 'feature', null, 'Something old', 'Long done.', '["triage"]', '[]', now() - interval '90 days')`,
+  [`Bots fail in their handlers (token ${SECRETS.githubToken})`, `Mochi throws a TypeError.\n\nOwner: ${SECRETS.email}`, `People want a dark mode.\nSee ${SECRETS.apiKey}`, JSON.stringify([EVE.id])]);
+await db.query("update triage_issues set closed_at = now() - interval '80 days' where number = 7");
+await db.query(`insert into triage_occurrences (finding, problem, "check", class, severity, summary, first_seen, opened_at, last_seen, count, source, detail, event_at)
+  values ('alarm:us-east-1:bots-5xx', 'alarm:bots-5xx', 'aws_alarm', 'platform_fault', 'warn', 'bots-5xx is in ALARM', now() - interval '1 hour', now() - interval '1 hour', now(), 1, 'alarm', $1, now() - interval '1 hour')`,
+  [JSON.stringify({ reason: `Threshold crossed (Bearer ${SECRETS.bearer})` })]);
+/** Arguments for the tools that need some, in the loops over every tool. */
+const ARGS: Record<string, Record<string, string>> = { triage_problem: { key: "bot_failures:handler" } };
+const argsOf = (name: string) => ARGS[name] ?? {};
+const queryOf = (name: string) => ARGS[name] ? `?${new URLSearchParams(ARGS[name])}` : "";
 
 // One client, as claude.ai registers (a public client with PKCE).
 const client = await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -399,7 +418,7 @@ test("no tool answers message text, tokens, secrets or sessions", async () => {
   const { rows: sessions } = await db.query("select id, discord_tokens from sessions");
   const { rows: grants } = await db.query("select id from mcp_grants");
   for (const name of OPS_TOOL_NAMES) {
-    const result = await call(access_token, name);
+    const result = await call(access_token, name, argsOf(name));
     assert.ok(!result.isError, `${name}: ${JSON.stringify(result)}`);
     const text = JSON.stringify(result);
     for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `${name} leaked ${what}`);
@@ -416,15 +435,15 @@ const page = (path: string, cookie: string | null) => fetch(`${base}${path}`, { 
 
 test("GET /api/ops/:tool: signed out 401, anyone off OPS_MCP_USERS 403, the team 200; /api/me says which", async () => {
   for (const name of OPS_TOOL_NAMES) {
-    const signedOut = await page(`/api/ops/${name}`, null);
+    const signedOut = await page(`/api/ops/${name}${queryOf(name)}`, null);
     assert.equal(signedOut.status, 401, name);
     assert.equal((await signedOut.json()).error.code, "unauthenticated");
-    const outsider = await page(`/api/ops/${name}`, eve);
+    const outsider = await page(`/api/ops/${name}${queryOf(name)}`, eve);
     assert.equal(outsider.status, 403, name);
     const refused = await outsider.json();
     assert.equal(refused.error.code, "not_team");
     assert.deepEqual(Object.keys(refused), ["error"]);
-    assert.equal((await page(`/api/ops/${name}`, miguel)).status, 200, name);
+    assert.equal((await page(`/api/ops/${name}${queryOf(name)}`, miguel)).status, 200, name);
   }
   // No OPS_READ_TOKEN on this node: a bearer is no way in.
   const bearer = await fetch(`${base}/api/ops/users`, { headers: { authorization: `Bearer ${"a".repeat(64)}` } });
@@ -450,6 +469,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["cohorts", {}], ["cohorts", { weeks: 4 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
+    ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
@@ -462,7 +482,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
-    "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people"]) {
+    "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
     assert.equal((await response.json()).error.code, "invalid_request");
@@ -472,7 +492,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
 test("GET /api/ops/:tool answers no message text, tokens, secrets or sessions", async () => {
   const { rows: sessions } = await db.query("select id, discord_tokens from sessions");
   for (const name of OPS_TOOL_NAMES) {
-    const text = await (await page(`/api/ops/${name}`, miguel)).text();
+    const text = await (await page(`/api/ops/${name}${queryOf(name)}`, miguel)).text();
     for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `${name} leaked ${what}`);
     for (const session of sessions) assert.ok(!text.includes(session.id) && !(session.discord_tokens && text.includes(session.discord_tokens)), `${name} leaked a session`);
     assert.ok(!/token-(miguel|eve)|refresh-(miguel|eve)|cbo_|cbr_/.test(text), `${name} leaked a token`);
@@ -809,4 +829,77 @@ test("blockers: who got stuck and how, by person and UTC day, outside the team o
   for (const words of [READER, "violative", "boom", "publish failed", "no chat", "team bug", "busy bug", "meet me"]) assert.ok(!text.includes(words), `blockers answered ${words}`);
   assert.deepEqual(await (await page("/api/ops/blockers?days=14", miguel)).json(), fortnight);
   assert.deepEqual(await (await page("/api/ops/blockers?days=14&parts=days", miguel)).json(), { days: fortnight.days });
+});
+
+test("triage: the agent's status, every problem with its issue and what it will do next, and the themes", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const result = await call(access_token, "triage");
+  assert.ok(!result.isError, JSON.stringify(result));
+  const answer = result.structuredContent;
+  assert.deepEqual({ ...answer.summary, ticked_at: null }, {
+    mode: "on", repo: "qaml-ai/camel-bots", digest: "recorded only", ticked_at: null, spend_day: null, breaker: "closed", open_issues: 2, issues: 3,
+    pending: 1, dry_run_open: 0, labels_missing: [], thresholds: answer.summary.thresholds,
+  });
+  assert.equal(typeof answer.summary.thresholds.user_fault_bots, "number");
+  // A problem with its issue (the title redacted), and one with none yet: the alarm, which will get one.
+  const handler = answer.rows.find((row: any) => row.key === "bot_failures:handler");
+  assert.deepEqual([handler.class, handler.open, handler.affected, handler.issue.number, handler.issue.state, handler.issue.url, handler.issue.labels],
+    ["user_fault", 1, 1, 41, "open", "https://github.com/qaml-ai/camel-bots/issues/41", ["triage", "user-code"]]);
+  assert.match(handler.issue.title, /^Bots fail in their handlers \(token \[[a-z ]+\]\)$/);
+  assert.equal(typeof handler.next, "string");
+  const alarm = answer.rows.find((row: any) => row.key === "alarm:bots-5xx");
+  assert.deepEqual([alarm.class, alarm.open, alarm.issue, alarm.next], ["platform_fault", 1, null, "upsert_issue: it has no issue yet"]);
+  // The theme, with how many asked and what it waits for; the issue closed long ago is in neither list.
+  const theme = answer.others.find((row: any) => row.key === "feature:dark-mode");
+  assert.deepEqual([theme.requesters, theme.issue.number, theme.issue.title], [1, 42, "Dark mode for the dashboard"]);
+  assert.match(theme.next, /^set_status/);
+  assert.ok(![...answer.rows, ...answer.others].some((row: any) => row.key === "report:old-thing"));
+  // Never a draft, a note or the record of writes.
+  assert.deepEqual(Object.keys(answer).sort(), ["others", "rows", "summary"]);
+});
+
+test("triage_problem: one problem in full, by key or issue number, with what it came from", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const problem = async (key: string | number) => {
+    const result = await call(access_token, "triage_problem", { key });
+    assert.ok(!result.isError, JSON.stringify(result));
+    return result.structuredContent;
+  };
+  // A watcher problem: its issue as last written (secrets out), its occurrence, the finding, and mochi's failures.
+  const handler = await problem("bot_failures:handler");
+  assert.deepEqual([handler.key, handler.mode, handler.class, handler.check, handler.open, handler.occurrence_count], ["bot_failures:handler", "on", "user_fault", "bot_failures", 1, 1]);
+  assert.deepEqual([handler.issue.number, handler.issue.url, handler.issue.state, handler.issue.labels], [41, "https://github.com/qaml-ai/camel-bots/issues/41", "open", ["triage", "user-code"]]);
+  assert.ok(handler.issue.body.startsWith("Mochi throws a TypeError.\n\nOwner: "), handler.issue.body);
+  assert.deepEqual(handler.occurrences.map((entry: any) => [entry.finding, entry.bot, entry.bot_name, entry.owner, entry.source, entry.drafted]),
+    [["bot_failures:mochi", "b00000000000000e1", "mochi", EVE.id, "watcher", false]]);
+  assert.deepEqual(handler.findings.map((entry: any) => [entry.key, entry.state, typeof entry.id]), [["bot_failures:mochi", "open", "number"]]);
+  assert.ok(handler.errors.length > 0);
+  assert.ok(handler.errors.every((entry: any) => entry.source === "handler" && entry.subject === "b00000000000000e1"), JSON.stringify(handler.errors));
+  assert.equal(handler.error_hours, 24);
+  assert.deepEqual(handler.reports, []);
+  // The same by its issue's number, however it is written.
+  for (const ref of [41, "41", "#41"]) assert.deepEqual({ ...await problem(ref), errors: null }, { ...handler, errors: null }, String(ref));
+
+  // A theme: the reports of the people who asked, as the reports tool answers them (its summary redacted, never its details).
+  const theme = await problem("#42");
+  assert.deepEqual([theme.key, theme.class, theme.requesters, theme.issue.number, theme.issue.requesters, theme.occurrences, theme.findings, theme.errors],
+    ["feature:dark-mode", "feature", 1, 42, 1, [], [], []]);
+  const reports = (await call(access_token, "reports", { days: 30 })).structuredContent.rows;
+  assert.deepEqual(theme.reports, reports.filter((report: any) => report.user_id === EVE.id));
+  assert.deepEqual(theme.reports.map((report: any) => report.id), ["rpt_0123456789abcd"]);
+
+  // A problem with no issue: the alarm, with AWS's reason (redacted) and nothing to match in the errors.
+  const alarm = await problem("alarm:bots-5xx");
+  assert.deepEqual([alarm.issue, alarm.next, alarm.occurrences.length, alarm.findings, alarm.errors, alarm.error_hours], [null, "upsert_issue: it has no issue yet", 1, [], [], null]);
+  assert.match(alarm.occurrences[0].detail.reason, /^Threshold crossed \(/);
+  // An issue closed long ago, by its number: its record, with nothing due.
+  const old = await problem(7);
+  assert.deepEqual([old.key, old.issue.state, old.next, old.reports], ["report:old-thing", "closed", null, []]);
+
+  // Nothing of the kind: an error that says so, here and over the dashboard's route (404).
+  for (const key of ["nothing:here", "#999"]) assert.equal((await call(access_token, "triage_problem", { key })).isError, true, key);
+  assert.equal((await page("/api/ops/triage_problem?key=%23999", miguel)).status, 404);
+  assert.equal((await page("/api/ops/triage_problem?key=42", eve)).status, 403);
+  const text = JSON.stringify([handler, theme, alarm, old]);
+  for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `triage_problem leaked ${what}`);
 });

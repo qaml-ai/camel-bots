@@ -142,16 +142,19 @@ export async function bot(db: Db, id: string) {
   };
 }
 
-/** `text`: how error text is cut and redacted (`clip`; the team's tools pass `scrub`, which removes emails and keys too). */
-export async function errors(db: Db, seconds: number, text: (value: unknown, chars: number) => string = clip) {
+/**
+ * `text`: how error text is cut and redacted (`clip`; the team's tools pass `scrub`, which removes emails and keys too).
+ * `bots`: only these bots' failed events (the other sources as they are).
+ */
+export async function errors(db: Db, seconds: number, text: (value: unknown, chars: number) => string = clip, bots?: string[]) {
   const since = [seconds];
   const [handlers, tools, turns, http, gateway, apps, dropped] = await Promise.all([
     db.query(`
       select e.bot, d.name, e.kind, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind,
         count(*)::int as n, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example
       from bot_events e left join discord_bots d using (bot)
-      where not e.ok and e.at > now() - make_interval(secs => $1)
-      group by 1, 2, 3, 4, 5 order by n desc limit 30`, since),
+      where not e.ok and e.at > now() - make_interval(secs => $1) and ($2::text[] is null or e.bot = any($2))
+      group by 1, 2, 3, 4, 5 order by n desc limit 30`, [seconds, bots ?? null]),
     db.query(`
       select subject as tool, ${ERROR_KIND_SQL("detail->>'error'")} as error_kind, count(*)::int as n, count(distinct detail->>'owner')::int as users,
         max(at) as last_at, (array_agg(detail->>'error' order by id desc))[1] as example
@@ -313,11 +316,12 @@ export async function reachableUsers(db: Db): Promise<{ users: number; guilds: n
   return { users: row.users, guilds: row.guilds, unknown: row.unknown };
 }
 
-export async function findings(db: Db, days = 7) {
+/** Open findings and those resolved in the last `days`; with `keys`, every finding under those keys instead. */
+export async function findings(db: Db, days = 7, keys?: string[]) {
   const { rows } = await db.query(`
     select id, key, "check", severity, class, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
-    from ops_findings where resolved_at is null or resolved_at > now() - make_interval(days => $1)
-    order by resolved_at is null desc, opened_at desc limit 100`, [days]);
+    from ops_findings where case when $2::text[] is null then resolved_at is null or resolved_at > now() - make_interval(days => $1) else key = any($2) end
+    order by resolved_at is null desc, opened_at desc limit 100`, [days, keys ?? null]);
   return rows.map(row => ({
     id: Number(row.id), key: row.key as string, check: row.check as string, severity: row.severity as string, class: row.class as string, summary: row.summary as string,
     detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),

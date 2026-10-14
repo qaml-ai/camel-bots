@@ -289,7 +289,8 @@ ends their access at the next deploy. It signs in with the same OAuth server as 
 is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
 To cut off one connection now, delete its row in `mcp_grants` (which deletes its tokens).
 
-Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`), and is annotated read-only:
+Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`;
+`triage` adds `summary` and `others`; `triage_problem` answers one problem), and is annotated read-only:
 
 | tool | arguments | one row per |
 |---|---|---|
@@ -307,6 +308,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
 | `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used, quiet or AI event), and how far back each part is known |
 | `blockers` | `days` (1 to 14 UTC days, today's included, default 7: `ops_events` are kept 14 days); `parts` (`all`, the default, or `days`: the days alone, for a chart) | outside person with something in their way, latest first ([What blocks builders](#what-blocks-builders-blockers)): `id, name, budget` (times camel-builder turned them away at their daily budget) and `budget_days`, `tool_errors, turn_errors` (refusals not counted), `refusals, reports, apps_need_token, apps_turned_off` (now, whenever it began), `last_at` (null: only an app), `app_refused_at`; `days` (one per UTC day, oldest first: `day, people, budget, tool_errors, turn_errors, refusals, reports`); `bots` (outside bots failing a lot, most failed first, at most 50: `id, name, owner, owner_id, events, failed, last_failed_at, reason, reason_failed, error`) and `bots_below` (how many other outside bots failed) |
+| `triage` | none | the alert-triage agent's view ([triage-agent.md](triage-agent.md)), what `scripts/ops.ts triage` shows, from the same code (`Triage.written`): problem with an occurrence open or resolved within the recurrence window: `key, class, check, severity, open, affected, occurrences, oldest_open, undrafted, issue` (null, or `state, number, url, title, labels, recurrences, opened_at, commented_at, closed_at` and a theme's `status, status_paths, status_note`), `next` (what the agent will do next, and why); `others`: feature themes, report themes and issues whose findings are gone (`key, class, requesters` (how many asked), `requester_note, issue, next`); `summary`: `mode, repo, digest, ticked_at, spend_day, breaker` (`closed`, or `open_until` and `github_failures`), `open_issues, issues, pending, dry_run_open, labels_missing, thresholds`. Never its drafts, notes for requesters or record of writes (`scripts/ops.ts triage` has those). Where the agent is off, `summary.mode` is `off_on_this_node` and the lists are empty |
+| `triage_problem` | `key`: a problem's key (`bot_failures:handler`, `feature:dark-mode`) or its issue's number (`#42` or `42`) | one problem or theme in full: its `triage` row's `class, check, open, affected, occurrence_count, oldest_open, requesters, next`; `issue` (`number, url, state, labels, severity, recurrences`, its times, `requesters` (how many), `status, status_pr, status_paths, status_note, closed_by, close_reason, held_label`, and the `title` and `body` the agent last wrote, secrets removed); `occurrences` (newest 200, open first: `finding, check, class, severity, source, bot, bot_name, owner, summary`, times, `count, drafted` (never the draft's text), an alarm's `detail`); `findings` (the watcher findings behind them, as `findings` answers them); for a theme, `reports`: the requesters' reports and help requests from 7 days before its issue opened, as `reports` answers them (the record keeps who asked, not which report, so a requester's other reports are there too); for a watcher problem, `errors`: `errors`' rows of the sources its check is about (`handler` for its bots, `builder_tool` for its tool, `app_gateway` for its bots' apps, ...) over `error_hours` (since its oldest occurrence opened, 24 to 336). An unknown key or number is an error (404 `not_found` over `/api/ops`; 404 `triage_off` where the agent is off) |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
@@ -391,10 +394,11 @@ summary or anything anyone wrote. Per named person, so an `OPS_READ_TOKEN` doesn
 The tools answer counts, names and times (`spend`: money in USD by day, person and bot, with names and ids as the other
 tools show them); error text and report summaries cut short with secrets removed (`scrub` in
 src/ops/events.ts: Discord tokens, emails, bearer and API keys, JWTs, credentials in URLs, `token=`/`password=`-style
-values; `blockers`: a failing bot's error, its first line, quoted words emptied, ids folded); and one more kind of
+values; `blockers`: a failing bot's error, its first line, quoted words emptied, ids folded); and two more kinds of
 text: `bot_insights`' AI-written one-line summary of each published bot (approved by the founder 2026-10-12;
-[below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
-instructions call data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
+[below](#what-bots-do-the-bot-profiler)), and the triage agent's issue titles, status notes and (`triage_problem`) the
+issue text it wrote, secrets removed: the same text it files on GitHub. The tools' descriptions and the server's
+instructions call both data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
 owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
 reports' details or context, or the team's replies, and there is nothing like `--content`.
 tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and this redaction.
@@ -524,7 +528,8 @@ as a failure. Tabs picked with a click are steps Back returns through; the arrow
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
   `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `daily?days=`, `servers`,
-  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `spend?days=&team=true`, `blockers?days=`), with the web session cookie: signed out 401,
+  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `spend?days=&team=true`, `blockers?days=`, `triage`,
+  `triage_problem?key=`), with the web session cookie: signed out 401,
   off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET),
   `cache-control: no-store`. A tab reads its tools when it opens, each kept a minute; the header's `users`, `bots` and
   `health` are read on every tab.
@@ -633,10 +638,11 @@ For an agent on a schedule that reads production health (the triage agent does n
 in with Discord, so it can't use `/ops/mcp` or the web session, and `OPS_TOKEN` is too much (`builder --content` reads
 people's messages; `reply` writes to them).
 
-- **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above but `spend` and
-  `blockers`, the same rows and limits as the team's session), and nothing else. `spend` (what each named person and
-  bot cost) and `blockers` (each named person's budget hits, refusals and reports) are a 403 `not_for_read_token`
-  (`READ_TOKEN_EXCLUDED`): the triage agent files issues about production's health and needs neither (`errors` has
+- **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above but `spend`,
+  `blockers`, `triage` and `triage_problem`, the same rows and limits as the team's session), and nothing else. `spend`
+  (what each named person and bot cost), `blockers` (each named person's budget hits, refusals and reports) and the
+  triage tools (the agent's issue text, and who asked for each theme) are a 403 `not_for_read_token`
+  (`READ_TOKEN_EXCLUDED`): the triage agent files issues about production's health and needs none of them (`errors` has
   camel-builder's failures). The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
   no other route reads it, so it is a 401 on `/ops/<command>` (the operator API, `OPS_TOKEN` only), `/ops/mcp` and
   `/mcp` (OAuth only), `/api/me` and every other `/api` route, read or write. tests/ops-read-token.test.ts checks each.
