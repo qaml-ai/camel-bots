@@ -396,6 +396,17 @@ export function checkDescription(description: string): string {
  */
 export type MadeWithRemoval = "removed" | "none" | "unreachable";
 
+/**
+ * Whether a live node last started saying another made-with line than $1 (or none): DiscordApps' #madeWithLine. Each
+ * node's latest start by time, which the (kind, at) index finds at once; by id, Postgres would walk back through every
+ * event since it (they grow until the next deploy).
+ */
+export const MADE_WITH_GATE_SQL = `
+  select exists (
+    select 1 from nodes n cross join lateral (
+      select e.detail from ops_events e where e.kind = 'node_started' and e.node = n.node order by e.at desc limit 1) started
+    where n.expires_at > now() and started.detail->>'madeWith' is distinct from $1) as older`;
+
 /** A presence change's own checks (its status and type known, its link https); the stream rule needs the saved type. */
 export function checkPresence(status: unknown, type: unknown, url: string | null | undefined): void {
   if (status !== undefined && !(PRESENCE_STATUSES as readonly unknown[]).includes(status)) throw new AppError("discord", 400, `The status must be one of ${PRESENCE_STATUSES.join(", ")}`);
@@ -853,16 +864,13 @@ export class DiscordApps {
    * The made-with line an own app's About me gets now. The line changed (camelBots to camelAI, made-with.ts), and a node
    * of a release from before takes only the old one off what it reads back from Discord: it would show the new one in
    * the owner's text, save it so, add its own after it (a name saved there), or leave it on an app camel left. So while
-   * such a node is live (a deploy's overlap, or a rollback), the line before goes out, which every node takes off; that
-   * app gets the new one at its next save after. A node says which line it adds as it starts (node_started's
-   * `madeWith`, node.ts): one that hasn't said yet, or whose start ops_events no longer keeps, counts as this release.
+   * such a node is live alongside this release (a deploy's overlap), the line before goes out, which every node takes
+   * off; that app gets the new one at its next save after. Only the overlap: once a rollback has only older nodes left,
+   * none runs this. A node says which line it adds as it starts (node_started's `madeWith`, node.ts): one that hasn't
+   * said yet, or whose start ops_events no longer keeps, counts as this release (MADE_WITH_GATE_SQL).
    */
   async #madeWithLine(applicationId: Snowflake): Promise<string> {
-    const { rows } = await this.#options.db.query<{ older: boolean }>(`
-      select exists (
-        select 1 from nodes n cross join lateral (
-          select e.detail from ops_events e where e.kind = 'node_started' and e.node = n.node order by e.id desc limit 1) started
-        where n.expires_at > now() and started.detail->>'madeWith' is distinct from $1) as older`, [MADE_WITH_LINE]);
+    const { rows } = await this.#options.db.query<{ older: boolean }>(MADE_WITH_GATE_SQL, [MADE_WITH_LINE]);
     if (!rows[0]?.older) return MADE_WITH_LINE;
     console.log(JSON.stringify({ type: "app_made_with_previous_line", app: applicationId }));
     return LEGACY_MADE_WITH_LINES[0]!;

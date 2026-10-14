@@ -111,15 +111,23 @@ export function aboutMeForDiscord(text: string | null | undefined, app: AboutMeA
 }
 
 /**
+ * Spaces a copied line may have in place of plain ones: the non-breaking ones a preview puts around its "·"
+ * (web/src/components/discord/made-with.tsx), and the other Unicode spaces. Each is one character, as a plain space
+ * is, so a text with them plain keeps its length and its places.
+ */
+const OTHER_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+
+/**
  * The person's own text from an About me: every copy of a line at its end taken off (the current one or an earlier
  * one, in any order), with the line breaks before each. Discord's has one; one the person typed (or pasted from
- * Discord) may add more.
+ * Discord, or from a preview, with other spaces than plain ones: OTHER_SPACES) may add more.
  */
 export function ownAboutMe(text: string | null | undefined): string {
   let shown = text?.trimEnd() ?? "";
   for (;;) {
     // Only a line on a line of its own, not text that happens to end the same way.
-    const before = LINES.filter(line => shown.endsWith(line)).map(line => shown.slice(0, -line.length))
+    const plain = shown.replace(OTHER_SPACES, " ");
+    const before = LINES.filter(line => plain.endsWith(line)).map(line => shown.slice(0, -line.length))
       .find(rest => rest === "" || /\n\s*$/.test(rest));
     if (before === undefined) return shown;
     shown = before.trimEnd();

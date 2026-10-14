@@ -4,7 +4,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -2208,7 +2208,8 @@ export class Builder {
             return {
               removed: { id: app.applicationId, name: app.name, status: app.status },
               // Its token didn't work, so the line Camel added may still be on the app: the person can take it off.
-              ...(madeWith === "unreachable" ? { aboutMe: `Camel couldn't reach ${app.name} to take "${MADE_WITH_LINE}" off its About me. Tell the person: if it's still there, they can delete it in Discord's developer portal, on the app's General Information page.` } : {}),
+              // Either line: one not saved since the line changed still has the one before (made-with.ts).
+              ...(madeWith === "unreachable" ? { aboutMe: `Camel couldn't reach ${app.name} to remove the line Camel adds to its About me. Tell the person: if the app's About me still ends with "${MADE_WITH_LINE}" (or the older ${LEGACY_MADE_WITH_LINES.map(line => `"${line}"`).join(" or ")}), they can delete that line in Discord's developer portal, on the app's General Information page.` } : {}),
               ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on Camel's app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
             };
           }, async kept => ({ ...kept, counted: await this.appsOn().counted(caller.owner), max: MAX_APPS_PER_OWNER }));
