@@ -43,11 +43,19 @@ The script:
 3. refuses a plan that deletes or replaces anything, unless `ALLOW_DESTROY` names each such address. Changing
    `image_tag`, the environment or CPU/memory replaces the task definitions, which only registers new revisions:
    `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]'`;
-4. refuses `node_count` or `gateway_count` above 0 while any secret has no value;
+4. refuses `node_count` or `gateway_count` above 0 while any secret has no value, an optional secret wired in
+   (`inject_ops_read_token`, `inject_github_app`) before it has a value, `triage=true` without `inject_github_app=true`,
+   `triage_writes=on` or `triage_alarms=true` without `triage=true`, and `mail_feedback_enabled=true` before
+   `mail_feedback_email` has confirmed its SNS subscription;
 5. applies the saved plan only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then saves
    the changed `prod.tfvars`.
 
-`prod.tfvars` holds `node_count`, `gateway_count` and `image_tag`. The Postgres instance, the snapshots bucket and
+`prod.tfvars` holds the settings changed with `name=value` arguments: `node_count`, `gateway_count`, `image_tag`, the
+optional secrets' `inject_ops_read_token` and `inject_github_app`, triage's `triage`, `triage_writes`,
+`triage_digest` and `triage_alarms`, `mail_feedback_enabled`, and any `*_version` bumped to regenerate a secret.
+`app_env` (the nodes' non-secret settings, such as the models) is a map: set it by changing its default in
+variables.tf by PR, never in prod.tfvars, where it would replace the whole map. A change to the environment only
+registers new task definitions: roll the services afterwards ([Deploying](#deploying)). The Postgres instance, the snapshots bucket and
 the generated secrets have `prevent_destroy`. The ALB and the instance also have deletion protection in AWS.
 
 ## Architecture
@@ -126,7 +134,8 @@ Every secret reaches the tasks as an environment variable of the same name, from
 
 Terraform creates the containers for the hand-set secrets and never writes their values, so state holds none. The
 generated ones are written through write-only attributes and are in neither state nor plan. To regenerate one, bump
-`session_secret_version`, `internal_secret_version` or `database_password_version`, apply, and redeploy.
+`session_secret_version`, `internal_secret_version`, `ops_token_version` or `database_password_version`, apply, and
+redeploy.
 
 ```sh
 infra/secrets.sh status                       # which have a value (never prints one)
@@ -191,8 +200,9 @@ unset op
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
 - **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
   every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
-  it. Unset, camelRun's default. Changing it takes a deploy: `ctx.ai` uses it at once, and each bot's agents move to
-  it at their next turn (docs/agents.md).
+  it. Unset, camelRun's default. To change it: a PR to `app_env`'s default, `infra/apply.sh`, then a roll
+  (docs/operations/README.md, "Model settings"); a merge alone ships the old value. Then `ctx.ai` uses it at once, and
+  each bot's agents move to it at their next turn (docs/agents.md).
   `BOT_MODEL_FALLBACK` (`var.app_env`, optional), another camelRun model id: when `BOT_MODEL` fails a `ctx.ai` run for
   credit (402), rate (429) or the provider's 5xx, the run is tried once more on it (the failed run is billed what it
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
@@ -203,8 +213,8 @@ unset op
   `var.app_env`'s default: `high`): how hard that model thinks, one of `off`, `minimal`, `low`, `medium`, `high`,
   `xhigh`, `max` (anything else stops the node at start; DeepSeek V4.1 Flash's camelRun catalog entry lists `off`, `low`,
   `high` and `max`). Unset, no level is sent and the model's own default
-  applies. Either takes a deploy: the first node up makes a new revision of the builder's
-  definition, which camelRun applies to everyone's live builder at once.
+  applies. Either changes like `BOT_MODEL` (a PR, an apply, a roll): then the first node up makes a new
+  revision of the builder's definition, which camelRun applies to everyone's live builder at once.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.
@@ -291,8 +301,8 @@ drop a script's last lines: write its output to a file and `cat` it, in one `sh 
 
 ## Alarms
 
-These go to the SNS topic `camel-bots-alerts`, which emails miguel@camelqa.com. Confirm the subscription from its
-first email.
+These go to the SNS topic `camel-bots-alerts`, which emails `alert_email` (variables.tf; the CTO). Confirm the
+subscription from its first email. They notify when they fire and again when they recover.
 
 - `camel-bots-unhealthy-hosts`: a node has failed `/healthz` for 3 minutes.
 - `camel-bots-alb-5xx`: more than 10 ALB-generated 5xx in 5 minutes.
@@ -305,16 +315,14 @@ first email.
 
 ## Issue reports' email
 
-camel-builder's `report_issue` stores each bug report or feedback in Postgres (`issue_reports`), then emails it to
-`issue_report_to` (default `alert_email`) from `camel-bots@mail.camelai.com` (`mail.tf`). It sends through Amazon SES
-with camelRun's domain identity `mail.camelai.com`, which is in this account and region, verified with DKIM and out of
-the sandbox: nothing to verify or add to DNS. The task role may send from that one address only. A failed send is
-logged (`issue_report_email_failed`), kept, and tried again (3 tries in all); the report itself never waits on it.
+camel-builder's `report_issue` stores each bug report or feedback in Postgres (`issue_reports`). Reports are no longer
+emailed one by one: the watcher's daily digest lists them, and `scripts/ops.ts reports` shows them
+(docs/operations/observability.md). `issue_report_to` (mail.tf) still sets `ISSUE_REPORT_TO`, which nothing reads.
 
-```sh
-aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots --filter-pattern issue_report_email_failed \
-  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
-```
+The nodes' email (the watcher's alerts and digest, owner notices, Get help, email codes) goes from
+`camel-bots@mail.camelai.com` (`ISSUE_REPORT_FROM`) through Amazon SES with camelRun's domain identity
+`mail.camelai.com`, which is in this account and region, verified with DKIM and out of the sandbox: nothing to verify
+or add to DNS. The task role may send from that one address only.
 
 ### Bounces and complaints
 
