@@ -189,7 +189,10 @@ const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall"
  */
 export const DRAW_LIMITS = Object.freeze({
   perTurn: 4, format: "jpeg", quality: { picture: "medium", banner: "low" }, folder: "drawings", promptCharacters: 4_000, timeoutMs: 200_000,
-  /** A claim with no answer this old has lost its process (it waits timeoutMs at most): another attempt takes it over. */
+  /**
+   * A claim with no answer this old has lost its process (it waits timeoutMs at most): another attempt takes it over. One
+   * drawn and charged but still saving (drawClaimed) this old is answered as not saved instead.
+   */
   staleMs: 260_000,
 } as const);
 const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
@@ -559,8 +562,9 @@ export class Builder {
     };
     // Waiting on the same call drawing elsewhere: half a second, then longer, up to 3 s between looks.
     for (let until = Date.now() + ONCE_WAIT_MS * 3, wait = ONCE_POLL_MS * 2; ; await new Promise(resolve => setTimeout(resolve, wait)), wait = Math.min(3_000, wait * 1.5)) {
-      // A retry of a call that has its answer gets it first, without the lock or camelRun's counter.
-      const kept = (await this.config.db.query("select result from builder_calls where key = $1 and result is not null", [key])).rows[0]?.result as Record<string, unknown> | undefined;
+      // A retry of a call that has its answer gets it first, without the lock or camelRun's counter (one still saving its
+      // drawing has none yet: claimLocked says).
+      const kept = (await this.config.db.query("select result from builder_calls where key = $1 and result is not null and result->'saving' is null", [key])).rows[0]?.result as Record<string, unknown> | undefined;
       if (kept) return answered(kept);
       // What the agent's limit has counted today, read before the claim: camelRun's counter, with no lock or transaction held.
       const spent = await this.builderSpent(caller.owner);
@@ -577,7 +581,8 @@ export class Builder {
    * held): the owner's draw lock (transaction-scoped, `lock_timeout` bounded) only around what counts this turn's
    * drawings, reads what the day spent besides the agent's limit (`spent`, read before), and inserts the claim. A
    * drawing charged moves from under way to the day's row in one transaction, so each claim sees it once. `done`: the call's own answer from before (a retry); `busy`: it is still being
-   * drawn (a claim older than DRAW_LIMITS.staleMs, its process gone, is taken over instead).
+   * drawn, or saved (a claim older than DRAW_LIMITS.staleMs, its process gone, is taken over instead, or answers as not
+   * saved).
    */
   private claimDrawing(owner: string, key: string, claim: string, spent: number, estimate: number): Promise<{ done: Record<string, unknown> } | { busy: true } | { drawing: number }> {
     // Callers in this process take their turn in a queue per owner (as forOwner's do), so parallel drawings hold one of
@@ -599,7 +604,9 @@ export class Builder {
       }
       const stale = `now() - make_interval(secs => ${DRAW_LIMITS.staleMs / 1000})`;
       const { rows: [known] } = await sql.query(`select result, claim, created_at < ${stale} as stale from builder_calls where key = $1`, [key]);
-      if (known?.result) return { done: known.result as Record<string, unknown> };
+      // Drawn and charged, its save under way (drawClaimed): its answer is the one the save leaves, unless its process is gone.
+      const saving = known?.result?.saving === true && !known.stale;
+      if (known?.result && !saving) return { done: known.result as Record<string, unknown> };
       if (known && !known.stale) return { busy: true as const };
       // This turn: since the person's latest message (builder_sends keeps a day; past that, the 48 hours the calls are kept).
       const { rows: [taken] } = await sql.query(`
@@ -647,8 +654,11 @@ export class Builder {
     const billed = typeof made.costUsd === "number" && Number.isFinite(made.costUsd) ? made.costUsd : Number.NaN;
     const costUsd = Number.isFinite(billed) ? Math.max(0, billed) : estimate;
     const kept = (result: Record<string, unknown>) => db.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify(result)]);
+    const failed = "That picture was drawn but not saved: draw it again.";
     // Billed: charged now, in one transaction with the call's row, which keeps its slot from here on; tried again on a
-    // failure (the database busy), and logged with what it cost if it never goes through.
+    // failure (the database busy), and logged with what it cost if it never goes through. The row answers as not saved,
+    // marked `saving` until the save below answers instead: a retry meanwhile waits for that (claimLocked), and takes this
+    // one only if the process dies first.
     for (let attempt = 1; ; attempt++) {
       try {
         await transaction(db, async sql => {
@@ -657,7 +667,7 @@ export class Builder {
               insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
               on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [caller.owner, costUsd]);
           }
-          await sql.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: "That picture was drawn but not saved: draw it again." })]);
+          await sql.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: failed, saving: true })]);
         });
         break;
       } catch (error) {
@@ -689,7 +699,6 @@ export class Builder {
       return result;
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_draw_unsaved", owner: caller.owner, error: clipError(error, 200) }));
-      const failed = "That picture was drawn but not saved: draw it again.";
       await kept({ billed: true, costUsd, day: new Date().toISOString().slice(0, 10), error: failed }).catch(() => {});
       throw new Error(failed);
     }
