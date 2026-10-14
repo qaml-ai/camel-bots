@@ -143,7 +143,7 @@ left; the write tools hold to it whatever the model asks. Each change it sees is
 |---|---|---|
 | `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. |
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
-| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run the subject says `[dry-run]`. Under the agent's text, code adds what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
+| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
