@@ -168,6 +168,18 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   await send(ana, CHAT_PATH, "still there?");
   assert.equal(prompts.at(-1)!.text, "still there?");
 
+  // An own app of theirs deleted on Discord (for 10 minutes) leads their next message, once: they may not know.
+  const GONE = "590000000000000001";
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, updated_at)
+    values ($1, $2, '1', 'Gone App', 'ab', 'sealed', 'deleted', now() - interval '11 minutes')`, [GONE, USERS.ana.id]);
+  await db.query("update discord_bots set app = $1 where bot = $2", [GONE, dice.id]);
+  await send(ana, CHAT_PATH, "hi");
+  assert.match(prompts.at(-1)!.text, /^<app-news>\ncamel bots found these problems with the person's bots\. .*\n- @dice-bot: Gone App was deleted on Discord .*remove_app.*\n<\/app-news>\n\nhi$/);
+  await send(ana, CHAT_PATH, "hi again");
+  assert.equal(prompts.at(-1)!.text, "hi again");
+  await db.query("update discord_bots set app = null where bot = $1", [dice.id]);
+  await db.query("delete from discord_apps where application_id = $1", [GONE]);
+
   const sent = prompts.length;
   const long = await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE + 1));
   assert.deepEqual([long.status, long.body.error.code], [413, "message_too_long"]);

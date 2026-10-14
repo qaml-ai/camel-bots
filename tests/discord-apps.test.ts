@@ -353,7 +353,7 @@ test("the limit counts only apps not deleted on Discord; at the limit, connectin
   assert.equal((await d.connect(ANA, fakes.add({ owner: ANA }).token)).status, "ready");
 });
 
-test("checkDue: apps whose token was refused and ready ones with no bot, each once per interval; deleted ones found", { skip }, async () => {
+test("checkDue: apps whose token was refused and ready ones with no bot, each once per interval; deleted ones found, then looked up daily", { skip }, async () => {
   const d = apps();
   const served = fakes.add({ owner: ANA });
   const idle = fakes.add({ owner: ANA });
@@ -371,6 +371,8 @@ test("checkDue: apps whose token was refused and ready ones with no bot, each on
   rest.requests.length = 0;
   assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0);
   await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '2 minutes'");
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0, "a deleted app is looked up again once a day, not every interval");
+  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '25 hours'");
   assert.equal(await d.checkDue({ everyMs: 60_000, limit: 1 }), 1, "at most `limit` at a time");
   // Its token refused (the gateway's check): due at once.
   await pg!.db.query("update discord_apps set gone_checked_at = now()");

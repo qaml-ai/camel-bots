@@ -1,6 +1,7 @@
 import type { Db } from "../db.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
+import { appHealth } from "../api/apps.ts";
 import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
@@ -376,6 +377,163 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   };
 }
 
+/** What to allow for a bot's role in a channel it can't view: what it needs to hear and answer there. */
+export const VIEW_ALLOW = "View Channel, Send Messages and Read Message History";
+
+/** One channel a bot is added to that its app can't view: its name and server's when known. */
+export interface HiddenChannel {
+  id: string;
+  name: string | null;
+  guildName: string | null;
+}
+
+/**
+ * A bot added to channels its app can't view (discord_hidden_channels: its gateway sent them obfuscated,
+ * src/discord/visibility.ts). It hears nothing there, and can't post, while its slash commands still work.
+ */
+export interface HiddenProblem {
+  bot: string;
+  botName: string;
+  owner: string;
+  /** Its own app's name (its role's); null on the shared camel app, whose role is camelBot. */
+  appName: string | null;
+  /** When the first of them was hidden from it. */
+  since: Date;
+  /** Hidden longest first. */
+  channels: HiddenChannel[];
+}
+
+/**
+ * Bots added to channels their app can't view (the watcher's `hidden_channels`), with their owner: unpaused bots on
+ * an app that is ready (one that isn't has its own notice), longest hidden first.
+ */
+export async function hiddenProblems(db: Db): Promise<HiddenProblem[]> {
+  const { rows } = await db.query(`
+    select d.bot, d.name as bot_name, b.owner, a.name as app_name, h.channel, h.since, c.name as channel_name,
+      coalesce(ag.name, g2.name) as guild_name
+    from discord_hidden_channels h
+      join discord_bots d on coalesce(d.app, '') = h.app
+      join app_bots b on b.bot = d.bot
+      join discord_bindings g on g.bot = d.bot and g.guild = h.guild and h.channel = any(g.channels)
+      left join discord_apps a on a.application_id = d.app
+      left join bot_channels c on c.channel = h.channel
+      left join app_guilds ag on ag.app = d.app and ag.guild = h.guild
+      left join discord_guilds g2 on g2.guild = h.guild
+    where not b.paused and (d.app is null or a.status = 'ready')
+    order by h.since, h.channel`);
+  const bots = new Map<string, HiddenProblem>();
+  for (const row of rows) {
+    const problem: HiddenProblem = bots.get(row.bot) ?? { bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null, since: row.since, channels: [] };
+    bots.set(row.bot, problem);
+    problem.channels.push({ id: row.channel, name: row.channel_name ?? null, guildName: row.guild_name ?? null });
+  }
+  return [...bots.values()];
+}
+
+/** Whether a bot's hidden channels are due a notice: the first hidden `persistMin` ago at least (it lasted). */
+export const hiddenDue = (problem: HiddenProblem, now = Date.now()) => now - problem.since.getTime() >= PERMISSION_LIMITS.persistMin * 60_000;
+
+/**
+ * What the owner of a bot added to channels its app can't view is told: which channels (up to
+ * PERMISSION_LIMITS.channels), that it hears nothing there, and how someone who manages the server lets its role in.
+ * One text for a DM and an email (the email adds a subject and HTML), like `permissionNotice`.
+ */
+export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "appName" | "channels">, publicUrl: string): Notice {
+  const shown = problem.channels.slice(0, PERMISSION_LIMITS.channels);
+  const more = problem.channels.length - shown.length;
+  const place = (channel: HiddenChannel) => `${channel.name ? `#${channel.name}` : `a channel (id ${channel.id})`}${channel.guildName ? ` (${channel.guildName})` : ""}`;
+  const where = `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`;
+  const many = problem.channels.length > 1;
+  const role = problem.appName ?? "camelBot";
+  const page = new URL(`/bots/${problem.bot}`, publicUrl).toString();
+  const at = `@${problem.botName}`;
+  const first = shown[0]?.name ? `#${shown[0].name}` : "a channel";
+  const subject = `${at} can't see ${first}: it's a private channel`;
+  const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+  const them = many ? "those channels" : "that channel";
+  return {
+    subject,
+    text: [
+      `Your bot ${at} is added to ${where}, but its role, ${role}, isn't allowed to view ${them} (${many ? "they're" : "it's"} private). So it hears nothing there and can't post there; its slash commands still work.`,
+      "",
+      "To fix it, someone who manages that server:",
+      `1. Opens ${many ? "each" : "the"} channel's settings > Permissions.`,
+      `2. Adds the ${role} role (or picks it) and allows ${VIEW_ALLOW}.`,
+      "It hears that channel from then on; nothing to change in the bot.",
+      "",
+      `Or, if it shouldn't be there, take ${them} off on its page: ${page}`,
+      "",
+      footer,
+    ].join("\n"),
+    html: userEmail({
+      title: subject, preheader: `Its role, ${role}, can't view ${them}, so it hears nothing there. Allow View Channel for it.`, publicUrl,
+      body: [
+        heading(`${at} can\u2019t see ${first}`),
+        paragraph(join("It\u2019s added there, but its role, ", strong(role), `, isn\u2019t allowed to view ${them} (${many ? "they\u2019re" : "it\u2019s"} private). So it hears nothing there and can\u2019t post there; its slash commands still work.`)),
+        embed({ color: COLORS.amber, fields: [[{ name: "Where", value: where }, { name: "Allow", value: VIEW_ALLOW }]] }, 32),
+        subheading("To fix it, someone who manages that server", 14),
+        steps([
+          `Opens ${many ? "each" : "the"} channel\u2019s settings > Permissions.`,
+          join("Adds the ", strong(role), ` role (or picks it) and allows ${VIEW_ALLOW}.`),
+        ]),
+        paragraph(`It hears that channel from then on; nothing to change in the bot. Or, if it shouldn\u2019t be there, take ${them} off on its page.`),
+        button(page, `Open ${problem.botName}`),
+      ],
+      footer: noticeFooter(problem.botName, publicUrl),
+    }),
+  };
+}
+
+/** Lines one `<app-news>` block holds at most; the rest wait for a later message. */
+export const APP_NEWS_ITEMS = 5;
+
+/**
+ * What camel-builder hasn't been told about the person's bots yet, as a block to lead their next message with (from
+ * the web, a DM or the ChatGPT app: `Builder.lead`); null when nothing. Each problem is told once
+ * (builder_app_news, by key) after it lasted NOTICE_LIMITS.downMin: an own app running one of their bots whose token
+ * Discord refused (each token generation once) or that was deleted on Discord, and a channel a bot is added to that its
+ * app can't view (each time it is hidden anew). The owner may have been told by DM or email, or not (most DMs can't
+ * reach an own app's owner, and many have no email): this is where they learn it when they come back.
+ */
+export async function appNews(db: Db, owner: string): Promise<string | null> {
+  // Names are people's (apps, servers, channels): one line each, unable to close the block.
+  const name = (text: string) => clip(String(text).replace(/[\r\n]+/g, " ").replace(/</g, "\u2039"), 80);
+  const { rows: apps } = await db.query(`
+    select a.application_id, a.name, a.status, a.token_generation, d.bot, d.name as bot_name
+    from discord_apps a join discord_bots d on d.app = a.application_id join app_bots b on b.bot = d.bot
+    where a.owner = $1 and b.owner = $1 and a.status in ('needs_token', 'deleted') and a.updated_at < now() - make_interval(mins => $2)
+    order by a.updated_at`, [owner, NOTICE_LIMITS.downMin]);
+  const items: Array<{ key: string; line: string }> = apps.map(row => ({
+    key: row.status === "deleted" ? `deleted:${row.application_id}` : `needs_token:${row.application_id}:${row.token_generation}`,
+    line: `@${row.bot_name}: ${appHealth({ applicationId: row.application_id, name: name(row.name), status: row.status, statusDetail: null, gateway: null }).problem}`,
+  }));
+  for (const problem of (await hiddenProblems(db)).filter(entry => entry.owner === owner && hiddenDue(entry))) {
+    const role = problem.appName ? name(problem.appName) : "camelBot";
+    for (const channel of problem.channels) {
+      items.push({
+        key: `hidden:${problem.bot}:${channel.id}:${problem.since.getTime()}`,
+        line: `@${problem.botName}: it's added to ${channel.name ? `#${name(channel.name)}` : `channel ${channel.id}`}${channel.guildName ? ` (${name(channel.guildName)})` : ""}, which its role, ${role}, isn't allowed to view (a private channel), so it hears nothing there and can't post there. Someone who manages that server opens the channel's settings > Permissions, adds the ${role} role and allows ${VIEW_ALLOW}; or the channel comes off the bot (its page).`,
+      });
+    }
+  }
+  if (!items.length) return null;
+  const { rows: told } = await db.query<{ key: string }>(`
+    select key from builder_app_news where owner = $1 and key = any($2::text[])`, [owner, items.map(item => item.key)]);
+  const fresh = items.filter(item => !told.some(row => row.key === item.key)).slice(0, APP_NEWS_ITEMS);
+  if (!fresh.length) return null;
+  // Claimed: a message from another place at the same moment doesn't tell it twice.
+  const { rows: claimed } = await db.query<{ key: string }>(`
+    insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key`, [owner, fresh.map(item => item.key)]);
+  const lines = fresh.filter(item => claimed.some(row => row.key === item.key)).map(item => `- ${item.line}`);
+  if (!lines.length) return null;
+  return [
+    "<app-news>",
+    "camel bots found these problems with the person's bots. They may not know yet (a DM or email doesn't reach everyone). Tell them first, briefly, with the fix (your tools for it are named), then answer their message:",
+    ...lines,
+    "</app-news>",
+  ].join("\n");
+}
+
 export interface OwnerNoticesOptions {
   db: Db;
   ownership: Ownership;
@@ -418,6 +576,24 @@ export interface PlannedPermissionNotice {
   email: { state: "would_send" | "skipped" | "no_email"; result?: string; address?: string };
   message: { subject: string; text: string };
 }
+
+/** A notice about one bot due now (Missing Permissions, or channels it can't view), for permission_notices. */
+interface BotNoticeDue {
+  bot: string;
+  botName: string;
+  owner: string;
+  ownerName: string | null;
+  email: string | null;
+  optedOut: boolean;
+  firstAt: Date;
+  /** The channel ids it names. */
+  channels: string[];
+  permission: string | null;
+  notice: Notice;
+}
+
+/** A notice of channels a bot can't view, as `plan` says it would go now (only those due; nothing is sent or written). */
+export type PlannedHiddenNotice = Omit<PlannedPermissionNotice, "refused" | "permission">;
 
 /** `ana@example.com` as `a**@example.com`: enough to tell addresses apart, not to read them. */
 export const maskEmail = (address: string) => address.replace(/^(.)([^@]*)@/, (_all, first: string, rest: string) => `${first}${"*".repeat(Math.min(rest.length, 6))}@`);
@@ -467,7 +643,7 @@ export class OwnerNotices {
     }
     const { down, opened, resolved } = await this.track();
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -571,57 +747,105 @@ export class OwnerNotices {
    * (permission_notices, `pending`), so a crash never tells them twice, then a DM and an email, one try each. How many went.
    */
   async deliverPermissions(): Promise<number> {
-    const { db, mail } = this.options;
     let sent = 0;
-    for (const problem of await this.duePermissions()) {
-      const { owner, notice, email, optedOut, channels } = problem;
-      for (const via of ["dm", "email"] as const) {
-        if (via === "email" && (!email || !mail)) continue;
-        if (optedOut) { await this.recordPermission(problem.bot, owner, channels, problem.permission, via, "skipped", "opted out"); continue; }
-        const id = await this.recordPermission(problem.bot, owner, channels, problem.permission, via, "pending", null);
-        let result = "sent", detail: string | null = null;
-        try {
-          if (via === "dm") await this.dm(owner, notice.text);
-          else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
-          sent++;
-          console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot: problem.bot, kind: "missing_permissions", channel: via }));
-        } catch (error) {
-          result = via === "dm" && error instanceof DiscordApiError && error.code === 50007 ? "unreachable" : "failed";
-          detail = clip(error, 200);
-          console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot: problem.bot, kind: "missing_permissions", channel: via, error: detail }));
-        }
-        await db.query("update permission_notices set result = $2, detail = $3 where id = $1", [id, result, detail]);
+    for (const due of await this.duePermissions()) sent += await this.tellAboutBot(due, "missing_permissions");
+    return sent;
+  }
+
+  /**
+   * Tell the owner of each bot added to channels its app can't view (`hiddenDue`), the same way and as often as
+   * `deliverPermissions` (the same ledger, permission_notices, with the permission `View Channel`): a channel named
+   * once isn't named again for PERMISSION_LIMITS.channelDays, and a bot heard about lately waits. How many went.
+   */
+  async deliverHidden(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueHidden()) sent += await this.tellAboutBot(due, "hidden_channels");
+    return sent;
+  }
+
+  /** One bot's notice: a DM and an email, one try each, each claimed first (`pending`). How many went. */
+  private async tellAboutBot(due: BotNoticeDue, kind: string): Promise<number> {
+    const { db, mail } = this.options;
+    const { owner, notice, email, optedOut, channels, permission, bot } = due;
+    let sent = 0;
+    for (const via of ["dm", "email"] as const) {
+      if (via === "email" && (!email || !mail)) continue;
+      if (optedOut) { await this.recordPermission(bot, owner, channels, permission, via, "skipped", "opted out"); continue; }
+      const id = await this.recordPermission(bot, owner, channels, permission, via, "pending", null);
+      let result = "sent", detail: string | null = null;
+      try {
+        if (via === "dm") await this.dm(owner, notice.text);
+        else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
+        sent++;
+        console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
+      } catch (error) {
+        result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
+        detail = clip(error, 200);
+        console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot, kind, channel: via, error: detail }));
       }
+      await db.query("update permission_notices set result = $2, detail = $3 where id = $1", [id, result, detail]);
     }
     return sent;
+  }
+
+  /**
+   * What permission_notices says of a bot: whether its owner heard about it in `quietHours` (`lately`), and the
+   * channels named to them in `channelDays`.
+   */
+  private async toldOf(bot: string): Promise<{ lately: boolean; named: string[] }> {
+    const { rows: [told] } = await this.options.db.query(`
+      select bool_or(at > now() - make_interval(hours => $2)) as lately,
+        coalesce(array_agg(distinct c) filter (where c is not null), '{}') as named
+      from permission_notices left join lateral unnest(channels) as c on true
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays]);
+    return { lately: !!told?.lately, named: told?.named ?? [] };
+  }
+
+  /** The owner's name, effective email and whether they turned the notices off. */
+  private async ownerOf(owner: string) {
+    const { rows: [user] } = await this.options.db.query(`select u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline from users u where u.id = $1`, [owner]);
+    return { ownerName: (user?.name ?? null) as string | null, email: (user?.email ?? null) as string | null, optedOut: user?.notify_offline === false };
   }
 
   /**
    * The permission notices due now (`permissionDue`), each with the channels not named to that owner lately: none
    * for a bot whose owner heard about it in `quietHours`, or whose every channel was named in `channelDays`.
    */
-  private async duePermissions() {
+  private async duePermissions(): Promise<Array<BotNoticeDue & { refused: number }>> {
     const { db, publicUrl } = this.options;
     const due = [];
     for (const problem of await permissionProblems(db)) {
       if (!permissionDue(problem)) continue;
-      const { rows: [told] } = await db.query(`
-        select bool_or(at > now() - make_interval(hours => $2)) as lately,
-          coalesce(array_agg(distinct c) filter (where c is not null), '{}') as named
-        from permission_notices left join lateral unnest(channels) as c on true
-        where bot = $1 and at > now() - make_interval(days => $3)`, [problem.bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays]);
-      if (told?.lately) continue;
-      const channels = problem.channels.filter(channel => !(told?.named ?? []).includes(channel.id));
+      const told = await this.toldOf(problem.bot);
+      if (told.lately) continue;
+      const channels = problem.channels.filter(channel => !told.named.includes(channel.id));
       if (!channels.length && problem.channels.length) continue;
-      const { rows: [user] } = await db.query(`select u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline from users u where u.id = $1`, [problem.owner]);
       const shown = channels.slice(0, PERMISSION_LIMITS.channels);
       // The refusals in the channels it names (all of them when none is known).
       const refused = channels.length ? channels.reduce((sum, channel) => sum + channel.refused, 0) : problem.refused;
       due.push({
-        bot: problem.bot, botName: problem.botName, owner: problem.owner, ownerName: (user?.name ?? null) as string | null, email: (user?.email ?? null) as string | null,
-        optedOut: user?.notify_offline === false, refused, firstAt: problem.firstAt,
+        bot: problem.bot, botName: problem.botName, owner: problem.owner, ...(await this.ownerOf(problem.owner)), refused, firstAt: problem.firstAt,
         channels: shown.map(channel => channel.id), permission: shown.find(channel => channel.permission)?.permission ?? null,
         notice: permissionNotice({ ...problem, refused, channels }, publicUrl),
+      });
+    }
+    return due;
+  }
+
+  /** The hidden-channel notices due now (`hiddenDue`), each naming the channels not named to that owner lately, as `duePermissions`. */
+  private async dueHidden(): Promise<BotNoticeDue[]> {
+    const { db, publicUrl } = this.options;
+    const due: BotNoticeDue[] = [];
+    for (const problem of await hiddenProblems(db)) {
+      if (!hiddenDue(problem)) continue;
+      const told = await this.toldOf(problem.bot);
+      if (told.lately) continue;
+      const channels = problem.channels.filter(channel => !told.named.includes(channel.id));
+      if (!channels.length) continue;
+      due.push({
+        bot: problem.bot, botName: problem.botName, owner: problem.owner, ...(await this.ownerOf(problem.owner)), firstAt: problem.since,
+        channels: channels.slice(0, PERMISSION_LIMITS.channels).map(channel => channel.id), permission: "View Channel",
+        notice: hiddenNotice({ ...problem, channels }, publicUrl),
       });
     }
     return due;
@@ -662,8 +886,7 @@ export class OwnerNotices {
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
       return true;
     } catch (error) {
-      // 50007: Discord won't let camel DM them (no shared server, DMs closed, or camel not added to their apps). Final.
-      const unreachable = channel === "dm" && error instanceof DiscordApiError && error.code === 50007;
+      const unreachable = channel === "dm" && dmUnreachable(error);
       await this.record(incident, user, app, kind, channel, unreachable ? "unreachable" : "failed", clip(error, 200));
       console.error(JSON.stringify({ type: "owner_notice_failed", user, app, kind, channel, unreachable, error: clip(error, 200) }));
       return false;
@@ -703,7 +926,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[] }> {
+  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -742,9 +965,26 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
-    return { sending: this.options.send, notices, permissions };
+    const hidden: PlannedHiddenNotice[] = [];
+    for (const due of await this.dueHidden()) {
+      hidden.push({
+        user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName },
+        since: due.firstAt.toISOString(), channels: due.channels,
+        dm: due.optedOut ? { state: "skipped", result: "opted out" } : { state: "would_send", reach: await this.dmReach(due.owner) },
+        email: !due.email ? { state: "no_email" } : due.optedOut ? { state: "skipped", result: "opted out", address: maskEmail(due.email) } : { state: "would_send", address: maskEmail(due.email) },
+        message: textOf(due.notice),
+      });
+    }
+    return { sending: this.options.send, notices, permissions, hidden };
   }
 }
+
+/**
+ * Whether Discord won't let camel DM them, which trying again doesn't change: 50007 (their DMs are closed to camel) or
+ * 50278 (they share no server with camel and haven't added it to their apps: the usual case for an own app's owner,
+ * whose bot runs in their server without camel). Recorded as `unreachable`, never retried.
+ */
+export const dmUnreachable = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;
