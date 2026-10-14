@@ -39,7 +39,9 @@ test("a picture drawn for a bot on its own app: Drawing an image while it draws,
   await expect(page.getByText("Done: @juniper has its new picture in Discord.")).toBeVisible();
   await shot(page, "03-picture-changed");
 
-  // Read again (the page opened again, the mock's state kept): the image is still in its message, its card settled.
+  // Read again (the page opened again, the mock's state kept): the image is still in its message, its card settled. The
+  // mock keeps the turn once it ends, just after its last words show: wait for that.
+  await expect(page.locator("[data-chat-status]")).toHaveAttribute("data-chat-status", "ready");
   await page.goto("/");
   await expect(drawn).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("You changed juniper's picture", { exact: true })).toBeVisible();

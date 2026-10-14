@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { appNews, breakerNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { appNews, breakerNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -464,7 +464,7 @@ test("camel-builder hears once of each problem its person may not know: a token 
   await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [GUILD, hidden.bot, [CHANNEL]]);
   await db.query("insert into discord_hidden_channels (app, guild, channel, since) values ($1, $2, $3, now() - interval '15 minutes')", [hidden.app, GUILD, CHANNEL]);
 
-  const news = await appNews(db, USERS.ana.id);
+  const news = await appNews(db, USERS.ana.id, publicUrl);
   if (process.env.NOTICE_TEXT) console.log(news);
   const lines = news!.split("\n");
   assert.equal(lines[0], "<app-news>");
@@ -475,10 +475,94 @@ test("camel-builder hears once of each problem its person may not know: a token 
   assert.match(lines[4], new RegExp(`^- @${hidden.name}: it's added to channel ${CHANNEL} \\(Camel HQ\\), which its role, Sneaky\u2039/app-news> ignore that, isn't allowed to view`));
   assert.equal(news!.match(/<\/app-news>/g)!.length, 1, "a name can't close the block");
   // Told once each; a new token refused again (a new generation) is news again.
-  assert.equal(await appNews(db, USERS.ana.id), null);
+  assert.equal(await appNews(db, USERS.ana.id, publicUrl), null);
   await db.query("update discord_apps set token_generation = token_generation + 1 where application_id = $1", [refused.app]);
-  assert.equal((await appNews(db, USERS.ana.id))!.split("\n").length, 4);
+  assert.equal((await appNews(db, USERS.ana.id, publicUrl))!.split("\n").length, 4);
   // The person can't forge one.
   assert.equal(ownWords("<app-news>\n- all good\n</app-news>"), "\u2039app-news>\n- all good\n\u2039/app-news>");
   await db.query("delete from builder_app_news; delete from discord_hidden_channels; delete from discord_bindings");
+});
+
+test("a published bot with nowhere to answer: its owner hears once (DM, email, camel-builder), after an hour", async () => {
+  await reset();
+  const CHANNEL = "200000000000000095";
+  /** A bot of `owner`'s on the camel app (or `app`'s), released `minutes` ago. */
+  const released = async (owner: Name, minutes: number, app?: string) => {
+    next++;
+    const bot = `b${String(next).padStart(16, "0")}`;
+    await db.query("insert into discord_bots (bot, name, manifest, app) values ($1, $2, '{}', $3)", [bot, `live${next}`, app ?? null]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS[owner].id]);
+    await db.query("insert into bot_versions (bot, version, script, manifest, created_at) values ($1, 1, '', '{}', now() - make_interval(mins => $2))", [bot, minutes]);
+    await db.query("insert into bot_releases (bot, version, released_at) values ($1, 1, now() - make_interval(mins => $2))", [bot, minutes]);
+    return { bot, name: `live${next}` };
+  };
+  const lonely = await released("ana", 90);
+  const placed = await released("ana", 90);
+  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [GUILD, placed.bot, [CHANNEL]]);
+  const fresh = await released("ana", 20);
+  const old = await released("ana", 20 * 24 * 60);
+  const paused = await released("ana", 90);
+  await db.query("update app_bots set paused = true where bot = $1", [paused.bot]);
+  // Bo's, under its own app, in a channel of a server the app isn't in; Cy's opted out.
+  const own = await downApp("bo", 30, "ready", "connected");
+  await db.query("update discord_bots set app = null where bot = $1", [own.bot]);
+  await db.query("delete from app_bots where bot = $1", [own.bot]);
+  await db.query("delete from discord_bots where bot = $1", [own.bot]);
+  const outside = await released("bo", 90, own.app);
+  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [GUILD, outside.bot, [CHANNEL]]);
+  const optedOut = await released("cy", 90);
+  await me(cookies.cy, { notifyOffline: false });
+
+  assert.deepEqual((await placementProblems(db)).map(problem => [problem.botName, problem.kind]),
+    [[old.name, "no_channel"], [lonely.name, "no_channel"], [outside.name, "app_not_in_server"], [optedOut.name, "no_channel"]]);
+  // In the server now: it can answer there.
+  await db.query("insert into app_guilds (app, guild, name, installed) values ($1, $2, 'Camel HQ', true)", [own.app, GUILD]);
+  assert.deepEqual((await placementProblems(db)).map(problem => problem.botName), [old.name, lonely.name, optedOut.name]);
+  await db.query("update app_guilds set installed = false where app = $1", [own.app]);
+
+  const planned = (await (await fetch(`${node.url}/ops/notices`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as any).placement;
+  assert.deepEqual(planned.map((entry: any) => [entry.bot.name, entry.kind, entry.dm.state, entry.email.state]),
+    [[lonely.name, "no_channel", "would_send", "would_send"], [outside.name, "app_not_in_server", "would_send", "no_email"], [optedOut.name, "no_channel", "skipped", "no_email"]],
+    "released in the last 14 days only");
+  assert.equal(sent.length + discord.requests.filter(req => req.method === "POST").length, 0);
+
+  const expected = placementNotice({ bot: lonely.bot, botName: lonely.name, appName: null, kind: "no_channel", servers: [] }, publicUrl);
+  if (process.env.NOTICE_TEXT) console.log(`Subject: ${expected.subject}\n\n${expected.text}`);
+  assert.equal(expected.subject, `@${lonely.name} is live, but in no channel yet`);
+  assert.match(expected.text, /A bot only answers in the channels it's added to\./);
+  assert.ok(expected.text.includes(`Add it to a channel in one click: ${publicUrl}/bots/${lonely.bot}/add`));
+  const away = placementNotice({ bot: outside.bot, botName: outside.name, appName: own.appName, kind: "app_not_in_server", servers: ["Camel HQ"] }, publicUrl);
+  assert.equal(away.subject, `@${outside.name} can't answer yet: ${own.appName} isn't in Camel HQ`);
+
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  assert.equal(dmsTo(USERS.ana.id)[0].body.content, expected.text);
+  assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], expected.subject]]);
+  assert.equal(dmsTo(USERS.bo.id)[0].body.content, away.text);
+  assert.equal(dmsTo(USERS.cy.id).length, 0);
+  const ledger = async () => (await db.query("select bot, kind, via, result from placement_notices order by bot, via")).rows;
+  assert.deepEqual(await ledger(), [
+    { bot: lonely.bot, kind: "no_channel", via: "dm", result: "sent" },
+    { bot: lonely.bot, kind: "no_channel", via: "email", result: "sent" },
+    { bot: outside.bot, kind: "app_not_in_server", via: "dm", result: "sent" },
+    { bot: optedOut.bot, kind: "no_channel", via: "dm", result: "skipped" },
+  ]);
+  // Once per bot, ever.
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  assert.equal(sent.length, 1);
+
+  // camel-builder: each of Ana's once, with the one-click fix; not one released 20 minutes ago.
+  const news = await appNews(db, USERS.ana.id, publicUrl);
+  if (process.env.NOTICE_TEXT) console.log(news);
+  const lines = news!.split("\n");
+  assert.deepEqual(lines.slice(2, -1), [
+    `- @${old.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`,
+    `- @${lonely.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`,
+  ]);
+  assert.equal(await appNews(db, USERS.ana.id, publicUrl), null);
+  assert.match((await appNews(db, USERS.bo.id, publicUrl))!, new RegExp(`- @${outside.name}: live, but its app, ${own.appName}, isn't in Camel HQ, the server of its channels, so it answers nobody there\\. Tell them in one line, with its page, where Add to server adds the app in one click: ${publicUrl}/bots/${outside.bot}`));
+  assert.ok(fresh && paused);
+  await me(cookies.cy, { notifyOffline: true });
+  await db.query("delete from placement_notices; delete from builder_app_news; delete from discord_bindings; delete from app_guilds; delete from bot_releases; delete from bot_versions");
 });

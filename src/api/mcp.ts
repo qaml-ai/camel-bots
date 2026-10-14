@@ -105,11 +105,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     page: `${origin}/bots/${bot.id}`,
   });
 
-  /** The bot's install link, or why there is none (a bot under its own app without a client secret). */
+  /**
+   * The bot's install link: Discord's one screen; or, for a bot under its own app that screen can't take (no client
+   * secret, or no redirect of ours: Discord would refuse it), its page's link, which invites the app with its plain
+   * invite link and picks the channel (GET /bots/:id/add, through sign-in).
+   */
   const install = async (owner: Owner, bot: Bot, guild?: string) => {
     try { return { url: await config.installLink(owner.id, bot.id, guild), expiresInMinutes: INSTALL_MINUTES }; }
     catch (error) {
-      if (error instanceof ApiError && error.code === "needs_client_secret") return { url: null, why: `${bot.name} runs under its own Discord app, which needs its client secret first: add it on the bot's page (${origin}/bots/${bot.id}), or pick the channel there.` };
+      if (error instanceof ApiError && (error.code === "needs_client_secret" || error.code === "needs_redirect")) {
+        return { url: `${origin}/bots/${bot.id}/add`, why: `${bot.name} runs under its own Discord app: the link opens its page on camelBots, which invites ${bot.app?.name ?? "the app"} to a server and picks the channel.` };
+      }
       throw error;
     }
   };
@@ -202,7 +208,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const answering = await answer(owner, agent, text);
     if (answering) return { agent, requestId: answering, team: [] as TeamMessage[], secrets };
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
-    const lead = await builder.lead(owner.id);
+    const lead = await builder.lead(owner.id, text);
     const prompt = (to: string) => camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
     try {
       try { await prompt(agent); }
@@ -343,7 +349,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = await botOf(owner, args.bot);
       const version = await bots.release(bot.id, undefined, owner.id);
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
-      return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...(await card(owner, await bots.get(owner.id, bot.id))) } };
+      const now = await bots.get(owner.id, bot.id);
+      // The top drop-off: published, never added, then silence. Said where the model reads it, as the card says it.
+      const next = now.bindings.length ? {} : { next: `${bot.name} is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to. Tell the person, and give them the Add to Discord link (install.url).` };
+      return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...next, ...(await card(owner, now)) } };
     },
   });
 

@@ -58,9 +58,9 @@ button.secondary{background:var(--chip);color:var(--fg)}button[disabled]{opacity
     root.appendChild(head);
     if (bot.description) root.appendChild(text("div", "desc", bot.description));
     var places = (bot.installedIn || []).map(function (p) { return p.channel + " on " + p.server; });
-    root.appendChild(text("div", "where", places.length ? "In " + places.join(", ") : "Not in a Discord server yet."));
+    root.appendChild(text("div", "where", places.length ? "In " + places.join(", ") : bot.publishedVersion || data.published ? "Not in a channel yet: a bot only answers in the channels it's added to." : "Not in a Discord server yet."));
     var actions = text("div", "actions");
-    var add = text("button", null, "Add to Discord");
+    var add = text("button", null, places.length ? "Add to Discord" : "Add to a channel");
     if (install.url) add.onclick = function () { open(install.url); }; else { add.disabled = true; add.title = install.why || ""; }
     actions.appendChild(add);
     if (bot.page) { var page = text("button", "secondary", "Open in camelBots"); page.onclick = function () { open(bot.page); }; actions.appendChild(page); }

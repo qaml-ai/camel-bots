@@ -137,14 +137,17 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 }
 
 /**
- * Add to Discord, once it's published and in no channel: Discord's own screen, in a new tab, picks the server and the
- * channel; this card looks for the bot there meanwhile, and goes once it's in one. A bot under its own app without a
- * client secret picks on its page instead.
+ * Add to a channel, once it's published and in no channel (it answers nobody until then): Discord's own screen, in a new
+ * tab, picks the server and the channel; this card looks for the bot there meanwhile, and goes once it's in one. A bot
+ * under its own app without a client secret picks on its page instead, which invites the app.
  */
 function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [since, setSince] = useState<number | null>(null);
+  // Under its own app without a client secret, Discord's screen can't take it: its page invites the app and picks.
+  const onPage = !!bot.app && !bot.app.oneScreenInstall;
+  const pick = () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { pick: "1" } });
   const open = useMutation({
     mutationFn: () => api.installUrl(bot.id),
     onSuccess: (url) => {
@@ -152,12 +155,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       setSince(Date.now());
     },
     onError: (error) => {
-      if (picksHere(error))
-        void navigate({
-          to: "/bots/$botId",
-          params: { botId: bot.id },
-          search: { pick: "1" },
-        });
+      if (picksHere(error)) pick();
     },
   });
   // Back from Discord's tab, or not: ask for the bot again every few seconds until it's in a channel.
@@ -173,17 +171,20 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <section aria-label={`Add @${bot.name} to Discord`} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={BLURPLE}>
-        <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to Discord?</p>
-        <p className="text-[13px] text-muted-foreground">Discord's own screen picks the server and the channel, in a new tab.</p>
+        <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to a channel?</p>
+        <p className="text-[13px] text-muted-foreground">
+          A bot only answers in the channels it's added to.{" "}
+          {onPage ? `Its page invites ${bot.app!.name} to your server and picks the channel.` : "Discord's own screen picks the server and the channel, in a new tab."}
+        </p>
         {open.isError && !picksHere(open.error) ? (
           <p role="alert" className="text-sm text-dc-red-text">
             {errorText(open.error)}
           </p>
         ) : null}
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <Button variant="blurple" size="sm" className="px-3.5" disabled={open.isPending} onClick={() => open.mutate()}>
+          <Button variant="blurple" size="sm" className="px-3.5" disabled={open.isPending} onClick={() => (onPage ? pick() : open.mutate())}>
             <Plug aria-hidden />
-            Add to Discord
+            Add to a channel
           </Button>
           <Button variant="grey" size="sm" className="px-3.5" onClick={onClose}>
             Not now

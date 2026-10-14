@@ -84,13 +84,30 @@ the camel app alike:
 - **How often**, and the ledger: as Missing Permissions, in `permission_notices` with the permission `View Channel`. A
   bot heard about (for either) in the last 6 hours waits, and a channel named once isn't named again for 7 days.
 
+## Published bots with nowhere to answer
+
+The top drop-off of new people (2026-10-14: 27 of 135 live bots released in the 14 days before): they publish a bot,
+never add it to a channel (or, under their own app, never invite the app to the server of its channels), talk to it and
+hear nothing. The same round tells the owner (`deliverPlacement`), once per bot ever:
+
+- **When**: its latest release is 60 minutes old or more (`PLACEMENT_LIMITS.liveMin`) and at most 14 days
+  (`notifyDays`: older ones were left so on purpose, or forgotten), it isn't paused, and it is in no channel
+  (`no_channel`), or under its own app (ready and connected, so `app_guilds` is known) in channels only of servers that
+  app isn't in (`app_not_in_server`).
+- **What it says**: that a bot only answers in the channels it's added to, and one link: `/bots/<bot>/add` (Discord's
+  screen to pick a server and channel; an own app's goes to its page's picker, which invites the app), or, for
+  `app_not_in_server`, the bot's page, whose Add to server button invites the app. Text and look: `placementNotice`.
+- **Ledger**: `placement_notices` (migrations/083), one row per bot and channel (dm or email), claimed `pending` first;
+  a bot with any row is never told again. Opted-out owners get a `skipped` row.
+
 ## camel-builder hears it too
 
 DMs reach few own-app owners (camel shares no server with them) and many have no email, so camel-builder tells them
 when they next write to it (web, DM or the ChatGPT app): `appNews` leads their next message with an `<app-news>` block
 naming each problem that lasted 10 minutes and that it wasn't told of yet: an own app running one of their bots whose
-token Discord refused (each token once), or that was deleted on Discord, and a channel a bot can't view. Each is told
-once (`builder_app_news`, by key). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
+token Discord refused (each token once), or that was deleted on Discord, a channel a bot can't view, and a bot live for
+an hour with nowhere to answer (`unplaced:<bot>`: it calls request_install, or, for an own app missing from the server,
+links the bot's page). Each is told once (`builder_app_news`, by key). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
 channels' reach).
 
 ## Sending is on by default
@@ -105,8 +122,8 @@ scripts/ops.ts notices          # or --json
 It lists each own app down now: owner, bot, app, why, since when, whether it's due, and per channel what would happen
 (for a DM, whether camel can likely DM them: they have DMed camel, or they're in one of camel's servers, asked of
 Discord server by server; for an email, the address masked). Then the text of each kind of message. Then the bots due a
-Missing Permissions notice now, with the channels and permission it would name, and one notice's text. It sends nothing
-and writes nothing.
+Missing Permissions notice now, with the channels and permission it would name, and one notice's text; the same for
+channels a bot can't view, and the published bots with nowhere to answer. It sends nothing and writes nothing.
 
 To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
 (not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll

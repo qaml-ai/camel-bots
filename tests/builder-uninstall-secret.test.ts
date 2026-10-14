@@ -1,6 +1,6 @@
 // camel-builder's uninstall (behind the person's approval, like delete_bot), request_client_secret (a secure page
 // for an own app's client secret, like request_bot_token's), and adding a bot under its own app to channels: request_install
-// only once the app's OAuth2 page has our redirect, else list_channels and add_channel. A real node on Postgres, Discord faked at its HTTP
+// on Discord's one screen once the app's OAuth2 page has our redirect, else on the bot's page; or list_channels and add_channel. A real node on Postgres, Discord faked at its HTTP
 // boundary, camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -168,11 +168,14 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   assert.equal((await api(ana, "POST", `/api/bots/${tally}/release`, {})).status, 200);
   assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [] }]);
 
-  // Its OAuth2 page lacks our redirect, so Discord would refuse the screen: request_install says exactly what to do.
-  const refused = String((await call("request_install", { bot: tally }, { key: "inst-1" })).value);
-  for (const part of [`https://discord.com/developers/applications/${own.id}/oauth2`, `${publicUrl}/auth/install/callback`, "Add Redirect", "Save Changes", "add_channel"]) {
-    assert.ok(refused.includes(part), `${part} in: ${refused}`);
-  }
+  // Its OAuth2 page lacks our redirect, so Discord would refuse its screen ("Invalid OAuth2 redirect_uri"): request_install's
+  // card goes to the bot's page instead, which invites the app and picks the channel.
+  const onPage = (await call("request_install", { bot: tally }, { key: "inst-1" })).asked!;
+  assert.equal(onPage.message, "Add @tally to Discord: invite Tally to a server, then pick its channel");
+  assert.match(onPage.url!, new RegExp(`^${publicUrl}/bots/${tally}/add\\?request=[A-Za-z0-9_-]{32}$`));
+  const link = await fetch(`${base}${new URL(onPage.url!).pathname}${new URL(onPage.url!).search}`, { headers: { cookie: ana }, redirect: "manual" });
+  assert.deepEqual([link.status, link.headers.get("location")], [302, `/bots/${tally}?pick=1`]);
+  assert.deepEqual((await call("request_install", { bot: tally }, { key: "inst-1", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
 
   // list_channels and add_channel: the app's servers (and its invite link), a server's channels, then one of them.
   const servers = (await call("list_channels", { bot: tally })).value;
@@ -194,5 +197,17 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
 
   // Once its owner adds the redirect in the portal, request_install shows Discord's one screen.
   own.redirects = [`${publicUrl}/auth/install/callback`];
-  assert.ok((await call("request_install", { bot: tally }, { key: "inst-2" })).asked);
+  assert.equal((await call("request_install", { bot: tally }, { key: "inst-2" })).asked!.message, "Add @tally to Discord: pick a server and a channel");
+
+  // Without it, the person picks the channel on the bot's page: that answers the card, and the call says where.
+  own.redirects = [];
+  own.guilds = [{ id: GUILD, name: "Test server" }];
+  const card = (await call("request_install", { bot: tally }, { key: "inst-3" })).asked!;
+  const waiting = camelRun.ask(identity.agent, { kind: "url", message: card.message, detail: { url: card.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  assert.equal((await api(ana, "POST", `/api/bots/${tally}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  assert.equal(waiting.state, "answered");
+  assert.deepEqual(waiting.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual((await call("request_install", { bot: tally }, { key: "inst-3", answer: { action: "accept" } })).value, {
+    done: true, bot: { id: tally, name: "tally" }, guild: { id: GUILD, name: "Test server" }, channel: { id: GENERAL, name: "general" },
+  });
 });

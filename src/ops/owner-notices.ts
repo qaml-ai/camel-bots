@@ -484,6 +484,130 @@ export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "a
   };
 }
 
+export const PLACEMENT_LIMITS = Object.freeze({
+  /** How long a bot is live (since its latest release) without anywhere to answer before its owner hears of it. */
+  liveMin: 60,
+  /** Only bots released this recently get the DM and email: an older one was left that way on purpose, or forgotten. */
+  notifyDays: 14,
+});
+
+/**
+ * A published bot that answers nobody, because it has nowhere to answer: in no channel (`no_channel`), or under its own
+ * app, in channels only of servers that app isn't in (`app_not_in_server`: moved to the app, or the app was removed
+ * from the server). The top drop-off of new people: they publish, never add it, talk to it and hear nothing.
+ */
+export interface PlacementProblem {
+  bot: string;
+  botName: string;
+  owner: string;
+  /** Its own app's name; null on the shared camel app. */
+  appName: string | null;
+  kind: "no_channel" | "app_not_in_server";
+  /** Its latest release. */
+  since: Date;
+  /** Its channels' servers, by name (app_not_in_server). */
+  servers: string[];
+}
+
+/**
+ * Unpaused bots live for PLACEMENT_LIMITS.liveMin with nowhere to answer (`PlacementProblem`), the owner's alone when
+ * `owner` is given, oldest release first. An own app counts only while it is ready and connected: its servers
+ * (app_guilds) are known then, from its gateway, and one that isn't has its own notice.
+ */
+export async function placementProblems(db: Db, options: { owner?: string; withinDays?: number } = {}): Promise<PlacementProblem[]> {
+  const { rows } = await db.query(`
+    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at,
+      exists (select 1 from discord_bindings g where g.bot = d.bot and cardinality(g.channels) > 0) as placed,
+      d.app is not null and not exists (
+        select 1 from discord_bindings g join app_guilds ag on ag.app = d.app and ag.guild = g.guild and ag.installed
+        where g.bot = d.bot and cardinality(g.channels) > 0) as app_out,
+      array(select coalesce(nullif(ag.name, ''), g2.name, g.guild) from discord_bindings g
+        left join app_guilds ag on ag.app = d.app and ag.guild = g.guild left join discord_guilds g2 on g2.guild = g.guild
+        where g.bot = d.bot and cardinality(g.channels) > 0 order by g.guild) as servers
+    from discord_bots d join app_bots b on b.bot = d.bot join bot_releases r on r.bot = d.bot
+      left join discord_apps a on a.application_id = d.app
+    where not b.paused and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+      and r.released_at < now() - make_interval(mins => $1)
+      and ($2::text is null or b.owner = $2)
+      and ($3::int is null or r.released_at > now() - make_interval(days => $3))
+    order by r.released_at, d.bot`, [PLACEMENT_LIMITS.liveMin, options.owner ?? null, options.withinDays ?? null]);
+  return rows.filter(row => !row.placed || row.app_out).map(row => ({
+    bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null,
+    kind: row.placed ? "app_not_in_server" as const : "no_channel" as const, since: row.released_at, servers: row.placed ? row.servers : [],
+  }));
+}
+
+/** The one-click fix: Discord's screen to pick a server and a channel, or (own app) its page's picker, with the app's invite. */
+export const addUrl = (publicUrl: string, bot: string) => new URL(`/bots/${bot}/add`, publicUrl).toString();
+
+/** "A", "A and B", "A, B and 2 more". */
+const someServers = (servers: string[]) => {
+  const shown = servers.slice(0, 2), more = servers.length - shown.length;
+  return `${shown.join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more` : ""}`;
+};
+
+/**
+ * What the owner of a bot with nowhere to answer (`PlacementProblem`) is told, once per bot: that it answers only in
+ * the channels it's added to, and the one link that adds it (its page's, for an own app missing from its servers).
+ */
+export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName" | "appName" | "kind" | "servers">, publicUrl: string): Notice {
+  const at = `@${problem.botName}`;
+  const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+  if (problem.kind === "app_not_in_server" && problem.appName) {
+    const page = new URL(`/bots/${problem.bot}`, publicUrl).toString();
+    const where = someServers(problem.servers);
+    const subject = `${at} can't answer yet: ${problem.appName} isn't in ${where}`;
+    return {
+      subject,
+      text: [
+        `Your bot ${at} is live and added to channels in ${where}, but its Discord app, ${problem.appName}, isn't in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can't hear or answer anyone there yet.`,
+        "",
+        `Add ${problem.appName} to the server in one click on its page: ${page}`,
+        "",
+        footer,
+      ].join("\n"),
+      html: userEmail({
+        title: subject, preheader: `Its app isn't in ${where}, so nobody can use it there yet.`, publicUrl,
+        body: [
+          heading(`${at} can’t answer yet`),
+          paragraph(join("It’s added to channels in ", strong(where), ", but its Discord app, ", strong(problem.appName), `, isn’t in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can’t hear or answer anyone there yet.`)),
+          button(page, `Add ${problem.appName} to the server`),
+        ],
+        footer: noticeFooter(problem.botName, publicUrl),
+      }),
+    };
+  }
+  const add = addUrl(publicUrl, problem.bot);
+  const subject = `${at} is live, but in no channel yet`;
+  return {
+    subject,
+    text: [
+      `Your bot ${at} is published, but it isn't in any Discord channel yet, so nobody can use it. A bot only answers in the channels it's added to.`,
+      "",
+      `Add it to a channel in one click: ${add}`,
+      "",
+      footer,
+    ].join("\n"),
+    html: userEmail({
+      title: subject, preheader: "A bot only answers in the channels it’s added to. One click adds it.", publicUrl,
+      body: [
+        heading(`${at} is live, but in no channel yet`),
+        paragraph("It’s published, but nobody can use it yet: a bot only answers in the channels it’s added to."),
+        button(add, "Add it to a channel"),
+      ],
+      footer: noticeFooter(problem.botName, publicUrl),
+    }),
+  };
+}
+
+/** What camel-builder is told of a bot with nowhere to answer, for `appNews`; `name` makes people's names safe. */
+function placementNews(problem: PlacementProblem, name: (text: string) => string, publicUrl: string): string {
+  if (problem.kind === "app_not_in_server" && problem.appName) {
+    return `@${problem.botName}: live, but its app, ${name(problem.appName)}, isn't in ${someServers(problem.servers.map(name))}, the server${problem.servers.length > 1 ? "s" : ""} of its channels, so it answers nobody there. Tell them in one line, with its page, where Add to server adds the app in one click: ${new URL(`/bots/${problem.bot}`, publicUrl)}`;
+  }
+  return `@${problem.botName}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`;
+}
+
 /** Lines one `<app-news>` block holds at most; the rest wait for a later message. */
 export const APP_NEWS_ITEMS = 5;
 
@@ -492,10 +616,11 @@ export const APP_NEWS_ITEMS = 5;
  * the web, a DM or the ChatGPT app: `Builder.lead`); null when nothing. Each problem is told once
  * (builder_app_news, by key) after it lasted NOTICE_LIMITS.downMin: an own app running one of their bots whose token
  * Discord refused (each token generation once) or that was deleted on Discord, and a channel a bot is added to that its
- * app can't view (each time it is hidden anew). The owner may have been told by DM or email, or not (most DMs can't
- * reach an own app's owner, and many have no email): this is where they learn it when they come back.
+ * app can't view (each time it is hidden anew); and, once per bot, a bot live for PLACEMENT_LIMITS.liveMin with nowhere
+ * to answer (placementProblems). The owner may have been told by DM or email, or not (most DMs can't reach an own
+ * app's owner, and many have no email): this is where they learn it when they come back.
  */
-export async function appNews(db: Db, owner: string): Promise<string | null> {
+export async function appNews(db: Db, owner: string, publicUrl: string): Promise<string | null> {
   // Names are people's (apps, servers, channels): one line each, unable to close the block.
   const name = (text: string) => clip(String(text).replace(/[\r\n]+/g, " ").replace(/</g, "\u2039"), 80);
   const { rows: apps } = await db.query(`
@@ -516,6 +641,8 @@ export async function appNews(db: Db, owner: string): Promise<string | null> {
       });
     }
   }
+  // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
+  for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
   if (!items.length) return null;
   const { rows: told } = await db.query<{ key: string }>(`
     select key from builder_app_news where owner = $1 and key = any($2::text[])`, [owner, items.map(item => item.key)]);
@@ -595,6 +722,9 @@ interface BotNoticeDue {
 /** A notice of channels a bot can't view, as `plan` says it would go now (only those due; nothing is sent or written). */
 export type PlannedHiddenNotice = Omit<PlannedPermissionNotice, "refused" | "permission">;
 
+/** A notice of a bot with nowhere to answer, as `plan` says it would go now (only those due; nothing is sent or written). */
+export type PlannedPlacementNotice = Omit<PlannedPermissionNotice, "refused" | "permission" | "channels"> & { kind: PlacementProblem["kind"] };
+
 /** `ana@example.com` as `a**@example.com`: enough to tell addresses apart, not to read them. */
 export const maskEmail = (address: string) => address.replace(/^(.)([^@]*)@/, (_all, first: string, rest: string) => `${first}${"*".repeat(Math.min(rest.length, 6))}@`);
 
@@ -643,7 +773,7 @@ export class OwnerNotices {
     }
     const { down, opened, resolved } = await this.track();
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -761,6 +891,52 @@ export class OwnerNotices {
     let sent = 0;
     for (const due of await this.dueHidden()) sent += await this.tellAboutBot(due, "hidden_channels");
     return sent;
+  }
+
+  /**
+   * Tell the owner of each bot live with nowhere to answer (placementProblems, released in PLACEMENT_LIMITS.notifyDays),
+   * once per bot: a DM and an email, one try each, each claimed first (placement_notices, `pending`), so neither is
+   * ever sent twice. How many went.
+   */
+  async deliverPlacement(): Promise<number> {
+    const { db, mail } = this.options;
+    let sent = 0;
+    for (const due of await this.duePlacement()) {
+      for (const via of ["dm", "email"] as const) {
+        if (via === "email" && (!due.email || !mail)) continue;
+        const { rowCount } = await db.query(`
+          insert into placement_notices (bot, user_id, kind, via, result, detail) values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
+          [due.bot, due.owner, due.kind, via, due.optedOut ? "skipped" : "pending", due.optedOut ? "opted out" : null]);
+        if (!rowCount || due.optedOut) continue;
+        let result = "sent", detail: string | null = null;
+        try {
+          if (via === "dm") await this.dm(due.owner, due.notice.text);
+          else await mail!.mailer.send({ to: [due.email!], from: camelBotsFrom(mail!.from), subject: due.notice.subject, text: `${due.notice.text}\n`, html: due.notice.html }, AbortSignal.timeout(15_000));
+          sent++;
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via }));
+        } catch (error) {
+          result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
+          detail = clip(error, 200);
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via, error: detail }));
+        }
+        await db.query("update placement_notices set result = $3, detail = $4 where bot = $1 and via = $2", [due.bot, via, result, detail]);
+      }
+    }
+    return sent;
+  }
+
+  /** The placement notices due now: bots of placementProblems not told of yet, by any channel. */
+  private async duePlacement() {
+    const { db, publicUrl } = this.options;
+    const problems = await placementProblems(db, { withinDays: PLACEMENT_LIMITS.notifyDays });
+    const { rows } = await db.query<{ bot: string }>("select distinct bot from placement_notices where bot = any($1)", [problems.map(problem => problem.bot)]);
+    const told = new Set(rows.map(row => row.bot));
+    const due = [];
+    for (const problem of problems) {
+      if (told.has(problem.bot)) continue;
+      due.push({ ...problem, ...(await this.ownerOf(problem.owner)), notice: placementNotice(problem, publicUrl) });
+    }
+    return due;
   }
 
   /** One bot's notice: a DM and an email, one try each, each claimed first (`pending`). How many went. */
@@ -926,7 +1102,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[] }> {
+  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -975,7 +1151,16 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
-    return { sending: this.options.send, notices, permissions, hidden };
+    const placement: PlannedPlacementNotice[] = [];
+    for (const due of await this.duePlacement()) {
+      placement.push({
+        user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, kind: due.kind, since: due.since.toISOString(),
+        dm: due.optedOut ? { state: "skipped", result: "opted out" } : { state: "would_send", reach: await this.dmReach(due.owner) },
+        email: !due.email ? { state: "no_email" } : due.optedOut ? { state: "skipped", result: "opted out", address: maskEmail(due.email) } : { state: "would_send", address: maskEmail(due.email) },
+        message: textOf(due.notice),
+      });
+    }
+    return { sending: this.options.send, notices, permissions, hidden, placement };
   }
 }
 

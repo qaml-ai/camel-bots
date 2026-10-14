@@ -348,6 +348,17 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   assert.equal(published.error, false, published.value);
   assert.deepEqual([published.value.bot, published.value.version.version, published.value.version.released, published.value.unsavedDraft], [{ id: dice, name: "dicey-bot" }, version.version, true, false]);
   assert.equal((await named(dice)).releasedVersion, version.version);
+  assert.deepEqual([published.value.channels, published.value.nowhere], [1, undefined]);
+  // In no channel: it answers nobody yet, which the result says, and that the app's card adds it.
+  const bindings = (await db.query("select guild, channels from discord_bindings where bot = $1", [dice])).rows;
+  await db.query("delete from discord_bindings where bot = $1", [dice]);
+  try {
+    const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
+    assert.equal(nowhere.channels, 0);
+    assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
+  } finally {
+    for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
+  }
   assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
   // Kept once, and small: the bot and the version's number.
   assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
