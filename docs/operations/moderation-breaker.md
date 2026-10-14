@@ -18,8 +18,10 @@ refuses them for a cool-off.
   whole).
 - **Tripped**, for 30 minutes:
   - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
-    kicks for 30 more min (until …): more than 20 members banned or kicked in 10 minutes, its limit against runaway
-    bots. Everything else still works (messages, timeouts, roles)";
+    kicks, deletes of channels and deletes of other people's messages for 30 more min (until …): more than 20 members
+    banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts,
+    roles)" (the kinds listed are those the ledger counts, `breakerMessage` in src/discord/breaker.ts; the reason is
+    the one that tripped);
   - the bot can catch it and tell its users; uncaught, it is the event's error in the owner's logs. The trip is in the
     logs either way;
   - the owner is told once per trip, by DM and by email when we have one (src/ops/owner-notices.ts; off with
@@ -42,9 +44,10 @@ is taken back.
 
 A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
 
-Environment overrides (whole numbers above 0; set in `app_env`): `MODERATION_BREAKER_MEMBERS`,
-`MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_MESSAGES` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to
-every bot.
+Environment overrides (whole numbers above 0): `MODERATION_BREAKER_MEMBERS`, `MODERATION_BREAKER_CHANNELS`,
+`MODERATION_BREAKER_MESSAGES` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to every bot. To set one in production,
+add it to `app_env`'s default in infra/terraform/variables.tf by PR (not in prod.tfvars: a map there replaces the whole
+default), then `infra/apply.sh` and a roll ([README.md](README.md#changing-production-settings-infraapplysh)).
 
 ## Looking at one, and lifting it early
 

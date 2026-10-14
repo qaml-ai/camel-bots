@@ -1,0 +1,229 @@
+# Operating camel-bots
+
+Production is https://bots.camelai.com: two ECS Fargate services (`camel-bots`, the nodes; `camel-bots-gateway`, the
+shared app's gateway) in AWS account 904534089871, us-west-2, with one RDS Postgres, an S3 snapshots bucket and an
+ALB behind Cloudflare. Infrastructure: [infra/terraform/README.md](../../infra/terraform/README.md). Every merge to
+main deploys itself once CI passes.
+
+**Operators** are the people with production AWS access. They run the ops CLI, `infra/apply.sh`, `infra/secrets.sh`
+and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
+([AGENTS.md](../../AGENTS.md)). They never fetch credentials. When a step needs credentials, they ask an operator.
+
+## Runbooks
+
+| Doc | Use it when |
+|---|---|
+| [observability.md](observability.md) | Something looks wrong in production, or you want numbers: the ops CLI, the watcher's checks and what each finding means, alert emails and the daily digest, the `/ops` dashboard, the ops MCP connector, the read-only ops token, debugging recipes |
+| [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
+| [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
+| [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
+| [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
+| [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline, and turning those notices on |
+| [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
+| [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
+| [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
+| [infra/terraform/README.md](../../infra/terraform/README.md) | Infrastructure: what exists, scaling, the camelRun tenant and its limits, logs, costs |
+
+## Who can see what
+
+| Surface | What | Who, and how |
+|---|---|---|
+| `scripts/ops.ts` | Production as tables (observability.md, "Commands"). Read-only, except `reply` (reaches a user) and `budget <user> <usd>` (changes their bots' spend) | Operators: `scripts/ops.ts login` reads `camel-bots/OPS_TOKEN` from Secrets Manager into `~/.config/camel-bots/ops-token` (0600) |
+| `/ops` page | The team's dashboard in the web app: growth, usage, support, health | The team's Discord accounts (`OPS_MCP_USERS`), signed in |
+| `/ops/mcp` | The same rows as MCP tools, for claude.ai (the **camelBots ops** connector) | The same accounts, through the connector's sign-in with Discord |
+| `GET /api/ops/:tool` | The same rows for a scheduled agent, with a bearer `OPS_READ_TOKEN` (not `spend` or `blockers`) | Whoever was given a read token. Off unless set |
+| CloudWatch, ECS, RDS | Logs, metrics, tasks | Operators' AWS credentials |
+
+None of them shows tokens, secrets, sessions, bots' source or what people wrote to camel-builder. The one exception is
+`builder <user> --content --reason "…"`, which is recorded (observability.md, "What it never shows").
+
+## Alerts: who hears what
+
+| Source | What | Goes to |
+|---|---|---|
+| The watcher (src/ops/watcher.ts, every 5 min) | A `platform_fault` finding opening, and again resolving (after 15 min unseen) | Email to `OPS_ALERT_TO` (default support@camelai.com) |
+| The watcher's daily digest (after 15:00 UTC) | Every other finding (`user_fault`, `product_signal`, `quiet`), the day's numbers, camel-builder's reports | The same address |
+| CloudWatch alarms (below) | Load balancer, node health, memory, database | SNS topic `camel-bots-alerts`, by email to the CTO (`alert_email` in infra/terraform/variables.tf) |
+| camel-triage (triage-agent.md) | One GitHub issue per problem in qaml-ai/camel-bots, from the findings and alarms; a digest at 13:00 UTC | GitHub issues by `camel-triage[bot]`; the digest by email to `OPS_ALERT_TO` |
+
+Each check's class, threshold and first step are in observability.md ("Classes", and the table under "Email").
+`scripts/ops.ts findings` lists what is open now.
+
+### CloudWatch alarms
+
+From infra/terraform/alarms.tf. Each one notifies both when it fires and when it recovers.
+
+| Alarm | Fires when |
+|---|---|
+| `camel-bots-unhealthy-hosts` | a node failed the load balancer's `/healthz` check for 3 minutes |
+| `camel-bots-alb-5xx` | over 10 5xx the load balancer made itself (no healthy target, reset, timeout) in 5 minutes |
+| `camel-bots-target-5xx-rate` | over 5% of requests to the nodes returned 5xx in two 5-minute periods in a row, with at least 20 requests |
+| `camel-bots-memory`, `camel-bots-gateway-memory` | a service's tasks are above 85% memory for 10 minutes |
+| `camel-bots-database-cpu` | Postgres above 80% CPU for 15 minutes |
+| `camel-bots-database-cpu-credits` | the burstable instance's CPU credits under 30 (it will be held to its baseline) |
+| `camel-bots-database-storage` | under 5 GB free (storage autoscales to 200 GB) |
+
+camel-triage also reads alarms whose names start with `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and
+`camelai-agent-runtime-`, as in production). It files an issue for one still in ALARM, or for one that fired 3
+times in a day (triage-agent.md, "AWS alarms").
+
+## Deploys
+
+- **CI → Deploy.** Every push to main runs CI. When it passes, `.github/workflows/deploy.yml` builds the arm64 image
+  (or finds it in ECR, tagged with the commit's first 12 characters) and runs `infra/ecs-deploy.sh <tag>`. That script
+  registers a task definition revision for each service (a copy of the latest with the new image), rolls both
+  services (the new task first, then the old one drains), and waits until the new tasks are healthy. It takes about
+  4-5 minutes from push to deployed (docs/ci.md).
+- **A superseded commit is skipped.** CI runs can finish out of order. When production already runs a commit that
+  contains this one (`git merge-base --is-ancestor`), Deploy logs "Production already runs …; not deploying" and stops
+  rather than roll production back. Concurrent deploys queue (`concurrency: deploy-production`), and a deploy that a
+  newer one replaced stops waiting ("superseded").
+- **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,
+  `inbox`.
+- **Roll back**: revert the commit on main, which deploys like any other. To go back faster, an operator runs
+  `infra/ecs-deploy.sh <older tag>` with an image already in ECR. The next merge to main deploys forward again.
+- A deploy drains each node (SIGTERM): it stops taking work, finishes running events, snapshots and releases its
+  bots. Fargate kills it at 120 s. The `slow_drain` finding fires past 90 s. What a deploy can lose or repeat:
+  deploy-safety.md.
+
+## Changing production settings: `infra/apply.sh`
+
+Terraform is applied only through `infra/apply.sh`, by an operator with AWS credentials for 904534089871 and
+`CLOUDFLARE_API_TOKEN`. Never use a bare `tofu apply`.
+
+1. It downloads production's settings, `s3://camelai-terraform-state-904534089871/camel-bots/prod.tfvars`, and applies
+   any `name=value` arguments to them (`infra/apply.sh triage_writes=on`), showing the change.
+2. It plans and lists every resource change.
+3. It refuses a plan that deletes or replaces anything unless `ALLOW_DESTROY` names each address. A changed environment,
+   secret wiring or CPU/memory replaces both task definitions (only a new revision is registered):
+   `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]'`. It also refuses
+   unsafe combinations: tasks above 0 while a secret is missing, an optional secret wired in before it has a value,
+   `triage=true` without `inject_github_app=true`, `triage_writes=on` or `triage_alarms=true` without `triage=true`,
+   and `mail_feedback_enabled` before its subscription is confirmed.
+4. It applies only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then uploads the changed
+   `prod.tfvars`.
+
+**Settings that reach the tasks take two steps.** The services ignore `task_definition` changes
+(`lifecycle.ignore_changes` in ecs.tf). An apply that changes the environment, a secret's wiring or CPU/memory only
+registers a new revision, and the running tasks keep the old one. To ship it:
+
+1. `infra/apply.sh …` with the `ALLOW_DESTROY` above.
+2. Roll the services onto it: `infra/ecs-deploy.sh <running tag>` (the tag is the image in
+   `aws ecs describe-task-definition`, or the sha in `scripts/ops.ts health`). Or wait for the next merge's deploy,
+   which copies the latest revision.
+
+A change to an IAM policy alone (`aws_iam_role_policy.task`) needs no roll: running tasks get it at once.
+
+## Secrets
+
+Every secret reaches the tasks as an environment variable from Secrets Manager `camel-bots/<NAME>`
+(infra/terraform/README.md, "Secrets").
+
+- **Generated by Terraform**: `SESSION_SECRET`, `INTERNAL_SECRET`, `OPS_TOKEN`, `DATABASE_URL`. To rotate one, bump its
+  `*_version` variable, apply and redeploy.
+- **Set by hand, required**: the Discord app's four (`DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`,
+  `DISCORD_CLIENT_SECRET`) and `CAMELRUN_API_KEY`. Tasks can't start without them.
+- **Set by hand, optional**: `OPS_READ_TOKEN` and the triage GitHub App's three `GITHUB_APP_*`. The feature stays off
+  until the value is set and its flag (`inject_ops_read_token`, `inject_github_app`) wires it in.
+
+```sh
+infra/secrets.sh status            # which have a value; never prints one
+infra/secrets.sh set <NAME>        # paste the value (hidden) or pipe it in
+```
+
+Then wire it in and roll it out, as above. The steps for each: manual-secrets.md. Tasks read secrets only when they
+start, so a new value takes a deploy.
+
+## Model settings
+
+Non-secret settings come from `var.app_env` in infra/terraform/variables.tf. Its default is production's (merged with
+mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.ts).
+
+| Variable | Production | What |
+|---|---|---|
+| `BOT_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | Every bot's AI: `ctx.ai`, its agents, live and in previews. A bot can't choose its own |
+| `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
+| `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
+| `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+
+`BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
+
+**To change one**:
+
+1. Evaluate a builder change first ([builder-eval.md](builder-eval.md)).
+2. Open a PR that changes the line in `app_env`'s default, and merge it. The merge deploys code only.
+3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
+   with the new value.
+4. Roll the services (`infra/ecs-deploy.sh <running tag>`), or let the next merge deploy it.
+5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
+   revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
+   `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
+
+**Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
+has changed in production, so a mistaken apply is undone by applying the previous value.
+
+## Budgets and limits
+
+| Limit | Default | Where |
+|---|---|---|
+| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` | src/app/ai.ts. Past it a call fails with a spend-limit error (`ai_spend_limit` in the logs) |
+| One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` |
+| A person's camel-builder a UTC day | $50, `BUILDER_DAILY_USD`; and at most 120 messages in 10 minutes | Its previews and drawings count too. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
+| camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
+| triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
+
+## Protecting servers and owners
+
+- **Moderation breaker** (moderation-breaker.md): over 20 members banned or kicked, 5 channels deleted or 500 messages
+  deleted by one bot in 10 minutes, and its destructive actions are refused for 30 minutes. The owner is told once.
+  The limits are the `MODERATION_BREAKER_*` variables.
+- **Mass moderation** (observability.md, `mass_moderation`): a warning after 50 actions on members, or 50 DMs, in 10
+  minutes.
+- **Owner notices** (owner-notices.md): a DM and an email to an owner whose own app's bot has been down 10 minutes.
+  On by default (`OWNER_NOTICES=off` stops them). `scripts/ops.ts notices` shows who would be told now.
+
+## Reading the logs
+
+Every node logs one JSON object per line to CloudWatch, log group `/ecs/camel-bots` (streams `nodes/…` and
+`gateway/…`, kept 30 days). Each line has a `type`. Counters are `{"type":"metric","name":…}`.
+
+**Count events like this:**
+
+```sh
+since=$(( ($(date +%s) - 86400) * 1000 ))     # the last 24 hours, in ms
+aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots --start-time $since \
+  --filter-pattern '{ $.type = "ai_run_failed" }' --query 'events[].timestamp' --output text | wc -w
+```
+
+Not with `--query 'length(events)'`. The CLI pages through the results and applies the query to each page, and a page
+of a filtered search is often empty. You get one number per page, often `0`, and not the total. Printing every
+timestamp and counting words counts them all. To see the lines, use `--query 'events[].message' --output text`.
+
+For counts by hour or by a field, CloudWatch Logs Insights parses the JSON itself:
+
+```sh
+aws logs start-query --region us-west-2 --log-group-name /ecs/camel-bots \
+  --start-time $(( $(date +%s) - 86400 )) --end-time $(date +%s) \
+  --query-string 'filter type = "ai_model_fallback" | stats count() by bin(1h)'
+aws logs get-query-results --region us-west-2 --query-id <id>     # once its status is Complete
+```
+
+| `type` | Means |
+|---|---|
+| `ai_run_failed` | a bot's `ctx.ai` call failed (`bot`, `code`, `error`) |
+| `ai_model_fallback` | `ctx.ai` retried on `BOT_MODEL_FALLBACK` after the bots' model failed (`bot`, why, `spent`) |
+| `ai_spend_limit` | a bot reached its daily AI budget (`limit: daily`) or the service's (`service`) |
+| `signin_failed`, `signin_completed` | a sign-in with Discord failed (`code`, `stage`, Discord's `status` and error, `ref`), or worked (`isNew`) |
+| `builder_definition_applied`, `builder_definition_failed` | camel-builder's definition saved by a node (once per process) and applied to live builders (`revision`, `agents`, `failed`) |
+| `agent_definition_applied`, `agent_model_followed` | a bot's agents updated at a release, or moved to a new `BOT_MODEL` at their next send |
+| `metric` with `name` `moderation_breaker_tripped` | a bot's breaker tripped (`bot`, `kind`, `count`, `max`, `until`); filter `{ $.type = "metric" && $.name = "moderation_breaker_tripped" }` |
+| `owner_notice_sent`, `owner_notice_failed` | an owner notice (`kind`, `channel`) |
+| `event_given_up`, `event_retry` | an inbox event dropped after its attempts, or retried (`key`, `reason`) |
+| `gateway_stalled`, `gateway_closed`, `gateway_fatal`, `gateway_resumed` | the shared gateway's trouble, by `shard` |
+| `api_error` | an API request that answered 5xx, with its path |
+| `draining`, `drained` | a node's drain at a deploy |
+| `triage_on`, `triage_off`, `triage_write`, `triage_breaker`, `triage_alarm_poll_failed`, `triage_spend_reset` | the triage agent (triage-agent.md, "Reading its record") |
+| `ops_read_token` | a use of the read-only ops token (its id, route, status) |
+
+The watcher's findings, `scripts/ops.ts errors` and the `ops_events` table already count most of these. Go to the
+logs for detail they don't keep, or for anything older than their windows.
