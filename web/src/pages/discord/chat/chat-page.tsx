@@ -6,7 +6,8 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cardPrompt } from "@/lib/cards";
+import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
+import { cardPrompt, typedApprovalOf } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
@@ -148,9 +149,24 @@ export function ChatPage({ me }: { me: Me }) {
   const onMention = useCallback((bot: Bot) => buildInChat({ id: bot.id, name: bot.name }), []);
   const sent = useRef(0);
   const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
-  const send = async (text: string) => {
+  const send = async (typed: string) => {
     // Not connected yet: the message stays in the box.
     if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
+    // "yes" while an approval card waits answers that card (lib/cards.ts typedApprovalOf), rather than closing it.
+    const approving = typedApprovalOf(typed, waiting, list);
+    if (approving) {
+      setDraftText("");
+      try {
+        await chat.answer(approving, true);
+      } catch (error) {
+        setDraftText(typed);
+        toast.error(errorText(error));
+      }
+      return;
+    }
+    // Keys pasted never leave the page: hidden, and the person told (the server refuses Discord tokens, with the token card).
+    const { text, hidden } = maskSecrets(typed, { discordTokens: false });
+    if (hidden.length) toast.warning(secretsHiddenNotice(hidden));
     setDraftText("");
     sent.current++;
     try {

@@ -101,6 +101,11 @@ test("a run reads as a line of the transcript: who, what, what the bot did, erro
   assert.equal(runLine({ ...base, request: { kind: "message", content: "hi", mentionsBot: false }, outcome: { ok: true, wallMs: 1, logs: [] }, actions: [] }, "person"),
     "#7 the person said “hi” → no reply (the message didn't address the bot: mentionsBot was false)");
   assert.equal(runLine({ ...base, kind: "reset", code: null }, "person"), "#7 the person reset the test data");
+  // A token or key typed in the test channel never reaches camel-builder, even where the line is cut.
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  const said = runLine({ ...base, request: { kind: "message", content: `${"word ".repeat(25)}${token}`, mentionsBot: true }, outcome: { ok: true, wallMs: 1, logs: [{ level: "info", message: `got ${token}`, at: 0 }] }, actions: [] }, "builder");
+  assert.ok(!said.includes(token.slice(0, 20)), said);
+  assert.match(said, /\[hidden: Discord bot token\]/);
 });
 
 test("a test channel's layout messages, sent as one or edited into one, stay layouts for the preview's edits", async () => {

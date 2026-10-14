@@ -218,16 +218,23 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
       work.parts.push(part);
       work.bot = nameOf(current);
     }
+    // Ended on its steps, with no answer after them (its time limit stopped it): said, with how to go on.
+    const last = message.parts.findLast((part) => part.type !== "reasoning");
+    const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !cardKind(last) && !isWorkerCall(last);
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
+    else if (cut) builder().blocks.push({ kind: "text", key: `${message.id}-cut`, text: CUT_SHORT, streaming: false });
     // Ended with nothing to show (a model declining in silence, say): said so, never a blank.
     else if (texts.empty.has(message.id)) builder().blocks.push({ kind: "text", key: `${message.id}-empty`, text: NO_ANSWER_MESSAGE, streaming: false });
     // Still going: its last run of steps is live until something comes after it.
-    const last = rows.at(-1);
-    if (newest && last?.kind === "work") last.live = true;
+    const tail = rows.at(-1);
+    if (newest && tail?.kind === "work") tail.live = true;
   }
   return rows;
 }
+
+/** What the chat says under a turn that ended on its steps, without an answer (camel-builder's time limit stopped it). */
+export const CUT_SHORT = 'camel-builder stopped before it could answer: one answer has a time limit. Say "continue" and it picks up where it stopped.';
 
 /** The newest card still waiting on the person, if any. */
 export function waitingCard(messages: readonly ChatMessage[]): ToolPart | null {

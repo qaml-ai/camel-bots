@@ -164,6 +164,18 @@ test("publishing waits for the person's click on a card, in plain words", async 
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 });
 
+test("a yes typed while a card waits answers that card; another action's words go to camel-builder instead", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi publish the changes");
+  const card = page.getByRole("article", { name: "camel-builder" }).last();
+  await expect(card.getByRole("button", { name: "Publish", exact: true })).toBeVisible();
+  await send(page, "yes, publish it");
+  await expect(card).toContainText("You published v3");
+  await expect(card).toContainText("Published @mochi v3.");
+  // Never sent as a message.
+  await expect(page.getByRole("log", { name: "Messages with camel-builder" })).not.toContainText("yes, publish it");
+});
+
 test("its look in Discord waits for the person's click on a card that says what changes", async ({ page }) => {
   await open(page);
   await ask(page, "@mochi give it a look in Discord");
@@ -297,7 +309,7 @@ test("taking a bot out of a channel says where in words, with no ids", async ({ 
   await expect(card).toContainText("@mochi is out of #dice-tower.");
 });
 
-test("an approval for a bot that's gone offers nothing", async ({ page }) => {
+test("an approval for a bot that's gone offers nothing: it's declined for camel-builder, saying why", async ({ page }) => {
   await page.clock.install();
   await page.clock.resume();
   await open(page);
@@ -312,12 +324,9 @@ test("an approval for a bot that's gone offers nothing", async ({ page }) => {
   await page.clock.fastForward("00:30");
   await rail.getByRole("link", { name: /^camel-builder/ }).click();
   const card = page.getByRole("article", { name: "camel-builder" }).last();
-  await expect(card).toContainText("This bot is gone.");
-  // Nothing to approve: only Cancel, which tells camel-builder no.
-  await expect(card.getByRole("button")).toHaveText(["Cancel"]);
-  await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking" })).toHaveText("camel-builder is asking about a bot that isn't in your list.");
+  // Nothing to approve: the page tells camel-builder no, with why, and the card says so, with nothing to click.
+  await expect(card).toContainText("camel-builder named a bot that isn't in your list, so it looked again.");
   await expect(rail.getByRole("link", { name: /^penny,/ })).toHaveCount(0);
-  await card.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("OK, @penny stays.")).toBeVisible();
   await expect(card.getByRole("button")).toHaveCount(0);
 });

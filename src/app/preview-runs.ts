@@ -1,6 +1,7 @@
 import type { Db } from "../db.ts";
 import type { EventOutcome, LayoutComponent, MessageButton, MessagePickerSelect, MessageSelect, Snowflake } from "../types.ts";
 import type { PreviewAction, PreviewMessage } from "./preview.ts";
+import { maskSecrets } from "../shared/secrets.ts";
 
 /**
  * A bot's test channel, as the web app's panel and camel-builder share it (docs/discord-ui.md, "Test channel"): every
@@ -309,7 +310,9 @@ export class PreviewRuns {
 const NEWS_RUNS = 10;
 const NEWS_CHARS = 2_500;
 
-function clip(text: string, length: number, ending = "…") {
+/** Text cut to `length`, its secrets hidden first (so a cut never leaves part of one): all of it goes to camel-builder. */
+function clip(raw: string, length: number, ending = "…") {
+  const text = maskSecrets(raw).text;
   return text.length > length ? `${text.slice(0, length - ending.length)}${ending}` : text;
 }
 
@@ -399,12 +402,15 @@ function resultText(run: PreviewRun): string {
   return done.join("; ");
 }
 
-/** A run as a line of the transcript; the builder's own transcript says which code ran (`reader` "builder"). */
+/**
+ * A run as a line of the transcript; the builder's own transcript says which code ran (`reader` "builder"). Keys and
+ * tokens someone typed in the test channel are hidden (src/shared/secrets.ts): these lines go to camel-builder.
+ */
 export function runLine(run: PreviewRun, reader: "person" | "builder"): string {
   const who = run.request?.kind === "agent" ? "the bot's" : run.request?.kind === "schedule" && run.request.auto ? "the bot's" : run.request?.kind === "tool" && run.request.agent ? `the bot's agent ${run.request.agent}` : run.actor === "builder" ? "you" : "the person";
   if (run.kind === "reset") return `#${run.seq} ${who} reset the test data`;
   const code = reader === "builder" ? ` [${run.code === "draft" ? "draft" : "saved code"}]` : "";
   const logs = (run.outcome?.logs ?? []).slice(-4).map(log => `[${log.level}] ${clip(log.message.split("\n")[0], 160)}`);
   const cost = run.costUsd > 0 ? ` (AI cost $${usd(run.costUsd)})` : "";
-  return clip(`#${run.seq} ${who} ${run.request ? triggerText(run.request) : "ran an event"}${code} → ${resultText(run)}${cost}${logs.length ? ` | logs: ${logs.join(" ")}` : ""}`, 900);
+  return clip(maskSecrets(`#${run.seq} ${who} ${run.request ? triggerText(run.request) : "ran an event"}${code} → ${resultText(run)}${cost}${logs.length ? ` | logs: ${logs.join(" ")}` : ""}`).text, 900);
 }

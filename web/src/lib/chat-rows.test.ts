@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { CUT_SHORT, cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 import { NO_ANSWER_MESSAGE } from "./refusal";
 
 const bots = [
@@ -195,5 +195,17 @@ describe("a turn the model provider refused", () => {
 
   it("leaves other failures alone", () => {
     expect(blocks(chatRows([refused("529 overloaded_error")], bots))).toEqual([]);
+  });
+});
+
+describe("a turn that ended on its steps", () => {
+  it("says it stopped before answering, with how to go on; not while it works, after its answer, or on a card", () => {
+    const cut = { ...builder("m1", [tool("t1", "bot__check", { bot: "b1" })], at), stopReason: "stop" as const };
+    const texts = (message: AssistantChatMessage) => chatRows([message], bots).flatMap((row) => (row.kind === "builder" ? row.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])) : []));
+    expect(texts(cut)).toEqual([CUT_SHORT]);
+    expect(texts({ ...cut, streaming: true, stopReason: undefined })).toEqual([]);
+    expect(texts({ ...cut, parts: [...cut.parts, text("x", "Done.")] })).toEqual(["Done."]);
+    expect(texts({ ...cut, stopReason: "aborted" })).toEqual([]);
+    expect(texts({ ...cut, parts: [tool("t2", "bot__publish_bot", { bot: "b1" }, { state: "input_required", input: input("approval", { tool: "bot__publish_bot" }) })] })).toEqual([]);
   });
 });

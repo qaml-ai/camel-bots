@@ -1,4 +1,5 @@
-import type { ToolPart } from "@camelai/run/chat";
+import type { ChatInput, ToolPart } from "@camelai/run/chat";
+import { typedApproval } from "@shared/card-answers";
 import type { Bot } from "@/api/types";
 import { approvalWords } from "./approval";
 import { cardKind } from "./chat-rows";
@@ -32,4 +33,18 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     return asking(bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app");
   }
   return null;
+}
+
+/**
+ * The approval a message answers instead of going to camel-builder: the waiting card's, when the message is a clear yes
+ * to it (`@shared/card-answers`: "yes", "do it", "delete it"; never words for another action) and it hasn't expired.
+ * Never for a bot the card can't name: that card offers nothing to approve.
+ */
+export function typedApprovalOf(text: string, part: ToolPart | null, bots: readonly Bot[], now = Date.now()): ChatInput | null {
+  const input = part?.state === "input_required" ? part.input : undefined;
+  if (!part || !input || cardKind(part) !== "approval" || input.kind !== "approval" || input.answering || input.expiresAt <= now) return null;
+  const args = (input.detail.arguments ?? {}) as Record<string, unknown>;
+  const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
+  if (typeof args.bot === "string" && !bot) return null;
+  return typedApproval(text, String(input.detail.tool ?? part.name), bot ? [bot.name] : []) ? input : null;
 }

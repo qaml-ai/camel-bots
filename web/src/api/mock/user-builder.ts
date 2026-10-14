@@ -349,7 +349,9 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         return null;
       }
       if (settled.answer.action !== "accept") {
-        record.parts.push({ ...part, result: declinedCall(note(since)), error: true });
+        // With why, when it was given (as camelRun puts it in the call's result).
+        const reason = (settled.answer.content as { reason?: unknown } | undefined)?.reason;
+        record.parts.push({ ...part, result: declinedCall(note(since), typeof reason === "string" ? reason : undefined), error: true });
         return words.declined;
       }
       show([tool(`${id}-p${record.parts.length}`, part, "running")]);

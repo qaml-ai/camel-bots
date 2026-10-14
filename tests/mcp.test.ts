@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { userAgentKey } from "../src/api/builder.ts";
+import { TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
 import { hashPassword } from "../src/api/passwords.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -226,6 +226,27 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const approving = call("message_builder", { bot: "dice-roller", message: "ship it" });
   await playTurn(/ship it$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Publish?", detail: { tool: "bot__publish_bot", arguments: { bot: bot.id } } }]));
   assert.match((await approving).structuredContent.builder.asks[0].message, /publish @dice-roller[\s\S]*publish_bot/);
+
+  // One about a bot the person doesn't have is declined, saying why, not relayed: the turn goes on.
+  const notTheirs = call("message_builder", { message: "delete the old one" });
+  await playTurn(/^delete the old one$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Delete?", detail: { tool: "bot__delete_bot", arguments: { bot: "b00000000000000ff" } } }]));
+  const declinedInput = camelRun.agent(agentKey)!.inputs.at(-1)!;
+  for (let at = Date.now(); declinedInput.state !== "declined" && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.match(String((declinedInput.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000ff"/);
+  const lookedAgain = camelRun.resumeOf(declinedInput.requestId);
+  for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(lookedAgain) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+  camelRun.end(camelRun.agent(agentKey)!.id, lookedAgain, { reply: "Which bot do you mean?" });
+  assert.deepEqual([(await notTheirs).structuredContent.builder.status, (await notTheirs).structuredContent.builder.reply], ["done", "Which bot do you mean?"]);
+
+  // A key in a message is hidden from camel-builder, and the person is told; a turn out of time says how to go on.
+  const key = `AIza${"x1".repeat(17)}y`;
+  const keyed = call("message_builder", { message: `use my gemini key ${key}` });
+  await playTurn(/^use my gemini key \[hidden: Google API key\]$/, (agent, request) => camelRun.end(agent, request, { stopped: "turn_limit", code: "turn_limit" }, { stopped: "turn_limit" }));
+  const outOfTime = (await keyed).structuredContent.builder;
+  assert.equal(outOfTime.reply, TURN_LIMIT_REPLY);
+  assert.match(outOfTime.note, /time limit for one answer\. To go on, send it "continue"/);
+  assert.match(outOfTime.secretsHidden, /^Tell the person: I hid a Google API key in your message[\s\S]*this ChatGPT conversation/);
+  assert.ok(!camelRun.saw(key));
 
   // The card, the install link and publishing.
   const card = (await call("get_bot", { bot: "@Dice-Roller" })).structuredContent;

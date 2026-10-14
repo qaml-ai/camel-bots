@@ -181,6 +181,8 @@ export interface NodeConfig {
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
+  /** How long a DM to camel-builder waits for the person's next one (src/app/builder-dm.ts; 0: at once), and at most. */
+  builderDmGather?: { ms: number; maxMs?: number };
   /** How often previews' due alarms are looked for (5 s). */
   previewAlarmsTickMs?: number;
   schedulerTickMs?: number;
@@ -434,6 +436,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
+      ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
@@ -561,7 +564,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events),
-      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.message(message) } : {}),
+      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}),
     });
     const connect = async (intents: number): Promise<void> => {
       const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });

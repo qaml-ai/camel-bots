@@ -6,6 +6,8 @@ import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import { unknownBotReason } from "../shared/card-answers.ts";
+import { maskSecrets } from "../shared/secrets.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
@@ -106,6 +108,15 @@ const INPUT_EXPIRES_SECONDS = 86_400;
  * otherwise pay for all of it on every step, up to the model's million-token window.
  */
 export const BUILDER_CONTEXT_TOKENS = 250_000;
+/**
+ * The longest one of camel-builder's runs may take (camelRun's runLimits.maxSeconds): past it, the run ends before its
+ * next model request (stopped turn_limit), and the chat, a DM or the ChatGPT app says so, with how to go on ("continue").
+ * Turns of 5 to 14 minutes left people waiting with nothing to show; a big build goes on in the next turn, or in a
+ * worker (work_on_bot), which has its own limits.
+ */
+export const BUILDER_TURN_SECONDS = 300;
+/** What a turn stopped at BUILDER_TURN_SECONDS says, where camel-builder couldn't write its own answer. */
+export const TURN_LIMIT_REPLY = `I ran out of time on this one (${BUILDER_TURN_SECONDS / 60} minutes an answer). Anything I saved is kept. Say "continue" and I'll pick up where I stopped.`;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
 const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
@@ -205,7 +216,7 @@ export function builderAudience(tenant: string, publicUrl: string): string {
 
 /** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
 type ToolSource = NonNullable<DefinitionInput["mcpServers"]>[number] & { approval?: { tools: Record<string, "always" | "never"> } };
-type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[]; runLimits: { contextTokens: number } };
+type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[]; runLimits: { contextTokens: number; maxSeconds: number } };
 
 /**
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
@@ -270,6 +281,7 @@ export class Builder {
   readonly agents: Agents;
   readonly drafts: Drafts;
   private definition?: Promise<{ id: string; revision: number }>;
+  private vision?: Promise<boolean>;
   private tenant?: Promise<string>;
   /** This app's camelRun tenant, which names the builder tools' audience and is the only one whose tokens they take. */
   private tenantId(): Promise<string> {
@@ -339,7 +351,11 @@ export class Builder {
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
     if (refused) throw refuse(429, "builder_limit", refused);
     const lead = await this.lead(auth.userId);
-    const own = ownWords(text);
+    // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
+    // client): the agent's history never holds them.
+    const masked = maskSecrets(text, { discordTokens: false });
+    if (masked.hidden.length) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: auth.userId, via: "web", kinds: masked.hidden }));
+    const own = ownWords(masked.text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
     return { ...(lead.text || own !== text ? { text: led(lead, own) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
@@ -416,7 +432,7 @@ export class Builder {
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
-      runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS },
+      runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS, maxSeconds: BUILDER_TURN_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
       ...(this.config.thinking ? { thinkingLevel: this.config.thinking } : {}),
       mcpServers: [{
@@ -972,6 +988,51 @@ export class Builder {
   /** Answer one of the agent's inputs as `from` (camelRun checks they may, and approvedCaller that they are its person). */
   async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
     return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
+  }
+
+  /**
+   * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
+   * declined at once, with why, so it looks the bot up (list_bots) and asks again, rather than the person facing a card
+   * with nothing to approve. Whether it was declined. (camelRun asks before the tool runs, so the tool can't refuse
+   * it first.)
+   */
+  async declineUnknownBot(owner: string, input: Pick<AgentInput, "id" | "agent" | "kind" | "detail">): Promise<boolean> {
+    if (input.kind !== "approval") return false;
+    const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
+    const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
+    if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
+    if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) return false;
+    try {
+      await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot) } }, { id: owner });
+    } catch (error) {
+      // Answered or closed meanwhile: nothing left to decline.
+      if ((error as { status?: number }).status === 409) return true;
+      throw error;
+    }
+    console.log(JSON.stringify({ type: "builder_unknown_bot_declined", owner, input: input.id, tool }));
+    return true;
+  }
+
+  /**
+   * Whether camel-builder's model sees pictures (camelRun's catalog says its input takes "image"), asked once per
+   * process, as the definition is. Without a model of its own (camelRun's default), or when the catalog can't say: yes.
+   * A picture sent to a model that can't see it is kept as a file only, so a DM tells the person to describe it.
+   */
+  seesImages(): Promise<boolean> {
+    return this.vision ??= (async () => {
+      const model = this.config.model;
+      if (!model) return true;
+      try {
+        const models = await this.operatorCall("GET", `/v1/models?provider=${encodeURIComponent(model.split("/")[0]!)}`, undefined, INPUTS_CALL_MS, "list the models") as Array<{ id?: string; input?: string[] }>;
+        const found = Array.isArray(models) ? models.find(entry => entry.id === model) : undefined;
+        return found?.input ? found.input.includes("image") : true;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
+        // Asked again next time.
+        this.vision = undefined;
+        return true;
+      }
+    })();
   }
 
   /** Forget how the owner's agent was set up, so the next ensureAgent asks camelRun again (it said the agent is gone). */

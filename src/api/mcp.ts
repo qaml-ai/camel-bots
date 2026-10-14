@@ -6,7 +6,8 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, led, type Builder } from "./builder.ts";
+import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import { ApiError } from "./http.ts";
@@ -156,7 +157,19 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         continue;
       }
       if (record.status === "input_required") {
-        const pending = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
+        const all = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
+        // An approval about a bot the person doesn't have is declined, not relayed: camel-builder looks again.
+        const pending = [];
+        for (const input of all) if (!await builder.declineUnknownBot(owner.id, input)) pending.push(input);
+        if (all.length && !pending.length) {
+          // The run that resumes it, once camelRun has made it (a moment after the answer).
+          for (let tries = 0; tries < 20 && deadline - Date.now() > 1000; tries++) {
+            const resumed = await camelRun.requestOrNull(agent, resumeId(current));
+            if (resumed) { current = resumed.id; break; }
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
+          continue;
+        }
         if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), asks: await Promise.all(pending.map(input => asked(owner, input))) };
         const resumed = await camelRun.requestOrNull(agent, resumeId(current));
         if (resumed) { current = resumed.id; continue; }
@@ -165,20 +178,29 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
       if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
       if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
+      // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on.
+      if ((record.outcome?.result?.stopped ?? record.stopped) === "turn_limit" || record.outcome?.result?.code === "turn_limit") {
+        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder." };
+      }
       return { requestId, status: "done", reply: reply ?? "" };
     }
   };
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
-  const send = async (owner: Owner, text: string) => {
+  const send = async (owner: Owner, raw: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
-    if (containsToken(text)) throw new ToolError(TOKEN_IN_MESSAGE);
+    if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE);
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     if (refused) throw new ToolError(refused);
+    // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
+    const masked = maskSecrets(raw, { discordTokens: false });
+    const text = masked.text;
+    const secrets = masked.hidden.length ? secretsHiddenNotice(masked.hidden, "this ChatGPT conversation") : null;
+    if (secrets) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: owner.id, via: "mcp", kinds: masked.hidden }));
     // A plain reply while camel-builder waits on its question answers the question, as in DMs.
     const answering = await answer(owner, agent, text);
-    if (answering) return { agent, requestId: answering, team: [] as TeamMessage[] };
+    if (answering) return { agent, requestId: answering, team: [] as TeamMessage[], secrets };
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
     const lead = await builder.lead(owner.id);
     const prompt = (to: string) => camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
@@ -199,7 +221,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
     }
-    return { agent, requestId, team: lead.team };
+    return { agent, requestId, team: lead.team, secrets };
   };
 
   /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
@@ -225,9 +247,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /** Start a turn (or answer camel-builder's question) and follow it a while. */
   const turn = async (owner: Owner, text: string) => {
-    const { agent, requestId, team } = await send(owner, text);
+    const { agent, requestId, team, secrets } = await send(owner, text);
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
-    const result = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
+    const result = { ...await follow(owner, agent, requestId, Date.now() + turnWaitMs), ...(secrets ? { secretsHidden: `Tell the person: ${secrets}` } : {}) };
     // The camel team's messages that went with it, to show the person as the team's (camel-builder knows of them).
     return team.length ? { ...result, teamMessages: team.map(message => ({ from: "camel team", text: message.text, report: message.report })) } : result;
   };
@@ -268,9 +290,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       if (containsToken(args.description)) throw new ToolError(TOKEN_IN_MESSAGE);
       const taken = (await bots.list(owner.id)).map(bot => bot.name);
       // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
-      const base = args.name ? nameFromApp(args.name) : nameFromWords(args.description);
+      // Its summary is kept: never with a key in it (the turn hides them too, and says so).
+      const described = maskSecrets(args.description, { discordTokens: false }).text;
+      const base = args.name ? nameFromApp(args.name) : nameFromWords(described);
       const name = uniqueName(base, taken);
-      const summary = clip(args.description.replace(/\s+/g, " "), 100);
+      const summary = clip(described.replace(/\s+/g, " "), 100);
       const created = await bots.create(owner.id, { name, description: summary, ...(args.emoji ? { avatarEmoji: args.emoji } : {}) });
       console.log(JSON.stringify({ type: "mcp_bot_created", owner: owner.id, bot: created.id }));
       const builderTurn = await turn(owner, `@${created.name} is a new bot. Build it: ${args.description}`);
