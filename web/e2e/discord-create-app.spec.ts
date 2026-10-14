@@ -179,8 +179,9 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(others).toContainText("Camel's app");
   await expect(others).toContainText("Your own app");
   // The token, once, in plain words.
-  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once: a token is the key Discord gives you for your app.");
-  await expect(dialog.getByRole("region", { name: "Its profile" })).toContainText("Camel adds a short “Made with camelBots” line to its About me.");
+  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once. A token is the key Discord gives you for your app.");
+  // The made-with line goes on both apps' About me, so both cells say it.
+  await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelBots” line to its About me.")).toHaveCount(2);
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
   await dialog.getByRole("button", { name: "More differences (5)" }).click();

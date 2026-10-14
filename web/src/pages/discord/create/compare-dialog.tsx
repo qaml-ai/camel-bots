@@ -100,7 +100,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Its profile",
       camel: [
         <MiniProfile own={false} who={who} kind={kind} />,
-        `In its servers, clicking it shows its own picture, name and About me, with ${who.camel.tag} in small print. Its banner is ${camelBot}'s unless you add one in Settings or ask camel-builder.`,
+        `In its servers, clicking it shows its own picture, name and About me, with ${who.camel.tag} in small print. Its banner is ${camelBot}'s unless you add one in Settings or ask camel-builder. Camel adds a short “Made with camelBots” line to its About me.`,
       ],
       own: [<MiniProfile own who={who} kind={kind} />, "Its own profile everywhere: picture, About me and status. Camel adds a short “Made with camelBots” line to its About me."],
     },
@@ -131,7 +131,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
         <Chip>
           <KeyRound /> Token
         </Chip>,
-        "Make it on Discord's developer site (about 5 minutes), then paste its token here once: a token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
+        "Make it on Discord's developer site (about 5 minutes), then paste its token here once. A token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
     {

@@ -217,7 +217,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
 
   // Remove from a channel, and add it back, from Discord.
   assert.deepEqual((await camel("remove", "", USERS.bo, { type: InteractionType.AUTOCOMPLETE, channel: PLAYGROUND })).choices, [{ name: "counter-bot", value: bot.id }]);
-  assert.equal((await camel("remove", bot.id, USERS.bo, { channel: PLAYGROUND })).content, `counter-bot left <#${PLAYGROUND}>.`);
+  assert.equal((await camel("remove", bot.id, USERS.bo, { channel: PLAYGROUND })).content, `counter-bot left <#${PLAYGROUND}>. It's still in its other channels in this server.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL]);
   assert.equal((await camel("add", bot.id, USERS.ana, { channel: PLAYGROUND })).content, `counter-bot is in <#${PLAYGROUND}> now. Type / here to use its commands.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
@@ -268,4 +268,8 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   ownSecret = "own-client-secret-0123456789";
   await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret });
   assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).body.clientSecret, false);
+
+  // `/camel remove` in its last channel there: it's out of the server, and its own app stays a member.
+  assert.equal((await camel("remove", tally.id, USERS.bo)).content, `${tally.name} left <#${GENERAL}>, its last channel in this server. Its own Discord app, Tally, stays in the server.`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${tally.id}`)).body.bindings, []);
 });
