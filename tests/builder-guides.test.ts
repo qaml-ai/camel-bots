@@ -91,6 +91,9 @@ test("check warns of a message handler that answers without checking mentionsBot
   assert.match(warning, /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`\. In a channel the bot is added to it gets every message/);
   assert.match(one(bot(`    await ctx.agent(event.channel).send(event.message.content, { stream: true });`), /mentionsBot/), /if \(!event\.message\.mentionsBot\) return;/);
   assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`)), []);
+  // A chat bot for its whole channel skips other camel bots' messages (bot-authoring.md's forOtherBot): on purpose.
+  assert.deepEqual(warned(bot(`    if (event.message.forOtherBot) return;\n    await ctx.agent(event.channel).send(event.message.content, { stream: true });`)), []);
+  assert.match(readGuide("messages"), /if \(event\.message\.forOtherBot\) return;/);
   // A handler named by the default export, declared apart.
   assert.match(one({ "bot.ts": 'import type { Bot } from "camel-bots";\nasync function onMessage(event, ctx) {\n  await ctx.reply("hi");\n}\nexport default { message: onMessage } satisfies Bot;\n' }, /mentionsBot/), /^bot\.ts:2: /);
   // 2026-10-14 eval, herald: the message handler only records the channel; the /remind command answers. Not the handler's.
@@ -142,6 +145,10 @@ test("check warns of SQL ctx.sql refuses, and of values put in SQL's text", () =
   assert.match(one(bot("    await ctx.sql.query(`select * from scores where user = '${event.user.id}'`);"), /parameters/), /`\?` parameters/);
   assert.match(one(bot(`    await ctx.sql.query("select * from scores where user = '" + event.user.id + "'");`), /parameters/), /^bot\.ts:5: SQL built from values/);
   assert.deepEqual(warned(bot('    await ctx.sql.query("select points from scores where user = ? limit 10", event.user.id);\n    await ctx.sql.transaction(async sql => { await sql.exec("update scores set points = points + 1 where user = ?", event.user.id); });\n    await ctx.sql.query("pragma table_info(scores)");')), []);
+  // 2026-10-14 eval, chatty: a statement split over lines with + between literals has no values in it; it's checked as one.
+  assert.deepEqual(warned(bot(`    await ctx.sql.exec(\n      "create table if not exists chatty_messages (" +\n        "id integer primary key autoincrement, " +\n        "channel text not null, content text not null)",\n    );\n    await ctx.sql.exec(\`delete from chatty_messages where id < \${"0"}\`);`)), []);
+  assert.match(one(bot('    await ctx.sql.exec("create table if not exists notes (" + "body text)");'), /PRIMARY KEY/), /^bot\.ts:5: /);
+  assert.match(one(bot('    const table = "scores";\n    await ctx.sql.query("select * from " + table + " where user = ?", event.user.id);'), /parameters/), /^bot\.ts:6: SQL built from values/);
 });
 
 test("check warns of state kept in memory between events", () => {

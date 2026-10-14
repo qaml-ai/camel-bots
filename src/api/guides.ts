@@ -32,17 +32,22 @@ export function sectionsOf(markdown: string): Map<string, string> {
   return sections;
 }
 
-/** A section's text before its first top-level bullet, and its top-level bullets (each with its indented lines). */
+/**
+ * A section's text before its first top-level bullet, and its top-level bullets (each with its indented lines, and the
+ * blank lines between them: a bullet's own paragraphs and code blocks).
+ */
 export function bulletsOf(section: string): { intro: string; bullets: string[] } {
   const lines = section.split("\n");
   const first = lines.findIndex(line => line.startsWith("- "));
   if (first < 0) return { intro: section, bullets: [] };
   const bullets: string[] = [];
-  let rest = "";
+  let rest = "", blanks = "";
   for (const line of lines.slice(first)) {
+    if (!line.trim()) { blanks += "\n"; continue; }
     if (line.startsWith("- ")) bullets.push(line);
-    else if (/^\s/.test(line) && line.trim()) bullets[bullets.length - 1] += `\n${line}`;
-    else rest += `${line}\n`; // a paragraph after the bullets
+    else if (/^\s/.test(line) && !rest) bullets[bullets.length - 1] += `${blanks}\n${line}`;
+    else rest += `${blanks}${line}\n`; // a paragraph after the bullets
+    blanks = "";
   }
   if (rest.trim()) bullets.push(rest.trim());
   return { intro: lines.slice(0, first).join("\n").trim(), bullets };
@@ -59,17 +64,19 @@ interface Topic { when: string; code: boolean; parts: readonly Part[] }
 
 const B = (section: string, more: Omit<Part, "doc" | "section"> = {}): Part => ({ doc: "builder", section, ...more });
 const A = (section: string): Part => ({ doc: "authoring", section });
+/** bot-authoring.md's section on events, split: its bullet on several camel bots in one server is `messages`'. */
+const EVENTS = "How events and your writes fit together";
 
 /** Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts). */
 export const TOPICS = {
   drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options (as, channel, replyTo, forms), preview_data, logs, versions", code: true, parts: [B("How you work")] },
   conversation: { when: "which bot a message means, ask_user and unanswered cards, replies in DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), B("Several bots at once: workers")] },
   module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), B("ctx", { bullets: ["`ctx.log("] })] },
-  messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }] },
+  messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
   replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "A message is", "Forms:", "Build panels", "`files:"] })] },
   ai: { when: "before using ctx.ai, ctx.transcribe, ctx.images or ctx.fetch", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.fetch(", "`ctx.ai(prompt)`", "`ctx.transcribe(", "`ctx.ai({ prompt, images })`", "`ctx.images.generate("] })] },
   agents: { when: "before building a conversation (support, a channel helper) or giving a bot tools: agents", code: true, parts: [B("Agents: conversations with tools")] },
-  storage: { when: "before using ctx.sql or ctx.kv: the API, events as units, SQL rules, limits, errors", code: true, parts: [A("The API"), A("How events and your writes fit together"), A("Rules for your SQL"), A("Limits"), A("Errors")] },
+  storage: { when: "before using ctx.sql or ctx.kv: the API, events as units, SQL rules, limits, errors", code: true, parts: [A("The API"), { doc: "authoring", section: EVENTS, bullets: ["Each handler run", "Messages reach a bot", "**Discord actions are not transactional.**"] }, A("Rules for your SQL"), A("Limits"), A("Errors")] },
   schedules: { when: "before acting later or repeating: schedules, alarms, reminders", code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
   channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [B("ctx", { bullets: ["Threads, channels, history"] }), A("Threads, channels and history")] },
   moderation: { when: "before kicks, bans, timeouts, roles, reactions, member joins or purges", code: true, parts: [A("Moderation, roles, reactions and members")] },

@@ -16,7 +16,8 @@ interface Hit { rule: string; path: string; line: number; text: string }
 const MENTIONS = "The `message` handler answers without checking `event.message.mentionsBot`. In a channel the bot is added to " +
   "it gets every message, not just those for it, so as written it answers (and spends AI on) everything said there. Unless " +
   "that is the point (a filter, a counter), start it with `if (!event.message.mentionsBot) return;` (true for its mention, " +
-  "name or prefix, a reply to it, and a DM) or another explicit condition, and preview a message that isn't for it.";
+  "name or prefix, a reply to it, and a DM) or another explicit condition, and preview a message that isn't for it. A chat " +
+  "bot meant to answer its whole channel skips `event.message.forOtherBot` (another camel bot's message) instead.";
 const KEY_FIX = "Give each table `id INTEGER PRIMARY KEY`, or a key declared NOT NULL (`name TEXT PRIMARY KEY NOT NULL`, " +
   "`PRIMARY KEY (a, b)` with both NOT NULL), or make it WITHOUT ROWID: ctx.sql refuses the table otherwise.";
 const SNOWFLAKE = (column: string) => `Column ${column} is an INTEGER but holds Discord ids, which are past 2^53: stored as ` +
@@ -68,6 +69,27 @@ const CREATE_TABLE = /^\s*create\s+table\b/i;
 function literal(node: ts.Node): { text: string; interpolated: boolean } | undefined {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { text: node.text, interpolated: false };
   if (ts.isTemplateExpression(node)) return { text: node.head.text + node.templateSpans.map(span => `?${span.literal.text}`).join(""), interpolated: true };
+  return undefined;
+}
+
+/**
+ * SQL text written whole, though maybe in pieces: a string literal, string literals joined with `+` (a long statement
+ * split over lines), or a template whose every `${…}` is one; with the literals it is made of. Anything else (a value,
+ * a variable, a call) is not: undefined.
+ */
+function fixedText(node: ts.Expression): { text: string; parts: ts.Node[] } | undefined {
+  node = unwrapped(node);
+  const text = literal(node);
+  if (text && !text.interpolated) return { text: text.text, parts: [node] };
+  if (ts.isTemplateExpression(node)) {
+    const spans = node.templateSpans.map(span => fixedText(span.expression));
+    if (spans.some(span => !span)) return undefined;
+    return { text: node.head.text + node.templateSpans.map((span, i) => spans[i]!.text + span.literal.text).join(""), parts: [node, ...spans.flatMap(span => span!.parts)] };
+  }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = fixedText(node.left), right = fixedText(node.right);
+    return left && right ? { text: left.text + right.text, parts: [node, ...left.parts, ...right.parts] } : undefined;
+  }
   return undefined;
 }
 
@@ -140,10 +162,15 @@ function fileHits(path: string, content: string): Hit[] {
       // ctx.sql.exec / .query, and a transaction's sql.exec / .query.
       if ((method === "exec" || method === "query") && /\bsql$/i.test(receiver) && first) {
         sqlCalls.add(first);
-        const text = literal(first);
-        if (ts.isBinaryExpression(first) && first.operatorToken.kind === ts.SyntaxKind.PlusToken) hit(first, PARAMETERS, "parameters");
-        else if (text?.interpolated) hit(first, PARAMETERS, "parameters");
-        if (text) sqlHits(text.text, (message, rule) => hit(first, message, rule));
+        // Whole SQL text (literals, joined with + or not) is checked as one statement; built from anything else, it's
+        // the parameters warning (2026-10-14 eval: a create table split into "…(" + "id integer …" was flagged).
+        const fixed = fixedText(first);
+        for (const part of fixed?.parts ?? []) sqlCalls.add(part);
+        if (fixed) sqlHits(fixed.text, (message, rule) => hit(first, message, rule));
+        else {
+          const built = unwrapped(first);
+          if (literal(built) || (ts.isBinaryExpression(built) && built.operatorToken.kind === ts.SyntaxKind.PlusToken)) hit(first, PARAMETERS, "parameters");
+        }
       }
       if (method === "set" && /\bkv$/.test(receiver) && first) {
         let start: ts.Expression = first;
@@ -226,9 +253,10 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
     if (/\.(ts|mts|js|mjs)$/.test(path)) hits.push(...fileHits(path, content));
   }
   // The message handler's own body: one that answers, doesn't check mentionsBot, and isn't a filter (deleting, warning,
-  // punishing). One that only records or counts messages answers nothing.
+  // punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers its whole
+  // channel on purpose (bot-authoring.md: a chat bot).
   const handler = handlers.includes("message") ? messageHandler(code) : undefined;
-  if (handler && !/\bmentionsBot\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
+  if (handler && !/\b(mentionsBot|forOtherBot)\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
     hits.unshift({ rule: "mentions", path: handler.path, line: handler.line, text: MENTIONS });
   }
   const grouped = new Map<string, { where: string[]; text: string }>();
