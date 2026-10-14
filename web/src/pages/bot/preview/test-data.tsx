@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/api";
@@ -6,6 +6,7 @@ import { errorText } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { askTestData, testDataKey, testDataQueryKey } from "@/lib/test-data";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,14 +14,21 @@ import { cn } from "@/lib/utils";
  * what a SELECT of yours finds. Reading changes nothing.
  */
 export function TestData({ botId, botName, open, onOpenChange }: { botId: string; botName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const tables = useQuery({ queryKey: ["bots", botId, "preview", "data"], queryFn: () => api.previewData(botId), enabled: open });
+  const client = useQueryClient();
+  const tables = useQuery({ queryKey: testDataKey(botId), queryFn: () => api.previewData(botId), enabled: open });
   const [sql, setSql] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
-  const result = useQuery({ queryKey: ["bots", botId, "preview", "data", asked], queryFn: () => api.queryPreviewData(botId, asked!), enabled: open && !!asked, retry: false });
+  const result = useQuery({ queryKey: testDataQueryKey(botId, asked), queryFn: () => api.queryPreviewData(botId, asked!), enabled: open && !!asked, retry: false });
+  // Each Run reads again, even the same statement: a preview may have changed the data since (#214).
+  const ask = (statement: string) => {
+    const shown = askTestData(client, botId, statement, asked);
+    if (shown) setAsked(shown);
+  };
   const show = (statement: string) => {
     setSql(statement);
-    setAsked(statement);
+    ask(statement);
   };
+  const running = !!asked && result.isFetching;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[760px]">
@@ -48,15 +56,15 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (sql.trim()) setAsked(sql.trim());
+            ask(sql);
           }}
         >
           <Textarea aria-label="A SELECT to run on the test data" value={sql} onChange={(event) => setSql(event.target.value)} rows={2} placeholder="select * from notes limit 10" className="font-mono text-[13px]" />
-          <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>Run</Button>
+          <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>{running ? "Running…" : "Run"}</Button>
         </form>
         {result.error ? <p role="alert" className="text-sm text-destructive">{errorText(result.error)}</p> : null}
         {result.data ? (
-          <div className="overflow-x-auto rounded-md border border-input">
+          <div className={cn("overflow-x-auto rounded-md border border-input", running && "opacity-60")} aria-busy={running}>
             <table className="w-full text-left text-xs" aria-label="Rows">
               <thead className="bg-dc-embed">
                 <tr>{result.data.columns.map((column) => <th key={column} className="px-2 py-1.5 font-semibold whitespace-nowrap">{column}</th>)}</tr>
