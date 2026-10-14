@@ -16,7 +16,7 @@ const scrollsInside = (page: Page, name: string) =>
 test("phone: no sideways page scroll on any tab, charts fit, tables scroll in their own box", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=team");
   // The tabs share the width.
-  for (const name of ["Growth", "Usage", "Support", "Health"]) await expect(page.getByRole("tab", { name })).toBeVisible();
+  for (const name of ["Growth", "Usage", "Support", "Health", "Triage"]) await expect(page.getByRole("tab", { name })).toBeVisible();
   await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   await expect(page.getByRole("img", { name: /in 90 days$/ })).toBeVisible();
   // The activity card's switch and four ranges wrap under its title.
@@ -77,4 +77,14 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   await expect(page.getByRole("table", { name: "Top spenders" }).getByRole("row").nth(1)).toBeVisible();
   expect(await scrollsInside(page, "Top spenders")).toBe(true);
   expect(await noSidewaysScroll(page)).toBe(true);
+
+  // Triage: its tables in their own box, a row opened within the screen.
+  await page.getByRole("tab", { name: "Triage" }).click();
+  const filed = page.getByRole("table", { name: "Problems with an issue" });
+  await filed.getByRole("row", { name: /Bot events failing/ }).getByRole("button", { expanded: false }).click();
+  await expect(filed.getByRole("heading", { name: "What is wrong" })).toBeVisible();
+  expect(await scrollsInside(page, "Problems with an issue")).toBe(true);
+  expect(await noSidewaysScroll(page)).toBe(true);
+  const body = (await filed.getByRole("heading", { name: "What is wrong" }).boundingBox())!;
+  expect(body.x + body.width).toBeLessThanOrEqual(390);
 });

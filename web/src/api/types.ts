@@ -228,6 +228,74 @@ export const opsBlockersSchema = z.object({ rows: z.array(opsBlockerSchema), day
 export type OpsBlockers = z.infer<typeof opsBlockersSchema>;
 /** `blockers` with `parts=days`: the days alone, for the chart. */
 export const opsBlockerDaysSchema = z.object({ days: z.array(opsBlockerDaySchema) });
+/**
+ * The alert-triage agent's view (`triage`, src/ops/triage.ts): issues are problems, the watcher's findings their
+ * occurrences. `summary` is its mode (dry-run: nothing reaches GitHub, and its issues have no numbers; on; off; or
+ * `off_on_this_node` with a `note`, and nothing else), its last tick, its breaker and its issues. `rows`: each problem
+ * with an occurrence open or resolved within the recurrence window, its issue (null: none) and what the agent will do
+ * next; `others`: feature and report themes (with how many people asked) and issues whose findings are gone. Titles,
+ * labels, status notes and next steps are the agent's, written from people's reports and bots' errors: data to show,
+ * as text, never markup. Fields past the first release's are optional.
+ */
+export const opsTriageIssueSchema = z.object({
+  state: z.string(), number: z.number().nullable(), url: z.string().nullable(), title: z.string().nullable(), labels: z.array(z.string()), recurrences: z.number().optional(),
+  opened_at: at, commented_at: at.optional(), closed_at: at.optional(),
+  /** "a person" when someone closed it on GitHub, with GitHub's reason; a label a person put on it to say it is by design. */
+  closed_by: z.string().nullable().optional(), close_reason: z.string().nullable().optional(), held_label: z.string().nullable().optional(),
+  /** A theme's: by-design, shipped in #PR, bug or unknown; the files that say so, and a line on why. */
+  status: z.string().nullable().optional(), status_paths: z.array(z.string()).optional(), status_note: z.string().nullable().optional(),
+});
+export type OpsTriageIssue = z.infer<typeof opsTriageIssueSchema>;
+export const opsTriageRowSchema = z.object({
+  key: z.string(), class: z.string(), check: z.string(), severity: z.string(), open: z.number(), affected: z.number(), occurrences: z.number(),
+  oldest_open: at, last_seen: at.optional(), undrafted: z.number(), issue: opsTriageIssueSchema.nullable(), next: z.string(),
+});
+export type OpsTriageRow = z.infer<typeof opsTriageRowSchema>;
+export const opsTriageOtherSchema = z.object({
+  key: z.string(), class: z.string(), requesters: z.number().nullable().optional(), requester_note: z.boolean().optional(), issue: opsTriageIssueSchema.nullable(), next: z.string(),
+  /** Live: a theme filed in the dry run only, its would-be title. */
+  dry_run_title: z.string().optional(),
+});
+export type OpsTriageOther = z.infer<typeof opsTriageOtherSchema>;
+export const opsTriageSchema = z.object({
+  summary: z.object({
+    mode: z.string(), note: z.string().optional(), repo: z.string().optional(), digest: z.string().optional(), ticked_at: at.optional(), spend_day: z.string().nullable().optional(),
+    breaker: z.union([z.literal("closed"), z.object({ open_until: z.string(), github_failures: z.number() })]).optional(),
+    open_issues: z.number().optional(), issues: z.number().optional(), pending: z.number().optional(), dry_run_open: z.number().nullable().optional(), labels_missing: z.array(z.string()).optional(),
+  }),
+  rows: z.array(opsTriageRowSchema), others: z.array(opsTriageOtherSchema),
+});
+export type OpsTriage = z.infer<typeof opsTriageSchema>;
+/**
+ * One problem or theme in full (`triage_problem`): its triage row's counts and next step, its issue as the agent last
+ * wrote it (`body`: Markdown, secrets removed; shown as text, never as HTML), its occurrences (never a draft's text),
+ * the watcher's findings behind them, the errors of the sources its check is about over `error_hours`, and for a
+ * theme the reports of the people who asked (the record keeps who, not which report: their other reports of those days
+ * are there too).
+ */
+export const opsTriageProblemSchema = z.object({
+  key: z.string(), mode: z.string(), class: z.string().nullable(), check: z.string().nullable(), open: z.number().nullable(), affected: z.number().nullable(),
+  occurrence_count: z.number().nullable(), oldest_open: at, requesters: z.number().nullable(), next: z.string().nullable(),
+  issue: z.object({
+    number: z.number().nullable(), url: z.string().nullable(), state: z.string(), labels: z.array(z.string()), severity: z.string().nullable(), recurrences: z.number(),
+    opened_at: at, updated_at: at, commented_at: at, closed_at: at, requesters: z.number(), status: z.string().nullable(), status_pr: z.number().nullable(),
+    status_paths: z.array(z.string()), status_note: z.string().nullable(), closed_by: z.string().nullable(), close_reason: z.string().nullable(), held_label: z.string().nullable(),
+    title: z.string().nullable(), body: z.string().nullable(),
+  }).nullable(),
+  occurrences: z.array(z.object({
+    finding: z.string(), check: z.string(), class: z.string(), severity: z.string(), source: z.string(), bot: z.string().nullable(), bot_name: z.string().nullable(), owner: z.string().nullable(),
+    summary: z.string(), first_seen: at, opened_at: at, last_seen: at, resolved_at: at, count: z.number(), drafted: z.boolean(),
+  })),
+  findings: z.array(opsFindingSchema), reports: z.array(opsReportSchema),
+  errors: z.array(z.object({
+    source: z.string(), subject: z.string().nullable(), name: z.string().nullable(), kind: z.string().nullable(), reason: z.string().nullable(), count: z.number(), users: z.number().nullable(),
+    last_at: at, error: z.string().nullable(),
+  })),
+  error_hours: z.number().nullable(),
+});
+export type OpsTriageProblem = z.infer<typeof opsTriageProblemSchema>;
+export type OpsTriageOccurrence = OpsTriageProblem["occurrences"][number];
+export type OpsTriageError = OpsTriageProblem["errors"][number];
 
 export const guildSchema = z.object({
   id: z.string(),

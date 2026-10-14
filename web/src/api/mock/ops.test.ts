@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { opsBlockersSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema } from "../types";
+import { opsBlockersSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
 
 // The mock's person on the team (`?mockOps=team`), read when the module loads.
 vi.stubGlobal("window", { location: { search: "?mockOps=team" } });
@@ -74,4 +74,23 @@ it("answers blockers and reports as the tools do: outside people only, each wind
   const reports = (await ops.reports(7)).map((report) => opsReportSchema.parse(report));
   expect(reports.some((report) => team.has(report.user_id ?? ""))).toBe(true);
   expect((await ops.reports(30)).length).toBeGreaterThan(reports.length);
+});
+
+it("answers triage and triage_problem as the tools do: problems with and without issues, themes, each opened by its key or number", async () => {
+  const triage = opsTriageSchema.parse(await ops.triage());
+  expect(triage.summary.mode).toBe("on");
+  expect(triage.rows.filter((row) => row.issue).length).toBe(4);
+  expect(triage.rows.filter((row) => !row.issue).length).toBe(4);
+  expect(triage.others.map((row) => row.key)).toEqual(["feature:copy-bot-to-server", "report:token-refused", "feature:dark-mode"]);
+  expect(triage.summary.open_issues).toBe([...triage.rows, ...triage.others].filter((row) => row.issue?.state === "open").length);
+  for (const row of [...triage.rows, ...triage.others]) {
+    const problem = opsTriageProblemSchema.parse(await ops.triageProblem(row.key));
+    expect([problem.key, problem.next]).toEqual([row.key, row.next]);
+    if ("open" in row) expect([problem.open, problem.occurrences.filter((entry) => !entry.resolved_at).length]).toEqual([row.open, row.open]);
+  }
+  // A theme's requesters' reports: everything they sent in those days, the other report of one of them too.
+  const theme = await ops.triageProblem("feature:copy-bot-to-server");
+  expect(theme.reports.map((report) => report.user_name).sort()).toEqual(["kit", "mira"]);
+  expect((await ops.triageProblem("#41")).key).toBe("bot_failures:handler");
+  await expect(ops.triageProblem("nothing:here")).rejects.toMatchObject({ status: 404 });
 });

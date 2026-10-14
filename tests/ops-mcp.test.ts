@@ -847,6 +847,9 @@ test("triage: the agent's status, every problem with its issue and what it will 
     ["user_fault", 1, 1, 41, "open", "https://github.com/qaml-ai/camel-bots/issues/41", ["triage", "user-code"]]);
   assert.match(handler.issue.title, /^Bots fail in their handlers \(token \[[a-z ]+\]\)$/);
   assert.equal(typeof handler.next, "string");
+  // When one of its occurrences was last seen: the dashboard's Last seen.
+  assert.equal(typeof handler.last_seen, "string");
+  assert.ok(Date.parse(handler.last_seen) >= Date.parse(handler.oldest_open), JSON.stringify(handler));
   const alarm = answer.rows.find((row: any) => row.key === "alarm:bots-5xx");
   assert.deepEqual([alarm.class, alarm.open, alarm.issue, alarm.next], ["platform_fault", 1, null, "upsert_issue: it has no issue yet"]);
   // The theme, with how many asked and what it waits for; the issue closed long ago is in neither list.

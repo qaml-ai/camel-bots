@@ -73,6 +73,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("region", { name: "Bot profiler" }).getByRole("meter")).toBeVisible();
     await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem")).toHaveCount(3);
     await page.screenshot({ path: `${DIR}/12-ops-health-${width}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("tab", { name: "Triage" }).click();
+    await page.getByRole("table", { name: "Problems with an issue" }).getByRole("row", { name: /Bot events failing/ }).getByRole("button", { expanded: false }).click();
+    await expect(page.getByRole("heading", { name: "What is wrong" })).toBeVisible();
+    await page.screenshot({ path: `${DIR}/12b-ops-triage-${width}.png`, fullPage: true, animations: "disabled" });
     // Just after a release: before the profiler's first rounds and the servers' first count, the cards say so.
     await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
     await expect(page.getByRole("region", { name: "Largest servers" }).getByText(/^Shows after the next count/)).toBeVisible();

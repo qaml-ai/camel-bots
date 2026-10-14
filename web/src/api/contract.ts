@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsUser,
+  OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
@@ -176,5 +176,9 @@ export interface Api {
     blockers(days: number): Promise<OpsBlockers>;
     /** The same days' counts alone, for a chart (`blockers?parts=days`): no people, no bots. */
     blockerDays(days: number): Promise<OpsBlockerDay[]>;
+    /** The alert-triage agent's view: its state, each problem with its issue and next step, and the themes (`summary.mode` off_on_this_node where it is off). */
+    triage(): Promise<OpsTriage>;
+    /** One problem or theme in full, by its key: its issue as last written, occurrences, findings, errors and the requesters' reports. 404 triage_off where it is off. */
+    triageProblem(key: string): Promise<OpsTriageProblem>;
   };
 }

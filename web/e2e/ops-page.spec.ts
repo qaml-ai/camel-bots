@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The team's dashboard (/ops): four tabs, each in the address. The team sees the figures; anyone else sees no data;
+ * The team's dashboard (/ops): five tabs, each in the address. The team sees the figures; anyone else sees no data;
  * signed out, a way to sign in.
  */
 
@@ -342,7 +342,7 @@ test("Support in a busy week: the 10 most serious first, then Show all; what the
 
 test("Support's tab is in the address and the history, between Usage and Health", async ({ page }) => {
   await page.goto(TEAM);
-  await expect(page.getByRole("tab")).toHaveText(["Growth", "Usage", "Support", "Health"]);
+  await expect(page.getByRole("tab")).toHaveText(["Growth", "Usage", "Support", "Health", "Triage"]);
   await page.getByRole("tab", { name: "Usage" }).click();
   await page.getByRole("tab", { name: "Support" }).click();
   await expect(page).toHaveURL(/tab=support/);
@@ -471,6 +471,121 @@ test("Health's spend just after the release, and on a server without it: calm, t
     await expect(card(page, name).getByRole("alert")).toHaveCount(0);
   }
   await expect(page.getByRole("region", { name: "Spend figures" }).getByText("Shows once the server is updated")).toHaveCount(4);
+});
+
+test("Triage: the agent's state, each problem with its issue and next step, those without one apart, and the themes", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=triage`);
+  await expect(page.getByRole("tab", { name: "Triage" })).toHaveAttribute("aria-selected", "true");
+  const now = page.getByRole("region", { name: "The triage agent now" });
+  for (const text of ["Live", "qaml-ai/camel-bots", "Emailed", "6m ago", "Closed", "Writes go through", "of 7 filed"]) await expect(now.getByText(text, { exact: true })).toBeVisible();
+  await expect(now.getByText("Open issues").locator("..")).toContainText("6");
+
+  // Problems with an issue: linked to GitHub, where each stands, and what the agent will do.
+  const filed = page.getByRole("table", { name: "Problems with an issue" });
+  await expect(filed.getByRole("row")).toHaveCount(5);
+  await expect(card(page, "Problems with an issue").getByText(/^3\s*open · 1 closed$/)).toBeVisible();
+  const issue = filed.getByRole("link", { name: "#41 Bots fail in their handlers: reading the guild in a DM" });
+  await expect(issue).toHaveAttribute("href", "https://github.com/qaml-ai/camel-bots/issues/41");
+  await expect(issue).toHaveAttribute("target", "_blank");
+  const handler = filed.getByRole("row", { name: /Bot events failing/ });
+  await expect(handler).toContainText("user fault");
+  await expect(handler).toContainText("user-code");
+  await expect(handler.getByRole("cell").nth(3)).toHaveText("2");
+  await expect(handler.getByRole("cell").nth(4)).toHaveText("2");
+  await expect(handler).toContainText("its list keeps itself up to date");
+  // A person's by-design label holds it; a person closed another; a critical one the agent will comment on.
+  await expect(filed.getByRole("row", { name: /Own app needs a fix/ })).toContainText("Held: by-design");
+  await expect(filed.getByRole("row", { name: /camel-builder tool errors/ })).toContainText("Closed by a person");
+  const critical = filed.getByRole("row", { name: /Server errors/ });
+  await expect(critical).toContainText("critical");
+  await expect(critical).toContainText("Comment");
+  await expect(critical).toContainText("it materially changed");
+
+  // Those without an issue: one closed line, opened to the agent's reasons.
+  await expect(page.getByRole("table", { name: "Problems without an issue" })).toBeHidden();
+  await page.getByText("4 problems without an issue").click();
+  const unfiled = page.getByRole("table", { name: "Problems without an issue" });
+  await expect(unfiled.getByRole("row")).toHaveCount(5);
+  await expect(unfiled.getByRole("row", { name: /Own app can't connect/ })).toContainText("Draft replies");
+  await expect(unfiled.getByRole("row", { name: /Alarm: bots-5xx/ })).toContainText("a brief alarm, over by itself");
+
+  // The themes: how many asked, what the agent found in the code, and what it does next.
+  const themes = page.getByRole("table", { name: "Feature requests and report themes" });
+  await expect(themes.getByRole("row")).toHaveCount(4);
+  const copy = themes.getByRole("row", { name: /Feature: copy bot to server/ });
+  await expect(copy.getByRole("cell").nth(2)).toHaveText("2");
+  await expect(copy).toContainText("shipped in #180");
+  await expect(copy).toContainText("Note for requesters");
+  await expect(themes.getByRole("row", { name: /Report: token refused/ })).toContainText("by-design");
+  await expect(themes.getByRole("row", { name: /Feature: dark mode/ })).toContainText("Check the code");
+  // Read-only: nothing on the tab closes, labels, comments on or reopens an issue.
+  await expect(page.getByRole("tabpanel").getByRole("button", { name: /close|label|comment|reopen|file/i })).toHaveCount(0);
+});
+
+test("Triage: a row opens to its issue as last written, its occurrences, findings and errors; a theme's to its requesters' reports", async ({ page }) => {
+  await page.goto(`${TEAM}&tab=triage`);
+  const filed = page.getByRole("table", { name: "Problems with an issue" });
+  await filed.getByRole("row", { name: /Bot events failing/ }).getByRole("button", { expanded: false }).click();
+  const issue = filed.getByRole("region", { name: "Issue" });
+  await expect(issue.getByRole("link", { name: /#41 Bots fail in their handlers/ })).toHaveAttribute("href", "https://github.com/qaml-ai/camel-bots/issues/41");
+  // The agent's Markdown as elements: headings, code, a link; anything like HTML stays text.
+  await expect(issue.getByRole("heading", { name: "What is wrong" })).toBeVisible();
+  await expect(issue.locator("code", { hasText: "ctx.guild" })).toBeVisible();
+  await expect(issue.getByRole("link", { name: "the bot guide" })).toHaveAttribute("href", /docs\/bot-authoring\.md$/);
+  await expect(issue.getByText("One bot's error quoted <img src=x onerror=alert(1)> from its reply.")).toBeVisible();
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+  await expect(filed.getByRole("region", { name: "Next" })).toContainText("its list keeps itself up to date");
+  // Its occurrences, open first; the findings behind them; the errors of its bots.
+  const occurrences = filed.getByRole("list", { name: "Occurrences" }).getByRole("listitem");
+  await expect(occurrences).toHaveCount(3);
+  await expect(occurrences.first()).toContainText("12 of 80 events failed");
+  await expect(occurrences.nth(1)).toContainText("a draft reply for its owner is kept");
+  await expect(occurrences.last()).toContainText("Fixed");
+  await expect(filed.getByRole("list", { name: "Findings" }).getByRole("listitem")).toHaveCount(3);
+  const errors = filed.getByRole("region", { name: "Matching errors" });
+  await expect(errors).toContainText("in the last 48 hours");
+  await expect(errors.getByRole("listitem")).toHaveCount(2);
+  await expect(errors.getByRole("listitem").first()).toContainText("TypeError: Cannot read properties of undefined");
+  // Opened rows stay open while another tab is.
+  await page.getByRole("tab", { name: "Health" }).click();
+  await page.getByRole("tab", { name: "Triage" }).click();
+  await expect(filed.getByRole("region", { name: "Issue" })).toBeVisible();
+
+  // A theme: its status and the reports of the people who asked, their other reports of that week too.
+  const themes = page.getByRole("table", { name: "Feature requests and report themes" });
+  await themes.getByRole("row", { name: /Feature: copy bot to server/ }).getByRole("button", { expanded: false }).click();
+  await expect(themes.getByRole("region", { name: "Issue" })).toContainText("Status: shipped in #180");
+  await expect(themes.getByRole("region", { name: "Issue" })).toContainText("2 people asked");
+  const reports = themes.getByRole("region", { name: "What the requesters reported" });
+  await expect(reports).toContainText("may include a requester's other reports from that week");
+  await expect(reports.getByRole("listitem")).toHaveCount(2);
+  await expect(reports).toContainText("Wants a way to copy a bot into a second server");
+  await expect(reports).toContainText("A command in their bot fails");
+  // A requester's name opens their row in Usage.
+  await reports.getByRole("button", { name: "mira" }).click();
+  await expect(page.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Triage in the dry run, off on this node, and on a server without it: calm, true notes; never a failure", async ({ page }) => {
+  await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=triage");
+  await expect(page.getByRole("region", { name: "The triage agent now" }).getByText("Dry run", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Dry run: these are the issues it would have filed/)).toBeVisible();
+  const filed = page.getByRole("table", { name: "Problems with an issue" });
+  await expect(filed.getByText("Bots fail in their handlers: reading the guild in a DM")).toBeVisible();
+  await expect(filed.getByRole("link")).toHaveCount(0);
+
+  await page.goto("/ops?mock=seeded&fast&mockOps=triage-off&tab=triage");
+  for (const name of ["Problems with an issue", "Feature requests and report themes"]) {
+    await expect(card(page, name).getByText(/^The alert-triage agent is off on this node/)).toBeVisible();
+    await expect(card(page, name).getByRole("table")).toHaveCount(0);
+  }
+  await expect(page.getByRole("region", { name: "The triage agent now" })).toHaveCount(0);
+
+  await page.goto("/ops?mock=seeded&fast&mockOps=old&tab=triage");
+  for (const name of ["Problems with an issue", "Feature requests and report themes"]) {
+    await expect(card(page, name).getByText(/^Shows once the server is updated/)).toBeVisible();
+    await expect(card(page, name).getByRole("alert")).toHaveCount(0);
+  }
 });
 
 test("the team reaches it from the account menu; nobody else sees it there", async ({ page }) => {

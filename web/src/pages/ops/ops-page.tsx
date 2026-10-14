@@ -15,14 +15,15 @@ import { NotAllowed } from "./not-allowed";
 import { FOCUS, OPS_OPTIONS, opsKey } from "./parts";
 import { SPEND_VIEW, type SpendView } from "./spend-section";
 import { SUPPORT_VIEW, SupportTab, type SupportView } from "./support-tab";
+import { TRIAGE_VIEW, TriageTab, type TriageView } from "./triage-tab";
 import { USAGE_VIEW, UsageTab, type UsageView } from "./usage-tab";
 
 /**
  * The team's dashboard (`/ops`): how camelBots is used, and how it is doing, from the same rows as /ops/mcp's tools
  * (GET /api/ops/:tool), for the team only (OPS_MCP_USERS). Not in the app's navigation: its address, or the account
- * menu for the team. Outside users are everyone but the team's accounts. Four tabs, each in the address (`?tab=`) so
- * it can be linked: Growth (the default), Usage, Support and Health. A tab reads its tools when it opens; the header's
- * accounts, bots and health are read for every tab.
+ * menu for the team. Outside users are everyone but the team's accounts. Five tabs, each in the address (`?tab=`) so
+ * it can be linked: Growth (the default), Usage, Support, Health and Triage (the alert-triage agent's issues). A tab
+ * reads its tools when it opens; the header's accounts, bots and health are read for every tab.
  */
 
 export const OPS_TABS = [
@@ -30,6 +31,7 @@ export const OPS_TABS = [
   { value: "usage", label: "Usage" },
   { value: "support", label: "Support" },
   { value: "health", label: "Health" },
+  { value: "triage", label: "Triage" },
 ] as const;
 export type OpsTab = (typeof OPS_TABS)[number]["value"];
 
@@ -48,6 +50,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
   const [usageView, setUsageView] = useState<UsageView>(USAGE_VIEW);
   const [spendView, setSpendView] = useState<SpendView>(SPEND_VIEW);
   const [supportView, setSupportView] = useState<SupportView>(SUPPORT_VIEW);
+  const [triageView, setTriageView] = useState<TriageView>(TRIAGE_VIEW);
   const [users, bots, health] = useQueries({
     queries: [
       { queryKey: opsKey("users"), queryFn: () => api.ops.users(), ...OPS_OPTIONS },
@@ -163,6 +166,9 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
         </TabsContent>
         <TabsContent value="health" className={cn("rounded-md", FOCUS)}>
           <HealthTab health={health} spendView={spendView} setSpendView={setSpendView} onPerson={showPerson} onBot={showBot} />
+        </TabsContent>
+        <TabsContent value="triage" className={cn("rounded-md", FOCUS)}>
+          <TriageTab view={triageView} setView={setTriageView} onPerson={showPerson} />
         </TabsContent>
       </Tabs>
     </main>

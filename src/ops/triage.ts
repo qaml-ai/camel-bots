@@ -299,6 +299,8 @@ interface IssueRow {
 /** A problem as its occurrences stand now (within the recurrence window). */
 interface Problem {
   key: string; class: string; check: string; open: number; affected: number; total: number; critical: boolean; oldest_open: Date | null;
+  /** When any of its occurrences was last seen. */
+  last_seen: Date | null;
   /** When the newest of its open occurrences opened: one after a person's close is the problem anew (held). */
   latest_open: Date | null;
   /** Every occurrence resolved, and for the grace period (a product signal's is longer: quietMinutes). */
@@ -633,7 +635,7 @@ export class Triage {
         count(distinct coalesce(bot, finding)) filter (where resolved_at is null)::int as affected, count(*)::int as total,
         coalesce(bool_or(severity = 'critical') filter (where resolved_at is null), false) as critical,
         min(opened_at) filter (where resolved_at is null) as oldest_open, max(opened_at) filter (where resolved_at is null) as latest_open,
-        case when bool_and(resolved_at is not null) then max(resolved_at) end as quiet_since,
+        max(last_seen) as last_seen, case when bool_and(resolved_at is not null) then max(resolved_at) end as quiet_since,
         coalesce(min(opened_at) filter (where resolved_at is null) < now() - make_interval(hours => $2), false) as aged,
         count(*) filter (where resolved_at is null and draft is null)::int as undrafted,
         (select coalesce(array_agg(e.at order by e.at), '{}') from triage_alarm_events e join triage_occurrences a using (finding)
@@ -1303,7 +1305,7 @@ export class Triage {
         : problem.open ? (problem.undrafted ? "draft_reply for each occurrence without one: below the line for an issue" : "nothing: below the line for an issue, drafts written") : "nothing: resolved";
       return {
         key: problem.key, class: problem.class, check: problem.check, severity: problem.critical ? "critical" : "warn", open: problem.open, affected: problem.affected, occurrences: problem.total,
-        oldest_open: problem.oldest_open, undrafted: problem.class === "user_fault" ? problem.undrafted : 0, issue: shown(issue) ?? null, next,
+        oldest_open: problem.oldest_open, last_seen: problem.last_seen, undrafted: problem.class === "user_fault" ? problem.undrafted : 0, issue: shown(issue) ?? null, next,
       };
     });
     // What is left has no occurrence in the window: feature themes and reports, and issues whose findings are long gone.
