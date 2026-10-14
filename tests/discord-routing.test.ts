@@ -134,10 +134,92 @@ test("a bare @mention of the shared app goes to the channel's only bot, or the g
   const d = await directory();
   const mention = (channel: string) => message(`<@${APP_USER}> hi`, { channel_id: channel, mentions: [{ id: APP_USER, username: "camel", bot: true }] });
   assert.deepEqual(bots(await routeMessage(d, APP_USER, mention(GENERAL))), ["mochi1*"]);
-  // Two bots in the guild, none bound here: ambiguous, so nobody.
-  assert.deepEqual(await routeMessage(d, APP_USER, mention(OTHER)), []);
+  // Two bots in the guild, none bound here, neither has spoken here: the first added to the server.
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, mention(OTHER))), ["mochi1*"]);
   await d.unbind("rex1", GUILD);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, mention(OTHER))), ["mochi1*"]);
+});
+
+const mentionIn = (channel: string, text = "hi", extra: Partial<RawMessage> = {}) =>
+  message(`<@${APP_USER}> ${text}`, { channel_id: channel, mentions: [{ id: APP_USER, username: "camel", bot: true }], ...extra });
+/** Each event as `bot`, `bot*` (mentionsBot) or `bot-` (forOtherBot). */
+const marks = (events: Array<{ bot: string; message: { mentionsBot: boolean; forOtherBot?: true } }>) =>
+  events.map((e) => `${e.bot}${e.message.mentionsBot ? "*" : e.message.forOtherBot ? "-" : ""}`).sort();
+
+test("several bots in one channel: a message is for one of them, the others see it as another bot's", async () => {
+  const d = await directory();
+  await d.bind("rex1", GUILD, [GENERAL]);
+  // Nobody's: both see it, neither marked.
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("hello all", { channel_id: GENERAL }))), ["mochi1", "rex1"]);
+  // Named, with or without the mention first, or by prefix: that bot's.
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("rex, sit", { channel_id: GENERAL }))), ["mochi1-", "rex1*"]);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL, "rex sit"))), ["mochi1-", "rex1*"]);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("m!roll", { channel_id: GENERAL }))), ["mochi1*", "rex1-"]);
+  // A reply pings the app user too: it stays the replied-to bot's.
+  const sent = snowflake();
+  await d.recordSent("rex1", GENERAL, sent);
+  const reply = mentionIn(GENERAL, "good dog", { message_reference: { message_id: sent } });
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, reply)), ["mochi1-", "rex1*"]);
+  // A bare mention: the last of them to speak in the channel (rex, just now)...
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL))), ["mochi1-", "rex1*"]);
+  await d.recordSent("mochi1", GENERAL, snowflake());
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL))), ["mochi1*", "rex1-"]);
+  // ...what they said elsewhere doesn't count...
+  await d.recordSent("rex1", GAMES, snowflake());
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL))), ["mochi1*", "rex1-"]);
+  // ...and in a channel neither has spoken in, the first added to the server.
+  const fresh = new MemoryBotDirectory();
+  await fresh.upsertBot({ id: "mochi1", name: "mochi" });
+  await fresh.upsertBot({ id: "rex1", name: "rex" });
+  await fresh.bind("rex1", GUILD, [GENERAL]);
+  await fresh.bind("mochi1", GUILD, [GENERAL]);
+  assert.deepEqual(marks(await routeMessage(fresh, APP_USER, mentionIn(GENERAL))), ["mochi1-", "rex1*"]);
+});
+
+test("a message naming another bot isn't the channel's bot's, even with an @mention", async () => {
+  const d = await directory();
+  // mochi alone is bound to #general; rex is named there: rex's, and mochi sees it as another bot's.
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL, "rex sit"))), ["mochi1-", "rex1*"]);
+  // Replying to rex's message in #general (which pings the app): rex's, not mochi's too.
+  const sent = snowflake();
+  await d.recordSent("rex1", GENERAL, sent);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(GENERAL, "thanks", { message_reference: { message_id: sent } }))), ["mochi1-", "rex1*"]);
+});
+
+test("a bare mention in a thread: the last to speak in it or its parent channel", async () => {
+  const fake = await new FakeRest().start();
+  const THREAD = "250000000000000009";
+  try {
+    const threads = new ThreadMap({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }) });
+    fake.handler = (r) => (r.path === `/channels/${THREAD}` ? { body: { id: THREAD, type: 11, parent_id: GAMES } } : undefined);
+    const d = await directory();
+    await d.bind("mochi1", GUILD, [GAMES]);
+    // Both bound to #games; rex spoke there last.
+    await d.recordSent("mochi1", GAMES, snowflake());
+    await d.recordSent("rex1", GAMES, snowflake());
+    assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(THREAD), threads)), ["mochi1-", "rex1*"]);
+    await d.recordSent("mochi1", THREAD, snowflake());
+    assert.deepEqual(marks(await routeMessage(d, APP_USER, mentionIn(THREAD), threads)), ["mochi1*", "rex1-"]);
+  } finally {
+    await fake.stop();
+  }
+});
+
+test("one bot in a server: its events are as they were (no forOtherBot)", async () => {
+  const d = new MemoryBotDirectory();
+  await d.upsertBot({ id: "mochi1", name: "mochi", prefix: "m!" });
+  await d.bind("mochi1", GUILD, [GENERAL]);
+  for (const [msg, want] of [
+    [message("hello all", { channel_id: GENERAL }), ["mochi1"]],
+    [mentionIn(GENERAL), ["mochi1*"]],
+    [mentionIn(OTHER), ["mochi1*"]],
+    [message("mochi, hi"), ["mochi1*"]],
+    [message("hello all"), []],
+  ] as const) {
+    const events = await routeMessage(d, APP_USER, msg);
+    assert.deepEqual(marks(events), want);
+    for (const e of events) assert.equal("forOtherBot" in e.message, false);
+  }
 });
 
 test("a bot whose released code has no message handler gets no messages; one whose handlers aren't known gets them as before", async () => {
@@ -152,9 +234,9 @@ test("a bot whose released code has no message handler gets no messages; one who
   const sent = snowflake();
   await d.recordSent("rex1", GAMES, sent);
   assert.deepEqual(await routeMessage(d, APP_USER, message("good dog", { channel_id: GAMES, message_reference: { message_id: sent } })), []);
-  // Still counted for who a bare mention is for: two bots bound in #general, so nobody (as before).
+  // Nor is a bare mention its: rex can't answer one, so in #general it is mochi's.
   const mention = message(`<@${APP_USER}> hi`, { channel_id: GENERAL, mentions: [{ id: APP_USER, username: "camel", bot: true }] });
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, mention)), ["mochi1"]);
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, mention)), ["mochi1*"]);
   // A version made before handlers were kept: every message, as before.
   d.setHandlers("rex1", null);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hello all", { channel_id: GAMES }))), ["rex1"]);

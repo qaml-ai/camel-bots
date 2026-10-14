@@ -4,7 +4,9 @@
  * - every bot bound to its channel (a thread counts as its parent channel, see threads.ts);
  * - a bot it addresses: its prefix or its name at the start (`m!roll`, `mochi, roll a die`, `Mochi roll`, also after an
  *   @mention), or a reply to a message that bot sent;
- * - for a bare @mention of the shared app user, the channel's only bound bot, or else the guild's only bot.
+ * - for a bare @mention of the shared app user (no bot named, no reply), one bot (`mentionedBot`).
+ * `mentionsBot` is true for the bot it addresses or a bare mention is for, and only for it: the others that see it (its
+ * channel's) get `forOtherBot` instead, so several bots in one channel can each answer only what is theirs.
  * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
  * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks are
  * ignored, so bots can't loop each other.
@@ -16,7 +18,7 @@
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
-import type { BotDirectory, BotProfile } from "./directory.ts";
+import type { BotDirectory, BotProfile, GuildBot } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -70,9 +72,25 @@ export function attachmentsOf(message: Pick<RawMessage, "flags" | "attachments">
 }
 
 /** The event's `message`. */
-function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined): MessageEvent["message"] {
+function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined, forOtherBot = false): MessageEvent["message"] {
   const attachments = attachmentsOf(message);
-  return { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) };
+  return {
+    id: message.id, content: message.content, mentionsBot, ...(forOtherBot ? { forOtherBot: true as const } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}),
+  };
+}
+
+/**
+ * Who a bare @mention of the shared app in a guild is for (no bot named, no reply: all bots are one Discord user): of
+ * the bots that answer messages, those bound to its channel, else all the guild's. One alone is it; of several, the last
+ * to send a message in the channel (or a thread's parent), else the first added to the server.
+ */
+async function mentionedBot(directory: BotDirectory, guild: Snowflake, channels: Snowflake[], bots: GuildBot[], bound: (bot: GuildBot) => boolean): Promise<string | null> {
+  const hearing = bots.filter(hearsMessages);
+  const inChannel = hearing.filter(bound);
+  const candidates = inChannel.length ? inChannel : hearing;
+  if (candidates.length < 2) return candidates[0]?.bot.id ?? null;
+  return directory.mentionedBot(guild, channels, candidates.map(({ bot }) => bot.id));
 }
 
 /**
@@ -96,14 +114,14 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   if (message.author.bot || message.webhook_id) return [];
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
-  const event = (bot: string, mentionsBot: boolean): MessageEvent => ({
+  const event = (bot: string, mentionsBot: boolean, forOtherBot = false): MessageEvent => ({
     kind: "message",
     bot,
     guild: message.guild_id ?? null,
     channel: message.channel_id,
     user: { id: message.author.id, name: displayName(message.author, message.member) },
     at: snowflakeTime(message.id),
-    message: messageOf(message, mentionsBot, replyTo),
+    message: messageOf(message, mentionsBot, replyTo, forOtherBot),
   });
 
   if (!message.guild_id) {
@@ -112,7 +130,6 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   }
 
   const bots = await directory.guildBots(message.guild_id);
-  // Every bot counts for who is bound or alone (a mention's bot), but only one that answers messages gets an event.
   if (!bots.some(hearsMessages)) return [];
   const appMentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
@@ -120,14 +137,16 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   const direct = bots.some((b) => b.channels.includes(message.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(message.channel_id) : null;
   const where = (channels: Snowflake[]) => channels.includes(message.channel_id) || (parent !== null && channels.includes(parent));
-  const inChannel = bots.filter((b) => where(b.channels));
+  // The bots it names or replies to; failing those, a mention's bot. A reply pings the app too: it stays the reply's.
+  const addressed = new Set(bots.filter(({ bot }) => repliedBot === bot.id || addresses(bot, message.content)).map(({ bot }) => bot.id));
+  const channels = parent ? [message.channel_id, parent] : [message.channel_id];
+  const mentioned = appMentioned && !addressed.size ? await mentionedBot(directory, message.guild_id, channels, bots, (b) => where(b.channels)) : null;
+  if (mentioned) addressed.add(mentioned);
   const events: MessageEvent[] = [];
   for (const guildBot of bots) {
     const { bot, channels } = guildBot;
-    const addressed = repliedBot === bot.id || addresses(bot, message.content);
-    const bound = where(channels);
-    const mentioned = appMentioned && ((inChannel.length === 1 && bound) || (inChannel.length === 0 && bots.length === 1));
-    if ((addressed || bound || mentioned) && hearsMessages(guildBot)) events.push(event(bot.id, addressed || mentioned));
+    const mentionsBot = addressed.has(bot.id);
+    if ((mentionsBot || where(channels)) && hearsMessages(guildBot)) events.push(event(bot.id, mentionsBot, !mentionsBot && addressed.size > 0));
   }
   return events;
 }

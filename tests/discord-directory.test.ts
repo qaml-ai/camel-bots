@@ -217,6 +217,26 @@ for (const [label, make, skipped] of implementations) {
     if (d instanceof MemoryBotDirectory) assert.equal(d.installed.has(guild), false);
   });
 
+  test(`${label}: a bare mention's bot: the last of them to speak in the channels, else the first added to the guild`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild, other } = ids();
+    const here = `5${guild.slice(1)}`, parent = `6${guild.slice(1)}`, elsewhere = `7${guild.slice(1)}`;
+    await d.upsertBot({ id: a, name: name("anna") });
+    await d.upsertBot({ id: b, name: name("bert") });
+    await d.bind(b, guild, [here]);
+    await d.bind(a, guild, [here]);
+    await d.bind(a, other, []);
+    assert.equal(await d.mentionedBot(guild, [here], [a, b]), b, "nobody has spoken: the first added");
+    assert.equal(await d.mentionedBot(other, [here], [a, b]), a, "the first added to that guild");
+    await d.recordSent(a, elsewhere, `8${guild.slice(1)}`);
+    assert.equal(await d.mentionedBot(guild, [here], [a, b]), b, "speaking elsewhere doesn't count");
+    await d.recordSent(a, parent, `81${guild.slice(2)}`);
+    assert.equal(await d.mentionedBot(guild, [here, parent], [a, b]), a, "a thread's parent counts");
+    await d.recordSent(b, here, `82${guild.slice(2)}`);
+    assert.equal(await d.mentionedBot(guild, [here, parent], [a, b]), b, "the last to speak");
+    assert.equal(await d.mentionedBot(guild, [here, parent], [a]), a, "only the bots asked about");
+  });
+
   test(`${label}: what bots made: a create's key once, its channel once Discord answers, and only the live ones`, { skip: skipped }, async () => {
     const d = make();
     const { a, b, guild } = ids();

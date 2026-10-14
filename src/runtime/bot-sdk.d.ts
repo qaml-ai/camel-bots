@@ -21,7 +21,19 @@ declare module "camel-bots" {
   /** A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. */
   export interface MessageEvent extends EventBase {
     kind: "message";
-    message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
+    message: {
+      id: Snowflake;
+      content: string;
+      /** It addresses this bot: its name or prefix first, a reply to its message, a DM, or an @mention that is its. */
+      mentionsBot: boolean;
+      /**
+       * On the shared camel app, true when it addresses another of the server's camel bots and not this one (its name,
+       * a reply to it, or an @camelBot that is its): a bot answering every message in its channel skips these.
+       */
+      forOtherBot?: true;
+      replyTo?: Snowflake;
+      attachments?: Attachment[];
+    };
   }
 
   /** A file on a message (or a command's attachment option); `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
