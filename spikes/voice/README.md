@@ -7,10 +7,11 @@ Spike only: its own `package.json`, not in the app image, not typechecked or tes
 | File | What |
 | --- | --- |
 | `gateway.ts` | The least of a gateway session a voice connection needs, and the `adapterCreator` @discordjs/voice takes. That adapter is the one piece product code writes on our own gateway (src/discord/gateway.ts). |
-| `listen.ts` | The listener: joins (self-muted, not deafened), one capture per speaker, utterance = audio until 800 ms without a packet (cut at 30 s), Ogg Opus (packets as they are) or WAV, camelRun `transcriptions.create({ file })`, one JSON line each. |
+| `listen.ts` | The listener: joins (self-muted, not deafened), one capture per speaker, utterances cut by `segment.ts`, Ogg Opus (packets as they are) or WAV, camelRun `transcriptions.create({ file })`, one JSON line each. |
+| `segment.ts` | Where an utterance ends: 800 ms without a packet (a person's client) or 800 ms of quiet packets (a sender that never stops: a bot playing a file), cut at 30 s; quiet trimmed so it isn't billed. |
 | `speak.ts` | A second bot that joins and plays `fixtures/three-phrases.ogg` (three known sentences, 2.5 s apart; macOS `say`). |
 | `check.ts` | Both together: listener joins, speaker plays the fixture twice, every heard utterance is matched with its sentence. PASS/FAIL summary. |
-| `offline.ts` | No Discord: DAVE module loads, the fixture's packets remux to a valid Ogg Opus and decode to WAV, CPU per second of speech. |
+| `offline.ts` | No Discord: DAVE module loads, the fixture's packets remux to a valid Ogg Opus and decode to WAV, segment into its three phrases, CPU per second of speech. |
 | `Dockerfile`, `ecs-check.sh` | `check.ts` as a one-off Fargate task in camel-bots' own subnets, security group and NAT. |
 
 ## Findings so far
@@ -133,8 +134,30 @@ the `voice connection` lines show where (stuck before `ready` = UDP or the voice
 
 ## Results
 
-To fill in from the runs: local PASS/FAIL, bot-to-bot or human, median transcribe and speech-end-to-text latency,
-CPU % and RSS per call, AWS PASS/FAIL.
+**Run 1 (local, macOS arm64): no audio, a test bug.** Both bots joined with joinVoiceChannel's default `group` in one
+process, so the speaker was handed the listener's connection (the registry is per group and guild) and played into
+it. Fixed: a group per bot. Its debug log also printed the voice token and secret key: debug lines are redacted now.
+
+**Run 2 (local): receive works, segmentation didn't.** DAVE v1 both ways (MLS welcome and commit processed), and a
+bot's audio reaches another bot: 1,590 packets, 54 speaking starts, 0 stream errors, 0 decrypt failures. Transcripts
+word-perfect. Transcription 0.99 s for a 1.6 s clip, 2.57 s for 30 s; speech end → text 1.79 s; $0.0024 for ~32 s.
+CPU 3.4-5.4% of a core, RSS ~120 MB (the whole process: two gateways, two voice connections). FAIL: 2 utterances,
+not 6: one of 30 s (cut at max) with all six phrases, then the 1.6 s rest.
+
+Why: the segmenter ended an utterance only on 800 ms *without packets*. The fixture's 2.7 s pauses (ffmpeg
+silencedetect: 2.46-5.18 s and 8.96-11.67 s) are encoded silence, 43-50-byte Opus packets every 20 ms, and the
+speaker's AudioPlayer sends every packet of the file, so packets never stopped; nor between rounds (the second play
+started ~100 ms after the first ended). The 54 speaking starts are @discordjs/voice's SpeakingMap, which calls a
+speaker stopped after 100 ms without a packet: delivery jitter made 54 such gaps, none near 800 ms. A person's Discord
+client does stop sending when they go quiet, so the old rule was right for people and wrong for any sender that keeps
+transmitting (bots playing audio, a client whose sensitivity lets room noise through).
+
+Fix (`segment.ts`): an utterance also ends after 800 ms of *quiet packets*: each packet is decoded (opusscript, 16 kHz
+mono) for its level, under -45 dBFS is quiet. Packet size can't stand in for level (encoded silence 43-50 bytes, speech
+60-150, encoder-dependent). Quiet beyond 200 ms each side is trimmed, so it isn't sent or billed (the fixture: 11.1 s
+billed of 15.8 s). Cost: ~1.8 ms of CPU per second of audio, about 0.2% of a core per person talking. check.ts also
+pauses 2.5 s between rounds. Offline, the fixture now segments into exactly its three phrases (`npm run offline`:
+`"segments":{"result":"PASS"}`).
 
 ## v1 build plan (after a PASS)
 
@@ -155,9 +178,10 @@ owner's TTS bot reads it. `ctx.voice.join(channelId)` / `ctx.voice.leave(guild?)
 own commands calling these (the builder writes them), so no built-in commands. Install links add Connect
 (`1 << 20`). The web test channel gets no voice: the builder tests with a typed speech event.
 
-**Utterances.** Per speaker: packets until `silenceMs` (800) without one, cut at 30 s (each piece its own event),
-under 300 ms dropped; other bots' audio ignored (VOICE_STATE_UPDATE's `member.user.bot`). Ogg Opus straight to
-camelRun, no decoding. Transcriptions per call run one at a time per speaker and few at a time per node.
+**Utterances.** Per speaker, `segment.ts`'s rule: `silenceMs` (800) without a packet or of quiet packets (decoded
+level under -45 dBFS), cut at 30 s (each piece its own event), quiet trimmed to 200 ms each side, under 300 ms of
+speech dropped; other bots' audio ignored (VOICE_STATE_UPDATE's `member.user.bot`). Ogg Opus to camelRun as
+received (decoding is only for the level). Transcriptions per call run one at a time per speaker and few at a time per node.
 
 **Budget.** Extend `AudioInput`/`ai.transcribe` to take bytes (`file`) as well as a URL; each utterance goes through
 the same wallet as `ctx.transcribe` (estimate from its length first, then record `costUsd`). Budget at 0: post "out of

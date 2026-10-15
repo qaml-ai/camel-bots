@@ -14,6 +14,7 @@ import davey from "@snazzah/davey";
 import { Agents } from "@camelai/run";
 import { oggOpus, oggPackets, packetSamples, wav } from "./audio.ts";
 import { camelRunFromEnv } from "./listen.ts";
+import { Segmenter, type Segment } from "./segment.ts";
 import { FIXTURE, FIXTURE_PHRASES } from "./speak.ts";
 
 console.log(generateDependencyReport());
@@ -48,10 +49,23 @@ const decryptMs = time(() => {
   }
 }, 20);
 
+// Segmentation as the listener does it, the fixture's packets fed as a bot playing it sends them (no gaps: its pauses
+// are encoded silence), then the stream's end: three utterances, one per phrase.
+const segments: Segment[] = [];
+const segmenter = new Segmenter({ onSegment: (segment) => segments.push(segment) });
+const segmentMs = time(() => { for (const packet of packets) segmenter.push(packet); }, 1);
+segmenter.end("gap");
+segmenter.delete();
+console.log(JSON.stringify({
+  type: "segments", result: segments.length === FIXTURE_PHRASES.length ? "PASS" : "FAIL", expected: FIXTURE_PHRASES.length,
+  segments: segments.map((s) => ({ ended: s.ended, seconds: s.ms / 1000, speechSeconds: s.speechMs / 1000 })),
+}));
+
 console.log(JSON.stringify({
   type: "offline", packets: packets.length, speechSeconds: Math.round(seconds * 100) / 100, oggBytes: ogg.length, wavBytes: pcm.length,
   cpuMsPerSpeechSecond: {
     oggMux: Math.round((oggMs / seconds) * 1000) / 1000,
+    segmentWithLevels: Math.round((segmentMs / seconds) * 1000) / 1000,
     wavDecode: Math.round((wavMs / seconds) * 1000) / 1000,
     decryptTwicePerPacket: Math.round((decryptMs / seconds) * 1000) / 1000,
   },
@@ -68,6 +82,11 @@ if (out) {
 const camelRun = camelRunFromEnv();
 if (camelRun) {
   const agents = new Agents(camelRun);
+  for (const [i, segment] of segments.entries()) {
+    const at = Date.now();
+    const result = await agents.transcriptions.create({ file: new Blob([new Uint8Array(oggOpus(segment.packets))], { type: "audio/ogg" }), context: { spike: "voice-offline" } });
+    console.log(JSON.stringify({ type: "transcribed", segment: i, ms: Date.now() - at, text: result.text, expected: FIXTURE_PHRASES[i], seconds: result.durationSeconds, costUsd: result.costUsd }));
+  }
   for (const [format, file] of [["ogg", ogg], ["wav", pcm]] as const) {
     const at = Date.now();
     const result = await agents.transcriptions.create({ file: new Blob([new Uint8Array(file)], { type: `audio/${format}` }), context: { spike: "voice-offline" } });

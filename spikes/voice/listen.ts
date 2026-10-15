@@ -1,6 +1,6 @@
 /**
- * The listener: joins a guild voice channel (deafened: no; muted: yes), and for each person's utterance (a run of their
- * audio ended by `silenceMs` without a packet, or cut at `maxMs`) makes an Ogg Opus (or WAV) file and has camelRun
+ * The listener: joins a guild voice channel (deafened: no; muted: yes), and for each person's utterance (their audio
+ * until `silenceMs` without a packet or of quiet packets, or cut at `maxMs`: segment.ts) makes an Ogg Opus (or WAV) file and has camelRun
  * transcribe it, printing one JSON line: who spoke, how long, the text and the latency. Without a camelRun key it
  * prints the utterance's length and size instead.
  *
@@ -16,24 +16,28 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EndBehaviorType, VoiceConnectionStatus, entersState, generateDependencyReport, joinVoiceChannel, type VoiceConnection } from "@discordjs/voice";
 import { Agents } from "@camelai/run";
-import { oggOpus, packetSamples, wav } from "./audio.ts";
+import { oggOpus, wav } from "./audio.ts";
+import { Segmenter, type Segment } from "./segment.ts";
 import { MiniGateway, safeDebug } from "./gateway.ts";
 
 const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
 export interface Utterance {
   user: string;
-  /** Seconds of audio (from the packets' own durations: pauses shorter than silenceMs are not in it). */
+  /** Seconds of audio sent to be transcribed (speech, its pauses, and up to 200 ms of quiet each side). */
   seconds: number;
+  /** Of which loud enough to be speech. */
+  speechSeconds: number;
   packets: number;
   bytes: number;
   format: "ogg" | "wav";
-  /** Why it ended: silence, cut at maxMs, or the stream broke (a DAVE decryption failure, usually). */
-  ended: "silence" | "max" | "error";
+  /** Why it ended (segment.ts): no packets for silenceMs (a person's client), silenceMs of quiet packets (a sender
+   * that keeps sending), cut at maxMs, or the stream broke (a DAVE decryption failure, usually). */
+  ended: Segment["ended"];
   text?: string;
   language?: string | null;
   costUsd?: number;
-  /** Last packet → the stream's end (the silence wait), → the transcript. */
+  /** Last loud packet → the utterance's end (the silence wait), → the transcript. */
   silenceWaitMs: number;
   encodeMs: number;
   transcribeMs?: number;
@@ -105,17 +109,16 @@ export async function listen(options: ListenOptions): Promise<Listening> {
   const active = new Set<string>();
   const receiver = connection.receiver;
 
-  const finish = (user: string, packets: Buffer[], lastPacketAt: number, ended: Utterance["ended"]) => {
-    const samples = packets.reduce((sum, packet) => sum + packetSamples(packet), 0);
-    if (samples / 48 < minMs) return;
+  const finish = (user: string, segment: Segment) => {
     stats.utterances++;
+    const { packets, lastLoudAt } = segment;
     const job = (async () => {
       const endedAt = Date.now();
       const file = format === "ogg" ? oggOpus(packets) : wav(packets);
       const encodedAt = Date.now();
       const utterance: Utterance = {
-        user, seconds: Math.round(samples / 480) / 100, packets: packets.length, bytes: file.length, format, ended,
-        silenceWaitMs: endedAt - lastPacketAt, encodeMs: encodedAt - endedAt,
+        user, seconds: Math.round(segment.ms / 10) / 100, speechSeconds: Math.round(segment.speechMs / 10) / 100, packets: packets.length,
+        bytes: file.length, format, ended: segment.ended, silenceWaitMs: endedAt - lastLoudAt, encodeMs: encodedAt - endedAt,
       };
       if (options.saveDir) writeFileSync(join(options.saveDir, `${encodedAt}-${user}.${format}`), file);
       if (agents) {
@@ -131,7 +134,7 @@ export async function listen(options: ListenOptions): Promise<Listening> {
           utterance.error = (error as Error).message;
         }
         utterance.transcribeMs = Date.now() - encodedAt;
-        utterance.totalMs = Date.now() - lastPacketAt;
+        utterance.totalMs = Date.now() - lastLoudAt;
       }
       options.onUtterance?.(utterance);
     })();
@@ -139,29 +142,24 @@ export async function listen(options: ListenOptions): Promise<Listening> {
     void job.finally(() => pending.delete(job));
   };
 
+  // One stream per speaker while they send; segment.ts decides where utterances end (a gap, quiet, or maxMs).
   const capture = (user: string) => {
     active.add(user);
     const stream = receiver.subscribe(user, { end: { behavior: EndBehaviorType.AfterSilence, duration: silenceMs } });
-    let packets: Buffer[] = [];
-    let samples = 0;
-    let lastPacketAt = Date.now();
+    const segmenter = new Segmenter({ silenceMs, minMs, maxMs, onSegment: (segment) => finish(user, segment) });
     stream.on("data", (packet: Buffer) => {
       stats.packets++;
-      if (packet.equals(SILENCE_FRAME)) return;
-      packets.push(packet);
-      samples += packetSamples(packet);
-      lastPacketAt = Date.now();
-      // A long monologue goes in pieces, each transcribed as it ends (product code: an event per piece).
-      if (samples / 48 >= maxMs) { finish(user, packets, lastPacketAt, "max"); packets = []; samples = 0; }
+      if (!packet.equals(SILENCE_FRAME)) segmenter.push(packet);
     });
-    stream.once("end", () => { active.delete(user); finish(user, packets, lastPacketAt, "silence"); });
+    stream.once("end", () => { active.delete(user); segmenter.end("gap"); segmenter.delete(); });
     // @discordjs/voice destroys the stream when a packet won't decrypt (DAVE: often around a key transition); the
     // next packet's speaking start subscribes again.
     stream.once("error", (error) => {
       stats.streamErrors++;
       log(`stream error for ${user}: ${error.message}`);
       active.delete(user);
-      finish(user, packets, lastPacketAt, "error");
+      segmenter.end("error");
+      segmenter.delete();
     });
   };
 

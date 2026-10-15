@@ -45,7 +45,12 @@ if (human) {
   speakerId = speaking.gateway.userId;
   // Let the DAVE group settle with both in it before the first word.
   await new Promise((resolve) => setTimeout(resolve, 3_000));
-  for (let round = 0; round < rounds; round++) console.log(JSON.stringify({ type: "played", round, ...(await speaking.play()) }));
+  for (let round = 0; round < rounds; round++) {
+    // A pause between rounds, as between the fixture's phrases: back to back, round 1's last phrase and round 2's
+    // first would be one utterance (100 ms of silence frames between them).
+    if (round > 0) await new Promise((resolve) => setTimeout(resolve, 2_500));
+    console.log(JSON.stringify({ type: "played", round, ...(await speaking.play()) }));
+  }
   await new Promise((resolve) => setTimeout(resolve, 2_000));
   speaking.leave();
 }
