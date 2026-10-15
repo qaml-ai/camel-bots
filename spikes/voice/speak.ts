@@ -8,7 +8,7 @@
 import { createReadStream } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AudioPlayerStatus, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
-import { MiniGateway } from "./gateway.ts";
+import { MiniGateway, safeDebug } from "./gateway.ts";
 
 export const FIXTURE = fileURLToPath(new URL("./fixtures/three-phrases.ogg", import.meta.url));
 /** What fixtures/three-phrases.ogg says (macOS `say`, Samantha), 2.5 s of silence between: three utterances. */
@@ -23,8 +23,11 @@ export async function speaker(options: { token: string; guild: string; channel: 
   const gateway = new MiniGateway(options.token, log);
   await gateway.connect();
   await gateway.guild(options.guild);
-  const connection = joinVoiceChannel({ guildId: options.guild, channelId: options.channel, adapterCreator: gateway.adapter(options.guild), selfDeaf: true, selfMute: false, debug: true });
-  connection.on("debug", (line) => { if (/dave|transition|epoch/i.test(line)) log(`voice debug: ${line}`); });
+  const connection = joinVoiceChannel({ guildId: options.guild, channelId: options.channel, adapterCreator: gateway.adapter(options.guild), selfDeaf: true, selfMute: false, debug: true, group: "speaker" });
+  connection.on("debug", (line) => {
+    const safe = safeDebug(line);
+    if (safe && /dave|transition|epoch/i.test(safe)) log(`voice debug: ${safe}`);
+  });
   connection.on("stateChange", (from, to) => log(`voice connection ${from.status} -> ${to.status}`));
   await entersState(connection, VoiceConnectionStatus.Ready, 30_000);
   const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
@@ -43,7 +46,7 @@ export async function speaker(options: { token: string; guild: string; channel: 
     },
     leave() {
       player.stop();
-      connection.destroy();
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       gateway.close();
     },
   };

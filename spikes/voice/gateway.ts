@@ -111,3 +111,13 @@ export class MiniGateway {
     this.#ws?.close(1000);
   }
 }
+
+/**
+ * @discordjs/voice's debug line, safe to log, or null: state dumps are dropped, and the voice token, session id and
+ * secret key in payloads (`>> {...}`, `<< {...}`) are redacted; anything still naming a secret is dropped.
+ */
+export function safeDebug(line: string): string | null {
+  if (/state change/i.test(line)) return null;
+  const redacted = line.replace(/"(secret_?key|secretKey|token|session_?id|sessionId)"\s*:\s*(\[[^\]]*\]|\{[^}]*\}|"[^"]*"|\d+)/gi, '"$1":"[redacted]"');
+  return /secret|token/i.test(redacted.replace(/"(secret_?key|secretKey|token)":"\[redacted\]"/gi, "")) ? null : redacted;
+}

@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { EndBehaviorType, VoiceConnectionStatus, entersState, generateDependencyReport, joinVoiceChannel, type VoiceConnection } from "@discordjs/voice";
 import { Agents } from "@camelai/run";
 import { oggOpus, packetSamples, wav } from "./audio.ts";
-import { MiniGateway } from "./gateway.ts";
+import { MiniGateway, safeDebug } from "./gateway.ts";
 
 const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
@@ -82,11 +82,15 @@ export async function listen(options: ListenOptions): Promise<Listening> {
   const connection = joinVoiceChannel({
     guildId: options.guild, channelId: options.channel, adapterCreator: gateway.adapter(options.guild),
     selfDeaf: false, selfMute: true, debug: true,
+    // Its own group: in one process with the speaker (check.ts), the default group would hand the speaker this
+    // connection (one per guild and group), and it would play into the listener's own call.
+    group: "listener",
   });
   const stats = { packets: 0, utterances: 0, streamErrors: 0, decryptFailures: 0, speakingStarts: 0 };
   connection.on("debug", (line) => {
     if (/Failed to decrypt/.test(line)) stats.decryptFailures++;
-    if (options.debug || /dave|transition|epoch|mls/i.test(line)) log(`voice debug: ${line}`);
+    const safe = safeDebug(line);
+    if (safe && (options.debug || /dave|transition|epoch|mls/i.test(safe))) log(`voice debug: ${safe}`);
   });
   connection.on("stateChange", (from, to) => {
     log(`voice connection ${from.status} -> ${to.status}`);
@@ -169,7 +173,7 @@ export async function listen(options: ListenOptions): Promise<Listening> {
   return {
     connection, gateway, stats, pending,
     async leave() {
-      connection.destroy();
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       await Promise.allSettled([...pending]);
       gateway.close();
     },
