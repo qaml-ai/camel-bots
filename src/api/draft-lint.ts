@@ -4,7 +4,7 @@ import { keylessTable } from "../storage/local-db.ts";
 import { classify } from "../storage/sql-text.ts";
 
 /**
- * `check`'s warnings about a draft's code (BUILDER_PROMPT `lean`): the rules that kept being broken in real bots and
+ * `check`'s warnings about a draft's code (both prompt modes): the rules that kept being broken in real bots and
  * evals, found in the code, each with the paragraph of guide that fixes it, where the full prompt says them in prose.
  * A warning never fails a check or a save: each can be what the bot means (a filter answers every message), and the
  * builder reads tool results more reliably than its prompt.

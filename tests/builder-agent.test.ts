@@ -118,7 +118,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
     applyOnUpdate: true,
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
-  assert.match(systemPrompt, /Every table needs a `PRIMARY KEY`/);
+  assert.match(systemPrompt, /a table without a `PRIMARY KEY`/);
   assert.ok(systemPrompt.length <= 32_000);
   assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId, openBot: null, teamMessages: [] });
 

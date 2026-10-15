@@ -154,31 +154,33 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
+  // Compressed to half the hard cap: a guard against creep, not a budget to fill. A new rule replaces or shortens one.
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 17_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
 });
 
 test("the builder and its workers are told a bot gets every message in its channels, and to check mentionsBot", () => {
   // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot.
-  const said = /In its channels it gets every message: one answering only when addressed checks\s+`event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
-  assert.match(BUILDER_INSTRUCTIONS, said);
-  assert.match(WORKER_INSTRUCTIONS, said);
+  const said = /In its channels it gets every message: one answering only when addressed checks `event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), said);
+  assert.match(WORKER_INSTRUCTIONS.replace(/\s+/g, " "), said);
 });
 
 test("chat bots skip other camel bots' messages, and a second chatting bot in a server comes with the shared-@ advice", () => {
   // Several camel bots on the shared app are one Discord user (one @camelBot): without forOtherBot two chat bots in a
   // channel both answer everything. Webhook personas (src/discord/personas.ts) make them look distinct, not addressable.
-  const rule = /A bot answering messages starts its\s+`message` handler with this \(another may join later\), unless it must see every message \(moderation, logging\)/;
-  assert.match(BUILDER_INSTRUCTIONS, rule);
-  assert.match(WORKER_INSTRUCTIONS, rule);
-  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: say they share one @camelBot \(people address each by name or reply\); offer its own channel or its own app \(below\)\./);
+  const rule = /A bot answering messages starts its `message` handler with this \(another may join later\), unless it must see every message \(moderation, logging\): `if \(event\.message\.forOtherBot\) return;`/;
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), rule);
+  assert.match(WORKER_INSTRUCTIONS.replace(/\s+/g, " "), rule);
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: they share one @camelBot \(people address each by name or reply;.*\); offer its own channel or its own app\./);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
   // BYOB apps had their tokens reset minutes after connecting: a token posted where Discord scans gets reset.
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
   assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
-  assert.match(prompt, /A token pasted anyway .*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
+  assert.match(prompt, /A token pasted anyway.*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
   assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
