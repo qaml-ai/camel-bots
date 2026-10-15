@@ -269,7 +269,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
-  assert.match(definition.systemPrompt, /Every table needs a `PRIMARY KEY`/);
+  assert.match(definition.systemPrompt, /a table without a `PRIMARY KEY`/);
   // The owner's camel-builder, made as their chat first opens, acts for them; opening the bot puts its draft (its own
   // volume, seeded with the saved code) at /bot, beside the agent's own workspace, for camelRun's file tools.
   const agent = camelRun.agent((await call(ana, "POST", "/api/builder/session")).body.agentId)!;

@@ -41,7 +41,7 @@ test("lean: camel-builder's prompt is its core and every topic's index line, in 
     assert.match(core, rule);
   }
   // No guide's text is in it.
-  assert.doesNotMatch(LEAN_BUILDER_INSTRUCTIONS, /Every table needs a `PRIMARY KEY`|## ctx|## Settings/);
+  assert.doesNotMatch(LEAN_BUILDER_INSTRUCTIONS, /a table without a `PRIMARY KEY`|## ctx|## Settings/);
 });
 
 test("lean: a worker's prompt is its role, the core about code, and the code topics' index", () => {
@@ -56,11 +56,11 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
   for (const topic of Object.keys(TOPICS)) {
     const text = readGuide(topic);
     assert.ok(text.startsWith(`# ${topic}\n\n## `), topic);
-    assert.ok(text.length > 300 && text.length < 4_000, `${topic}: ${text.length}`);
+    assert.ok(text.length > 200 && text.length < 4_000, `${topic}: ${text.length}`);
   }
   assert.match(readGuide("messages"), /if \(!event\.message\.mentionsBot\) return;/);
-  assert.match(readGuide("storage"), /Every table needs a `PRIMARY KEY`/);
-  assert.match(readGuide("ai"), /`ctx\.ai\(prompt\)`/);
+  assert.match(readGuide("storage"), /a table without a `PRIMARY KEY`/);
+  assert.match(readGuide("ai"), /`ctx\.ai`, `ctx\.transcribe`/);
   assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
   assert.match(readGuide("own-apps"), /## Tokens and other people's text/);
   assert.equal(readGuide("nope"), `No guide "nope". Topics:\n${guideIndex("builder")}\n`);

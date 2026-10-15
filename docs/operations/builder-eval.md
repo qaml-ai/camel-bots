@@ -110,7 +110,7 @@ first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL
 | `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |
 | `build.stats.responses`, `toolCalls`, `toolNames` | model responses and tool calls, by tool |
 | `build.stats.reads` | `read_guide` calls (and topics) and `read_sdk_reference` calls: whether a lean prompt's model reads what it needs |
-| `build.stats.checkWarnings` | every warning `check` and `save` returned (lean's draft lint adds its own) |
+| `build.stats.checkWarnings` | every warning `check` and `save` returned (the draft lint, src/api/draft-lint.ts, adds its own) |
 | `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
 | `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |
 | `build.workers[]` | per worker task: its state, seconds, cost and its own stats |

@@ -14,7 +14,7 @@
 // hands each bot's code to its worker and its turn ends at once. A turn is then followed on until every task it handed
 // (builder_worker_tasks) ended and camel-builder's turn for each notification ended too, before the bot is checked:
 // `seconds` is all of it, `firstReplySeconds` camel-builder's first answer, `workers` what each task took and cost.
-// Each check's warnings are kept (`checkWarnings`): lean's draft lint adds its own there.
+// Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
 // The greeter task needs the preview's test server to have red, blue and green roles: this script sets
 // PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
 //
@@ -342,7 +342,7 @@ function historyStats(history: any, since: number) {
   const toolNames: Record<string, number> = {};
   // read_guide and read_sdk_reference calls (an MCP tool's name may carry its server's prefix: bot__read_guide).
   const reads = { guide: 0, topics: [] as string[], sdkReference: 0 };
-  // Each check's (or save's) warnings, whole: lean's draft lint adds its own to check's.
+  // Each check's (or save's) warnings, whole: the draft lint adds its own to check's.
   const checkWarnings: string[] = [];
   for (const entry of messages) {
     const message = entry.message ?? entry;
