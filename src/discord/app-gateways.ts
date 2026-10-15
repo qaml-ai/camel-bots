@@ -139,6 +139,14 @@ const presenceKey = (app: AppRecord) => JSON.stringify(appPresence(app));
 /** The answer to an interaction that came over the gateway, while camel points the app's endpoint back at itself. */
 export const OVER_GATEWAY = "This bot's commands were reconnecting to camel bots. Try that again in a few seconds.";
 
+/**
+ * An app with Requires OAuth2 Code Grant on and no client secret here (with one, Add to Discord makes the full code
+ * grant itself): its plain invite link can't finish adding it to a server, so its commands there fail.
+ */
+export function codeGrantDetail(app: string): string {
+  return `${app} has Requires OAuth2 Code Grant switched on, so adding it to a server with its invite link doesn't finish: it can't join, or its slash commands answer "Unknown Integration" there. Switch Requires OAuth2 Code Grant off on the app's Bot page in the Developer Portal and save, then add it to the server again with its invite link.`;
+}
+
 const DAY_MS = 86_400_000;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
 const MEMBERS = AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
@@ -437,7 +445,7 @@ export class AppGateways {
     if (!rest) return;
     const { apps, directory } = this.#options;
     const fields = { app: connection.app, generation: connection.generation };
-    const found = await rest.get<{ interactions_endpoint_url?: string | null }>("/applications/@me");
+    const found = await rest.get<{ interactions_endpoint_url?: string | null; bot_require_code_grant?: boolean }>("/applications/@me");
     const ours = apps.interactionsUrl(connection.app);
     const url = found.interactions_endpoint_url || null;
     let problem: CommandsProblem | null = null;
@@ -471,6 +479,8 @@ export class AppGateways {
         }
       }
     }
+    // Last, as the least of them: an invite link that can't add the app (its commands work where it is already).
+    if (!problem && found.bot_require_code_grant && !(await apps.find(connection.app))?.hasClientSecret) problem = { kind: "code_grant", detail: codeGrantDetail(connection.name) };
     await apps.setCommandsProblem(connection.app, connection.generation, problem);
   }
 

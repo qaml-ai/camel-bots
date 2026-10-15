@@ -739,6 +739,11 @@ test("a bot added to a channel its app's gateway sends obfuscated (it can't view
   assert.deepEqual(found.detail!.channels, [SECRET]);
   assert.ok(!JSON.stringify(found).includes("___hidden___"), "never the placeholder name");
   assert.ok((await detect(db)).some(finding => finding.key === `hidden_channels:${SHARED}`));
+  // Paused, it hears nothing anyway, and its owner isn't told (owner-notices.ts): no finding either.
+  await db.query("insert into users (id, name) values ('300000000000000081', 'Lurker') on conflict do nothing");
+  await db.query("insert into app_bots (bot, owner, paused) values ($1, $2, true)", [SHARED, "300000000000000081"]);
+  assert.deepEqual(await hiddenChannels(db), []);
+  await db.query("delete from app_bots where bot = $1", [SHARED]);
   // Allowed View Channel: Discord sends it in full again.
   await directory.channelVisibility(null, channelVisibility("CHANNEL_UPDATE", { id: SECRET, guild_id: G, type: 0, name: "secret", flags: 0 })!);
   assert.deepEqual(await hiddenChannels(db), []);

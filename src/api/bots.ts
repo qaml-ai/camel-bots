@@ -331,6 +331,10 @@ export class Bots {
   readonly profiles: ServerProfiles;
   /** The shared app's own Discord user, camelBot (src/api/camel-bot.ts). */
   readonly camelBot: CamelBot;
+  /** Each server's channel listing under way, by app (`guildChannels`): calls at the same time share it. */
+  private readonly listings = new Map<string, ReturnType<Bots["listGuildChannels"]>>();
+  /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
+  private readonly binding = new Map<string, Promise<unknown>>();
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
@@ -1441,15 +1445,30 @@ export class Bots {
 
   // Discord bindings.
 
-  /** Bind the bot to a channel of a guild the user manages, where the app is. */
-  async bind(bot: string, guild: string, channel: string) {
-    const info = await this.channel(guild, channel, bot);
-    const current = await this.deps.admin.directory.channels(bot, guild);
-    try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, channel])]); }
-    catch (error) { throw this.conflict(error); }
+  /**
+   * Bind the bot to channels of a guild the user manages, where the app is: one, or several at once (one listing of the
+   * server's channels from Discord, one binding). Changes to one bot's channels go one at a time on a node, each adding
+   * to what the last left; calls at once (camel-builder adds channels in parallel) share one listing, which Discord
+   * limits per server.
+   */
+  async bind(bot: string, guild: string, channel: string | string[]) {
+    const wanted = [...new Set(typeof channel === "string" ? [channel] : channel)];
+    if (!wanted.length) throw badRequest("Name a channel to add the bot to");
+    const listing = await this.guildChannels(guild, bot);
+    const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing)));
+    const previous = this.binding.get(bot) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(async () => {
+      const current = await this.deps.admin.directory.channels(bot, guild);
+      try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, ...wanted])]); }
+      catch (error) { throw this.conflict(error); }
+    });
+    this.binding.set(bot, run);
+    try { await run; }
+    finally { if (this.binding.get(bot) === run) this.binding.delete(bot); }
     await this.deps.db.query(`
-      insert into bot_channels (channel, guild, name) values ($1, $2, $3) on conflict (channel) do update set name = excluded.name, updated_at = now()`,
-      [channel, guild, info.name]);
+      insert into bot_channels (channel, guild, name) select * from unnest($1::text[], $2::text[], $3::text[])
+      on conflict (channel) do update set name = excluded.name, updated_at = now()`,
+      [infos.map(info => info.id), infos.map(() => guild), infos.map(info => info.name)]);
     const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
@@ -1532,6 +1551,16 @@ export class Bots {
    */
   private async guildChannels(guild: string, bot?: string) {
     const app = bot ? (await this.deps.admin.directory.bot(bot))?.app : undefined;
+    const key = `${app ?? ""}:${guild}`;
+    const pending = this.listings.get(key);
+    if (pending) return pending;
+    const listing = this.listGuildChannels(guild, app ?? undefined);
+    this.listings.set(key, listing);
+    try { return await listing; }
+    finally { if (this.listings.get(key) === listing) this.listings.delete(key); }
+  }
+
+  private async listGuildChannels(guild: string, app: string | undefined) {
     let rest = this.deps.rest, client: AppClient | undefined;
     if (app) {
       try { client = await this.deps.admin.apps!.client(app); rest = client.rest; }
@@ -1614,8 +1643,8 @@ export class Bots {
     return { blocked, unheard };
   }
 
-  private async channel(guild: string, channel: string, bot: string) {
-    const { channels, hidden, rest, app } = await this.guildChannels(guild, bot);
+  private async channel(guild: string, channel: string, bot: string, listing?: Awaited<ReturnType<Bots["guildChannels"]>>) {
+    const { channels, hidden, rest, app } = listing ?? await this.guildChannels(guild, bot);
     const found = channels.find(entry => entry.id === channel);
     if (found) return found;
     if (hidden.has(channel) || await hiddenFrom(rest, channel)) {

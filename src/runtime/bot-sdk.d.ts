@@ -920,6 +920,7 @@ declare module "camel-bots" {
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
+    /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
     commands?: Command[];
     /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
     schedules?: Array<{ name: string; every: string | number }>;

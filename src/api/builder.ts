@@ -2443,21 +2443,27 @@ export class Builder {
         },
       }),
       add_channel: tool({
-        description: "Put a bot under the person's own Discord app in a channel they named (list_channels gives the ids): it then reads every message there and its commands work there. Call it only for a channel the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. A bot on the camel app is added with request_install instead.",
-        input: schema.Object({ bot, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id" }) }),
+        description: "Put a bot under the person's own Discord app in channels they named (list_channels gives the ids), all of one server in one call (`channels`): it then reads every message there and its commands work there. Call it only for channels the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. A bot on the camel app is added with request_install instead.",
+        input: schema.Object({
+          bot, guild: schema.String({ description: "The server's id" }),
+          channels: schema.Optional(schema.Array(schema.String(), { description: "The channels' ids, all of that server's to add at once" })),
+          channel: schema.Optional(schema.String({ description: "One channel's id (or channels)" })),
+        }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.ownAppBot(owner, args.bot);
           if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_channel`);
-          if (!/^\d{15,21}$/.test(args.guild) || !/^\d{15,21}$/.test(args.channel)) throw new Error("guild and channel: Discord ids (list_channels)");
+          const channels = [...new Set([...args.channels ?? [], ...args.channel === undefined ? [] : [args.channel]])];
+          if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
+          if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
           let after: Awaited<ReturnType<Bots["bind"]>>;
-          try { after = await this.config.bots.bind(found.id, args.guild, args.channel); }
+          try { after = await this.config.bots.bind(found.id, args.guild, channels); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;
           }
-          console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channel: args.channel }));
-          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channel: args.channel }, channels: after.bindings.map(channelOf) };
+          console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels }));
+          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: after.bindings.map(channelOf) };
         },
       }),
       request_install: tool({

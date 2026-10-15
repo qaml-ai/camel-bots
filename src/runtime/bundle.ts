@@ -2,7 +2,7 @@ import { z } from "zod";
 import { modalProblems } from "../discord/modals.ts";
 import { MODAL_NAME } from "../discord/validate.ts";
 import { Limits } from "../discord/api.ts";
-import { commandLayoutProblems } from "../discord/commands.ts";
+import { commandLayoutProblems, commandSizeProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
@@ -48,7 +48,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
   }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options"))
     .refine(unique, "command names must be unique, in groups too").superRefine((commands, ctx) => {
-      for (const message of commandLayoutProblems(commands)) ctx.addIssue({ code: "custom", message });
+      for (const message of [...commandLayoutProblems(commands), ...commandSizeProblems(commands)]) ctx.addIssue({ code: "custom", message });
     }).optional(),
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
     .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),

@@ -554,6 +554,16 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   rest.handler = handler;
   await audit();
   assert.deepEqual(app.commands.map(c => c.name).sort(), ["flip", "roll"]);
+
+  // Requires OAuth2 Code Grant on, and no client secret to make the grant with: its invite link can't add it; said.
+  app.codeGrant = true;
+  await audit();
+  assert.equal((await problem())?.kind, "code_grant");
+  assert.match((await problem())!.detail, /Requires OAuth2 Code Grant switched on.*Unknown Integration/);
+  assert.equal(appHealth((await apps.find(app.id))!).commandsFixUrl, `https://discord.com/developers/applications/${app.id}/bot`);
+  app.codeGrant = false;
+  await audit();
+  assert.equal(await problem(), null);
   a.stop();
 
   // An interaction over the gateway (the app has no endpoint, so Discord sends it there): answered privately, and the
