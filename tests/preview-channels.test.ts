@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
 import { HostError } from "../src/discord/manage.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "../src/app/preview.ts";
+import type { PreviewServerState, PreviewServerWrites } from "../src/app/preview-server.ts";
 
 const TRY = "100000000000000001";
 const GENERAL = "100000000000000002";
@@ -263,4 +264,40 @@ test("a preview reads the test server: its counts, its people (with members), an
     "Made a public category Voice Rooms",
     "Made a private voice channel Chill",
   ]);
+});
+
+test("a preview's host starts from what earlier runs made (#225) and records what it changes: roles, channels, threads, people's roles", async () => {
+  const state: PreviewServerState = { roles: [], channels: [], members: {} };
+  const writes: PreviewServerWrites = {
+    role: async role => { state.roles = [...state.roles.filter(r => r.id !== role.id), { ...role }]; },
+    roleGone: async id => { state.roles = state.roles.filter(r => r.id !== id); },
+    channel: async channel => { state.channels.push(channel); },
+    channelGone: async id => { state.channels = state.channels.filter(c => c.id !== id); },
+    member: async (user, role, has) => { state.members[user] = has ? [...state.members[user] ?? [], role] : (state.members[user] ?? []).filter(r => r !== role); },
+  };
+  const manifest = { roles: true, channels: true } as const;
+  const first = new RecordingDiscordHost(event, { manifest, labels, live: async () => false, server: { state: structuredClone(state), writes } });
+  const role = await first.createRole({ name: "Verified" });
+  const room = await first.createChannel({ name: "tickets" });
+  const thread = await first.createThread(TRY, { name: "Ticket 1" });
+  await first.addRole(event.guild!, "200000000000000101", role.id, {});
+  await first.addRole(event.guild!, "200000000000000101", PREVIEW_ROLES[0]!.id, {});
+
+  const second = new RecordingDiscordHost(event, { manifest, labels, live: async () => false, server: { state: structuredClone(state), writes } });
+  assert.deepEqual((await second.listRoles(event.guild!)).map(r => r.name), ["Verified", "Moderator", "Member", "@everyone"]);
+  assert.deepEqual((await second.fetchMember(event.guild!, "200000000000000101")).roles, [role.id, PREVIEW_ROLES[0]!.id]);
+  await second.send(room.id, "in the channel it made");
+  await second.send(thread.id, "in its thread");
+  assert.ok(second.actions.every(action => !("warning" in action)), "no 'isn't added' warning for what it made");
+  await second.addMember(thread.id, "200000000000000101");
+  assert.match((second.actions.at(-1) as { note: string }).note, /Added Alex to thread “Ticket 1”/);
+  await second.editRole(role.id, { name: "Checked" });
+  await second.deleteChannel(room.id);
+
+  const third = new RecordingDiscordHost(event, { manifest, labels, server: { state: structuredClone(state), writes } });
+  assert.deepEqual((await third.listRoles(event.guild!)).map(r => r.name), ["Checked", "Moderator", "Member", "@everyone"]);
+  await assert.rejects(third.deleteChannel(TRY), refused(/deleteChannel takes a channel the bot made/));
+  await third.deleteRole(role.id);
+  assert.deepEqual((await third.fetchMember(event.guild!, "200000000000000101")).roles, [PREVIEW_ROLES[0]!.id], "a deleted role is no one's");
+  assert.deepEqual([state.roles, state.channels.map(c => c.label)], [[], ["thread “Ticket 1”"]]);
 });

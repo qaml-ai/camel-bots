@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { PreviewRun } from "@/api";
-import { previewEntries } from "./preview-entries";
+import { previewEntries, previewNames } from "./preview-entries";
 
 const words = { command: (name: string) => `/mochi ${name}`, address: "mochi, hi" };
 const ok = { ok: true, wallMs: 3, logs: [] };
@@ -86,7 +86,7 @@ it("says why a message got no reply, shows runs still going as thinking, and res
   const entries = previewEntries([unaddressed, running, reset], [], words);
   expect(entries.map((entry) => [entry.author, entry.message.content ?? null, entry.pending ?? false])).toEqual([
     ["me", "hi", false],
-    ["system", "No reply. On Discord the bot only notices a message that addresses it, like “mochi, hi”.", false],
+    ["system", "No reply. This message didn't address the bot (like “mochi, hi”); in its channels on Discord it still gets it.", false],
     ["bot", null, true],
     ["system", "camel-builder reset the test data. The bot starts fresh.", false],
   ]);
@@ -198,4 +198,34 @@ it("what a failed run sent before it failed shows, then the error", () => {
   });
   const entries = previewEntries([failed], [], words);
   expect(entries.map((entry) => [entry.messageId, entry.trigger, entry.outcome?.ok])).toEqual([["95", "used /mochi art", undefined], [undefined, undefined, false]]);
+});
+
+it("a message that didn't address the bot and got no reply never says the bot missed it, even when it ran (#222)", () => {
+  const heard = run({ costUsd: 0.0001, request: { kind: "message", content: "thanks, that worked!", messageId: "31", mentionsBot: false }, outcome: { ok: true, wallMs: 3, logs: [{ level: "info", message: "chatter", at: 1 }] } });
+  const note = previewEntries([heard], [], words).find((entry) => entry.author === "system");
+  expect(note?.message.content).toMatch(/didn't address the bot/);
+  expect(note?.message.content).not.toMatch(/only notices/);
+});
+
+it("a reaction tried here shows on the message it names, and a remove takes it off (#224); a refusal is the run's outcome (#223)", () => {
+  const said = run({ request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "80", message: { content: "🎲 4" } }] });
+  const added = run({ request: { kind: "reaction", emoji: "👍", action: "add", messageId: "80" } });
+  const again = run({ request: { kind: "reaction", emoji: "🎉", action: "add", messageId: "80", as: "Alex" } });
+  expect(previewEntries([said, added, again], [], words).find((entry) => entry.messageId === "80")?.theirs).toEqual(["👍", "🎉"]);
+  const removed = run({ request: { kind: "reaction", emoji: "👍", action: "remove", messageId: "80" } });
+  expect(previewEntries([said, added, again, removed], [], words).find((entry) => entry.messageId === "80")?.theirs).toEqual(["🎉"]);
+  const refused = run({ request: { kind: "command", command: "reset", as: "Alex" }, outcome: { ok: false, reason: "refused", error: "Discord refuses /reset for Alex: it needs Manage Server", wallMs: 0, logs: [] } });
+  expect(previewEntries([refused], [], words).at(-1)).toMatchObject({ author: "bot", outcome: { reason: "refused" }, trigger: "used /mochi reset as Alex" });
+});
+
+it("names what mentions point at: the test server's people, channels and roles, and what the bot made (#239)", () => {
+  const made = run({ request: { kind: "command", command: "setup" }, actions: [
+    { type: "discord", id: "500000000000000001", name: "@Verified", note: "Made role Verified" },
+    { type: "discord", id: "500000000000000002", name: "#tickets", note: "Made a public channel #tickets" },
+  ] });
+  const names = previewNames([made], { id: "300000000000000001", name: "Ana" });
+  expect(Object.fromEntries(names)).toMatchObject({
+    "300000000000000001": "Ana", "200000000000000101": "Alex", "200000000000000102": "Sam", "100000000000000001": "#try", "100000000000000011": "@Moderator",
+    "500000000000000001": "@Verified", "500000000000000002": "#tickets",
+  });
 });

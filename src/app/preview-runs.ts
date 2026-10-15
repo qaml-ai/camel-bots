@@ -406,6 +406,8 @@ function resultText(run: PreviewRun): string {
     else if (action.type === "discord") done.push(`${action.note}${action.id ? ` (id ${action.id})` : ""}`);
     else done.push(`${action.type === "reply" ? `replied${action.channel ? ` in channel ${action.channel}` : ""}` : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
   }
+  // Discord refused someone the command (as it should): the bot didn't run.
+  if (!outcome.ok && outcome.reason === "refused") return `refused by Discord, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
   // What it did before it failed happened, as live.
   if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}${done.length ? `; before it failed: ${done.join("; ")}` : ""}`;
   if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");

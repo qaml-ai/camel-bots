@@ -12,6 +12,7 @@ import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
+import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
 
 /**
  * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
@@ -36,7 +37,8 @@ export type PreviewAction =
   | { type: "agent"; agent: string; key: string; turn: string }
   /**
    * A thread, channel, permission, role or moderation change it asked for, which a preview only describes (`note`);
-   * `name` is what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`), for what is sent there.
+   * `name` is what a thread, channel or role it made is called (`thread “Ticket 1”`, `#tickets`, `@Verified`), for
+   * what is sent there and what mentions it.
    */
   | { type: "discord"; id?: Snowflake; channel?: Snowflake; name?: string; note: string };
 
@@ -90,18 +92,25 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly sentLayout: ((messageId: Snowflake) => Promise<boolean>) | null;
   /** Whether an earlier run posted a message (the preview's ledger): the bot may edit and delete only its own. */
   private readonly sent: ((messageId: Snowflake) => Promise<boolean>) | null;
-  /** The channels and roles made in this event. */
+  /** The channels and roles the bot made: in this event, or an earlier run of its test data (`server`). */
   private readonly made = new Set<Snowflake>();
-  /** The roles made in this event, for listRoles. */
+  /** The roles it made, for listRoles. */
   private readonly roles: GuildRole[] = [];
+  /** The roles it gave people (by person), for fetchMember and listMembers. */
+  private readonly memberRoles = new Map<Snowflake, Set<Snowflake>>();
+  /** Where what it makes, gives and deletes is kept for its later runs (#225); none, this event's only. */
+  private readonly writes: PreviewServerWrites | null;
   /** Where it warns of what it did other than asked, as the live host does (the run's logs). */
   private readonly warn: (message: string) => void;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
+    /** What earlier runs of its test data made of the test server, and where this one's changes go. */
+    server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
     this.event = event;
+    this.writes = options.server?.writes ?? null;
     this.warn = options.warn ?? (() => {});
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
@@ -110,6 +119,17 @@ export class RecordingDiscordHost implements DiscordHost {
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
     if (event.user) this.labels.set(event.user.id, event.user.name);
+    const state = options.server?.state;
+    for (const channel of state?.channels ?? []) {
+      this.labels.set(channel.id, channel.label);
+      if (channel.channel) this.made.add(channel.id);
+    }
+    for (const role of state?.roles ?? []) {
+      this.labels.set(role.id, `role ${role.name}`);
+      this.made.add(role.id);
+      this.roles.push(role);
+    }
+    for (const [user, roles] of Object.entries(state?.members ?? {})) this.memberRoles.set(user, new Set(roles));
     const people = options.people ?? [];
     this.people = event.user && event.user.name && !people.some(p => p.id === event.user!.id) ? [{ id: event.user.id, name: event.user.name }, ...people] : people;
   }
@@ -283,6 +303,13 @@ export class RecordingDiscordHost implements DiscordHost {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
   }
 
+  /** Keep a change for later runs; failing that, this run still did it. */
+  private async remember(write: (writes: PreviewServerWrites) => Promise<void>) {
+    if (!this.writes) return;
+    try { await write(this.writes); }
+    catch (error) { console.error(JSON.stringify({ type: "preview_server_write_failed", bot: this.event.bot, error: (error as Error).message })); }
+  }
+
   private place(id: Snowflake) { return this.labels.get(id) ?? `channel ${id}`; }
   private person(id: Snowflake) { return this.labels.get(id) ?? `user ${id}`; }
 
@@ -298,6 +325,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = fakeId();
     this.labels.set(id, `thread “${opts.name}”`);
     this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.peopleIn(opts.members)}`, { id, channel: parent, name: this.place(id) });
+    await this.remember(writes => writes.channel({ id, label: this.place(id), channel: false }));
     return { id };
   }
 
@@ -311,6 +339,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Made a ${opts.private ? "private" : "public"} ${what} ${label}${this.peopleIn(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id, name: label });
     this.labels.set(id, label);
     this.made.add(id);
+    await this.remember(writes => writes.channel({ id, label, channel: true }));
     return { id };
   }
 
@@ -363,6 +392,7 @@ export class RecordingDiscordHost implements DiscordHost {
       throw new HostError("ctx.discord.deleteChannel takes a channel the bot made (createChannel); any channel in its servers needs `manageChannels: true` in the bot's manifest");
     }
     this.note(`Deleted ${this.place(where)}${this.why(checked)}`, { channel });
+    if (this.made.delete(where)) await this.remember(writes => writes.channelGone(where));
   }
 
   async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null, options: ModerationOptions = {}) {
@@ -437,6 +467,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Copied ${this.place(where)} as #${name}, with its settings and permissions (not its messages)${this.why(opts)}`, { id, channel: where, name: `#${name}` });
     this.labels.set(id, `#${name}`);
     this.made.add(id);
+    await this.remember(writes => writes.channel({ id, label: `#${name}`, channel: true }));
     return { id };
   }
 
@@ -498,7 +529,10 @@ export class RecordingDiscordHost implements DiscordHost {
     snowflake(guild, "guild");
     const checked = checkModeration(options);
     if (role === guild) throw new HostError("everyone has @everyone: it can't be given or taken");
-    this.note(`Gave ${this.role(snowflake(role, "role"))} to ${this.person(snowflake(user, "user"))}${this.why(checked)}`);
+    const [who, what] = [snowflake(user, "user"), snowflake(role, "role")];
+    this.note(`Gave ${this.role(what)} to ${this.person(who)}${this.why(checked)}`);
+    this.memberRoles.set(who, (this.memberRoles.get(who) ?? new Set()).add(what));
+    await this.remember(writes => writes.member(who, what, true));
   }
 
   async removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions) {
@@ -506,7 +540,10 @@ export class RecordingDiscordHost implements DiscordHost {
     snowflake(guild, "guild");
     const checked = checkModeration(options);
     if (role === guild) throw new HostError("everyone has @everyone: it can't be given or taken");
-    this.note(`Took ${this.role(snowflake(role, "role"))} from ${this.person(snowflake(user, "user"))}${this.why(checked)}`);
+    const [who, what] = [snowflake(user, "user"), snowflake(role, "role")];
+    this.note(`Took ${this.role(what)} from ${this.person(who)}${this.why(checked)}`);
+    this.memberRoles.get(who)?.delete(what);
+    await this.remember(writes => writes.member(who, what, false));
   }
 
   async createRole(options: RoleOptions) {
@@ -515,8 +552,10 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = fakeId();
     this.labels.set(id, `role ${name}`);
     this.made.add(id);
-    this.roles.push({ id, name, color: body.color ?? 0, position: PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false });
-    this.note(`Made role ${name}${options.permissions?.length ? ` (${options.permissions.join(", ")})` : ""}`, { id });
+    const made: GuildRole = { id, name, color: body.color ?? 0, position: PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false };
+    this.roles.push(made);
+    this.note(`Made role ${name}${options.permissions?.length ? ` (${options.permissions.join(", ")})` : ""}`, { id, name: `@${name}` });
+    await this.remember(writes => writes.role(made));
     return { id };
   }
 
@@ -525,15 +564,28 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = this.ownRole(role, "editRole");
     const body = checkRoleEdit(edit);
     this.note(`Edited ${this.role(id)}: ${Object.keys(body).join(", ")}`, { id });
+    const made = this.roles.find(role => role.id === id);
+    if (made) {
+      if (typeof body.name === "string") this.labels.set(id, `role ${made.name = body.name}`);
+      if (typeof body.color === "number") made.color = body.color;
+      if (typeof body.hoist === "boolean") made.hoist = body.hoist;
+      if (typeof body.mentionable === "boolean") made.mentionable = body.mentionable;
+      await this.remember(writes => writes.role(made));
+    }
   }
 
   async deleteRole(role: Snowflake) {
     requireCapability(this.manifest, "roles", "deleteRole");
     const id = this.ownRole(role, "deleteRole");
     this.note(`Deleted ${this.role(id)}`, { id });
+    const index = this.roles.findIndex(made => made.id === id);
+    if (index >= 0) this.roles.splice(index, 1);
+    this.made.delete(id);
+    for (const roles of this.memberRoles.values()) roles.delete(id);
+    await this.remember(writes => writes.roleGone(id));
   }
 
-  /** The test server's roles (PREVIEW_ROLES), the ones made in this event, and @everyone. */
+  /** The test server's roles (PREVIEW_ROLES), the ones the bot made (in any run of its test data), and @everyone. */
   async listRoles(guild: Snowflake) {
     requireCapability(this.manifest, ["roles", "moderation"], "listRoles");
     const id = snowflake(guild, "guild");
@@ -541,12 +593,16 @@ export class RecordingDiscordHost implements DiscordHost {
     return [...this.roles, ...PREVIEW_ROLES, everyone].sort((a, b) => b.position - a.position);
   }
 
-  /** A test person (or anyone): in the server a month, without roles. */
+  /** A test person (or anyone): in the server a month, with the roles the bot gave them. */
   async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember> {
     requireCapability(this.manifest, ["roles", "moderation"], "fetchMember");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
-    return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: [], joinedAt: Date.now() - 30 * 86_400_000 };
+    return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: this.rolesOf(id), joinedAt: Date.now() - 30 * 86_400_000 };
+  }
+
+  private rolesOf(user: Snowflake): Snowflake[] {
+    return [...this.memberRoles.get(user) ?? []];
   }
 
   /** The test server, as getServer gives a server: its people, no boosts. */
@@ -563,7 +619,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const query = checkMemberList(options);
     const after = query.after ? BigInt(query.after) : -1n;
     return this.people.filter(p => BigInt(p.id) > after).sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)).slice(0, query.limit)
-      .map(p => ({ id: p.id, name: p.name, avatar: avatarUrl(p), bot: false, roles: [], joinedAt: Date.now() - 30 * 86_400_000 }));
+      .map(p => ({ id: p.id, name: p.name, avatar: avatarUrl(p), bot: false, roles: this.rolesOf(p.id), joinedAt: Date.now() - 30 * 86_400_000 }));
   }
 
   /** One invite of the person's, used twice. */

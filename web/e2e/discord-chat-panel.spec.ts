@@ -84,7 +84,7 @@ test("the test channel is shared with camel-builder: its tries show there as its
   // As on Discord, a message gets the bot's attention only when it addresses it.
   await field.fill("hi");
   await field.press("Enter");
-  await expect(channel).toContainText("No reply. On Discord the bot only notices a message that addresses it, like “mochi, hi”.");
+  await expect(channel).toContainText("No reply. This message didn't address the bot (like “mochi, hi”); in its channels on Discord it still gets it.");
   await field.fill("mochi, hi");
   await field.press("Enter");
   await expect(replies).toHaveCount(1);
@@ -223,4 +223,41 @@ test("the test channel's replies come from who Discord shows: the bot's look onc
   await expect(looked).toHaveCount(1);
   await expect(looked.locator("img").first()).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(channel.getByRole("article", { name: "camelBot", exact: true })).toHaveCount(0);
+});
+
+test("the test channel tries joins, reactions and edits on the saved code, as whoever is picked (#224)", async ({ page }) => {
+  await open(page);
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
+
+  // Someone joins: as Alex, picked in the box.
+  await channel.getByRole("button", { name: /^Talking as/ }).click();
+  await page.getByRole("menuitemradio", { name: "Alex" }).click();
+  await channel.getByRole("button", { name: "More for #try-mochi" }).click();
+  await page.getByRole("menuitem", { name: "Alex joins the server" }).click();
+  await expect(channel).toContainText("Welcome to the server, Alex!");
+  await expect(channel).toContainText("joined the server as Alex");
+
+  // A reaction on the bot's message, then taken off.
+  const welcome = channel.getByRole("article", { name: "camelBot" }).filter({ hasText: "Welcome to the server, Alex!" });
+  await welcome.hover();
+  await welcome.getByRole("button", { name: "React to camelBot's message" }).click();
+  await page.getByRole("menuitem", { name: "React 🎉" }).click();
+  await expect(channel).toContainText("Alex reacted 🎉");
+  await welcome.getByRole("button", { name: "Take the 🎉 reaction off" }).click();
+  await expect(channel).toContainText("removed the 🎉 reaction as Alex");
+
+  // A message of Alex's, edited by Alex: the bot hears the new text.
+  await field.fill("hello there");
+  await field.press("Enter");
+  const said = channel.getByRole("article", { name: "Alex" }).filter({ hasText: "hello there" });
+  await said.hover();
+  await said.getByRole("button", { name: "Edit Alex's message" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Alex's message" });
+  await dialog.getByRole("textbox", { name: "The message's new text" }).fill("hello again");
+  await dialog.getByRole("button", { name: "Save edit" }).click();
+  await expect(channel).toContainText("Alex edited a message to “hello again”");
+  await expect(said).toHaveCount(0);
+  await expect(channel.getByRole("article", { name: "Alex" }).filter({ hasText: "hello again" })).toHaveCount(1);
 });

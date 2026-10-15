@@ -1,11 +1,12 @@
-import { CornerUpLeft, CornerUpRight, Eye, Reply } from "lucide-react";
+import { CornerUpLeft, CornerUpRight, Eye, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Me } from "@/api";
-import { Markdown } from "@/components/markdown";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { discordTime } from "@/lib/time";
+import { DiscordMarkdown } from "./discord-text";
 import { LayoutView } from "./layout-view";
 import { ComponentsView, EmbedView, FilesView } from "./message-parts";
-import { OutcomeError, OutcomeLogs } from "./outcome";
+import { OutcomeError, OutcomeLogs, OutcomeRefused } from "./outcome";
 import type { PreviewAuthor } from "./author";
 import type { PreviewEntry } from "./use-preview";
 
@@ -41,7 +42,12 @@ function CostTag({ usd }: { usd: number }) {
   );
 }
 
-export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, face }: {
+/** The reactions offered on a message's hover, as Discord's quick ones. */
+const QUICK_REACTIONS = ["👍", "✅", "❤️", "😂", "🎉", "👀"];
+
+const tool = "inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-dc-muted hover:bg-white/5 hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring";
+
+export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onReact, onEdit, onDelete, face }: {
   entry: PreviewEntry;
   /** Who the bot's messages come from (the camel app, for now). */
   author: PreviewAuthor;
@@ -53,6 +59,11 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
   onFix?: (text: string) => void;
   /** Reply to this (one of the bot's messages). */
   onReply?: (entry: PreviewEntry) => void;
+  /** React to this message (or take a reaction off), as whoever is picked: the bot's reaction handler hears it. */
+  onReact?: (entry: PreviewEntry, emoji: string, action: "add" | "remove") => void;
+  /** Edit or delete this message of someone's, as them: the bot's messageEdited and messageDeleted handlers hear it. */
+  onEdit?: (entry: PreviewEntry) => void;
+  onDelete?: (entry: PreviewEntry) => void;
 }) {
   if (entry.author === "system") {
     return (
@@ -70,17 +81,50 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
   // What camel-builder sent or did shows as the builder's, not the person's; someone else's under their name.
   const asker = entry.byBuilder ? "camel-builder" : me.name;
   const speaker = entry.as ?? me.name;
+  const name = isBot ? author.name : speaker;
+  // What can be done to a message shown here (on hover): reply to the bot's; react to any; edit or delete someone's.
+  const shown = !!entry.messageId && !entry.pending && !entry.streaming && !message.ephemeral;
+  const reply = isBot && onReply && shown;
+  const react = onReact && shown;
+  const own = !isBot && shown && (onEdit || onDelete);
   return (
-    <article className="group relative px-4 py-1 hover:bg-dc-hover" aria-label={`${isBot ? author.name : speaker}${entry.pending ? " is thinking" : ""}`}>
-      {isBot && onReply && entry.messageId && !entry.pending ? (
-        <button
-          type="button"
-          aria-label={`Reply to ${author.name}`}
-          onClick={() => onReply(entry)}
-          className="absolute top-0 right-4 hidden -translate-y-1/2 items-center gap-1 rounded-md border border-input bg-dc-embed px-2 py-1 text-xs text-dc-muted shadow group-focus-within:flex group-hover:flex hover:text-dc-text focus-visible:flex"
+    <article className="group relative px-4 py-1 hover:bg-dc-hover" aria-label={`${name}${entry.pending ? " is thinking" : ""}`}>
+      {reply || react || own ? (
+        <div
+          role="toolbar"
+          aria-label={`${name}'s message`}
+          className="absolute top-0 right-4 z-10 hidden -translate-y-1/2 items-center gap-0.5 rounded-md border border-input bg-dc-embed p-0.5 shadow group-focus-within:flex group-hover:flex has-[[data-state=open]]:flex"
         >
-          <Reply aria-hidden className="size-3.5" /> Reply
-        </button>
+          {react ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={`React to ${name}'s message`} className={tool}>
+                <SmilePlus aria-hidden className="size-3.5" /> React
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="flex min-w-0 gap-0.5 p-1">
+                {QUICK_REACTIONS.map((emoji) => (
+                  <DropdownMenuItem key={emoji} aria-label={`React ${emoji}`} onSelect={() => onReact(entry, emoji, "add")} className="px-1.5 text-lg">
+                    {emoji}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {reply ? (
+            <button type="button" aria-label={`Reply to ${author.name}`} onClick={() => onReply(entry)} className={tool}>
+              <Reply aria-hidden className="size-3.5" /> Reply
+            </button>
+          ) : null}
+          {own && onEdit ? (
+            <button type="button" aria-label={`Edit ${name}'s message`} onClick={() => onEdit(entry)} className={tool}>
+              <Pencil aria-hidden className="size-3.5" /> Edit
+            </button>
+          ) : null}
+          {own && onDelete ? (
+            <button type="button" aria-label={`Delete ${name}'s message`} onClick={() => onDelete(entry)} className={tool}>
+              <Trash2 aria-hidden className="size-3.5" /> Delete
+            </button>
+          ) : null}
+        </div>
       ) : null}
       {entry.replyTo ? (
         <div className="mb-1 ml-5 flex items-center gap-1 text-xs text-dc-muted">
@@ -116,18 +160,33 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
               {author.name} is thinking…
             </div>
           ) : null}
-          {entry.outcome && !entry.outcome.ok ? <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} /> : null}
-          {message.content ? <div className="text-[15px] leading-[1.375rem] break-words whitespace-pre-wrap text-dc-text [&_strong]:font-semibold"><Markdown text={message.content} /></div> : null}
+          {entry.outcome && !entry.outcome.ok ? (
+            entry.outcome.reason === "refused" ? <OutcomeRefused outcome={entry.outcome} /> : <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} />
+          ) : null}
+          {message.content ? <div className="text-[15px] leading-[1.375rem] break-words whitespace-pre-wrap text-dc-text [&_strong]:font-semibold"><DiscordMarkdown text={message.content} /></div> : null}
           {message.embeds?.map((embed, index) => <EmbedView key={index} embed={embed} files={message.files} />)}
           {message.layout?.length ? <LayoutView layout={message.layout} files={message.files} onClick={(customId, label, values, modal) => onClick(customId, label, values, entry.messageId, modal)} /> : null}
           {message.files?.length && !message.layout?.length ? <FilesView files={message.files} /> : null}
           {message.components?.length ? <ComponentsView rows={message.components} onClick={(customId, label, values, modal) => onClick(customId, label, values, entry.messageId, modal)} /> : null}
-          {entry.reactions?.length ? (
-            <div className="mt-1 flex gap-1">
-              {entry.reactions.map((emoji, index) => (
-                <span key={index} className="inline-flex h-6 items-center gap-1 rounded-md border border-[#5865f2]/60 bg-[#5865f2]/15 px-1.5 text-sm">
+          {entry.reactions?.length || entry.theirs?.length ? (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {entry.reactions?.map((emoji, index) => (
+                <span key={index} title={`${author.name} reacted ${emoji}`} className="inline-flex h-6 items-center gap-1 rounded-md border border-[#5865f2]/60 bg-[#5865f2]/15 px-1.5 text-sm">
                   {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
                 </span>
+              ))}
+              {entry.theirs?.map((emoji) => (
+                <button
+                  key={`theirs-${emoji}`}
+                  type="button"
+                  disabled={!onReact}
+                  aria-label={`Take the ${emoji} reaction off`}
+                  title="A reaction tried here: click to take it off"
+                  onClick={() => onReact?.(entry, emoji, "remove")}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-dc-muted/40 bg-white/5 px-1.5 text-sm hover:border-dc-muted"
+                >
+                  {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
+                </button>
               ))}
             </div>
           ) : null}

@@ -468,6 +468,7 @@ const PEOPLE = `
     commands: [
       { name: "apply", description: "Apply", ephemeral: true, modal: { title: "Apply", fields: [{ id: "why", label: "Why", style: "paragraph" }] } },
       { name: "give", description: "Give", requires: ["manageRoles"], options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Who", type: "mentionable" }, { name: "where", description: "Where", type: "channel" }] },
+      { name: "settings", description: "Settings", requires: ["manageServer"], modal: { title: "Settings", fields: [{ id: "prefix", label: "Prefix" }, { id: "mode", label: "Mode", type: "select", options: [{ label: "On", value: "on" }, { label: "Off", value: "off" }] }] } },
     ],
   } satisfies Manifest;
   export default {
@@ -512,7 +513,10 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "apply" }), /\/apply opens a form/);
   const form = await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: { why: "because" } });
   assert.deepEqual(form.actions[0].message, { content: `form {"why":"because"}`, ephemeral: true });
-  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: {} }), /The form needs Why/);
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: {} }), /The form needs Why \(fields\.why\)/);
+  // #213: a select given in fields, and a button's customId without its modal, say where each goes.
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!", mode: "on" } }), /mode was given in fields, but Mode is a select: give it as Mode \(selected\.mode\)/);
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "give", fields: {} }), /\/give has no form: run it with kind command\. Commands with a form \(customId their name\): apply, settings/);
 
   // Role, mentionable and channel options by name, mention or id: the bot gets ids, and resolved names them.
   const gave = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });
@@ -523,8 +527,21 @@ test("who and where: others in the server, the other channel, replies to the bot
   const pinged = await tool("preview", { bot: "people", kind: "command", command: "give", options: { who: "@sam", role: "123456789012345678" } });
   assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } } } });
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: "admins" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
-  // Alex has no permissions in the test server: a command that requires some is refused, as Discord would.
-  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" }), /Alex can't use \/give: it needs Manage Roles, and Alex has no permissions in the test server.*Preview it without as/);
+  // Alex has no permissions in the test server: a command that requires some is refused, as Discord would. The run
+  // says so as its outcome (#223: reason refused, not an error of the bot's or of the tool's).
+  const refused = await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" });
+  assert.equal(refused.outcome.reason, "refused");
+  assert.match(refused.outcome.error, /Discord refuses \/give for Alex: it needs Manage Roles, and Alex has no permissions in the test server.*the bot didn't run/);
+  assert.deepEqual(refused.actions, []);
+  assert.match((await tool("preview_transcript", { bot: "people", limit: 1 })).runs, /used \/give as Alex.*refused by Discord, as live \(not an error/);
+  // #221: a command with a form is refused before its form opens, and again on submit, as live; the owner's runs.
+  assert.match((await tool("preview", { bot: "people", kind: "command", command: "settings", as: "sam" })).outcome.error, /Discord refuses \/settings for Sam: it needs Manage Server/);
+  const submitted = await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!" }, selected: { mode: ["on"] }, as: "alex" });
+  assert.equal(submitted.outcome.reason, "refused");
+  assert.deepEqual(submitted.actions, []);
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "settings" }), /\/settings opens a form/);
+  const owned = await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!" }, selected: { mode: ["on"] } });
+  assert.deepEqual(owned.actions[0].message, { content: `form {"prefix":"!"}` });
 
   // Under its own app without Message Content, Discord blanks a message that doesn't mention the bot; a mention gets through.
   await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, flags) values ('900000000000000001', $1, '900000000000000002', 'Pebble', 'k', 't', 'ready', 0)`, [ANA.id]);
@@ -733,4 +750,72 @@ test("the test data, read: its tables and rows, a SELECT, and nothing changed by
   assert.deepEqual((await tool("preview_data", { bot: "noter" })).tables.map((table: { name: string }) => table.name), ["kv", "notes"]);
   // Someone else's bot is not theirs to read.
   assert.equal((await fetch(`${node.url}/api/bots/${bot.id}/preview/data`)).status, 401);
+});
+
+const SERVER = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "setup", description: "Set up" }, { name: "check", description: "Check" }, { name: "pick", description: "Pick", options: [{ name: "role", description: "Role", type: "role" }, { name: "where", description: "Where", type: "channel" }] }, { name: "undo", description: "Undo" }],
+    roles: true, channels: true,
+  } satisfies Manifest;
+  const ALEX = "200000000000000101";
+  export default {
+    async command(event, ctx) {
+      if (event.name === "setup") {
+        const role = await ctx.discord.createRole({ name: "Verified" });
+        const room = await ctx.discord.createChannel({ name: "tickets" });
+        await ctx.discord.addRole(event.guild!, ALEX, role.id);
+        await ctx.kv.set("ids", { role: role.id, room: room.id });
+        return void await ctx.reply("made");
+      }
+      const ids = await ctx.kv.get<{ role: string; room: string }>("ids");
+      if (event.name === "pick") return void await ctx.reply(JSON.stringify(event.options));
+      if (event.name === "undo") {
+        await ctx.discord.removeRole(event.guild!, ALEX, ids!.role);
+        return void await ctx.reply("undone");
+      }
+      const roles = (await ctx.discord.listRoles(event.guild!)).map(role => role.name);
+      const alex = await ctx.discord.fetchMember(event.guild!, ALEX);
+      if (ids) await ctx.discord.send(ids.room, "still here");
+      await ctx.reply(JSON.stringify({ roles, alex: alex.roles.map(id => id === ids?.role ? "Verified" : id) }));
+    },
+  } satisfies Bot;`;
+
+test("what a bot made of the test server is there in its later previews: roles, channels, people's roles (#225); a reset forgets it", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "server", description: "Server" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "server" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(SERVER), version: ++volume.seq });
+  const run = async (command: string, options: Record<string, unknown> = {}) => {
+    const done = await tool("preview", { bot: "server", kind: "command", command, options });
+    if (typeof done === "string") assert.fail(done);
+    assert.equal(done.outcome.ok, true, done.outcome.error);
+    return done;
+  };
+
+  assert.deepEqual(JSON.parse((await run("check")).actions[0].message.content), { roles: ["Moderator", "Member", "@everyone"], alex: [] });
+  await run("setup");
+  // The next run finds the role it made, Alex with it, and its channel known: no "isn't added" warning.
+  const checked = await run("check");
+  assert.deepEqual(checked.actions.map((action: { type: string; warning?: string }) => [action.type, action.warning ?? null]), [["send", null], ["reply", null]]);
+  assert.deepEqual(JSON.parse(checked.actions[1].message.content), { roles: ["Verified", "Moderator", "Member", "@everyone"], alex: ["Verified"] });
+  // A command's role and channel options take them by name.
+  const picked = JSON.parse((await run("pick", { role: "verified", where: "#tickets" })).actions[0].message.content);
+  assert.equal(picked.where, checked.actions[0].channel, "the channel it made");
+  assert.ok(/^\d{17,20}$/.test(picked.role) && picked.role !== "100000000000000011", "the role it made");
+  assert.match(await tool("preview", { bot: "server", kind: "command", command: "pick", options: { role: "admins" } }), /isn't one of the test server's \(Moderator, Member or Verified\)/);
+  await run("undo");
+  assert.deepEqual(JSON.parse((await run("check")).actions[1].message.content).alex, []);
+
+  // A reset starts the test server afresh.
+  await tool("reset_test_data", { bot: "server" });
+  assert.deepEqual(JSON.parse((await run("check")).actions[0].message.content), { roles: ["Moderator", "Member", "@everyone"], alex: [] });
+  assert.equal((await db.query("select count(*)::int as n from preview_server where bot = $1", [bot.id])).rows[0].n, 0);
 });

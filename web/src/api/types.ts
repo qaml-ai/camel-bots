@@ -531,6 +531,8 @@ const modalSchema = z.object({ title: z.string(), fields: z.array(modalFieldSche
 const commandSchema = z.object({
   name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
   modal: z.union([z.string(), modalSchema]).optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
+  /** The permissions a member needs to use it (Alex and Sam have none). */
+  requires: z.array(z.string()).optional().catch(undefined),
 });
 export type CommandModal = z.output<typeof modalSchema>;
 export type ModalFieldSpec = z.output<typeof modalFieldSchema>;
@@ -544,6 +546,10 @@ export const manifestSchema = z.object({
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
   /** Its forms by name, which its buttons (and commands) open. */
   modals: z.record(z.string(), modalSchema).optional().catch(undefined),
+  /** Whether it hears people joining and leaving, reactions, and edited or deleted messages: the test channel offers them. */
+  members: z.boolean().optional().catch(undefined),
+  reactions: z.boolean().optional().catch(undefined),
+  edits: z.boolean().optional().catch(undefined),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -651,7 +657,7 @@ export const previewActionSchema = z.object({
   channel: z.string().optional(),
   agent: z.string().optional(),
   note: z.string().optional(),
-  /** discord: what a thread or channel it made is called (`thread “Ticket 1”`, `#tickets`). */
+  /** discord: what a thread, channel or role it made is called (`thread “Ticket 1”`, `#tickets`, `@Verified`). */
   name: z.string().optional(),
   /** What would go wrong live: a channel the live bot isn't added to. */
   warning: z.string().optional(),
@@ -734,6 +740,11 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
     fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
   }
   | { kind: "schedule"; schedule: string }
+  /** Someone joining or leaving the server, reacting to a message, or editing or deleting theirs. */
+  | { kind: "member"; action: "join" | "leave" }
+  | { kind: "reaction"; emoji: string; action: "add" | "remove"; messageId: string }
+  | { kind: "messageEdited"; messageId: string; content: string }
+  | { kind: "messageDeleted"; messageId: string }
 );
 
 /** A file uploaded to a test channel, to attach to a message there. */

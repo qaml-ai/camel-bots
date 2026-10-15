@@ -1,4 +1,4 @@
-import { ChevronRight, TriangleAlert, Wand2 } from "lucide-react";
+import { Ban, ChevronRight, TriangleAlert, Wand2 } from "lucide-react";
 import { useState } from "react";
 import type { EventOutcome } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,19 @@ export function LogLines({ logs }: { logs: EventOutcome["logs"] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * Discord refusing someone a command they lack the permission for (#223): what should happen, so a quiet note, not the
+ * bot's error. Its bot didn't run.
+ */
+export function OutcomeRefused({ outcome }: { outcome: EventOutcome }) {
+  return (
+    <div role="status" className="mt-1 flex max-w-[520px] gap-2 rounded-lg border border-dc-muted/30 bg-white/[0.03] p-3 text-sm text-dc-text">
+      <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-dc-muted" />
+      <p>{outcome.error ?? "Discord refused this, as it would live. The bot didn't run."}</p>
+    </div>
   );
 }
 

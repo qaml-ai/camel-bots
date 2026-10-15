@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, ChevronDown, Database, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Database, Hash, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSch
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
@@ -19,6 +19,8 @@ import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
 import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
+import { PreviewNames } from "../../bot/preview/discord-text";
+import { EditDialog } from "../../bot/preview/edit-dialog";
 import { SlashInput } from "../../bot/preview/slash-input";
 import { Timers } from "../../bot/preview/timers";
 import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
@@ -96,6 +98,16 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   // A form while it's open: a command's (customId its name), or one a button opened (modal, its message).
   const [form, setForm] = useState<{ customId: string; from: string; modal: CommandModal; opened?: { modal: string; messageId?: string } } | null>(null);
   const modals = check.data?.manifest?.modals ?? {};
+  // What else the saved code hears, which the channel can try (#224): joins and leaves, reactions, edits and deletes.
+  const hears = { members: !!check.data?.manifest?.members, reactions: !!check.data?.manifest?.reactions, edits: !!check.data?.manifest?.edits };
+  const [editing, setEditing] = useState<PreviewEntry | null>(null);
+  /** Where someone's message was said, and by whom: what their edit or delete is done as. */
+  const placeOf = (entry: PreviewEntry): PreviewPlace => ({
+    ...(entry.as === "Alex" ? { as: "alex" as const } : entry.as === "Sam" ? { as: "sam" as const } : {}),
+    ...(entry.channel === "general" ? { channel: "general" as const } : {}),
+  });
+  const who = place.as === "alex" ? "Alex" : place.as === "sam" ? "Sam" : "You";
+  const names = new Map(preview.names).set(me.id, me.name);
   const [looking, setLooking] = useState(false);
   const sendText = (text: string) => {
     void preview.sendText(text, staged.files, { ...place, ...(replying?.messageId ? { replyTo: replying.messageId } : {}) });
@@ -105,6 +117,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
     const spec = commands.find((candidate) => candidate.name === command);
     const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
+    // As live, someone without the permission it needs is refused before its form opens (#221): the server says so.
+    if (spec?.modal && place.as && spec.requires?.length) return void preview.sendCommand(command, options, place);
     if (spec?.modal) return modal ? setForm({ customId: command, from: commandText(bot, command), modal }) : toast.error(`/${command}'s form "${spec.modal}" isn't in the manifest`);
     // The attached files are its attachment options' (as Discord's file pickers), when it has any.
     const files = spec?.options?.some(isFile) ? staged.files : [];
@@ -232,6 +246,20 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             <MoreHorizontal aria-hidden className="size-5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className={menu}>
+            {hears.members ? (
+              <>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">The server (pick who in the message box)</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => void preview.member("join", place)} className="gap-2.5">
+                  <LogIn aria-hidden />
+                  {who === "You" ? "You join" : `${who} joins`} the server
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void preview.member("leave", place)} className="gap-2.5">
+                  <LogOut aria-hidden />
+                  {who === "You" ? "You leave" : `${who} leaves`} the server
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+              </>
+            ) : null}
             <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
               <Database aria-hidden />
               Look at test data
@@ -260,23 +288,27 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""} camel-builder sees what you try here, and what it tries shows here too.
             </p>
           </div>
-          {preview.entries.map((entry) => (
-            <DiscordMessage
-              key={entry.id}
-              entry={entry}
-              author={author}
-              me={me}
-              onClick={(customId, label, values, messageId, modal) => {
-                if (!modal) return void preview.click(customId, label, values, messageId, place);
-                // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
-                const spec = modals[modal];
-                if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
-                setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
-              }}
-              onReply={setReplying}
-              face={authorFace}
-            />
-          ))}
+          <PreviewNames.Provider value={names}>
+            {preview.entries.map((entry) => (
+              <DiscordMessage
+                key={entry.id}
+                entry={entry}
+                author={author}
+                me={me}
+                onClick={(customId, label, values, messageId, modal) => {
+                  if (!modal) return void preview.click(customId, label, values, messageId, place);
+                  // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
+                  const spec = modals[modal];
+                  if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
+                  setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
+                }}
+                onReply={setReplying}
+                {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, place) } : {})}
+                {...(hears.edits ? { onEdit: setEditing, onDelete: (target: PreviewEntry) => void preview.remove(target.messageId!, placeOf(target)) } : {})}
+                face={authorFace}
+              />
+            ))}
+          </PreviewNames.Provider>
         </div>
       </div>
       <SlashInput
@@ -304,6 +336,17 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         onFiles={staged.add}
       />
       <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />
+      {editing?.messageId ? (
+        <EditDialog
+          who={editing.as ?? me.name}
+          text={editing.message.content ?? ""}
+          onClose={() => setEditing(null)}
+          onSave={(text) => {
+            void preview.edit(editing.messageId!, text, placeOf(editing));
+            setEditing(null);
+          }}
+        />
+      ) : null}
       {form ? (
         <FormDialog
           from={form.from}

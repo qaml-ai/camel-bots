@@ -73,6 +73,7 @@ manages (Server Settings > Roles). What acts on members checks who used it (`req
   person approves it); the camel app has it while Discord allows.
 - `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm`. `moderation` has `setNickname`.
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
-- Previews make and change nothing in Discord (the test channel says what they would do); `listRoles` gives sample
-  roles, `fetchMessages` the test channel.
+- Previews make and change nothing in Discord (the test channel says what they would do), but keep the roles and
+  channels the bot made and the roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
+  test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
 

@@ -13,6 +13,7 @@ import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
+import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
@@ -191,29 +192,50 @@ type PickKind = "user" | "role" | "mentionable" | "channel";
 const PICK_KINDS: Record<string, PickKind> = { user: "user", role: "role", mentionable: "mentionable", channel: "channel", userSelect: "user", roleSelect: "role", mentionableSelect: "mentionable", channelSelect: "channel" };
 
 /**
+ * Why a submitted form's customId names no command's form (#213: camel-builder gave a button's customId without its
+ * modal): the commands that have one, and the manifest's modals a button opens.
+ */
+function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: string): string {
+  const command = manifest.commands?.find(entry => entry.name === customId);
+  const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name);
+  const modals = Object.keys(manifest.modals ?? {});
+  return [
+    command ? `/${customId} has no form: run it with kind command.` : `No command is named "${customId}", so it has no form.`,
+    forms.length ? `Commands with a form (customId their name): ${forms.join(", ")}.` : "",
+    modals.length ? `A form a button or select opened: modal its name (${modals.join(", ")}), customId and messageId the button's or select's.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/**
  * Who or what a preview's value names in the test server: an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name (you,
  * alex, sam; its roles; try, general). Its id, recorded in `resolved`; an id it doesn't know is passed on unresolved.
  */
-function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>): Snowflake {
+function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE): Snowflake {
   const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
   const text = String(raw).trim();
   const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
   const key = id.toLowerCase();
   const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
-  const role = kind === "role" || kind === "mentionable" ? PREVIEW_ROLES.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
-  const channel = kind === "channel" ? Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name })).find(c => c.id === id || c.name === key) : undefined;
+  const roles = [...PREVIEW_ROLES, ...made.roles];
+  const role = kind === "role" || kind === "mentionable" ? roles.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
+  const channel = kind === "channel" ? [...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name })), ...made.channels].find(c => c.id === id || c.name.toLowerCase() === key) : undefined;
   if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
   else if (!/^\d{15,21}$/.test(id)) {
-    const roles = PREVIEW_ROLES.map(r => r.name).join(" or ");
-    const known = { user: "you, alex or sam", role: roles, mentionable: `you, alex, sam, ${roles}`, channel: "try or general" }[kind];
+    const names = (list: string[]) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
+    const roleNames = names(roles.map(r => r.name));
+    const known = { user: "you, alex or sam", role: roleNames, mentionable: `you, alex, sam, ${roleNames}`, channel: names(["try", "general", ...made.channels.map(c => c.name)]) }[kind];
     throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of the test server's (${known}): give one of those, or a Discord id`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
 }
 
 const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
+
+/** The roles and channels the bot made in earlier previews of its test data (#225): picked by name too. */
+type Made = { roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string }> };
+const NOTHING_MADE: Made = { roles: [], channels: [] };
 /** `resolved` without its empty maps, or nothing. */
 function found(resolved: Required<Resolved>): { resolved?: Resolved } {
   const named = Object.fromEntries(Object.entries(resolved).filter(([, entries]) => Object.keys(entries).length)) as Resolved;
@@ -222,23 +244,23 @@ function found(resolved: Required<Resolved>): { resolved?: Resolved } {
 
 /** A preview command's user, role, mentionable and channel options, as Discord gives them: ids, and `resolved`. */
 export function previewMentions(
-  spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string },
+  spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string }, made: Made = NOTHING_MADE,
 ): { options: Record<string, unknown>; resolved?: Resolved } {
   const options = { ...values };
   const resolved = picked();
   for (const option of spec?.options ?? []) {
     const kind = PICK_KINDS[option.type];
-    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved);
+    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved, made);
   }
   return { options, ...found(resolved) };
 }
 
 /** A member, role, mentionable or channel select's values, chosen in a preview: ids, and `resolved`. */
-export function previewPicks(type: string, values: string[], owner: { id: string; name: string }): { values: string[]; resolved?: Resolved } {
+export function previewPicks(type: string, values: string[], owner: { id: string; name: string }, made: Made = NOTHING_MADE): { values: string[]; resolved?: Resolved } {
   const kind = PICK_KINDS[type];
   if (!kind) return { values };
   const resolved = picked();
-  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved)), ...found(resolved) };
+  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved, made)), ...found(resolved) };
 }
 
 /**
@@ -247,18 +269,26 @@ export function previewPicks(type: string, values: string[], owner: { id: string
  * order (one each; a form with one file field takes them all).
  */
 export function previewForm(
-  modal: BotModal, given: Pick<PreviewInput, "fields" | "selected" | "checked">, uploads: Attachment[], owner: { id: string; name: string },
+  modal: BotModal, given: Pick<PreviewInput, "fields" | "selected" | "checked">, uploads: Attachment[], owner: { id: string; name: string }, made: Made = NOTHING_MADE,
 ): ModalValues {
   const out = { fields: {} as Record<string, string>, selected: {} as Record<string, string[]>, checked: {} as Record<string, boolean>, files: {} as Record<string, Attachment[]> };
   const resolved = picked();
   const inputs = modal.fields.filter((field): field is Exclude<ModalField, { type: "text" }> => field.type !== "text");
-  const known = new Set(inputs.map(field => field.id));
-  for (const id of [...Object.keys(given.fields ?? {}), ...Object.keys(given.selected ?? {}), ...Object.keys(given.checked ?? {})]) {
-    if (!known.has(id)) throw badRequest(`The form has no field ${id} (its fields: ${[...known].join(", ")})`);
+  // Where each field's value goes: text and radio in fields, a checkbox in checked, a file in attachments, the rest in selected.
+  const bucket = (field: (typeof inputs)[number]) => field.type === undefined || field.type === "input" || field.type === "radio" ? "fields"
+    : field.type === "checkbox" ? "checked" : field.type === "file" ? "attachments" : "selected";
+  const byId = new Map(inputs.map(field => [field.id, field]));
+  const where = (field: (typeof inputs)[number]) => `${field.label} (${bucket(field)}${bucket(field) === "attachments" ? "" : `.${field.id}`})`;
+  for (const [place, ids] of [["fields", Object.keys(given.fields ?? {})], ["selected", Object.keys(given.selected ?? {})], ["checked", Object.keys(given.checked ?? {})]] as const) {
+    for (const id of ids) {
+      const field = byId.get(id);
+      if (!field) throw badRequest(`The form has no field ${id} (its fields: ${inputs.map(where).join(", ")})`);
+      if (bucket(field) !== place) throw badRequest(`${id} was given in ${place}, but ${field.label} is a ${field.type ?? "text input"}: give it as ${where(field)}`);
+    }
   }
   const fileFields = inputs.filter(field => field.type === "file");
   if (uploads.length && !fileFields.length) throw badRequest("The form has no file field for the files");
-  const missing: string[] = [];
+  const missing: Array<(typeof inputs)[number]> = [];
   const count = (label: string, n: number, min: number, max: number) => {
     if (n < min || n > max) throw badRequest(`${label} takes ${min === max ? min : `${min} to ${max}`}, not ${n}`);
   };
@@ -268,7 +298,7 @@ export function previewForm(
       case "input": {
         const f = field as Extract<ModalField, { style?: unknown }>;
         const text = given.fields?.[f.id] ?? "";
-        if (!text.trim()) { if (required) missing.push(f.label); break; }
+        if (!text.trim()) { if (required) missing.push(field); break; }
         if (text.length < (f.min ?? 0) || text.length > (f.max ?? 4000)) throw badRequest(`${f.label} takes ${f.min ?? 0} to ${f.max ?? 4000} characters`);
         out.fields[f.id] = text;
         break;
@@ -276,7 +306,7 @@ export function previewForm(
       case "radio": {
         const f = field as Extract<ModalField, { type: "radio" }>;
         const choice = given.fields?.[f.id];
-        if (choice === undefined || choice === "") { if (required) missing.push(f.label); break; }
+        if (choice === undefined || choice === "") { if (required) missing.push(field); break; }
         if (!f.options.some(option => option.value === choice)) throw badRequest(`${f.label}: choose one of ${f.options.map(option => option.value).join(", ")}`);
         out.fields[f.id] = choice;
         break;
@@ -288,7 +318,7 @@ export function previewForm(
         const f = field as Extract<ModalField, { type: "file" }>;
         const index = fileFields.indexOf(f);
         const mine = fileFields.length === 1 ? uploads : uploads.slice(index, index + 1);
-        if (!mine.length) { if (required) missing.push(f.label); break; }
+        if (!mine.length) { if (required) missing.push(field); break; }
         count(f.label, mine.length, f.min ?? 1, f.max ?? 1);
         const misfit = mine.find(file => !fileTypeFits(f.fileTypes, file));
         if (misfit) throw badRequest(`${f.label} takes ${f.fileTypes!.join(", ")} files, not ${misfit.name}`);
@@ -299,18 +329,18 @@ export function previewForm(
         // A select, a member, role, mentionable or channel select, or a checkbox group.
         const f = field as { id: string; label: string; type: string; options?: ModalOption[]; min?: number; max?: number };
         const values = given.selected?.[f.id] ?? [];
-        if (!values.length && required) { missing.push(f.label); break; }
+        if (!values.length && required) { missing.push(field); break; }
         const most = f.options ? (f.type === "checkboxes" ? f.max ?? f.options.length : f.max ?? 1) : f.max ?? 1;
         if (values.length) count(f.label, values.length, f.min ?? (required ? 1 : 0), most);
         if (f.options) {
           const bad = values.find(value => !f.options!.some(option => option.value === value));
           if (bad !== undefined) throw badRequest(`${f.label}: "${bad}" isn't one of its choices (${f.options.map(option => option.value).join(", ")})`);
           out.selected[f.id] = values;
-        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved));
+        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved, made));
       }
     }
   }
-  if (missing.length) throw badRequest(`The form needs ${missing.join(", ")}`);
+  if (missing.length) throw badRequest(`The form needs ${missing.map(where).join(", ")}`);
   return {
     fields: out.fields,
     ...(Object.keys(out.selected).length ? { selected: out.selected } : {}),
@@ -327,6 +357,8 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  /** What they made of the test server (roles, channels, people's roles). */
+  readonly server: PreviewServer;
   /** Their per-server profiles on the shared app. */
   readonly profiles: ServerProfiles;
   /** The shared app's own Discord user, camelBot (src/api/camel-bot.ts). */
@@ -339,6 +371,7 @@ export class Bots {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
+    this.server = new PreviewServer(deps.db);
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
     this.camelBot = new CamelBot(deps.rest);
   }
@@ -921,6 +954,12 @@ export class Bots {
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = person ?? { id: user.id, name: user.name };
     const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who) }, at: Date.now() };
+    // Alex and Sam are members without any permission; the person is the test server's owner. A command that needs
+    // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
+    const refuse = (spec: Parameters<typeof missingPermissions>[0], command: string) => {
+      const missing = person ? missingPermissions(spec, { permissions: "0" }) : [];
+      if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server. That's the command's permission working as it should; the bot didn't run. Use it as the server's owner (yourself, not as ${person!.name}) to run it`);
+    };
     // Who and where, as the run records it, when not the owner in the test channel.
     const where = { ...(person ? { as: person.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
@@ -935,7 +974,7 @@ export class Bots {
       const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }])])).rowCount;
       const heard = await this.heard(bot, typed, toBot);
       const files = await this.attachments(bot, previewGeneration, input.attachments);
-      if (!typed.trim() && !files.length) throw badRequest("A message needs some text or a file");
+      if (!typed.trim() && !files.length) throw badRequest("A message needs some text or a file: content (its text), or attachments");
       // What the bot gets: without Message Content (its own app's), Discord blanks what doesn't mention it.
       const content = heard.blank ? "" : typed;
       const attachments = heard.blank ? [] : files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
@@ -947,6 +986,7 @@ export class Bots {
       event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) } });
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
+      const made = await this.made(bot, previewGeneration);
       const { command, options: values = {} } = input;
       // Its files fill its attachment options, in order, as Discord's file pickers would.
       const files = (await this.attachments(bot, previewGeneration, input.attachments)).map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
@@ -954,6 +994,8 @@ export class Bots {
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
         const spec = bundled.manifest.commands?.find(entry => entry.name === command);
+        // As live: whoever may not use it is refused before its form opens.
+        if (spec) refuse(spec, command);
         if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
         const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
         const typed = pickers.find(option => option.name in values);
@@ -962,10 +1004,7 @@ export class Bots {
         // Discord's picker offers only the files an option's fileTypes allow.
         const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
         if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
-        // Alex and Sam are members without any permission; the person is the test server's owner.
-        const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
-        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server, so Discord doesn't offer it to them (the command's permission working as it should). Preview it without as: you are the server's owner`);
-        const named = previewMentions(spec, values, base.user);
+        const named = previewMentions(spec, values, base.user, made);
         const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
         return {
           ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
@@ -1067,6 +1106,7 @@ export class Bots {
       const { customId, values, fields, selected, checked, modal } = input;
       // The message the component is on, when it is one the preview showed (else one that reads like one).
       const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      const made = await this.made(bot, previewGeneration);
       if (fields || selected || checked || modal) {
         // A form, submitted: a command's (customId its name; no message, private when the command is), or one a
         // button opened (`modal` its name; customId the button's), as the live edge makes its event.
@@ -1079,8 +1119,10 @@ export class Bots {
         event = bundled => {
           const spec = modal ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
           const form = modal ? bundled.manifest.modals?.[modal] : spec && commandModal(bundled.manifest, spec.modal);
-          if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : `/${customId} has no form`);
-          const given = previewForm(form, { fields, selected, checked }, uploads, base.user);
+          if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : noForm(bundled.manifest, customId));
+          // A command's form is checked again on submit, as live: whoever may not use the command is refused.
+          if (spec) refuse(spec, customId);
+          const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live.
             ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
@@ -1090,7 +1132,7 @@ export class Bots {
       } else {
         // A member, role or channel select's values name the test server's (the component, from the message it is on).
         const picker = values?.length && input.messageId ? await this.componentType(bot, input.messageId, customId) : undefined;
-        const picks = values && picker ? previewPicks(picker, values, base.user) : undefined;
+        const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
         event = () => ({
           ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -1111,12 +1153,23 @@ export class Bots {
       });
       return await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
     } catch (error) {
+      // Discord refusing someone a command is what the run shows, not an error of the request's.
+      if (error instanceof ApiError && error.code === "refused") return await runs.finish(bot, seq, { ok: false, reason: "refused", error: error.message, wallMs: 0, logs: [] }, []);
       // What was asked can't run (no such schedule): say so; anything else, that it couldn't run.
       const asked = error instanceof ApiError && error.status < 500;
       await runs.finish(bot, seq, { ok: false, reason: asked ? "request" : "service", error: asked ? error.message : "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /** The roles and channels (not threads) the bot made in earlier previews of this test data, by name: picks name them. */
+  private async made(bot: string, generation: number): Promise<Made> {
+    const state = await this.server.read(bot, generation);
+    return {
+      roles: state.roles.map(role => ({ id: role.id, name: role.name })),
+      channels: state.channels.filter(channel => channel.channel && channel.label.startsWith("#")).map(channel => ({ id: channel.id, name: channel.label.slice(1) })),
+    };
   }
 
   /**
@@ -1307,6 +1360,7 @@ export class Bots {
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
     await this.schedules.drop(bot, previous);
+    await this.server.drop(bot, previous);
     await this.deps.previewFiles?.drop(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_files_drop_failed", bot, error: (error as Error).message })));
     return this.runs.reset(bot, user, actor);
   }
