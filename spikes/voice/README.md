@@ -159,6 +159,19 @@ billed of 15.8 s). Cost: ~1.8 ms of CPU per second of audio, about 0.2% of a cor
 pauses 2.5 s between rounds. Offline, the fixture now segments into exactly its three phrases (`npm run offline`:
 `"segments":{"result":"PASS"}`).
 
+**Run 3 (local): PASS.** 6 of 6 utterances from the speaker, 2.6-4.3 s each, ended quiet, quiet, gap in each round;
+transcripts word-perfect (the grader's 0.86 on phrase 2 was "Camel bots" heard as "CamelBots": it now ignores case and
+spacing). Median transcription 1.06 s; median speech end → text 2.1 s (800 ms of quiet + transcription); $0.00195 for
+both rounds; 0 stream errors, 0 decrypt failures; CPU 4.6-6.6% of a core, RSS ~120-142 MB for the whole process (two
+gateways, two voice connections, the level decoding). So listening works with @discordjs/voice 0.19.2 + @snazzah/davey
+0.1.12 under DAVE v1, bot audio included. Not run: `ecs-check.sh` from AWS, now moot for camel-bots' own network since
+the voice connection is moving to camelRun (camel-bots will only send OP 4 and forward the session and server
+details); camelRun's network needs the same UDP check.
+
+**Spike done.** The draft PR stays open as the record; the build plan below predates the camelRun split (the call,
+DAVE, segmentation, transcription and metering go to camelRun; camel-bots keeps OP 4, the events, the notice, the
+one-bot rule and auto-leave decisions).
+
 ## v1 build plan (after a PASS)
 
 **Where the call lives.** On the gateway node (`camel-bots-gateway`), which already holds every shard of the shared

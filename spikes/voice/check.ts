@@ -13,11 +13,14 @@ import { camelRunFromEnv, listen, required, sampleUsage, type Utterance } from "
 import { FIXTURE_PHRASES, speaker } from "./speak.ts";
 
 const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
-/** The share of the phrase's words the transcript has (order aside): 1 is all of them. */
+/**
+ * The share of the phrase's words the transcript has (order aside): 1 is all of them. Case and spacing don't count
+ * ("Camel bots" is heard as "CamelBots"): a word counts when the transcript, without spaces, contains it.
+ */
 const recall = (phrase: string, text: string) => {
-  const heard = new Set(words(text));
+  const heard = words(text).join("");
   const expected = words(phrase);
-  return expected.filter((word) => heard.has(word)).length / expected.length;
+  return expected.filter((word) => heard.includes(word)).length / expected.length;
 };
 
 console.error(generateDependencyReport());
