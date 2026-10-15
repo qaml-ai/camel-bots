@@ -624,14 +624,21 @@ const changeApp = async (page: Page, bot: string, scenario: string, flags = "") 
 };
 const focused = (page: Page) => page.locator(":focus");
 
-test("Switch app: an app deleted on Discord can't be picked and doesn't count toward five", async ({ page }) => {
+test("Switch app: an app deleted on Discord can't be picked and doesn't count toward the limit", async ({ page }) => {
   const dialog = await changeApp(page, "pebble", "app-deleted");
   const pebble = dialog.getByRole("radio", { name: /^Pebble/ });
   await expect(pebble).toContainText("Deleted on Discord");
   await expect(pebble).toContainText("Deleted on Discord, so it can't be used again (this bot's app). Removing it frees its place.");
   const another = dialog.getByRole("radio", { name: /^Connect your own app/ });
   await expect(another).toBeEnabled();
-  await expect(another).toContainText("4 of 5 apps connected.");
+  await expect(another).toContainText("4 of 10 apps connected.");
+});
+
+test("Switch app: at ten apps there's no room for another", async ({ page }) => {
+  const dialog = await changeApp(page, "mochi", "apps-full");
+  const another = dialog.getByRole("radio", { name: /^Connect your own app/ });
+  await expect(another).toBeDisabled();
+  await expect(another).toContainText("You have 10 of 10 apps, the most one account can have. Disconnect one you don't use first.");
 });
 
 test("Switch app: the picker opens on the app it uses now, with one Tab stop and arrows between apps", async ({ page }) => {
@@ -644,13 +651,13 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
   await expect(dialog.locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
   const continueButton = dialog.getByRole("button", { name: "Continue" });
   await expect(continueButton).toBeDisabled();
-  // One app runs one bot; a turned-off app can't be picked; at five apps there's no room for another.
+  // One app runs one bot; a turned-off app can't be picked; five of ten apps leaves room for another.
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toBeDisabled();
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toContainText("Your own app, used by your juniper bot. One app runs one bot.");
   await expect(dialog.getByRole("radio", { name: /^Waffles/ })).toBeDisabled();
   const another = dialog.getByRole("radio", { name: /^Connect your own app/ });
-  await expect(another).toBeDisabled();
-  await expect(another).toContainText("You have 5 of 5 apps, the most one account can have. Disconnect one you don't use first.");
+  await expect(another).toBeEnabled();
+  await expect(another).toContainText("5 of 10 apps connected.");
 
   // Arrows move between the apps that can be picked, and pick them. A token field shows, and stays out of the way.
   const pebble = dialog.getByRole("radio", { name: /^Pebble/ });
@@ -664,7 +671,11 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
   await page.keyboard.press("ArrowDown");
   await expect(dialog.getByRole("radio", { name: /^Biscuit/ })).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(another).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(camel).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(another).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(dialog.getByRole("radio", { name: /^Biscuit/ })).toHaveAttribute("aria-checked", "true");
   await expect(dialog.locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
@@ -699,7 +710,7 @@ test("Switch app: disconnect an unused app in its row, one that can't be used no
   await expect(dialog.getByRole("radio", { name: /^Biscuit/ })).toHaveCount(0);
   await expect(camel).toHaveAttribute("aria-checked", "true");
   await expect(camel).toBeFocused();
-  await expect(dialog.getByRole("radio", { name: /^Connect your own app/ })).toBeEnabled();
+  await expect(dialog.getByRole("radio", { name: /^Connect your own app/ })).toContainText("4 of 10 apps connected.");
 
   await dialog.getByRole("button", { name: "Disconnect Waffles…" }).click();
   await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).click();
@@ -720,9 +731,7 @@ test("Switch app: a new token, or another app, right in its row", async ({ page 
   await expect(sprocket).toBeFocused();
   await expect(continueButton).toBeEnabled();
 
-  // Connect another app (once there's room): its token, right in its row.
-  await dialog.getByRole("button", { name: "Disconnect Waffles…" }).click();
-  await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).click();
+  // Connect another app: its token, right in its row.
   await dialog.getByRole("radio", { name: /^Connect your own app/ }).click();
   await expect(continueButton).toBeDisabled();
   await expect(dialog.getByRole("link", { name: /Discord's developer site/ })).toHaveAttribute("href", "https://discord.com/developers/applications");
@@ -742,8 +751,6 @@ test("Switch app: a new token, or another app, right in its row", async ({ page 
 
 test("Switch app: connecting an app another bot uses shows it, with the focus on its row", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
-  await dialog.getByRole("button", { name: "Disconnect Waffles…" }).click();
-  await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).click();
   await dialog.getByRole("radio", { name: /^Connect your own app/ }).click();
   // Juniper's token: juniper runs on it.
   await dialog.getByLabel("Bot token").fill(token("1300000000000000099"));

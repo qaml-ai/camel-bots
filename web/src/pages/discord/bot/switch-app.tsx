@@ -9,6 +9,7 @@ import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MAX_APPS } from "@/lib/app-setup";
 import { switchPlan } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { otherLooks } from "@/lib/look-shown";
@@ -68,8 +69,6 @@ function switchNotes(from: Bot["app"], to: DiscordApp | null, hasLook: boolean, 
 
 const CAMEL = "camel";
 const NEW = "new";
-/** The most Discord apps one account can connect (the server's limit). */
-const MAX_APPS = 5;
 const PORTAL = "https://discord.com/developers/applications";
 
 /** The bot as it was when the switch was asked for. */

@@ -45,7 +45,7 @@ describe("setupErrorText", () => {
     expect(setupErrorText(new ApiError(400, "invalid_token", "x"))).toMatch(/Reset Token, then Copy/);
     expect(setupErrorText(new ApiError(403, "not_owner", "x"))).toMatch(/Sign in to camel bots with the account that made it/);
     expect(setupErrorText(new ApiError(409, "taken", "x"))).toMatch(/Another camel bots account/);
-    expect(setupErrorText(new ApiError(409, "limit", "x"))).toMatch(/5 Discord apps/);
+    expect(setupErrorText(new ApiError(409, "limit", "x"))).toMatch(/10 Discord apps/);
     expect(setupErrorText(new ApiError(400, "reserved", "x"))).toMatch(/Camel's own app/);
     expect(setupErrorText(new ApiError(502, "endpoint", "Interactions endpoint URL could not be verified"))).toMatch(/clear that field.*Discord said: Interactions endpoint URL could not be verified/);
   });

@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -670,7 +670,7 @@ export class BuilderDm {
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
-        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : "-# It stops counting toward your 5 apps."] : []),
+        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : `-# It stops counting toward your ${MAX_APPS_PER_OWNER} apps.`] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
       ];
       return {

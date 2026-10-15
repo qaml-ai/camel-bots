@@ -8,7 +8,7 @@ import { errorText } from "./errors";
 
 export const PORTAL = "https://discord.com/developers/applications";
 /** The most Discord apps one account can connect (the server's MAX_APPS_PER_OWNER). */
-export const MAX_APPS = 5;
+export const MAX_APPS = 10;
 
 /** `ok`: done; `todo`: one click away (here or on Discord); `warn`: it stops the bot working until it's fixed; `info`: nothing to do. */
 export type CheckState = "ok" | "todo" | "warn" | "info";

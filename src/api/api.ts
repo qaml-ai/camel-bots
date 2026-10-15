@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { AppError, InstallExchangeError, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { SigninError, type Auth, type Session } from "./auth.ts";
@@ -757,7 +757,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
-  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
+  { method: "POST", path: "/api/apps", summary: `Connect an app with its bot token: camel becomes its interactions endpoint (at most ${MAX_APPS_PER_OWNER}, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it`, body: S.AppToken, response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}", summary: "One app", response: S.DiscordApp },
   { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name (400 known_name for a popular bot's or Discord's own)", body: S.UpdateApp, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name", body: S.AppToken, response: S.DiscordApp },

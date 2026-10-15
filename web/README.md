@@ -9,8 +9,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   `?mock=empty` signed in with none, `?mock=seeded` with three, `?mock=needs-token` with a fourth on its own Discord
   app that needs a new token, `?mock=problems` with that one and two more own-app bots, one whose app isn't in its
   server yet and one whose app is turned off, `?mock=free-app` with a Discord app connected before and running no bot,
-  `?mock=apps-full` with five (the most), `?mock=apps` with juniper on its own app and four apps no bot uses (five apps,
-  the most one account can have); `?fast` shortens every delay, `?mockBots=slow` or `=fail` makes the list of your bots
+  `?mock=apps-full` with ten (the most), `?mock=apps` with juniper on its own app and four apps no bot uses (five of
+  the ten one account can have); `?fast` shortens every delay, `?mockBots=slow` or `=fail` makes the list of your bots
   slow or fail, and `?fail=switch` moves a bot on its first switch of app but says Discord refused its commands (a 502;
   switching again retries), `?fail=switch-manifest` the same with its commands at fault (a 422); `?mockApps=off` is a
   server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails. `?mockEmail=discord`

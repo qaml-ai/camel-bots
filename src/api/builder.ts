@@ -2674,7 +2674,7 @@ export class Builder {
         },
       }),
       remove_app: tool({
-        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
+        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their " + MAX_APPS_PER_OWNER + " apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         needsApproval: true,
         execute: async (args, context) => {

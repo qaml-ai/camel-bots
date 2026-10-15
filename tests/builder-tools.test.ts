@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { DiscordApps, LocalTokenVault, MADE_WITH_LINE } from "../src/discord/index.ts";
+import { DiscordApps, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -440,7 +440,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.deepEqual([entry.status, entry.messages, entry.bot], ["deleted", "not arriving", { id: bot, name: made.body.name }]);
   assert.match(entry.problem, /was deleted on Discord.*remove_app/);
   assert.equal(entry.tokenPage, undefined, "no token to paste");
-  assert.deepEqual([listed.counted, listed.max], [listed.apps.filter((app: { status: string }) => app.status !== "deleted").length, 5]);
+  assert.deepEqual([listed.counted, listed.max], [listed.apps.filter((app: { status: string }) => app.status !== "deleted").length, MAX_APPS_PER_OWNER]);
   assert.ok(listed.counted < listed.apps.length);
 
   // Only once the person approves it, and only their own app.
@@ -451,7 +451,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   const removed = await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna });
   assert.equal(removed.error, false, removed.value);
   assert.deepEqual(removed.value.removed, { id: gone.id, name: "Gone App", status: "deleted" });
-  assert.deepEqual([removed.value.bot.id, removed.value.bot.app, removed.value.max], [bot, null, 5]);
+  assert.deepEqual([removed.value.bot.id, removed.value.bot.app, removed.value.max], [bot, null, MAX_APPS_PER_OWNER]);
   assert.equal(removed.value.aboutMe, undefined, "a deleted app has no About me left to change");
   // Called again with the same key: the same answer, not "no such app".
   assert.deepEqual((await tool("remove_app", { app: gone.id }, { key: "rm-1", approvedBy: byAna })).value.removed, removed.value.removed);

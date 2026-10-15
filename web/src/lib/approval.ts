@@ -1,6 +1,7 @@
 import type { Bot, BotProfile } from "@/api/types";
 import type { InputOutcome } from "./inputs";
 import { pictureWords, toolName } from "./steps";
+import { MAX_APPS } from "./app-setup";
 
 export { pictureWords };
 
@@ -202,8 +203,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       return {
         title: `Remove ${app} from Camel?`,
         detail: bot
-          ? `${deleted ? `${app} was deleted on Discord. ` : ""}${name} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. ${app} stops counting toward your 5 apps.`
-          : `${app} stops counting toward your 5 apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
+          ? `${deleted ? `${app} was deleted on Discord. ` : ""}${name} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. ${app} stops counting toward your ${MAX_APPS} apps.`
+          : `${app} stops counting toward your ${MAX_APPS} apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
         confirm: "Remove it",
         tone: "danger",
         cancel: "Keep it",

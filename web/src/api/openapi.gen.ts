@@ -168,7 +168,7 @@ export interface paths {
         /** The user's own Discord apps */
         get: operations["getApiApps"];
         put?: never;
-        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it */
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 10, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it */
         post: operations["postApiApps"];
         delete?: never;
         options?: never;

@@ -1,4 +1,5 @@
 import { newNameRefusal } from "@shared/known-names";
+import { MAX_APPS } from "@/lib/app-setup";
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import type { Api } from "../contract";
@@ -13,7 +14,6 @@ import { appPicture, botView, countCall, fitsRequest, GUILDS, oauthFields, readI
 
 const TOKEN = /^[A-Za-z0-9_-]{18,40}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}$/;
 const NAMES = ["Sprocket", "Biscuit", "Nimbus", "Pickles", "Juniper", "Waffles"];
-const MAX_APPS = 5;
 
 function hash(text: string) {
   let value = 0;
