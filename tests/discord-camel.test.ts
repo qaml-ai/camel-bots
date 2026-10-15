@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import { InteractionType, MessageFlags, OptionType, ResponseType, type RawInteraction } from "../src/discord/api.ts";
 import { CAMEL, createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../src/discord/camel/index.ts";
 import { addCommand, NOT_A_MANAGER, NOT_IN_SERVER, removeCommand, type ChannelBots } from "../src/discord/camel/channels.ts";
+import { createCommand } from "../src/discord/camel/create.ts";
+import { helpCommand } from "../src/discord/camel/help.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { createInteractionHandler } from "../src/discord/interactions.ts";
@@ -89,7 +91,7 @@ async function answer(handler: (i: RawInteraction) => Promise<Response | null>, 
 }
 
 test("/camel is created once, edited when it changes, left alone when it matches, and never touches other commands", async () => {
-  const subs = [addCommand(fakeBots().bots), removeCommand(fakeBots().bots)];
+  const subs = [createCommand({ create: async () => "created" }), addCommand(fakeBots().bots), removeCommand(fakeBots().bots), helpCommand("https://bots.camelai.com")];
   let registered: any[] = [{ id: "1", name: "other", description: "x", type: 1 }];
   fake.handler = req => {
     if (req.path !== `/applications/${APP}/commands` && !req.path.startsWith(`/applications/${APP}/commands/`)) return undefined;
@@ -101,16 +103,61 @@ test("/camel is created once, edited when it changes, left alone when it matches
   assert.equal(await syncCamelCommand(rest, APP, subs), "created");
   const created = fake.find("POST", `/applications/${APP}/commands`).at(-1)!.body;
   assert.deepEqual([created.name, created.contexts, created.integration_types, created.default_member_permissions], ["camel", [0, 1, 2], [0, 1], undefined]);
-  assert.deepEqual(created.options.map((o: { name: string }) => o.name), ["add", "remove"]);
-  assert.equal(created.options[0].options[0].autocomplete, true);
+  assert.deepEqual(created.options.map((o: { name: string }) => o.name), ["create", "add", "remove", "help"]);
+  assert.equal(created.options[0].options[0].name, "idea");
+  assert.equal(created.options[1].options[0].autocomplete, true);
+  assert.equal(created.options[2].options[0].autocomplete, true);
+  assert.deepEqual(created.options[3], { type: OptionType.SUB_COMMAND, name: "help", description: "Learn how to create, add and remove bots, or get help" });
   // As Discord answers it, with its defaults and ids.
   registered = registered.map(c => (c.id === "2" ? { ...c, version: "9", application_id: APP, default_member_permissions: null } : c));
   assert.equal(await syncCamelCommand(rest, APP, subs), "unchanged");
-  assert.equal(await syncCamelCommand(rest, APP, subs.slice(0, 1)), "updated");
-  assert.deepEqual(registered.find(c => c.id === "2").options.map((o: { name: string }) => o.name), ["add"]);
+  assert.equal(await syncCamelCommand(rest, APP, subs.slice(0, 3)), "updated");
+  assert.deepEqual(registered.find(c => c.id === "2").options.map((o: { name: string }) => o.name), ["create", "add", "remove"]);
+  assert.equal(await syncCamelCommand(rest, APP, subs), "updated");
+  assert.equal(await syncCamelCommand(rest, APP, subs), "unchanged");
   assert.equal(registered.find(c => c.id === "1").name, "other");
   assert.equal(fake.find("PUT", /commands/).length + fake.find("DELETE", /commands/).length, 0);
   fake.handler = () => undefined;
+});
+
+test("/camel help: immediate, private and deterministic for new users in servers and DMs, with no side effects", async () => {
+  const { bots, calls } = fakeBots();
+  // No bot reads, builder calls, or outgoing Discord requests are needed, even if those services are unavailable.
+  const unavailable = () => { throw new Error("help must not call services"); };
+  const noBots = new Proxy(bots, { get: unavailable });
+  const noRest = new Proxy(rest, { get: unavailable });
+  const handle = createCamelHandler({
+    subcommands: [createCommand({ create: unavailable }), addCommand(noBots), removeCommand(noBots), helpCommand("https://bots.camelai.com")],
+    rest: noRest, budgetMs: 0, onError: unavailable,
+  });
+  let first: unknown;
+  for (const at of [{ user: BO, permissions: "0" }, { user: BO, guild: false }, { user: BO, permissions: "0", thread: true }]) {
+    const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "help", [], at));
+    assert.equal(reply.type, ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, "help never defers to AI or a background job");
+    assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
+    assert.deepEqual((reply.data as { allowed_mentions?: unknown }).allowed_mentions, { parse: [] });
+    assert.ok(reply.data.content!.length <= 2000);
+    for (const command of ["create", "add", "remove", "help"]) assert.ok(reply.data.content!.includes(`/camel ${command}`));
+    assert.match(reply.data.content!, /https:\/\/bots\.camelai\.com/);
+    assert.match(reply.data.content!, /https:\/\/discord\.gg\/7aMc7s9V3h/);
+    assert.match(reply.data.content!, /Manage Server, Manage Channels or Administrator/);
+    assert.match(reply.data.content!, /server channel/);
+    assert.match(reply.data.content!, /DMs/);
+    if (first) assert.deepEqual(reply, first);
+    first = reply;
+  }
+  assert.deepEqual(calls, []);
+  const staging = createCamelHandler({ subcommands: [helpCommand("https://bots.test")], rest: noRest });
+  assert.match((await answer(staging, interaction(InteractionType.APPLICATION_COMMAND, "help", []))).data.content!, /https:\/\/bots\.test/);
+});
+
+test("/camel create still passes the user, channel and idea to the builder beside help", async () => {
+  const calls: unknown[][] = [];
+  const handle = createCamelHandler({ subcommands: [helpCommand("https://bots.test"), createCommand({ create: async (...args) => { calls.push(args); return "Check your DMs."; } })], rest });
+  const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "create", [{ name: "idea", value: "A trivia bot" }], { user: BO, permissions: "0" }));
+  assert.equal(reply.data.content, "Check your DMs.");
+  assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
+  assert.deepEqual(calls, [[BO, CHANNEL, "A trivia bot"]]);
 });
 
 test("/camel add: the invoker's own bots only, in a server, with Manage Server, Manage Channels or Administrator", async () => {
@@ -235,7 +282,7 @@ test("the shared app's endpoint answers /camel after verifying the signature, an
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi1", name: "mochi" });
   await directory.bind("mochi1", GUILD, [CHANNEL]);
-  const camel = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+  const camel = createCamelHandler({ subcommands: [addCommand(bots), helpCommand("https://bots.camelai.com")], rest });
   const dispatched: unknown[] = [];
   const handler = createInteractionHandler({ publicKey: keys.publicKeyHex, applicationId: APP, directory, rest, dispatch: e => void dispatched.push(e), camel, onError: () => {} });
   const server = createServer(nodeListener(handler));
@@ -246,6 +293,14 @@ test("the shared app's endpoint answers /camel after verifying the signature, an
     const text = JSON.stringify(body);
     return fetch(url, { method: "POST", headers: { "content-type": "application/json", ...(sign ? signRequest(keys.privateKey, text) : {}) }, body: text });
   };
+  const help = interaction(InteractionType.APPLICATION_COMMAND, "help", [], { user: BO, permissions: "0" });
+  assert.equal((await post(help, false)).status, 401);
+  // No bots are bound to this server: help is trusted platform handling, before bot routing.
+  const helpReply = await (await post({ ...help, guild_id: "100000000000000055" })).json();
+  assert.equal(helpReply.type, ResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+  assert.equal(helpReply.data.flags, MessageFlags.EPHEMERAL);
+  assert.match(helpReply.data.content, /https:\/\/discord\.gg\/7aMc7s9V3h/);
+  assert.deepEqual(dispatched, []);
   const autocomplete = interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "", focused: true }]);
   assert.equal((await post(autocomplete, false)).status, 401);
   assert.deepEqual((await (await post(autocomplete)).json()).data.choices.map((c: { value: string }) => c.value), ["mochi1", "rex1"]);
