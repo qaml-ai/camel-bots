@@ -3,7 +3,7 @@ import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
-import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
+import { clip, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import { prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
@@ -1037,6 +1037,8 @@ export class OpsWatcher {
       this.prunedAt = Date.now();
       await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
       await prunePayloads(db).catch(error => console.error(JSON.stringify({ type: "event_payloads_prune_failed", error: (error as Error).message })));
+      await pruneBotLogs(db)
+        .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
         .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
     }

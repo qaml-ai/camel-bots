@@ -97,6 +97,16 @@ export async function pruneOpsEvents(db: Db): Promise<void> {
   await db.query(`delete from ops_events where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'`);
 }
 
+/**
+ * How long a bot's logs are kept (bot_logs: what its code logged, message text included), besides the newest 1,000 a
+ * bot (Dispatcher.record): docs/operations/data-handling.md.
+ */
+export const BOT_LOGS_RETENTION_DAYS = 7;
+
+export async function pruneBotLogs(db: Db): Promise<void> {
+  await db.query(`delete from bot_logs where at < now() - interval '${BOT_LOGS_RETENTION_DAYS} days'`);
+}
+
 /** A request path as a route: ids and numbers become `:id`, so 5xx group by route. */
 export function routeOf(path: string): string {
   return path.split("?")[0].split("/").map(part =>

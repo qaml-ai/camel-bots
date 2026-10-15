@@ -83,7 +83,7 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
 
   // A channel both are in: only chatter's event is written, and only it runs.
   const both = await send(message(SHARED, "hello all"));
-  assert.deepEqual((await inboxed(both)).events.map((event: { bot: string }) => event.bot), ["chatter"]);
+  assert.deepEqual((await inboxed(both)).events, [{ bot: "chatter", kind: "message" }], "done: who it went to, not what it said");
   assert.deepEqual([await ran("chatter"), await ran("dice")], [["message"], []]);
   // dice's own channel, its name, a reply to it (as to an agent's streamed answer, in a thread): nothing is written or run.
   const before = opened;

@@ -356,7 +356,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
     assert.deepEqual(runs[0].body, {
-      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, systemPrompt: "Be brief",
+      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, retentionSeconds: 60, systemPrompt: "Be brief",
       output: { schema: { type: "object", additionalProperties: true } }, wait: true,
     });
     assert.equal(runs[0].auth, "Bearer k");
@@ -750,7 +750,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
         { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
         { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
       ],
-      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, wait: true,
+      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, retentionSeconds: 60, wait: true,
     } });
     // Their tokens are the run's: its cost on the day, and the next run's limit what is left.
     assert.equal(await spent("b"), 0.004);

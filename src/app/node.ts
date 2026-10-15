@@ -682,7 +682,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
-    void inbox.prune(24 * 3600_000)
+    // Done keys (and what given-up events held) last at most a day: 23 hours, plus up to this hourly tick.
+    void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void gatewayState.prune(24 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));

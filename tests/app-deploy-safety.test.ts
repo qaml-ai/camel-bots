@@ -196,15 +196,19 @@ test("an event retried after it committed (its node died before marking it done)
   const c = await cluster();
   const a = await c.start("node-a");
   await c.release(a);
-  c.hold.openAll();
 
   const command = c.command();
   await c.post(a, command);
-  await until(() => c.replies(command.token).length === 1, 15_000);
   const key = `interaction:${command.id}`;
+  await until(() => c.hold.seen.includes(command.id), 15_000);
+  const { events } = (await a.db.query("select events from event_inbox where key = $1", [key])).rows[0];
+  c.hold.openAll();
+  await until(() => c.replies(command.token).length === 1, 15_000);
   await done(a, key);
-  // As if the node had died between the commit and marking it done: let go and due.
-  await a.db.query("update event_inbox set done_at = null, node = null, session = null, due_at = now() where key = $1", [key]);
+  // Done, it keeps only who its events went to: none of what they said.
+  assert.deepEqual((await a.db.query("select events from event_inbox where key = $1", [key])).rows[0].events, [{ bot: "tally", kind: "command" }]);
+  // As if the node had died between the commit and marking it done: let go and due, its events as they were.
+  await a.db.query("update event_inbox set done_at = null, node = null, session = null, due_at = now(), events = $2 where key = $1", [key, JSON.stringify(events)]);
   await done(a, key);
   assert.deepEqual(c.replies(command.token), ["count 1"], "no second reply");
   assert.equal((await c.runs(a, 1)).length, 1, "the handler ran once");
@@ -245,7 +249,9 @@ test("an event past its time is given up on, and an interaction's \"thinking…\
   // Let go by a node that kept failing to reach the owner, for longer than an interaction token lasts.
   await a.db.query("insert into event_inbox (key, events, attempts, created_at) values ($1, $2, 5, now() - interval '20 minutes')", [`interaction:${event.interaction.id}`, JSON.stringify([event])]);
   await done(a, `interaction:${event.interaction.id}`);
-  assert.equal((await a.db.query("select dropped from event_inbox where key = $1", [`interaction:${event.interaction.id}`])).rows[0].dropped, "expired");
+  // Given up on, it keeps its events for the day it's kept, to be looked into.
+  const given = (await a.db.query("select dropped, events from event_inbox where key = $1", [`interaction:${event.interaction.id}`])).rows[0];
+  assert.deepEqual([given.dropped, given.events[0].interaction.token], ["expired", token]);
   await until(() => c.replies(token).length === 1, 5_000);
   assert.match(c.replies(token)[0], /went wrong/);
   assert.equal((await c.runs(a)).length, 0, "not run");

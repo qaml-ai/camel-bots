@@ -3,6 +3,7 @@
 // candidates `scripts/ops.ts heal --dry` lists, with why each would not be attempted, on Postgres.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { pruneBotLogs } from "../src/ops/events.ts";
 import { capturePayload, classifyFailure, healCandidates, kindKey, prunePayloads, HEAL_RULES } from "../src/ops/heal.ts";
 import { healReport } from "../src/ops/heal-report.ts";
 import { opsHandler } from "../src/ops/api.ts";
@@ -167,8 +168,17 @@ test("healCandidates: failures grouped by bot, version and kind, with payloads c
   assert.match(report, /Failures by class: ai_timeout 4, validation 20, not_fixable 3, placement 2/);
 });
 
-test("prunePayloads drops payloads past 3 days", async () => {
-  await db.query("insert into bot_event_payloads (event_id, bot, kind, ok, payload, at) values (-1, 'b-x', 'message', true, '{}', now() - interval '4 days'), (-2, 'b-x', 'message', true, '{}', now() - interval '2 days')");
+test("prunePayloads drops payloads past 3 days, and a successful message's past a day", async () => {
+  await db.query(`insert into bot_event_payloads (event_id, bot, kind, ok, payload, at) values
+    (-1, 'b-x', 'message', false, '{}', now() - interval '4 days'), (-2, 'b-x', 'message', false, '{}', now() - interval '2 days'),
+    (-3, 'b-x', 'message', true, '{}', now() - interval '25 hours'), (-4, 'b-x', 'messageEdited', true, '{}', now() - interval '25 hours'),
+    (-5, 'b-x', 'message', true, '{}', now() - interval '1 hour'), (-6, 'b-x', 'command', true, '{}', now() - interval '2 days')`);
   await prunePayloads(db);
-  assert.deepEqual((await db.query("select event_id from bot_event_payloads where bot = 'b-x'")).rows.map(row => Number(row.event_id)), [-2]);
+  assert.deepEqual((await db.query("select event_id from bot_event_payloads where bot = 'b-x' order by event_id desc")).rows.map(row => Number(row.event_id)), [-2, -5, -6]);
+});
+
+test("pruneBotLogs drops bot logs past 7 days", async () => {
+  await db.query("insert into bot_logs (bot, event_id, level, message, at) values ('b-logs', 0, 'log', 'old', now() - interval '8 days'), ('b-logs', 0, 'log', 'new', now() - interval '6 days')");
+  await pruneBotLogs(db);
+  assert.deepEqual((await db.query("select message from bot_logs where bot = 'b-logs'")).rows.map(row => row.message), ["new"]);
 });

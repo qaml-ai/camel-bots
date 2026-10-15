@@ -198,6 +198,9 @@ export function modelIgnored(bot: string, place: string) {
   console.log(JSON.stringify({ type: "ai_model_ignored", bot, place }));
 }
 
+/** How long camelRun keeps a ctx.ai run once it ends: its minimum. */
+export const AI_RUN_RETENTION_S = 60;
+
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
  * key, under a per-bot daily spend cap held in Postgres. Each run's budget is what is left of the day's, so a bot
@@ -356,6 +359,9 @@ export class CamelRunAi implements Ai {
       try {
         run = await this.agents.run({
           input, ...(files.length ? { files } : {}), codeMode: false, runLimits: { maxSeconds: timeoutS },
+          // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
+          // the least it allows, a minute, not its default day (docs/operations/data-handling.md).
+          retentionSeconds: AI_RUN_RETENTION_S,
           // With end-user credits, camelRun holds the bot's (or preview's) credit itself; else the run's own limit is what is left.
           ...wallet.credit ?? { spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 } },
           ...(request.system ? { instructions: request.system } : {}),
