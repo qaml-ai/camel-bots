@@ -14,7 +14,7 @@ import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
 import { creditStopped } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
-import type { RequestRecord } from "./camelrun.ts";
+import { CamelRunError, type RequestRecord } from "./camelrun.ts";
 import type { Dispatched } from "./dispatcher.ts";
 import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
 
@@ -288,6 +288,15 @@ export class Turns {
         }
       }
     } catch (error) {
+      // The agent (or the request's record) is gone: deleted under the running turn (agent.reset, a reset of the test
+      // data, the bot deleted). Nothing will ever answer, so the turn ends failed rather than being watched again,
+      // lease after lease, forever.
+      if (!signal.aborted && error instanceof CamelRunError && error.status === 404) {
+        const reason = /unknown agent/i.test(error.message) ? "agent_gone" : "request_gone";
+        console.error(JSON.stringify({ type: "agent_turn_gone", bot: row.bot, turn: row.id, reason }));
+        await this.ended(row, { phase: "error", text: folded.text, error: { code: "failed", message: "The agent answering this was deleted" } }, 0, stream, { reason });
+        return;
+      }
       stream?.close();
       throw error;
     }
@@ -297,10 +306,20 @@ export class Turns {
 
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
-    const { db, node, dailyUsd } = this.options;
+    const { db, dailyUsd } = this.options;
     const { costUsd, ...end } = row.preview
       ? turnEnd(record, Number(row.budget_usd), dailyUsd, previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd))
       : turnEnd(record, Number(row.budget_usd), await botDailyUsd(db, row.bot, dailyUsd));
+    // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
+    // never told: logged, so operators can read why without camelRun's API.
+    const result = record.outcome?.result;
+    const why = end.phase === "error" ? (record.outcome?.error ?? result?.error ?? null) : null;
+    await this.ended(row, end, costUsd, stream, why ? { camelRunError: String(why).slice(0, 300), camelRunCode: result?.code ?? null } : {});
+  }
+
+  /** `end`, once how the turn ended is known (`logged`: more for its log line, such as why it ended other than by its record). */
+  private async ended(row: TurnRow, end: TurnEnd, costUsd: number, stream: TurnStream | undefined, logged: Record<string, unknown> = {}) {
+    const { db, node } = this.options;
     if (stream) {
       const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);
@@ -323,13 +342,9 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
-    // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
-    // never told: here, so operators can read why without camelRun's API.
-    const result = record.outcome?.result;
-    const why = end.phase === "error" ? (record.outcome?.error ?? result?.error ?? null) : null;
     console.log(JSON.stringify({
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
-      ...(why ? { camelRunError: String(why).slice(0, 300), camelRunCode: result?.code ?? null } : {}),
+      ...logged,
     }));
     await this.deliver(ended);
   }

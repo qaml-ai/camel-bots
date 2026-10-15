@@ -138,7 +138,7 @@ export async function fakeAgentRuntime() {
     }
     match = /^\/v1\/agents\/([^/]+)(\/.*)?$/.exec(path);
     const agent = match && [...agents.values()].find(entry => entry.id === match![1] && !entry.deleted);
-    if (match && !agent) return send(404, { error: "No such agent" });
+    if (match && !agent) return send(404, { error: "Unknown agent", code: "NOT_FOUND" });
     if (agent && req.method === "DELETE" && !match![2]) { agent.deleted = true; return send(200, { deleted: true }); }
     if (agent && req.method === "POST" && match![2] === "/abort") {
       for (const turn of turns) if (turn.agent === agent && requests.get(turn.requestId)?.state === "running") turn.aborted = true;

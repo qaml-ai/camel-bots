@@ -582,7 +582,9 @@ export class BotAgents {
     this.checkKey(key);
     const resolved = name ?? pickAgent(manifest, null).name;
     const { rows } = await this.options.db.query("delete from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id", [bot, preview.generation, preview.code, resolved, key]);
-    if (rows[0]) await this.camelRun.deleteAgent(rows[0].agent_id).catch(() => undefined);
+    if (!rows[0]) return;
+    console.log(JSON.stringify({ type: "agent_deleted", bot, agent: rows[0].agent_id, why: "preview_reset" }));
+    await this.camelRun.deleteAgent(rows[0].agent_id).catch(() => undefined);
   }
 
   /** A reset of a bot's test data: its generation's preview agents (and their histories) go. Failures are logged. */
@@ -591,6 +593,7 @@ export class BotAgents {
     const { rows } = await db.query("select agent_id from preview_agents where bot = $1 and ($2::int is null or generation = $2)", [bot, generation ?? null]);
     for (const { agent_id } of rows) {
       try {
+        console.log(JSON.stringify({ type: "agent_deleted", bot, agent: agent_id, why: "preview_data_reset" }));
         await this.camelRun.deleteAgent(agent_id);
         await db.query("delete from preview_agents where agent_id = $1", [agent_id]);
       } catch (error) {
@@ -613,6 +616,7 @@ export class BotAgents {
     const resolved = name ?? (await this.declared(bot, null)).name;
     const { rows } = await this.options.db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
     if (!rows[0]) return;
+    console.log(JSON.stringify({ type: "agent_deleted", bot, agent: rows[0].agent_id, why: "reset" }));
     await this.camelRun.deleteAgent(rows[0].agent_id);
     await this.options.db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
   }
