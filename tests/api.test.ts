@@ -12,7 +12,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
-import { LocalTokenVault, MADE_WITH_LINE, Permissions } from "../src/discord/index.ts";
+import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -1079,16 +1079,16 @@ test("an app deleted on Discord: found when the owner is at the limit, not count
   assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: gone.id })).status, 200);
   await node.directory.setManifest(bot, { commands: [{ name: "ping", description: "Ping" }] });
   assert.equal((await call(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
-  for (let i = 1; i < 5; i++) assert.equal((await call(ana, "POST", "/api/apps", { token: apps.add({ username: `Spare ${i}` }).token })).status, 200);
-  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Sixth" }).token })), [409, "limit"]);
+  for (let i = 1; i < MAX_APPS_PER_OWNER; i++) assert.equal((await call(ana, "POST", "/api/apps", { token: apps.add({ username: `Spare ${i}` }).token })).status, 200);
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "One more" }).token })), [409, "limit"]);
 
   // Deleted in the developer portal. Nothing has noticed yet, but connecting another app at the limit asks Discord
   // about the owner's apps first: this one is gone, so it no longer counts, and the new one connects.
   apps.deleteApp(gone);
-  const sixth = apps.add({ username: "Sixth" });
-  assert.equal((await call(ana, "POST", "/api/apps", { token: sixth.token })).status, 200);
+  const extra = apps.add({ username: "One more" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: extra.token })).status, 200);
   const listed = (await call(ana, "GET", "/api/apps")).body as Array<{ id: string; status: string; botId: string | null }>;
-  assert.deepEqual([listed.length, listed.filter(app => app.status !== "deleted").length], [6, 5]);
+  assert.deepEqual([listed.length, listed.filter(app => app.status !== "deleted").length], [MAX_APPS_PER_OWNER + 1, MAX_APPS_PER_OWNER]);
   assert.deepEqual(listed.find(app => app.id === gone.id), { ...listed.find(app => app.id === gone.id)!, status: "deleted", botId: bot });
   // Its bot's page says so, with what to do.
   const before = (await call(ana, "GET", `/api/bots/${bot}`)).body;
@@ -1109,10 +1109,10 @@ test("an app deleted on Discord: found when the owner is at the limit, not count
   // Still five that count: a seventh is refused until one of them goes.
   assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Seventh" }).token })), [409, "limit"]);
   // A working app that runs a bot can be removed the same way: the bot leaves it, its commands are cleared.
-  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: sixth.id })).status, 200);
-  assert.deepEqual(sixth.commands.map(command => command.name), ["ping"]);
-  assert.equal((await call(ana, "DELETE", `/api/apps/${sixth.id}`)).status, 204);
-  assert.deepEqual([(await call(ana, "GET", `/api/bots/${bot}`)).body.app, sixth.commands, sixth.endpoint], [null, [], null]);
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: extra.id })).status, 200);
+  assert.deepEqual(extra.commands.map(command => command.name), ["ping"]);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${extra.id}`)).status, 204);
+  assert.deepEqual([(await call(ana, "GET", `/api/bots/${bot}`)).body.app, extra.commands, extra.endpoint], [null, [], null]);
 });
 
 test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
