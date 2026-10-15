@@ -6,10 +6,10 @@
  */
 
 import type {
-  BanOptions, ChannelInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
+  AuditAction, AuditEntry, AuditLogOptions, BanOptions, ChannelInfo, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
-import { Permissions, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
+import { Permissions, avatarUrl, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
 import { attachmentsOf } from "./messages.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
@@ -46,8 +46,12 @@ export const MANAGE_LIMITS = Object.freeze({
   channelMembers: 25,
   /** Channels a bot has made and not deleted, per server (a ticket bot's open tickets; Discord's own cap is 500). */
   liveChannels: 200,
-  /** Threads and channels a bot makes per minute, on top of its Discord actions' rate. */
-  createsPerMinute: 10,
+  /**
+   * Threads, channels and roles a bot makes per `createsWindowMs` (30 a minute), on top of its Discord actions' rate. A
+   * create past it waits for room while the event has time (a server's setup of 20 channels in one handler), else throws.
+   */
+  createsPerWindow: 10,
+  createsWindowMs: 20_000,
   fetch: { default: 50, max: 100 },
   /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
   moderationPerMinute: 30,
@@ -72,6 +76,10 @@ export const MANAGE_LIMITS = Object.freeze({
   dmGuilds: 25,
   /** A nickname: Discord's. */
   nick: 32,
+  /** listMembers' page: Discord's. */
+  members: { default: 100, max: 1000 },
+  /** fetchAuditLog's page: Discord's. */
+  auditLog: { default: 50, max: 100 },
 });
 
 const ARCHIVE_MINUTES = [60, 1440, 4320, 10080] as const;
@@ -86,11 +94,11 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 /** What hideChannel denies @everyone (and unhideChannel lifts). */
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
-export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels";
+export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "members" | "audit" | "invites";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,
- * `messages` and `manageChannels` when publishing. With several, any one of them will do.
+ * `messages`, `manageChannels`, `members`, `audit` and `invites` when publishing. With several, any one of them will do.
  */
 export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
   const any = Array.isArray(capability) ? capability : [capability];
@@ -172,7 +180,7 @@ export function checkThreadOptions(value: unknown): ThreadOptions & { private: b
 /** A new channel's own permissions for a member or a role, checked, with their bits. */
 export type ChannelOverwrite = PermissionTarget & { permissions: ChannelPermissions; allow: bigint; deny: bigint };
 
-export function checkChannelOptions(value: unknown): Omit<ChannelOptions, "permissions"> & { private: boolean; members: Snowflake[]; roles: Snowflake[]; permissions: ChannelOverwrite[] } {
+export function checkChannelOptions(value: unknown): Omit<ChannelOptions, "permissions" | "type"> & { type: NonNullable<ChannelOptions["type"]>; private: boolean; members: Snowflake[]; roles: Snowflake[]; permissions: ChannelOverwrite[] } {
   const given = record(value, "options");
   const members = ids(given.members, "members", MANAGE_LIMITS.channelMembers);
   const roles = ids(given.roles, "roles", MANAGE_LIMITS.channelMembers);
@@ -192,11 +200,26 @@ export function checkChannelOptions(value: unknown): Omit<ChannelOptions, "permi
   }
   const guild = optionalSnowflake(given.guild, "guild"), category = optionalSnowflake(given.category, "category");
   const topic = given.topic === undefined || given.topic === null ? undefined : text(given.topic, "topic", MANAGE_LIMITS.topic);
+  const type = given.type === undefined || given.type === null ? "text" : given.type;
+  if (typeof type !== "string" || !(type in NEW_CHANNEL_TYPES)) throw new HostError(`type must be one of ${Object.keys(NEW_CHANNEL_TYPES).join(", ")}`);
+  const kind = type as NonNullable<ChannelOptions["type"]>;
+  if (kind === "category" && category) throw new HostError("a category can't be in a category");
+  if (topic && !TOPIC_TYPES.has(kind)) throw new HostError(`a ${kind} channel has no topic`);
   return {
-    name: text(given.name, "name", MANAGE_LIMITS.name), private: flag(given.private, "private") ?? true, members, roles, permissions,
+    name: text(given.name, "name", MANAGE_LIMITS.name), type: kind, private: flag(given.private, "private") ?? true, members, roles, permissions,
     ...(guild ? { guild } : {}), ...(category ? { category } : {}), ...(topic ? { topic } : {}),
   };
 }
+
+/** The channels a bot makes, as Discord's channel types. */
+export const NEW_CHANNEL_TYPES: Readonly<Record<NonNullable<ChannelOptions["type"]>, number>> = Object.freeze({ text: 0, voice: 2, category: 4, announcement: 5, stage: 13, forum: 15 });
+/** The channels that have a topic. */
+const TOPIC_TYPES: ReadonlySet<string> = new Set(["text", "announcement", "forum"]);
+/** Voice channels: their members are let in to connect and speak (MEMBER_ALLOW's posting is their text chat's). */
+export const VOICE_TYPES: ReadonlySet<string> = new Set(["voice", "stage"]);
+
+/** A channel's name as Discord keeps it: a text-like channel's lowercased with dashes (channelName), a voice channel's or a category's as given. */
+export const keptName = (name: string, type: NonNullable<ChannelOptions["type"]>) => (TOPIC_TYPES.has(type) ? channelName(name) : name.trim());
 
 export function checkThreadEdit(value: unknown): ThreadEdit {
   const given = record(value, "edit");
@@ -204,6 +227,94 @@ export function checkThreadEdit(value: unknown): ThreadEdit {
   const name = given.name === undefined || given.name === null ? undefined : text(given.name, "name", MANAGE_LIMITS.name);
   if (archived === undefined && locked === undefined && name === undefined) throw new HostError("editThread takes name, archived or locked");
   return { ...(name !== undefined ? { name } : {}), ...(archived !== undefined ? { archived } : {}), ...(locked !== undefined ? { locked } : {}) };
+}
+
+export function checkMemberList(value: unknown): Required<Pick<MemberListOptions, "limit">> & MemberListOptions {
+  const given = value === undefined || value === null ? {} : record(value, "options");
+  const limit = given.limit ?? MANAGE_LIMITS.members.default;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MANAGE_LIMITS.members.max) throw new HostError(`limit must be 1-${MANAGE_LIMITS.members.max}`);
+  const after = optionalSnowflake(given.after, "after");
+  return { limit, ...(after ? { after } : {}) };
+}
+
+/** Discord's audit log action types by name (AuditAction), and back. */
+export const AUDIT_ACTIONS: Readonly<Record<Exclude<AuditAction, "other">, number>> = Object.freeze({
+  serverUpdate: 1, channelCreate: 10, channelUpdate: 11, channelDelete: 12, permissionCreate: 13, permissionUpdate: 14, permissionDelete: 15,
+  kick: 20, prune: 21, ban: 22, unban: 23, memberUpdate: 24, memberRoleUpdate: 25, memberMove: 26, memberDisconnect: 27, botAdd: 28,
+  roleCreate: 30, roleUpdate: 31, roleDelete: 32, inviteCreate: 40, inviteUpdate: 41, inviteDelete: 42, webhookCreate: 50, webhookUpdate: 51, webhookDelete: 52,
+  emojiCreate: 60, emojiUpdate: 61, emojiDelete: 62, messageDelete: 72, messageBulkDelete: 73, messagePin: 74, messageUnpin: 75,
+  integrationCreate: 80, integrationUpdate: 81, integrationDelete: 82, threadCreate: 110, threadUpdate: 111, threadDelete: 112,
+});
+const AUDIT_NAMES = new Map(Object.entries(AUDIT_ACTIONS).map(([name, type]) => [type, name as AuditAction]));
+
+export function checkAuditLog(value: unknown): Required<Pick<AuditLogOptions, "limit">> & { type?: number; user?: Snowflake; before?: Snowflake } {
+  const given = value === undefined || value === null ? {} : record(value, "options");
+  const limit = given.limit ?? MANAGE_LIMITS.auditLog.default;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MANAGE_LIMITS.auditLog.max) throw new HostError(`limit must be 1-${MANAGE_LIMITS.auditLog.max}`);
+  let type: number | undefined;
+  if (given.action !== undefined && given.action !== null) {
+    type = typeof given.action === "string" ? AUDIT_ACTIONS[given.action as keyof typeof AUDIT_ACTIONS] : undefined;
+    if (type === undefined) throw new HostError(`action must be one of ${Object.keys(AUDIT_ACTIONS).join(", ")}`);
+  }
+  const user = optionalSnowflake(given.user, "user"), before = optionalSnowflake(given.before, "before");
+  return { limit, ...(type !== undefined ? { type } : {}), ...(user ? { user } : {}), ...(before ? { before } : {}) };
+}
+
+/** An audit log entry as Discord gives it (REST's, and GUILD_AUDIT_LOG_ENTRY_CREATE's), as far as this reads it. */
+export interface RawAuditEntry {
+  id: Snowflake;
+  action_type: number;
+  user_id?: Snowflake | null;
+  target_id?: Snowflake | null;
+  reason?: string | null;
+  changes?: Array<{ key: string; old_value?: unknown; new_value?: unknown }>;
+  options?: { channel_id?: Snowflake; count?: string; members_removed?: string };
+}
+
+/** A change's value as a bot gets it: JSON, a long one cut (a role's permissions are a string of digits; an overwrite list stays a list). */
+const changeValue = (value: unknown): Json | undefined => {
+  if (value === undefined) return undefined;
+  const text = JSON.stringify(value);
+  return text === undefined ? undefined : text.length > 2_000 ? `${text.slice(0, 2_000)}…` : JSON.parse(text) as Json;
+};
+
+export function auditEntry(raw: RawAuditEntry): AuditEntry {
+  const count = Number(raw.options?.count ?? raw.options?.members_removed);
+  const changes = (raw.changes ?? []).slice(0, 25).map(change => {
+    const old = changeValue(change.old_value), now = changeValue(change.new_value);
+    return { key: String(change.key), ...(old !== undefined ? { old } : {}), ...(now !== undefined ? { new: now } : {}) };
+  });
+  return {
+    id: raw.id, action: AUDIT_NAMES.get(raw.action_type) ?? "other", type: raw.action_type, user: raw.user_id ?? null, target: raw.target_id ?? null,
+    reason: raw.reason ?? null, at: snowflakeTime(raw.id), ...(changes.length ? { changes } : {}),
+    ...(isSnowflake(raw.options?.channel_id) ? { channel: raw.options!.channel_id } : {}), ...(Number.isFinite(count) ? { count } : {}),
+  };
+}
+
+/** A server as Discord's REST gives it with `with_counts`, as far as this reads it. */
+export interface RawGuild {
+  id: Snowflake; name: string; icon?: string | null; owner_id: Snowflake; premium_tier?: number; premium_subscription_count?: number;
+  approximate_member_count?: number; approximate_presence_count?: number; system_channel_id?: Snowflake | null;
+}
+
+export function serverInfo(raw: RawGuild): ServerInfo {
+  return {
+    id: raw.id, name: raw.name, icon: raw.icon ? `https://cdn.discordapp.com/icons/${raw.id}/${raw.icon}.png?size=256` : null, owner: raw.owner_id,
+    members: raw.approximate_member_count ?? 0, online: raw.approximate_presence_count ?? 0, boosts: raw.premium_subscription_count ?? 0,
+    level: raw.premium_tier ?? 0, systemChannel: raw.system_channel_id ?? null, createdAt: snowflakeTime(raw.id),
+  };
+}
+
+/** An invite as Discord's REST gives it, as far as this reads it. */
+export interface RawInvite { code: string; inviter?: { id: Snowflake } | null; channel?: { id: Snowflake } | null; uses?: number; max_uses?: number; created_at?: string; expires_at?: string | null; max_age?: number }
+
+export function invite(raw: RawInvite): Invite {
+  const created = raw.created_at ? Date.parse(raw.created_at) : NaN;
+  const expires = raw.expires_at ? Date.parse(raw.expires_at) : NaN;
+  return {
+    code: raw.code, inviter: raw.inviter?.id ?? null, channel: raw.channel?.id ?? null, uses: raw.uses ?? 0, maxUses: raw.max_uses ?? 0,
+    expiresAt: Number.isFinite(expires) ? expires : null, createdAt: Number.isFinite(created) ? created : 0,
+  };
 }
 
 export function checkFetch(value: unknown): Required<Pick<FetchOptions, "limit">> & FetchOptions {
@@ -384,12 +495,13 @@ export const guildRole = (raw: { id: Snowflake; name: string; color?: number; po
 
 /** A member from Discord's REST API as `fetchMember` gives it. */
 export function guildMember(raw: {
-  user: { id: Snowflake; username: string; global_name?: string | null; bot?: boolean }; nick?: string | null; roles?: Snowflake[]; joined_at?: string; communication_disabled_until?: string | null;
-}): GuildMember {
+  user: { id: Snowflake; username: string; global_name?: string | null; avatar?: string | null; bot?: boolean }; nick?: string | null; avatar?: string | null; roles?: Snowflake[]; joined_at?: string;
+  communication_disabled_until?: string | null;
+}, guild: Snowflake): GuildMember {
   const joined = raw.joined_at ? Date.parse(raw.joined_at) : NaN;
   const until = raw.communication_disabled_until ? Date.parse(raw.communication_disabled_until) : NaN;
   return {
-    id: raw.user.id, name: raw.nick || raw.user.global_name || raw.user.username, bot: raw.user.bot === true, roles: raw.roles ?? [],
+    id: raw.user.id, name: raw.nick || raw.user.global_name || raw.user.username, avatar: avatarUrl(raw.user, raw, guild), bot: raw.user.bot === true, roles: raw.roles ?? [],
     joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}),
   };
 }
@@ -401,7 +513,7 @@ export function fetchedMessage(raw: RawMessage & { timestamp?: string; edited_ti
   const edited = raw.edited_timestamp ? Date.parse(raw.edited_timestamp) : NaN;
   const replyTo = raw.message_reference?.message_id;
   return {
-    id: raw.id, content: raw.content ?? "", author: { id: raw.author.id, name: displayName(raw.author, raw.member), bot: raw.author.bot === true },
+    id: raw.id, content: raw.content ?? "", author: { id: raw.author.id, name: displayName(raw.author, raw.member), avatar: avatarUrl(raw.author, raw.member, raw.guild_id), bot: raw.author.bot === true },
     at: Number.isFinite(at) ? at : 0, ...(Number.isFinite(edited) ? { editedAt: edited } : {}), ...(replyTo ? { replyTo } : {}),
     ...(attachments.length ? { attachments } : {}),
   };

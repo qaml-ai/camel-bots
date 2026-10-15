@@ -14,7 +14,7 @@
  */
 
 import type { BotManifest, MemberEvent, MessageDeletedEvent, MessageEditedEvent, ReactionEvent, Snowflake } from "../types.ts";
-import { displayName, type RawMember, type RawMessage, type RawUser } from "./api.ts";
+import { person, type RawMember, type RawMessage, type RawUser } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import { attachmentsOf } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -61,7 +61,7 @@ function reactionEvent(bot: string, action: ReactionEvent["action"], raw: RawRea
   return {
     kind: "reaction", bot, action, guild: raw.guild_id ?? null, channel: raw.channel_id,
     // A removal doesn't say who by name.
-    user: { id: raw.user_id, name: user ? displayName(user, raw.member) : "" },
+    user: user ? person(user, raw.member, raw.guild_id) : { id: raw.user_id, name: "" },
     at: Date.now(), emoji: emojiText(raw.emoji),
     message: { id: raw.message_id, ...(raw.message_author_id ? { author: raw.message_author_id } : {}) },
   };
@@ -70,7 +70,7 @@ function reactionEvent(bot: string, action: ReactionEvent["action"], raw: RawRea
 function memberEvent(bot: string, action: MemberEvent["action"], raw: RawMemberEvent): MemberEvent {
   const joined = raw.joined_at ? Date.parse(raw.joined_at) : NaN;
   return {
-    kind: "member", bot, action, guild: raw.guild_id, channel: null, user: { id: raw.user.id, name: displayName(raw.user, raw) }, at: Date.now(),
+    kind: "member", bot, action, guild: raw.guild_id, channel: null, user: person(raw.user, raw, raw.guild_id), at: Date.now(),
     member: { bot: raw.user.bot === true, ...(Number.isFinite(joined) ? { joinedAt: joined } : {}) },
   };
 }
@@ -87,7 +87,7 @@ function changeEvent(bot: string, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: 
     if (!message.author || message.author.bot || message.webhook_id || message.author.id === appUserId || !(Math.abs(now - edited) <= EDIT_FRESH_MS)) return null;
     const attachments = attachmentsOf(message);
     return {
-      kind: "messageEdited", bot, guild: raw.guild_id, channel: raw.channel_id, user: { id: message.author.id, name: displayName(message.author, message.member) }, at: now,
+      kind: "messageEdited", bot, guild: raw.guild_id, channel: raw.channel_id, user: person(message.author, message.member, raw.guild_id), at: now,
       message: { id: message.id, content: message.content ?? "", editedAt: edited, ...(attachments.length ? { attachments } : {}) },
     };
   }

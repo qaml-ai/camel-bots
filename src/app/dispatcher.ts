@@ -5,14 +5,14 @@ import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
 import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { AGENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
-import { PREVIEW_CHANNELS, PREVIEW_PEOPLE } from "../api/bots.ts";
+import { PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
@@ -101,8 +101,8 @@ export function commitReason(error: unknown): "code" | "host" {
 }
 
 /** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
-function toolLimits(version: BotVersion, name: string) {
-  const tool = version.manifest.tools?.find(entry => entry.name === name);
+function toolLimits(manifest: BotManifest, name: string) {
+  const tool = manifest.tools?.find(entry => entry.name === name);
   return { wallMs: tool?.timeoutMs ?? AGENT_LIMITS.toolTimeoutMs.default, ...(tool?.cpuMs ? { cpuMs: tool.cpuMs } : {}) };
 }
 
@@ -254,17 +254,19 @@ export class Dispatcher {
     const app = (await directory.bot(event.bot))?.app;
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
-      manageChannels: manifest.manageChannels === true,
+      manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
     };
+    // A create past the bot's rate waits for room until shortly before the handler is stopped.
+    const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);
     const modals = Object.keys(manifest.modals ?? {});
     // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
-    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log });
+    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log });
+    return new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {
@@ -330,7 +332,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version, event.name) } : {}) });
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       throw error;
@@ -439,12 +441,12 @@ export class Dispatcher {
     const { store, outbound, ai } = this.options;
     const { bot, event } = request;
     const database = await store.open(request.store);
-    const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
+    const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
     const previewLogs: EventOutcome["logs"] = [];
     const discord = new RecordingDiscordHost(event, {
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
-      manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options),
+      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
       sent: messageId => previewSent(this.options.db, bot, messageId),
@@ -485,7 +487,7 @@ export class Dispatcher {
     await database.beginEvent();
     let outcome: EventOutcome;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version, event.name) } : {}) });
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       throw error;
@@ -544,8 +546,8 @@ export class Dispatcher {
       select id from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action
-          : event.kind === "messageDeleted" ? `${event.messages.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
         JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;

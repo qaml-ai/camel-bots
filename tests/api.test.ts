@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
-import { sourceHash, TEMPLATE } from "../src/api/bots.ts";
+import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -518,6 +518,24 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(deleted.outcome.ok, true, deleted.outcome.error);
   assert.equal(deleted.actions[0].message.content, "gone: 900000000000000125");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "messageEdited", messageId: "900000000000000124" })).status, 400);
+  // Voice time, boost thanks and an anti-nuke: publishing shows what they ask; previews run each kind.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { voice: true, boosts: true, audit: true } satisfies Manifest;
+    export default {
+      async voice(event, ctx) { await ctx.discord.send("${PREVIEW_CHANNEL}", event.action + " " + event.user.name + " " + event.from + " " + event.channel); },
+      async boost(event, ctx) { await ctx.reply("thanks " + event.user.name + " x" + event.boost.count); },
+      async audit(event, ctx) { await ctx.discord.send("${PREVIEW_CHANNEL}", event.entry.action + " by " + event.entry.user + " on " + event.entry.target); },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["voice", "boosts", "audit"]);
+  const voiced = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "voice", action: "move", as: "sam" })).body;
+  assert.equal(voiced.outcome.ok, true, voiced.outcome.error);
+  assert.equal(voiced.actions[0].message.content, `move Sam ${PREVIEW_VOICE.lounge} ${PREVIEW_VOICE.games}`);
+  const boosted = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "boost" })).body;
+  assert.deepEqual([boosted.outcome.ok, boosted.actions[0].type], [true, "reply"]);
+  assert.match(boosted.actions[0].message.content, /^thanks .+ x1$/);
+  const nuke = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "channelDelete", as: "alex" })).body;
+  assert.equal(nuke.actions[0].message.content, `channelDelete by ${PREVIEW_PEOPLE.alex.id} on ${PREVIEW_CHANNELS.general}`);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "nuke" })).status, 400);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

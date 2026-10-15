@@ -3,6 +3,7 @@
 // nothing keeps messages), what never arrives (bots' and webhooks' edits, updates that aren't edits), and their inbox keys.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import type { BotEvent, BotManifest, MessageDeletedEvent, MessageEditedEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { gatewayHandler } from "../src/discord/gateway.ts";
@@ -40,7 +41,7 @@ const edit = (fields: Partial<RawMessageUpdate> = {}): RawMessageUpdate => ({
 test("an edit reaches the bots with `edits` bound to its channel (a thread's too): its new text, who, when", async () => {
   const [event, ...more] = await routeMessageChange(directory, APP_USER, "MESSAGE_UPDATE", edit(), threads) as MessageEditedEvent[];
   assert.equal(more.length, 0);
-  assert.deepEqual([event!.kind, event!.bot, event!.guild, event!.channel, event!.user], ["messageEdited", "log1", GUILD, BOUND, { id: ANA, name: "Ana B" }]);
+  assert.deepEqual([event!.kind, event!.bot, event!.guild, event!.channel, event!.user], ["messageEdited", "log1", GUILD, BOUND, { id: ANA, name: "Ana B", avatar: avatarUrl({ id: ANA }) }]);
   assert.equal(event!.message.content, "fixed typo");
   assert.equal(event!.message.attachments?.[0]?.name, "a.png");
   assert.ok(Math.abs(event!.message.editedAt - Date.now()) < 5_000);

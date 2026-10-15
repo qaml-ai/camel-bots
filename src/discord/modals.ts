@@ -156,7 +156,7 @@ export type ModalValues = Pick<InteractionEvent, "fields" | "selected" | "checke
  * (`selected`), checkboxes (`checked`), file uploads' files (`files`, as Discord resolved them), and who and what the
  * ids name (`resolved`). Inputs sit in labels (or, in older modals, action rows); an id the bot namespaced is its own.
  */
-export function readModalSubmit(bot: string, components: RawComponent[], resolved: RawResolved | undefined): ModalValues {
+export function readModalSubmit(bot: string, components: RawComponent[], resolved: RawResolved | undefined, guild?: string | null): ModalValues {
   const out: Required<Omit<ModalValues, "resolved">> = { fields: {}, selected: {}, checked: {}, files: {} };
   const visit = (c: RawComponent) => {
     if (c.custom_id) {
@@ -175,7 +175,7 @@ export function readModalSubmit(bot: string, components: RawComponent[], resolve
     if (c.component) visit(c.component);
   };
   for (const c of components) visit(c);
-  const names = readResolved(resolved);
+  const names = readResolved(resolved, guild);
   return {
     fields: out.fields,
     ...(Object.keys(out.selected).length ? { selected: out.selected } : {}),

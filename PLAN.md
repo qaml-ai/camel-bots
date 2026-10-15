@@ -89,7 +89,9 @@ Each bot has one SQLite file, written by one node at a time:
   `ctx.reply` then edits or follows up through the interaction webhook. A command with a manifest `modal` (title and up
   to 5 text fields, no options) is answered with the form itself, without running the bot; the submit is the bot's
   `InteractionEvent` (`customId` = the command, `fields` by id).
-- **Intents:** GUILDS (install tracking), GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT. Message content is
+- **Intents:** GUILDS (install tracking), GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT; GUILD_MESSAGE_REACTIONS,
+  GUILD_VOICE_STATES and GUILD_MODERATION (audit log entries) for bots that ask, none of them privileged; GUILD_MEMBERS
+  only while the app's flags say Discord allows it (src/discord/apps.ts). Message content is
   privileged: it must be switched on in the developer portal (identifying without it closes the gateway with 4014), and
   once Discord's privileged-intent review applies (by the users the app reaches, not its servers, since June 2026) the
   app must be approved for it, with a use case Discord accepts ("bots users add to their own channels to chat with"),

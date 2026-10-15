@@ -243,3 +243,24 @@ test("a preview's ephemeral reply to a message is a DM to its author, as live, w
     `components[0].components[0].emoji ":fire:" isn't an emoji Discord takes (a unicode emoji or <:name:id>): the button was sent without it`,
   ]);
 });
+
+test("a preview reads the test server: its counts, its people (with members), an invite (with invites), its own audit entry (with audit); categories and voice channels are described", async () => {
+  const people = [{ id: "200000000000000101", name: "Alex" }, { id: "200000000000000102", name: "Sam" }];
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true, members: true, invites: true, audit: true }, labels, people });
+  const server = await host.getServer(null);
+  assert.deepEqual([server.members, server.owner, server.boosts], [3, "300000000000000001", 0]);
+  assert.deepEqual((await host.listMembers(null, { limit: 2 })).map(m => m.name), ["Alex", "Sam"]);
+  assert.deepEqual((await host.listMembers(null, { after: "200000000000000102" })).map(m => m.name), ["Ana"]);
+  assert.equal((await host.listInvites(null))[0]!.inviter, "300000000000000001");
+  assert.deepEqual(await host.fetchAuditLog(null, {}), []);
+  const none = new RecordingDiscordHost(event, { labels, people });
+  await assert.rejects(none.listMembers(null, {}), refused(/listMembers needs `members: true`/));
+  await assert.rejects(none.listInvites(null), refused(/listInvites needs `invites: true`/));
+  await assert.rejects(none.fetchAuditLog(null, {}), refused(/fetchAuditLog needs `audit: true`/));
+  await host.createChannel({ name: "Voice Rooms", type: "category", private: false });
+  await host.createChannel({ name: "Chill", type: "voice" });
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Made a public category Voice Rooms",
+    "Made a private voice channel Chill",
+  ]);
+});

@@ -48,8 +48,12 @@ const CAPABILITY = {
   messages: "delete anyone's messages in its channels and DM its servers' members (its servers are asked for Manage Messages)",
   manageChannels: "edit, lock, hide, copy and delete any channel in its servers, and set anyone's permissions there (its servers are asked for Manage Channels and Manage Roles)",
   reactions: "see reactions in its channels and on its messages",
-  members: "see members join and leave its servers (Discord's Server Members intent)",
+  members: "see members join and leave its servers, and list them (Discord's Server Members intent)",
   edits: "see messages edited and deleted in its channels",
+  voice: "see members join, leave and move between voice channels",
+  boosts: "see its servers boosted",
+  audit: "read its servers' audit logs and see new entries (its servers are asked for View Audit Log)",
+  invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

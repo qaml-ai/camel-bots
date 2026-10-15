@@ -72,7 +72,7 @@ test("a bot is one top-level command; its commands are subcommands, required opt
 test("manifests are checked against Discord's limits", () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `c${i}`, description: "d" }));
   assert.deepEqual(manifestProblems({ commands: many(25) }), []);
-  assert.match(manifestProblems({ commands: many(26) })[0]!, /at most 25 commands/);
+  assert.match(manifestProblems({ commands: many(26) })[0]!, /count 26 at the top, and Discord takes 25: put some commands in a group/);
   const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `o${i}`, description: "d", type: "string" as const }));
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: opts(26) }] }).join(), /at most 25 options/);
   assert.match(manifestProblems({ commands: [{ name: "Roll", description: "d" }] }).join(), /lowercase/);
@@ -192,6 +192,43 @@ test("an attachment option registers as Discord's type 11, without choices, in t
   });
 });
 
+test("groups: /<bot> <group> <command> on the shared app and /<group> <command> on an own app, read back to the command; 100 commands, 25 at the top and in a group", () => {
+  const many = (n: number, group?: string, from = 0) => Array.from({ length: n }, (_, i) => ({ name: `c${from + i}`, description: "d", ...(group ? { group } : {}) }));
+  // 100: 21 at the top, three groups of 25 and a group of 4 (25 at the top).
+  const full: BotManifest = { commands: [...many(21), ...many(25, "a", 100), ...many(25, "b", 200), ...many(25, "c", 300), ...many(4, "d", 400)] };
+  assert.equal(full.commands!.length, 100);
+  assert.deepEqual(manifestProblems(full), []);
+  assert.equal(BotManifestSchema.safeParse(full).success, true);
+  assert.match(manifestProblems({ commands: [...full.commands!, { name: "extra", description: "d", group: "d" }] }).join(), /at most 100 commands/);
+  assert.match(manifestProblems({ commands: many(26, "a") }).join(), /group a has 26 commands; a group takes 25/);
+  assert.match(manifestProblems({ commands: [{ name: "mod", description: "d" }, { name: "ban", description: "d", group: "mod" }] }).join(), /mod is both a command and a group/);
+  assert.match(manifestProblems({ commands: [{ name: "ban", description: "d", group: "Mod" }] }).join(), /the group must be/);
+  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "h" }] }).error!.issues[0]!.message, /unique, in groups too/);
+  assert.match(BotManifestSchema.safeParse({ commands: many(26) }).error!.issues.map((i) => i.message).join(), /put some commands in a group/);
+
+  const mod: BotManifest = { commands: [
+    { name: "roll", description: "Roll" },
+    { name: "ban", description: "Ban someone", group: "mod", requires: ["ban"], options: [{ name: "who", description: "Who", type: "user", required: true }] },
+    { name: "help", description: "Help" },
+    { name: "kick", description: "Kick someone", group: "mod", requires: ["ban", "kick"] },
+  ] };
+  const shared = botCommand({ id: "mochi1", name: "mochi" }, mod)!;
+  // In the manifest's order: a group where its first command is.
+  assert.deepEqual(shared.options.map((o) => [o.type, o.name, o.options?.map((x) => x.name)]), [[1, "roll", []], [2, "mod", ["ban", "kick"]], [1, "help", []]]);
+  assert.equal(shared.options[1]!.description, "mod: ban, kick");
+  assert.equal(shared.default_member_permissions, null, "roll needs nothing, so everyone sees /mochi");
+  const own = appCommands({ id: "mochi1", name: "mochi" }, mod);
+  assert.deepEqual(own.map((c) => [c.name, c.options.map((o) => [o.type, o.name])]), [["roll", []], ["mod", [[1, "ban"], [1, "kick"]]], ["help", []]]);
+  assert.equal(own[1]!.default_member_permissions, String(COMMAND_PERMISSION_BITS.ban), "a group is hidden from those who lack what all its commands need");
+
+  // Read back: the subcommand's name and its group.
+  const sub = readSubcommand([{ name: "mod", type: 2, options: [{ name: "ban", type: 1, options: [{ name: "who", type: 6, value: "300000000000000002" }] }] }]);
+  assert.deepEqual(sub, { name: "ban", group: "mod", options: { who: "300000000000000002" } });
+  assert.deepEqual(readTopLevel("mod", [{ name: "kick", type: 1, options: [] }]), { name: "kick", group: "mod", options: {} });
+  assert.deepEqual(readTopLevel("roll", [{ name: "sides", type: 4, value: 6 }]), { name: "roll", options: { sides: 6 } });
+  assert.equal(readSubcommand([{ name: "mod", type: 2, options: [{ name: "x", type: 2, options: [] }] }]), null, "no group in a group");
+});
+
 test("role and mentionable options register as Discord's types 8 and 9, without choices; their ids resolve to names", () => {
   const give: BotManifest = { commands: [{ name: "give", description: "d", options: [
     { name: "role", description: "Which role", type: "role", required: true }, { name: "who", description: "Whom to ping", type: "mentionable" },
@@ -202,7 +239,7 @@ test("role and mentionable options register as Discord's types 8 and 9, without 
   const choosy = { commands: [{ name: "c", description: "d", options: [{ name: "r", description: "d", type: "role" as const, choices: [{ name: "x", value: "y" }] }] }] };
   assert.match(manifestProblems(choosy).join(), /only string, integer and number options have choices/);
 
-  // Values stay ids; `resolved` names them: a member's display name, a role's and a channel's name, nothing more.
+  // Values stay ids; `resolved` names them: a member's display name and avatar, a role's and a channel's name, nothing more.
   const raw = {
     users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo", avatar: "abc" }, "300000000000000003": { id: "300000000000000003", username: "helper", bot: true } },
     members: { "300000000000000002": { nick: "Bobby", permissions: "8" } },
@@ -212,7 +249,10 @@ test("role and mentionable options register as Discord's types 8 and 9, without 
   assert.deepEqual(readSubcommand([{ name: "give", type: 1, options: [{ name: "role", type: 8, value: "400000000000000001" }, { name: "who", type: 9, value: "300000000000000002" }] }], raw)!.options,
     { role: "400000000000000001", who: "300000000000000002" });
   assert.deepEqual(readResolved(raw), {
-    users: { "300000000000000002": { id: "300000000000000002", name: "Bobby" }, "300000000000000003": { id: "300000000000000003", name: "helper", bot: true } },
+    users: {
+      "300000000000000002": { id: "300000000000000002", name: "Bobby", avatar: "https://cdn.discordapp.com/avatars/300000000000000002/abc.png?size=256" },
+      "300000000000000003": { id: "300000000000000003", name: "helper", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: true },
+    },
     roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } },
     channels: { "200000000000000009": { id: "200000000000000009", name: "logs" } },
   });

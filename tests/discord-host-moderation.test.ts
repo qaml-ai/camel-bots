@@ -4,6 +4,7 @@
 // Discord faked at its HTTP boundary.
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, createLimiter, moderationLimiter } from "../src/discord/host.ts";
@@ -266,7 +267,7 @@ test("roles: given and taken; made once per key; only the bot's own edited and d
   await assert.rejects(h.send(id, "hi"), refused(/only use the channels/));
 
   assert.deepEqual((await h.listRoles(GUILD)).map((r) => [r.name, r.managed]), [["camel", true], ["Staff", false], ["Member", false], ["@everyone", false]]);
-  assert.deepEqual(await h.fetchMember(GUILD, ANA), { id: ANA, name: "Ana", bot: false, roles: [STAFF], joinedAt: Date.parse("2026-01-02T03:04:05.000Z") });
+  assert.deepEqual(await h.fetchMember(GUILD, ANA), { id: ANA, name: "Ana", avatar: avatarUrl({ id: ANA }), bot: false, roles: [STAFF], joinedAt: Date.parse("2026-01-02T03:04:05.000Z") });
   assert.equal(await h.fetchMember(GUILD, "300000000000000099"), null);
 
   await h.deleteRole(id);

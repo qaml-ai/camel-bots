@@ -13,7 +13,8 @@ import { FakeGateway, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
-const BASE = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS;
+// Voice states and audit log entries too: neither is privileged, so neither is ever dropped.
+const BASE = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION;
 
 test("sharedIntents: the camel app's own flags; unread flags ask for the edge's", () => {
   assert.equal(sharedIntents(null), EDGE_INTENTS);

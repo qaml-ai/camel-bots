@@ -142,6 +142,8 @@ export interface CreatedChannels {
   abortCreate(bot: string, key: string): Promise<void>;
   /** A live channel, thread or role the bot made. */
   createdChannel(bot: string, channel: Snowflake): Promise<CreatedChannel | null>;
+  /** Which bot made each of these channels or threads, of those some bot made (live): their messages are its to hear. */
+  madeBy(channels: Snowflake[]): Promise<Map<Snowflake, string>>;
   /** The live ones of a kind the bot made in a guild. */
   createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Snowflake[]>;
   /** Deleted, or found gone. */
@@ -419,6 +421,14 @@ export class MemoryBotDirectory implements BotDirectory {
   async createdChannel(bot: string, channel: Snowflake) {
     for (const row of this.#created.get(bot)?.values() ?? []) if (row.channel === channel && !row.deleted) { const { deleted: _, ...found } = row; return found; }
     return null;
+  }
+
+  async madeBy(channels: Snowflake[]) {
+    const found = new Map<Snowflake, string>();
+    for (const [bot, rows] of this.#created) {
+      for (const row of rows.values()) if (row.channel && channels.includes(row.channel) && row.kind !== "role" && !row.deleted) found.set(row.channel, bot);
+    }
+    return found;
   }
 
   async createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]) {

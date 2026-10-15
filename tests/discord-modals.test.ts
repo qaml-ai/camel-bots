@@ -1,6 +1,7 @@
 // Forms (modals): declared in the manifest, checked against Discord's limits, built as Discord's modal, read back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import type { BotManifest, BotModal } from "../src/types.ts";
 import { manifestProblems } from "../src/discord/commands.ts";
 import { modalComponents, modalProblems, modalResponse, readModalSubmit } from "../src/discord/modals.ts";
@@ -110,7 +111,7 @@ test("a submit's values: text and radio in fields, selects and checkbox groups i
     selected: { team: ["mods"], days: [], who: ["300000000000000002"] },
     checked: { rules: false },
     files: { proof: [{ id: "700000000000000001", name: "cat.png", url: "https://cdn.discordapp.com/a/cat.png", contentType: "image/png", size: 3 }] },
-    resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } },
+    resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo", avatar: avatarUrl({ id: "300000000000000002" }) } } },
   });
   assert.deepEqual(readModalSubmit("mochi1", [], undefined), { fields: {} }, "a submit always has fields, as before");
 });

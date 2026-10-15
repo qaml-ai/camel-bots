@@ -21,6 +21,7 @@ export * from "./modals.ts";
 export * from "./personas.ts";
 export * from "./pg-directory.ts";
 export * from "./rest.ts";
+export * from "./server-events.ts";
 export * from "./server-profiles.ts";
 export * from "./threads.ts";
 export * from "./validate.ts";

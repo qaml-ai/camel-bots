@@ -35,12 +35,30 @@ export function namespaceCustomId(bot: string, id: string): string {
  * same custom id, so its submit names the modal and the button.
  */
 const FORM_PREFIX = "f:";
+/**
+ * A select that opens a form: the form's custom id is the select's, then each value chosen after this separator, so
+ * its submit says what was chosen (`withChoices`, `formChoices`).
+ */
+const FORM_VALUE = "\u001f";
+
+/** A select's form custom id with the values chosen, or null when they don't fit in Discord's 100 characters. */
+export function withChoices(customId: string, values: string[]): string | null {
+  const id = customId + values.map((value) => FORM_VALUE + value).join("");
+  return id.length <= Limits.customId ? id : null;
+}
+
+/** A form's own id and the select's values chosen, from the id `parseFormCustomId` read. */
+export function formChoices(id: string): { id: string; values?: string[] } {
+  const [own, ...values] = id.split(FORM_VALUE);
+  return values.length ? { id: own!, values } : { id: own! };
+}
 /** A manifest modal's name, as a command's: lowercase letters, digits, - and _. */
 export const MODAL_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
 
 export function formCustomId(bot: string, modal: string, id: string): string {
   if (!BOT_ID.test(bot)) throw new ValidationError(`invalid bot id`);
   if (typeof id !== "string" || id.length === 0) throw new ValidationError("customId must be a non-empty string");
+  if (id.includes(FORM_VALUE)) throw new ValidationError("customId must not hold control characters");
   const namespaced = `${FORM_PREFIX}${bot}:${modal}:${id}`;
   if (namespaced.length > Limits.customId) {
     throw new ValidationError(`customId is too long: a button that opens "${modal}" takes at most ${Limits.customId - FORM_PREFIX.length - bot.length - modal.length - 2} characters`);
@@ -236,13 +254,31 @@ function button(item: Record<string, unknown>, at: string, customId: CustomIds, 
   return out;
 }
 
-function select(item: Record<string, unknown>, at: string, customId: CustomIds): Record<string, unknown> {
+/**
+ * A select's `modal`: a form opened by choosing (one of the manifest's). Its custom id carries the choices to the form's
+ * submit, so with the longest `max` of them (`longest`) it must fit Discord's 100 characters.
+ */
+function selectForm(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context, longest: (max: number) => number): string {
+  const modal = modalName(item.modal, `${at}.modal`, ctx);
+  const id = customId(item.customId, `${at}.customId`, modal);
+  if (modal !== undefined) {
+    const max = typeof item.max === "number" ? item.max : 1;
+    const room = Limits.customId - id.length - max;
+    if (longest(max) > room) {
+      throw new ValidationError(`${at}: a select that opens a form carries what was chosen to it, in 100 characters with its customId and the form's name: shorten its customId or values, or lower max`);
+    }
+  }
+  return id;
+}
+
+function select(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context): Record<string, unknown> {
   const options = array(item.options, `${at}.options`, Limits.selectOptions);
   if (options.length === 0) throw new ValidationError(`${at}.options must not be empty`);
   const values = new Set<string>();
+  const lengths = options.map((o) => String((o as { value?: unknown })?.value ?? "").length).sort((a, b) => b - a);
   const out: Record<string, unknown> = {
     type: ComponentType.STRING_SELECT,
-    custom_id: customId(item.customId, `${at}.customId`),
+    custom_id: selectForm(item, at, customId, ctx, (max) => lengths.slice(0, max).reduce((sum, n) => sum + n, 0)),
     options: options.map((o, k) => {
       const option = object(o, `${at}.options[${k}]`);
       const value = str(option.value, `${at}.options[${k}].value`, Limits.selectOptionText);
@@ -336,8 +372,9 @@ function row(value: unknown, at: string, customId: CustomIds, ctx: Context): { t
     components: items.map((c, j) => {
       const item = object(c, `${at}.components[${j}]`);
       if (item.type === "button") return button(item, `${at}.components[${j}]`, customId, ctx);
-      if (item.type === "select") return select(item, `${at}.components[${j}]`, customId);
-      if (typeof item.type === "string" && item.type in PICKER_SELECTS) return pickerSelect(item, `${at}.components[${j}]`, customId(item.customId, `${at}.components[${j}].customId`));
+      if (item.type === "select") return select(item, `${at}.components[${j}]`, customId, ctx);
+      // A picker's values are ids: 21 characters at most each.
+      if (typeof item.type === "string" && item.type in PICKER_SELECTS) return pickerSelect(item, `${at}.components[${j}]`, selectForm(item, `${at}.components[${j}]`, customId, ctx, (max) => max * 21));
       throw new ValidationError(`${at}.components[${j}].type must be "button", or a select: ${SELECTS.map((type) => `"${type}"`).join(", ")}`);
     }),
   };

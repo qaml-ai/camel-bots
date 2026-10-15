@@ -1183,21 +1183,23 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
-             * @description reaction: add (the default) or remove; member: join (the default) or leave
+             * @description reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move
              * @enum {string}
              */
-            action?: "add" | "remove" | "join" | "leave";
+            action?: "add" | "remove" | "join" | "leave" | "move";
+            /** @description audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…) */
+            auditAction?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
             /** @description message: the message's text; messageEdited: its new text */
@@ -1210,7 +1212,7 @@ export interface components {
             };
             /** @description interaction: the component's own custom id */
             customId?: string;
-            /** @description interaction: a select's values */
+            /** @description interaction: a select's values; a form a select opened (modal): what was chosen */
             values?: string[];
             /** @description interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted */
             messageId?: string;
@@ -1307,14 +1309,16 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
-                 * @description reaction: add or remove; member: join or leave
+                 * @description reaction: add or remove; member: join or leave; voice: join, leave or move
                  * @enum {string}
                  */
-                action?: "add" | "remove" | "join" | "leave";
+                action?: "add" | "remove" | "join" | "leave" | "move";
+                /** @description audit: what the entry did */
+                auditAction?: string;
                 content?: string;
                 command?: string;
                 options?: {
@@ -1643,10 +1647,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits" | "voice" | "boosts" | "audit" | "invites";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

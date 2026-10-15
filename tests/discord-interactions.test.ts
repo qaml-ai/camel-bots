@@ -1,5 +1,6 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
@@ -150,7 +151,7 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
       bot: "mochi1",
       guild: GUILD,
       channel: CHANNEL,
-      user: { id: USER.id, name: "Ana" },
+      user: { id: USER.id, name: "Ana", avatar: avatarUrl(USER) },
       at: undefined,
       interaction: { id: interaction.id, token: interaction.token, ephemeral: false },
       name: "roll",
@@ -199,7 +200,7 @@ test("role and mentionable options are ids, and the event's resolved names them"
   await until(() => dispatched.length === 1);
   const event = dispatched[0] as CommandEvent;
   assert.deepEqual(event.options, { role: "400000000000000001", who: "300000000000000002" });
-  assert.deepEqual(event.resolved, { roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } }, users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } });
+  assert.deepEqual(event.resolved, { roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } }, users: { "300000000000000002": { id: "300000000000000002", name: "Bo", avatar: avatarUrl({ id: "300000000000000002" }) } } });
   await post(command("mochi", "roll"));
   await until(() => dispatched.length === 2);
   assert.equal("resolved" in dispatched[1]!, false, "none when nothing was resolved");
@@ -543,9 +544,26 @@ test("a button that opens a form: the edge answers with the released version's m
     { customId: event.customId, modal: event.modal, fields: event.fields, selected: event.selected, checked: event.checked, resolved: event.resolved, message: event.message },
     {
       customId: "ticket:7", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { who: ["300000000000000002"] }, checked: { rules: true },
-      resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } }, message: { id: message },
+      resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo", avatar: avatarUrl({ id: "300000000000000002" }) } } }, message: { id: message },
     },
   );
+});
+
+test("a select that opens a form: choosing opens it, the choices carried to its submit as values", async () => {
+  const opened = await post(component("f:mochi1:apply:role", { data: { custom_id: "f:mochi1:apply:role", component_type: 3, values: ["mods", "art"] } }));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "f:mochi1:apply:role\u001fmods\u001fart");
+  assert.equal(dispatched.length, 0, "the bot doesn't run to open it");
+  const submitted = await post({
+    ...component("f:mochi1:apply:role"), type: 5,
+    data: { custom_id: "f:mochi1:apply:role\u001fmods\u001fart", components: [{ type: 18, component: { type: 4, custom_id: "why", value: "I draw" } }] },
+  });
+  assert.deepEqual(submitted.body, { type: 6 });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual({ customId: event.customId, modal: event.modal, values: event.values, fields: event.fields }, { customId: "role", modal: "apply", values: ["mods", "art"], fields: { why: "I draw" } });
+  // Choices too long to carry: refused rather than lost.
+  assert.equal((await post(component("f:mochi1:apply:role", { data: { custom_id: "f:mochi1:apply:role", component_type: 3, values: ["x".repeat(90)] } }))).body.data.content, FORM_GONE);
 });
 
 test("a form the released version no longer has is gone; another bot's form never routes here; a command opens a form by name", async () => {

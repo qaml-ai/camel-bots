@@ -11,7 +11,8 @@ export interface EventBase {
   bot: string;
   guild: Snowflake | null;
   channel: Snowflake;
-  user: { id: Snowflake; name: string };
+  /** `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who (a reaction's removal). */
+  user: { id: Snowflake; name: string; avatar?: string };
   /** Epoch ms. */
   at: number;
   /**
@@ -64,7 +65,7 @@ export interface CommandEvent extends EventBase {
  * is an app), a role's and a channel's name. A mentionable's id is in `users` or `roles`, which tells which it is.
  */
 export interface Resolved {
-  users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+  users?: Record<Snowflake, { id: Snowflake; name: string; avatar: string; bot?: boolean }>;
   roles?: Record<Snowflake, { id: Snowflake; name: string }>;
   channels?: Record<Snowflake, { id: Snowflake; name: string }>;
 }
@@ -76,9 +77,12 @@ export interface InteractionEvent extends EventBase {
    * the command's name.
    */
   customId: string;
-  /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
+  /**
+   * A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. A form a
+   * select opened: what was chosen there (ids unnamed).
+   */
   values?: string[];
-  /** A modal's submit: the manifest modal's name, when a button opened it. */
+  /** A modal's submit: the manifest modal's name, when a button or select opened it. */
   modal?: string;
   /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
@@ -155,6 +159,75 @@ export interface MessageDeletedEvent extends Omit<EventBase, "user" | "guild"> {
   messages: Snowflake[];
 }
 
+/**
+ * Someone joined, left or moved between voice channels in one of the bot's servers (the manifest's `voice`; Discord's
+ * Voice States intent, not privileged). Mute, deafen and streaming changes don't arrive. `from` is where they were (a
+ * leave's, a move's): absent when camel didn't see them come in (after a restart, their next change may come as a join).
+ */
+export interface VoiceEvent extends Omit<EventBase, "channel" | "guild"> {
+  kind: "voice";
+  action: "join" | "leave" | "move";
+  guild: Snowflake;
+  /** The voice channel they are in now; null when they left. */
+  channel: Snowflake | null;
+  from?: Snowflake;
+  member: { bot: boolean };
+}
+
+/**
+ * Someone boosted one of the bot's servers (the manifest's `boosts`): Discord's boost message in the server's system
+ * channel, which the server's settings must post (on by default). `count`: boosts in it (Discord says 1 or more), `level`
+ * when it took the server to a new level. Discord sends nothing when a boost ends.
+ */
+export interface BoostEvent extends Omit<EventBase, "guild"> {
+  kind: "boost";
+  guild: Snowflake;
+  boost: { count: number; level?: 1 | 2 | 3 };
+  /** Discord's boost message, which `reply` answers. */
+  message: { id: Snowflake };
+}
+
+/** What an audit log entry did, by Discord's action type (AUDIT_ACTIONS); "other" for the rest (its `type` says which). */
+export type AuditAction =
+  | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
+  | "kick" | "prune" | "ban" | "unban" | "memberUpdate" | "memberRoleUpdate" | "memberMove" | "memberDisconnect" | "botAdd"
+  | "roleCreate" | "roleUpdate" | "roleDelete" | "inviteCreate" | "inviteUpdate" | "inviteDelete" | "webhookCreate" | "webhookUpdate" | "webhookDelete"
+  | "emojiCreate" | "emojiUpdate" | "emojiDelete" | "messageDelete" | "messageBulkDelete" | "messagePin" | "messageUnpin"
+  | "integrationCreate" | "integrationUpdate" | "integrationDelete" | "threadCreate" | "threadUpdate" | "threadDelete" | "other";
+
+/** One entry of a server's audit log: who did what to what, and why. */
+export interface AuditEntry {
+  id: Snowflake;
+  action: AuditAction;
+  /** Discord's action type (https://discord.com/developers/docs/resources/audit-log#audit-log-entry-object-audit-log-events). */
+  type: number;
+  /** Who did it (a camel bot's actions are the camel app's, their reason starting "camel bot …"); null when Discord doesn't say. */
+  user: Snowflake | null;
+  /** What it was done to: a channel's, a member's, a role's id. */
+  target: Snowflake | null;
+  reason: string | null;
+  /** Epoch ms. */
+  at: number;
+  /** What changed, as Discord lists it: a key with its old and new values (a role's `permissions`, a channel's `name`). */
+  changes?: Array<{ key: string; old?: Json; new?: Json }>;
+  /** Where (a message delete's, a member move's channel), and how many (a bulk delete's messages, a prune's members). */
+  channel?: Snowflake;
+  count?: number;
+}
+
+/**
+ * An entry added to one of the bot's servers' audit log (the manifest's `audit`; the server must give it View Audit
+ * Log): channels, roles and webhooks deleted or made, bans, kicks, permission changes, as they happen. `user` is who did
+ * it (their id; Discord doesn't say their name here).
+ */
+export interface AuditEvent extends Omit<EventBase, "channel" | "guild" | "user"> {
+  kind: "audit";
+  guild: Snowflake;
+  channel: null;
+  user: { id: Snowflake; name: string } | null;
+  entry: AuditEntry;
+}
+
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 /** Where an agent's turn was sent from, and who sent it (null when a schedule or a tool sent it). */
@@ -195,7 +268,8 @@ export interface ToolEvent extends TurnOrigin {
   call: { id: string; agent: { name: string; key: string }; turn: string | null };
 }
 
-export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | MessageEditedEvent | MessageDeletedEvent;
+export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | MessageEditedEvent | MessageDeletedEvent
+  | VoiceEvent | BoostEvent | AuditEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -205,12 +279,12 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
-  messageEdited: "messageEdited", messageDeleted: "messageDeleted",
+  messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit",
 };
 
 /**
@@ -243,7 +317,8 @@ export interface LayoutMessage {
 
 /** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
 export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string };
-export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number };
+/** `modal`: one of the manifest's modals, which choosing opens; its submit carries the choices as `values`. */
+export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string };
 /** The channel kinds a channel select may offer. */
 export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
 /** A select Discord fills with the server's members, roles, both, or channels: its values are their ids. */
@@ -258,6 +333,8 @@ export type MessagePickerSelect = {
   defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
   channelTypes?: ChannelKind[];
   disabled?: boolean;
+  /** One of the manifest's modals, which choosing opens; its submit carries the ids chosen as `values`. */
+  modal?: string;
 };
 export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect | MessagePickerSelect> };
 /** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */
@@ -346,6 +423,14 @@ export interface BotHost {
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+    /** Any of the bot's servers (null: the event's, or the bot's only one): its name, icon, owner, member and boost counts. */
+    getServer(guild: Snowflake | null): Promise<ServerInfo>;
+    /** Its members (the manifest's `members`: Discord's Server Members intent), by id, a page at a time. */
+    listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]>;
+    /** Its invites and their uses (the manifest's `invites`: Manage Server). */
+    listInvites(guild: Snowflake | null): Promise<Invite[]>;
+    /** Its audit log, newest first (the manifest's `audit`: View Audit Log). */
+    fetchAuditLog(guild: Snowflake | null, options: AuditLogOptions): Promise<AuditEntry[]>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -391,9 +476,11 @@ export interface ThreadOptions {
   autoArchive?: 60 | 1440 | 4320 | 10080;
 }
 
-/** A text channel in one of the bot's servers: private (the default) to the bot, `members` and `roles`. */
+/** A channel in one of the bot's servers (text by default): private (the default) to the bot, `members` and `roles`. */
 export interface ChannelOptions {
   name: string;
+  /** "text" by default; a "category" holds channels (`category` puts one under it); "voice" and "stage" are voice channels. */
+  type?: "text" | "voice" | "category" | "announcement" | "stage" | "forum";
   /** The event's server by default (or the bot's only one). */
   guild?: Snowflake;
   /** A category of that server. */
@@ -488,6 +575,8 @@ export interface GuildRole {
 export interface GuildMember {
   id: Snowflake;
   name: string;
+  /** Their avatar's URL (their server avatar first). */
+  avatar: string;
   bot: boolean;
   /** Their roles' ids (@everyone not among them). */
   roles: Snowflake[];
@@ -497,6 +586,44 @@ export interface GuildMember {
   timedOutUntil?: number;
 }
 
+/** A server, as getServer gives it: counts are Discord's estimates (`members`, `online`), as its invite screens show. */
+export interface ServerInfo {
+  id: Snowflake;
+  name: string;
+  /** Its icon's URL (PNG), or null. */
+  icon: string | null;
+  owner: Snowflake;
+  members: number;
+  online: number;
+  boosts: number;
+  /** Its boost level, 0-3. */
+  level: number;
+  /** Where Discord posts joins and boosts (the system channel), or null. */
+  systemChannel: Snowflake | null;
+  /** Epoch ms. */
+  createdAt: number;
+}
+
+/** A page of a server's members, by id: `limit` 1-1000 (100), `after` the last id of the page before. */
+export interface MemberListOptions { limit?: number; after?: Snowflake }
+
+/** An invite to a server, as listInvites gives it. */
+export interface Invite {
+  code: string;
+  /** Who made it (null for one of the server's own, as a vanity URL). */
+  inviter: Snowflake | null;
+  channel: Snowflake | null;
+  uses: number;
+  /** 0: unlimited. */
+  maxUses: number;
+  /** Epoch ms, or null when it never expires. */
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+/** Which audit log entries: of an action, by someone, before an entry; `limit` 1-100 (50). */
+export interface AuditLogOptions { action?: AuditAction; user?: Snowflake; before?: Snowflake; limit?: number }
+
 /** A page of a channel's messages: `limit` 1-100 (50), before or after a message. */
 export interface FetchOptions { limit?: number; before?: Snowflake; after?: Snowflake }
 
@@ -504,7 +631,7 @@ export interface FetchOptions { limit?: number; before?: Snowflake; after?: Snow
 export interface FetchedMessage {
   id: Snowflake;
   content: string;
-  author: { id: Snowflake; name: string; bot: boolean };
+  author: { id: Snowflake; name: string; avatar: string; bot: boolean };
   /** Epoch ms; `editedAt` when it was edited. */
   at: number;
   editedAt?: number;
@@ -561,6 +688,11 @@ export interface BotManifest {
     name: string;
     description: string;
     options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[] }>;
+    /**
+     * Under a group: `/<bot> <group> <name>` on the shared app, `/<group> <name>` on an own app (src/discord/commands.ts,
+     * COMMAND_LIMITS). Command names stay unique across groups, so an event's `name` names one.
+     */
+    group?: string;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**
@@ -621,11 +753,25 @@ export interface BotManifest {
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**
-   * It hears members join and leave its servers (the `member` handler): Discord's Server Members intent, which the
-   * shared app has only while Discord allows it (Discord reviews apps by the users they reach); an own app switches it
-   * on in its portal.
+   * It hears members join and leave its servers (the `member` handler), and lists their members
+   * (ctx.discord.listMembers): Discord's Server Members intent, which the shared app has only while Discord allows it
+   * (Discord reviews apps by the users they reach); an own app switches it on in its portal.
    */
   members?: boolean;
+  /** It hears members join, leave and move between voice channels in its servers (the `voice` handler). */
+  voice?: boolean;
+  /** It hears its servers boosted (the `boost` handler), from Discord's boost messages. */
+  boosts?: boolean;
+  /**
+   * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers
+   * are asked for View Audit Log, and the owner sees that when publishing and adding it.
+   */
+  audit?: boolean;
+  /**
+   * It reads its servers' invites and their uses (ctx.discord.listInvites): its servers are asked for Manage Server
+   * (Discord's permission for reading invites), and the owner sees that when publishing and adding it.
+   */
+  invites?: boolean;
 }
 
 export interface BotAgentConfig {

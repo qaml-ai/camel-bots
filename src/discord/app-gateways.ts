@@ -59,6 +59,7 @@ import {
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
 import { hearsMessages, routeAppMessage } from "./messages.ts";
+import { VoiceStates, routeAppAudit, routeAppBoost, routeAppVoice, type RawAuditLogEntry } from "./server-events.ts";
 import { DiscordTimeoutError } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility } from "./visibility.ts";
@@ -284,8 +285,11 @@ export class AppGateways {
         ...(this.#options.reconnectBaseMs !== undefined ? { reconnectBaseMs: this.#options.reconnectBaseMs } : {}),
       });
       connection.gateway = gateway;
+      // Who is in which voice channel, as this app's gateway has seen it (server-events.ts).
+      const voice = new VoiceStates();
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
+        const moved = voice.observe(type, data);
         const visibility = channelVisibility(type, data);
         if (visibility && this.#options.directory.channelVisibility) {
           this.#track(this.#options.directory.channelVisibility(app.applicationId, visibility).catch((error) => this.#error(error)));
@@ -297,19 +301,25 @@ export class AppGateways {
           return;
         }
         if (type === "INTERACTION_CREATE") return this.#overGateway(connection, client.rest, data as RawInteraction);
-        if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES) && !(type in MESSAGE_CHANGE_TYPES)) return;
+        if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES) && !(type in MESSAGE_CHANGE_TYPES) && !moved && type !== "GUILD_AUDIT_LOG_ENTRY_CREATE") return;
         const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
           const { directory, threads } = this.#options;
+          // A message that is a boost: its boost events go with the message's, under its key.
+          const boosts = type === "MESSAGE_CREATE" ? await routeAppBoost(directory, bot, data as RawMessage) : [];
           const events: BotEvent[] = type === "MESSAGE_CREATE"
             ? await routeAppMessage(directory, bot, client.botUserId, data as RawMessage, threads, client.rest, connection.name)
+            : type === "VOICE_STATE_UPDATE"
+              ? await routeAppVoice(directory, bot, client.botUserId, moved)
+            : type === "GUILD_AUDIT_LOG_ENTRY_CREATE"
+              ? await routeAppAudit(directory, bot, data as RawAuditLogEntry)
             : type in REACTION_TYPES
               ? await routeAppReaction(directory, bot, client.botUserId, REACTION_TYPES[type as keyof typeof REACTION_TYPES], data as RawReaction, threads, client.rest)
               : type in MESSAGE_CHANGE_TYPES
                 ? await routeAppMessageChange(directory, bot, client.botUserId, type as keyof typeof MESSAGE_CHANGE_TYPES, data as RawMessageUpdate | RawMessageDelete, threads, client.rest)
                 : await routeAppMember(directory, bot, client.botUserId, MEMBER_TYPES[type as keyof typeof MEMBER_TYPES], data as RawMemberEvent);
-          if (!events.length) {
+          if (!events.length && !boosts.length) {
             const message = data as RawMessage;
             // Not addressed and not in its channels (routeAppMessage): only its owner's, who expects it to hear them.
             if (type === "MESSAGE_CREATE" && message.guild_id && message.author.id === connection.owner && !message.author.bot && !message.webhook_id) {
@@ -319,7 +329,9 @@ export class AppGateways {
           }
           // A message it would hear, but its released code has no message handler (when known): nothing would run, so
           // no inbox row either. Heard all the same (it is added there), so not `unheard`.
-          if (type === "MESSAGE_CREATE" && !hearsMessages(bot)) return;
+          if (type === "MESSAGE_CREATE" && !hearsMessages(bot)) events.length = 0;
+          events.push(...boosts);
+          if (!events.length) return;
           const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
           if (this.#options.inbox) return void (await this.#options.inbox(key, events));
           if (this.#options.claim && !(await this.#options.claim(key))) return;

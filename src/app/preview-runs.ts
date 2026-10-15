@@ -35,11 +35,13 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit";
   /** reaction: its emoji (`messageId` the message reacted to). */
   emoji?: string;
-  /** reaction: add or remove; member: join or leave. */
-  action?: "add" | "remove" | "join" | "leave";
+  /** reaction: add or remove; member: join or leave; voice: join, leave or move. */
+  action?: "add" | "remove" | "join" | "leave" | "move";
+  /** audit: what the entry did. */
+  auditAction?: string;
   content?: string;
   command?: string;
   options?: Record<string, string | number | boolean>;
@@ -355,6 +357,9 @@ function triggerText(request: PreviewRunRequest): string {
     case "member": return request.action === "leave" ? "left the server" : "joined the server";
     case "messageEdited": return `edited message ${request.messageId} to ${quote(request.content ?? "")}${placeOf(request)}`;
     case "messageDeleted": return `deleted message ${request.messageId}${placeOf(request)}`;
+    case "voice": return `${request.action === "leave" ? "left voice channel Lounge" : request.action === "move" ? "moved from voice channel Lounge to Games" : "joined voice channel Lounge"}${placeOf(request)}`;
+    case "boost": return `boosted the server${placeOf(request)}`;
+    case "audit": return `made an audit log entry: ${request.auditAction}${placeOf(request)}`;
   }
 }
 

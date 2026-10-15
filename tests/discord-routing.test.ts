@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
-import { routeMessage } from "../src/discord/messages.ts";
+import { routeAppMessage, routeMessage } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
@@ -289,4 +289,35 @@ test("attachments: a message's files reach its bots, a voice message's recording
   assert.deepEqual(plain.message.attachments!.map(a => [a.name, a.contentType, a.voice]), [["song.mp3", "audio/mpeg", undefined], ["notes", null, undefined]]);
   const [none] = await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL, attachments: [] }));
   assert.equal("attachments" in none.message, false);
+});
+
+test("a channel a bot made is its own: every message there (and in its threads) reaches it, and only it; addressing another bot still works", async () => {
+  const d = await directory();
+  const TICKET = "200000000000000009";
+  const TICKET_THREAD = "200000000000000010";
+  await d.startCreate("mochi1", "k1", { guild: GUILD, parent: null, kind: "channel", name: "ticket-1" });
+  await d.finishCreate("mochi1", "k1", TICKET);
+  const threads = new ThreadMap();
+  threads.observe("THREAD_CREATE", { id: TICKET_THREAD, type: 12, guild_id: GUILD, parent_id: TICKET });
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("my order never came", { channel_id: TICKET }), threads)), ["mochi1"]);
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("still waiting", { channel_id: TICKET_THREAD }), threads)), ["mochi1"]);
+  const forRex = await routeMessage(d, APP_USER, message("r!roll", { channel_id: TICKET }), threads);
+  assert.deepEqual(forRex.map((e) => [e.bot, e.message.mentionsBot, e.message.forOtherBot ?? false]).sort(), [["mochi1", false, true], ["rex1", true, false]]);
+  // Deleted: no longer its own.
+  await d.forgetCreated("mochi1", TICKET);
+  assert.deepEqual(await routeMessage(d, APP_USER, message("hello?", { channel_id: TICKET }), threads), []);
+  // Elsewhere, as before: nobody's channel, nobody hears.
+  assert.deepEqual(await routeMessage(d, APP_USER, message("hi")), []);
+});
+
+test("an own app's bot hears every message in a channel it made, as in a bound one", async () => {
+  const d = new MemoryBotDirectory();
+  await d.createBot({ id: "pebble1", name: "pebble", app: "600000000000000001" });
+  await d.bind("pebble1", GUILD, [GENERAL]);
+  const TICKET = "200000000000000009";
+  await d.startCreate("pebble1", "k1", { guild: GUILD, parent: null, kind: "channel", name: "ticket-1" });
+  await d.finishCreate("pebble1", "k1", TICKET);
+  const bot = (await d.bot("pebble1"))!;
+  assert.equal((await routeAppMessage(d, bot, "600000000000000009", message("my order", { channel_id: TICKET }))).length, 1);
+  assert.equal((await routeAppMessage(d, bot, "600000000000000009", message("elsewhere"))).length, 0);
 });

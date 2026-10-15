@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, editBody, formCustomId, isLayout, namespaceCustomId, parseCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -305,4 +305,20 @@ test("a button that opens a modal: its custom id names the modal, which the mani
   assert.equal(formCustomId("mochi1", "apply", "a"), "f:mochi1:apply:a");
   // Without the manifest's names (a host that doesn't know them), the edge says so at the click instead.
   loose({ components: [row(button("x", { modal: "later" }))] });
+});
+
+test("a select that opens a modal: a form custom id, with room for the choices it carries; a picker's ids too", () => {
+  const withModals = { ...ctx, modals: new Set(["apply"]) };
+  const options = [{ label: "Mods", value: "mods" }, { label: "Art", value: "art" }];
+  const built = loose({ components: [row({ type: "select", customId: "role", options, max: 2, modal: "apply" })] }, withModals).components![0] as { components: Array<{ custom_id: string }> };
+  assert.equal(built.components[0]!.custom_id, "f:mochi1:apply:role");
+  const picker = loose({ components: [row({ type: "userSelect", customId: "who", modal: "apply" })] }, withModals).components![0] as { components: Array<{ custom_id: string }> };
+  assert.equal(picker.components[0]!.custom_id, "f:mochi1:apply:who");
+  assert.deepEqual(formChoices("role\u001fmods\u001fart"), { id: "role", values: ["mods", "art"] });
+  assert.deepEqual(formChoices("role"), { id: "role" });
+  assert.equal(withChoices("f:mochi1:apply:role", ["x".repeat(90)]), null);
+  bad({ components: [row({ type: "select", customId: "role", options: [{ label: "L", value: "v".repeat(90) }], modal: "apply" })] }, /carries what was chosen to it, in 100 characters/, withModals);
+  bad({ components: [row({ type: "userSelect", customId: "who", max: 5, modal: "apply" })] }, /lower max/, withModals);
+  bad({ components: [row({ type: "select", customId: "role", options, modal: "nope" })] }, /the manifest has no modal "nope"/, withModals);
+  bad({ components: [row({ type: "select", customId: "a\u001fb", options, modal: "apply" })] }, /control characters/, withModals);
 });

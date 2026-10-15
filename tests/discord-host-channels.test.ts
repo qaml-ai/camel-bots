@@ -3,6 +3,7 @@
 // retried handler, clear refusals, and the rates, against Discord faked at its HTTP boundary.
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { avatarUrl } from "../src/discord/api.ts";
 import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, createLimiter } from "../src/discord/host.ts";
@@ -334,7 +335,7 @@ test("history: oldest first, from the bot's channels, threads and what it made; 
   const h = host();
   const page = await h.fetchMessages(BOUND, { limit: 3, before: "900000000000000400" });
   assert.deepEqual(page.map((m) => m.content), ["first", "second", "third"]);
-  assert.deepEqual(page[0], { id: "900000000000000301", content: "first", author: { id: ANA, name: "ana", bot: false }, at: Date.parse(at(1)), attachments: [{ id: "1", name: "a.png", url: "https://cdn.discordapp.com/a.png", contentType: "image/png", size: 3 }] });
+  assert.deepEqual(page[0], { id: "900000000000000301", content: "first", author: { id: ANA, name: "ana", avatar: avatarUrl({ id: ANA }), bot: false }, at: Date.parse(at(1)), attachments: [{ id: "1", name: "a.png", url: "https://cdn.discordapp.com/a.png", contentType: "image/png", size: 3 }] });
   assert.equal(page[1]!.replyTo, "900000000000000301");
   assert.deepEqual([page[2]!.author.bot, page[2]!.editedAt], [true, Date.parse(at(4))]);
   assert.match(fake.find("GET", /\/messages/)[0]!.path, /limit=3&before=900000000000000400/);
