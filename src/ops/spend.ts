@@ -4,6 +4,8 @@ import type { CamelRun, UsageDay } from "../app/camelrun.ts";
 import { runHistoryPass, type BackfillOptions, type BackfillResult, type HistoryPass } from "./activity.ts";
 import { clip } from "./events.ts";
 import { TEAM_SQL, USAGE_SQL } from "./queries.ts";
+import { previewSpent } from "../app/ai.ts";
+import { BUILDER_BUCKET, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 
 /**
  * What camelBots' AI costs, and who and what it goes to, for the team's dashboard (the ops tool `spend`;
@@ -79,6 +81,22 @@ export interface CaptureOptions {
   signal?: AbortSignal;
   perRound?: number;
   delayMs?: number;
+  /**
+   * With end-user credits (src/app/credits.ts): what a person's camel-builder spent today as camelRun counts it
+   * (creditBuilderSpent), read instead of their agent's limit, which they have none of. camelRun answers for today only,
+   * so a day that is over closes on its last reading.
+   */
+  credit?: (owner: string, signal?: AbortSignal) => Promise<number>;
+}
+
+/**
+ * With end-user credits: what the owner's camel-builder spent today, for the dashboard's builder_spend_daily. camelRun
+ * counts their builder's turns, its workers', drawings, pictures described and previews' AI in one bucket ("builder");
+ * previews and drawings keep their own row (builder_preview_spend), so they are taken out here, as without credits.
+ */
+export async function creditBuilderSpent(db: Db, credits: EndUserCredits, owner: string, signal?: AbortSignal): Promise<number> {
+  const [user, previews] = await Promise.all([credits.today(owner, [BUILDER_BUCKET], signal), previewSpent(db, owner)]);
+  return Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews);
 }
 
 /**
@@ -112,9 +130,14 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
   for (const [index, row] of [...over, ...active].entries()) {
     if (options.signal?.aborted) break;
     if (index) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? SPEND_LIMITS.delayMs));
+    if (options.credit && row.closing) {
+      await closeUnread(row);
+      done.closed++;
+      continue;
+    }
     let spent: number | null;
     try {
-      spent = await read(row.agent, options.signal);
+      spent = options.credit ? await options.credit(row.owner, options.signal) : await read(row.agent, options.signal);
     } catch (error) {
       done.failed++;
       const status = (error as { status?: number }).status ?? 0;

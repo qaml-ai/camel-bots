@@ -88,6 +88,10 @@ if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.s
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const builderThinking = thinkingLevel(env.BUILDER_THINKING);
 const builderPrompt = promptMode(env.BUILDER_PROMPT);
+// END_USER_CREDITS: `on`, camelRun's end-user credits keep camel-builder's and the bots' daily budgets (src/app/credits.ts);
+// `off` turns the tenant's metering off (the rollback); unset leaves budgets to camel-bots and the tenant alone.
+const endUserCredits = env.END_USER_CREDITS === "on" || env.END_USER_CREDITS === "off" ? env.END_USER_CREDITS : undefined;
+if (env.END_USER_CREDITS && !endUserCredits) throw new Error(`END_USER_CREDITS is "on", "off" or unset, not ${JSON.stringify(env.END_USER_CREDITS)}`);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -103,7 +107,7 @@ const node = await createNode({
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}), ...(endUserCredits ? { endUserCredits } : {}) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),

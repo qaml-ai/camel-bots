@@ -35,6 +35,7 @@ import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
+import { creditRefused } from "./credits.ts";
 import { shownReply } from "./reply-text.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
@@ -488,7 +489,8 @@ export class BuilderDm {
       await releaseTeamMessages(this.options.db, lead.team);
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
-      return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+      return void await this.say(channel, creditRefused(error) ? dailyBuilderLimit(builder.limits.dailyUsd)
+        : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
         : "camel-builder couldn't be reached. Try again in a minute.");

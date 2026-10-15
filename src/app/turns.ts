@@ -11,6 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, replyLine, type BotDirectory, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
+import { creditStopped } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { RequestRecord } from "./camelrun.ts";
@@ -80,6 +81,8 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   const code = result?.code ?? undefined;
   const stopped = result?.stopped ?? record.stopped;
   if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
+  // With end-user credits (src/app/credits.ts): the day's budget, the bot's or the owner's camel-builder's, ran out.
+  if (creditStopped(result)) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", used);
   if (stopped === "spend_limit" || code === "spend_limit") {
     // camelRun says the same for either limit: the turn's own (its budget, or what was left of the day) stops it once
     // spent; stopped short of it, the tenant's monthly cap did.

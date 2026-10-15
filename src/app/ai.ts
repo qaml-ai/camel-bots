@@ -3,6 +3,7 @@ import { Agents } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
+import { BUILDER_BUCKET, botCredit, creditRefused, creditStopped, type Credit, type EndUserCredits } from "./credits.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -21,9 +22,14 @@ export interface Ai {
   image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage>;
 }
 
-/** A payer's budget: what is left of it today, recording a cost, and what to say once it is used. */
+/**
+ * A payer's budget: what is left of it today, recording a cost, and what to say once it is used. With end-user credits
+ * on, `credit` says whose and which bucket camelRun counts it in: then camelRun keeps the budget (`left` is unbounded
+ * here) and `record` only keeps the dashboard's record.
+ */
 interface Wallet {
   bot: string;
+  credit?: Credit;
   left(): Promise<number>;
   record(usd: number): Promise<void>;
   /** What it is called ("today's AI budget"), and what to say once it is used. */
@@ -130,6 +136,8 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
+  /** END_USER_CREDITS=on (src/app/credits.ts): camelRun keeps the budgets, and every call names its end user and bucket. */
+  credits?: EndUserCredits;
 }
 
 /** JSON mode: any object. */
@@ -207,10 +215,14 @@ export class CamelRunAi implements Ai {
   private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
     const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
+    const credit = this.options.credits ? preview ? { subject: preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, bot) : undefined;
+    // A preview with nobody to pay for it (no owner), as its budget says without credits.
+    if (credit && !credit.subject) throw new HostError("AI is not available in previews here");
     if (preview) {
       return {
         bot,
-        left: async () => (await preview.budget()) - await previewSpent(db, preview.owner),
+        ...(credit ? { credit } : {}),
+        left: credit ? async () => Infinity : async () => (await preview.budget()) - await previewSpent(db, preview.owner),
         record: async usd => {
           if (!(usd > 0)) return;
           spent?.(usd);
@@ -225,7 +237,8 @@ export class CamelRunAi implements Ai {
     const daily = await botDailyUsd(db, bot, dailyUsd);
     return {
       bot,
-      left: async () => daily - await this.spent(bot),
+      ...(credit ? { credit } : {}),
+      left: credit ? async () => Infinity : async () => daily - await this.spent(bot),
       record: async usd => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -252,12 +265,13 @@ export class CamelRunAi implements Ai {
     let result;
     try {
       result = await this.agents.transcriptions.create({
-        url: audio.url, context: { bot }, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+        url: audio.url, context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
         ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
       });
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "transcribe_failed", bot, status, code, error: (error as Error).message }));
+      if (creditRefused(error)) throw new HostError(wallet.used);
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       // camelRun's own words for audio it won't take: too large or long, a format it can't read, a URL it can't fetch.
@@ -280,7 +294,7 @@ export class CamelRunAi implements Ai {
     const estimate = imageEstimate(request);
     if (estimate > left) throw new HostError(`This image costs up to $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
     const options = {
-      context: { bot }, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+      context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
       ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
     };
     let result;
@@ -294,6 +308,7 @@ export class CamelRunAi implements Ai {
       console.error(JSON.stringify({ type: "image_failed", bot, status, code, error: message }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new HostError(`The image was refused: ${message}`);
+      if (creditRefused(error)) throw new HostError(wallet.used);
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       if (code === "IMAGE_UNAVAILABLE") throw new HostError("Making images is not available right now");
@@ -340,7 +355,9 @@ export class CamelRunAi implements Ai {
       let run;
       try {
         run = await this.agents.run({
-          input, ...(files.length ? { files } : {}), codeMode: false, spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
+          input, ...(files.length ? { files } : {}), codeMode: false, runLimits: { maxSeconds: timeoutS },
+          // With end-user credits, camelRun holds the bot's (or preview's) credit itself; else the run's own limit is what is left.
+          ...wallet.credit ?? { spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 } },
           ...(request.system ? { instructions: request.system } : {}),
           // The bots' model, never the bot's own choice (request.model is ignored).
           ...(model ? { model } : {}),
@@ -374,7 +391,8 @@ export class CamelRunAi implements Ai {
     }
     // The bots' model failed it for credit, rate or the provider's 5xx (or, in JSON mode, ended without its output):
     // once more on the fallback model, with what the failed run left of the budget and of the time.
-    const retryable = "refused" in result ? retryableStatus(result.refused.status)
+    // Never for the end user's credit: another model spends the same credit.
+    const retryable = "refused" in result ? retryableStatus(result.refused.status) && !creditRefused(result.refused)
       : (result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message)) || (request.json === true && result.run.error?.code === "output_missing");
     if (fallbackModel && retryable && left - spent > 0 && remaining() >= FALLBACK_MIN_MS) {
       const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
@@ -389,6 +407,8 @@ export class CamelRunAi implements Ai {
       const { status, message } = result.refused;
       // No answer in time (its deadline, or camelRun's past maxSeconds): the bot is told so, with time left to answer.
       if (result.refused.name === "TimeoutError" || /aborted due to timeout/i.test(message) || remaining() <= 100) throw new HostError(AI_TOO_SLOW);
+      // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused the run.
+      if (creditRefused(result.refused)) throw new HostError(wallet.used);
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       // camelRun's own words for images it won't take: too large, of a type it can't read, a URL it can't fetch.
@@ -396,6 +416,10 @@ export class CamelRunAi implements Ai {
       throw new HostError("The AI request failed; try again");
     }
     const { run } = result;
+    if (creditStopped(run.error)) {
+      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: "end_user", cost: spent }));
+      throw new HostError(wallet.used);
+    }
     if (run.error?.code === "spend_limit") {
       // camelRun says the same for either limit. The run's own (the bot's daily budget left) stops it once it has spent
       // that; stopped short of it, the tenant's monthly cap stopped it.

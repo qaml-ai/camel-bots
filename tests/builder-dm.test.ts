@@ -751,6 +751,18 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   dm("di", "a new day");
   await prompted("di", "a new day");
   assert.deepEqual(agentOf("di")!.spendLimit, { usd: 5, spent: 0 });
+
+  // camelRun's end-user credit refusing a message let through (402 END_USER_CREDIT; END_USER_CREDITS=on): the daily
+  // limit's words, not the service's.
+  camelRun.credits.settings.enabled = true;
+  try {
+    const sent = agentOf("di")!.prompts.length;
+    const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
+    const before = limited();
+    dm("di", "past the line");
+    await until(() => limited() > before, 5000);
+    assert.equal(agentOf("di")!.prompts.length, sent);
+  } finally { camelRun.credits.settings.enabled = false; }
 });
 
 test("routing: a DM goes to the bot the person last used, a reply to camel-builder comes back to it, and /camel create takes DMs back", async () => {

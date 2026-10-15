@@ -42,6 +42,8 @@ export interface RunResult {
   error?: string | null;
   code?: string;
   stopped?: string;
+  /** With code end_user_credit: why the end user's credit stopped it (balance, daily_limit). */
+  reason?: string;
   usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
   /** A run asked for `output` (a schema): its answer in that shape. */
   output?: unknown;
@@ -68,6 +70,23 @@ export const monthTotal = (days: UsageDay[], now = new Date()) => {
   const month = now.toISOString().slice(0, 7);
   return days.filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
 };
+
+/**
+ * camelRun's end-user credits (docs/guides/end-user-credits.md in camelRun), the fields read here. Amounts are integer
+ * micro-USD (1 USD = 1,000,000).
+ */
+export interface EndUserSettings { enabled: boolean; allowances: Record<string, number>; dailyLimit: number | null; markupBps: number; lowBalance: number | null; updatedAt: number | null }
+/** One bucket of an end user's day: its allowance, what it spent of it and of the balance, and what calls hold. */
+export interface EndUserBucketDay { bucket: string; allowance: number; allowanceSpent: number; paidSpent: number; held: number; allowanceLeft: number }
+export interface EndUser {
+  id: string; enabled: boolean; balance: number; held: number; available: number; dailyLimit: number | null; markupBps: number;
+  overrides: { allowances: Record<string, number>; dailyLimit: number | null };
+  today: { day: string; paidSpent: number; buckets: EndUserBucketDay[] };
+}
+export interface EndUserLedgerEntry {
+  id: number; kind: "grant" | "refund" | "adjustment" | "usage"; amount: number; raw: number; allowance: number; bucket: string | null;
+  key: string; reference: string | null; metadata: Record<string, unknown>; balanceAfter: number; createdAt: number;
+}
 
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
@@ -106,6 +125,8 @@ export class CamelRun {
    */
   prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
+    /** With end-user credits on (src/app/credits.ts): the bucket of the agent's subject this run spends from, instead of the agent's. */
+    bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
     /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
     history?: "none";
@@ -132,6 +153,41 @@ export class CamelRun {
   /** Set the agent's spend limit afresh: it counts from zero from now on. */
   async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
     await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
+  }
+
+  /**
+   * Change an agent's configuration (PATCH /v1/agents/:id/configuration), at once: e.g. `{ bucket, spendLimit: null }`,
+   * its end-user credit bucket set and its own spend limit cleared (src/app/credits.ts).
+   */
+  async configure(agentId: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
+    await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body, ...(signal ? { signal } : {}) });
+  }
+
+  /** The tenant's end-user credit settings (GET /v1/end-user-settings). */
+  async endUserSettings(signal?: AbortSignal): Promise<EndUserSettings> {
+    return (await this.call<EndUserSettings>("GET", "/v1/end-user-settings", signal ? { signal } : {}))!;
+  }
+
+  /** Change the tenant's end-user credit settings (PUT /v1/end-user-settings): fields left out keep their values. */
+  async configureEndUsers(body: Partial<Omit<EndUserSettings, "updatedAt">>, signal?: AbortSignal): Promise<EndUserSettings> {
+    return (await this.call<EndUserSettings>("PUT", "/v1/end-user-settings", { body, ...(signal ? { signal } : {}) }))!;
+  }
+
+  /** An end user's credit (GET /v1/end-users/:id), today's spend of each of `buckets` with it. */
+  async endUser(id: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
+    const query = buckets.length ? `?buckets=${buckets.map(encodeURIComponent).join(",")}` : "";
+    return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
+  }
+
+  /** An end user's own allowances (merged; null removes one) and daily limit (PATCH /v1/end-users/:id). */
+  async updateEndUser(id: string, body: { allowances?: Record<string, number | null>; dailyLimit?: number | null }, signal?: AbortSignal): Promise<EndUser> {
+    return (await this.call<EndUser>("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body, ...(signal ? { signal } : {}) }))!;
+  }
+
+  /** A page of an end user's ledger, newest first (GET /v1/end-users/:id/ledger): `next` is the older page's `before`. */
+  async endUserLedger(id: string, options: { limit?: number; before?: number } = {}, signal?: AbortSignal): Promise<{ entries: EndUserLedgerEntry[]; next?: number }> {
+    const query = [options.limit ? `limit=${options.limit}` : "", options.before !== undefined ? `before=${options.before}` : ""].filter(Boolean).join("&");
+    return (await this.call<{ entries: EndUserLedgerEntry[]; next?: number }>("GET", `/v1/end-users/${encodeURIComponent(id)}/ledger${query ? `?${query}` : ""}`, signal ? { signal } : {}))!;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
