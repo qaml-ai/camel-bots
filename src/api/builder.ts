@@ -22,6 +22,7 @@ import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
+import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type EndUserCredits } from "../app/credits.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
@@ -90,6 +91,12 @@ export interface BuilderConfig {
    * and an index, with read_guide for the rest and check's warnings about the draft's code (src/api/guides.ts).
    */
   prompt?: PromptMode;
+  /**
+   * END_USER_CREDITS=on (src/app/credits.ts): camelRun keeps each person's camel-builder day (bucket "builder": their
+   * builder's turns, its workers, drawings, pictures described and previews' AI) and refuses or stops their work at the
+   * line. Then their agent has no spend limit of its own, and `admit` only reads the day.
+   */
+  credits?: EndUserCredits;
 }
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
@@ -343,6 +350,7 @@ export class Builder {
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
+      ...(config.credits ? { bucket: BUILDER_BUCKET } : {}),
     });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
@@ -543,9 +551,15 @@ export class Builder {
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
     ]);
-    const setup = JSON.stringify([definition.id, definition.revision, owner]);
+    // With end-user credits, the setup says so: an agent set up before they were on is set up again.
+    const setup = JSON.stringify([definition.id, definition.revision, owner, ...(this.config.credits ? [BUILDER_BUCKET] : [])]);
     if (rows[0]?.setup === setup) return rows[0].agent;
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
+    // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, which
+    // camelRun limits: no spend limit of its own.
+    if (this.config.credits) {
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: BUILDER_BUCKET, spendLimit: null }, INPUTS_CALL_MS, "set the agent's credit bucket");
+    }
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
       if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
@@ -719,7 +733,8 @@ export class Builder {
       const kept = (await this.config.db.query("select result from builder_calls where key = $1 and result is not null and result->'saving' is null", [key])).rows[0]?.result as Record<string, unknown> | undefined;
       if (kept) return answered(kept);
       // What the agent's limit has counted today, read before the claim: camelRun's counter, with no lock or transaction held.
-      const spent = await this.builderSpent(caller.owner);
+      // With end-user credits camelRun keeps the day, and refuses a drawing past it.
+      const spent = this.config.credits ? 0 : await this.builderSpent(caller.owner);
       const claim = randomBytes(12).toString("base64url");
       const got = await this.claimDrawing(caller.owner, key, claim, spent, estimate);
       if ("done" in got) return answered(got.done);
@@ -767,7 +782,7 @@ export class Builder {
           and created_at >= coalesce((select max(at) from builder_sends where owner = $1), now() - interval '${ONCE_KEEP}')`, [owner, key]);
       if (taken.n >= DRAW_LIMITS.perTurn) throw new Error(`That's ${DRAW_LIMITS.perTurn} pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more.`);
       const { rows: [outside] } = await sql.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner]);
-      if (this.limits.dailyUsd - spent - Number(outside?.usd ?? 0) - taken.drawing * estimate < estimate) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
+      if (!this.config.credits && this.limits.dailyUsd - spent - Number(outside?.usd ?? 0) - taken.drawing * estimate < estimate) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
       // A stale claim is taken over only as it was seen: one that answered meanwhile (slow, not gone) keeps its answer.
       const { rowCount } = await sql.query(`
         insert into builder_calls (key, owner, tool, claim) values ($1, $2, 'draw_picture', $3)
@@ -790,6 +805,7 @@ export class Builder {
       made = await this.agents.images.generate(args.prompt, {
         format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
         subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+        ...(this.config.credits ? { bucket: BUILDER_BUCKET } : {}),
       });
     } catch (error) {
       // Not billed: its slot back.
@@ -798,6 +814,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
+      if (creditRefused(error)) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
       if (code === "IMAGE_UNAVAILABLE" || status === 402) throw new Error("Drawing pictures isn't available right now.");
       if (status === 429) throw new Error("camelRun is busy; try again in a moment");
       throw new Error("Drawing the picture failed; try again in a moment");
@@ -904,6 +921,7 @@ export class Builder {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
+    if (this.config.credits) return this.admitCredit(this.config.credits, owner, agent, source);
     const { rows: [limit] } = await db.query(`
       select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent,
         spend_usd, spend_before
@@ -943,6 +961,36 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_limit_answer_lost", owner, usd, error: clipError(error, 200) }));
     }
     await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
+    return this.counted(owner, source);
+  }
+
+  /**
+   * `admit` with end-user credits: camelRun keeps the day's budget (bucket "builder") and refuses a message past it at
+   * the line, so this only reads it: a message is refused here when the bucket has nothing left, as without credits.
+   * The reading is kept for the team's dashboard: the bucket's day, less what previews and drawings spent of it (their
+   * own row, builder_preview_spend), as the builder's (builder_spend_daily). A read that fails lets the message through
+   * (camelRun still refuses it if it must).
+   */
+  private async admitCredit(credits: EndUserCredits, owner: string, agent: string, source: BuilderSource): Promise<string | null> {
+    const { db } = this.config;
+    let user;
+    try {
+      user = await credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_credit_read_failed", owner, status: (error as { status?: number }).status ?? null, error: clipError(error, 200) }));
+      return this.counted(owner, source);
+    }
+    const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
+    // The day and agent the dashboard's reading is for (recordBuilderSpend keeps it only while they are these).
+    const { rows: [day] } = await db.query(`
+      update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3,
+        spend_before = case when spend_day = (now() at time zone 'utc')::date and spend_agent = $2 then spend_before else 0 end
+      where owner = $1 returning to_char(spend_day, 'YYYY-MM-DD') as day, spend_before`, [owner, agent, dailyUsd]);
+    // What earlier limits counted that day (the day END_USER_CREDITS was turned on), and camelRun's count since.
+    if (day) {
+      void previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined);
+    }
+    if (exhausted(user, BUILDER_BUCKET)) return this.overBudget(owner, dailyUsd);
     return this.counted(owner, source);
   }
 
@@ -1013,6 +1061,7 @@ export class Builder {
    * camelRun still busy after its retries is a 503 to try again, not a server error.
    */
   async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+    if (this.config.credits) return this.creditBudget(this.config.credits, owner);
     const [builder, previews] = await Promise.all([
       this.builderSpent(owner).catch(error => {
         if ((error as { status?: number }).status === 503) throw new ApiError(503, "busy", "Couldn't read today's spend just now. Try again in a moment.");
@@ -1023,6 +1072,20 @@ export class Builder {
     // Previews' own: today's drawings are on the same row (draw_picture charges them there), and are camel-builder's work.
     const drawings = await this.drawingsToday(owner);
     return { dailyUsd: this.limits.dailyUsd, spentUsd: Math.round((builder + previews) * 1e6) / 1e6, previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
+  }
+
+  /** `budget` with end-user credits: the person's "builder" bucket today, as camelRun counts it (previews' part from our rows). */
+  private async creditBudget(credits: EndUserCredits, owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+    const [user, previews, drawings] = await Promise.all([
+      credits.today(owner, [BUILDER_BUCKET]).catch(error => {
+        const status = (error as { status?: number }).status;
+        if (status === 503 || status === 429) throw new ApiError(503, "busy", "Couldn't read today's spend just now. Try again in a moment.");
+        throw error;
+      }),
+      previewSpent(this.config.db, owner),
+      this.drawingsToday(owner),
+    ]);
+    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 };
   }
 
   /** builder_sends kept a day, deleted now and then. */
@@ -1136,13 +1199,17 @@ export class Builder {
     const model = await this.describer();
     if (!model) return null;
     const { db } = this.config;
-    const outside = Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner])).rows[0]?.usd ?? 0);
-    const left = this.limits.dailyUsd - await this.builderSpent(owner) - outside;
-    if (left < PICTURE_LIMITS.usd) return null;
+    // With end-user credits camelRun keeps the day (and refuses the run past it).
+    if (!this.config.credits) {
+      const outside = Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner])).rows[0]?.usd ?? 0);
+      const left = this.limits.dailyUsd - await this.builderSpent(owner) - outside;
+      if (left < PICTURE_LIMITS.usd) return null;
+    }
     try {
       const run = await this.agents.run({
         input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
         model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false,
+        ...(this.config.credits ? { subject: owner, bucket: BUILDER_BUCKET } : {}),
         signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
       });
       const cost = Number(run.usage?.costUsd ?? 0);

@@ -8,7 +8,8 @@ import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import { prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
-import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, saveUsage, usageMonthDays } from "./spend.ts";
+import type { EndUserCredits } from "../app/credits.ts";
+import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 
 /**
@@ -927,6 +928,8 @@ export interface WatcherOptions {
   intervalMs?: number;
   /** camelRun's spend and the shared app's server count. */
   external?: ExternalReads;
+  /** END_USER_CREDITS=on: camel-builder's spend is read from camelRun's end-user credits, not agents' limits (captureBuilderSpend). */
+  credits?: EndUserCredits;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
   /**
@@ -1079,7 +1082,10 @@ export class OpsWatcher {
         await backfillUsage(db, usage).catch(error => console.error(JSON.stringify({ type: "ops_camelrun_usage_backfill_failed", error: clip(error, 200) })));
       }
       if (camelRun && !this.stopping.signal.aborted) {
-        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), { signal: this.stopping.signal })
+        const { credits } = this.options;
+        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), {
+          signal: this.stopping.signal, ...(credits ? { credit: (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal) } : {}),
+        })
           .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
       }
     })().finally(() => { this.capturing = undefined; });

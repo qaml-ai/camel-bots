@@ -223,6 +223,8 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !cardKind(last) && !isWorkerCall(last);
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
+    // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit, not in camelRun's words.
+    else if (message.stopReason === "error" && creditStopped(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: DAILY_LIMIT_MESSAGE, streaming: false });
     else if (cut) builder().blocks.push({ kind: "text", key: `${message.id}-cut`, text: CUT_SHORT, streaming: false });
     // Ended with nothing to show (a model declining in silence, say): said so, never a blank.
     else if (texts.empty.has(message.id)) builder().blocks.push({ kind: "text", key: `${message.id}-empty`, text: NO_ANSWER_MESSAGE, streaming: false });
@@ -232,6 +234,15 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
   }
   return rows;
 }
+
+/**
+ * A turn camelRun's end-user credit stopped (code end_user_credit; the server's src/app/credits.ts): camelRun's words
+ * for it start "This end user".
+ */
+export const creditStopped = (error: unknown) => typeof error === "string" && /^This end user\b/.test(error);
+
+/** What the chat says then: the server's dailyBuilderLimit, without the amount and the hours (src/api/builder.ts). */
+export const DAILY_LIMIT_MESSAGE = "camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets at midnight UTC.";
 
 /** What the chat says under a turn that ended on its steps, without an answer (camel-builder's time limit stopped it). */
 export const CUT_SHORT = 'camel-builder stopped before it could answer: one answer has a time limit. Say "continue" and it picks up where it stopped.';

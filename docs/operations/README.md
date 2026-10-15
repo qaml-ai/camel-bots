@@ -173,6 +173,25 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
 | triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
 
+### End-user credits (`END_USER_CREDITS`)
+
+Off (unset) in production for now. With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
+above instead of this app (src/app/credits.ts): each person is an end user, each bot's AI spends from their bucket
+`bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its turns, workers,
+drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit before every
+model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run at the line (code `end_user_credit`);
+people see the same words as before. Every bucket not named has $0, so work sent without the right bucket is refused,
+not free. Each node sets the allowances as it starts, and fails to start if it can't.
+
+- **Turn it on**: `END_USER_CREDITS = "on"` in `app_env`, `infra/apply.sh`, roll. Every environment on the tenant needs
+  it on (dev nodes too): the settings are the tenant's, and a node without it sends work with no bucket.
+- **Roll back**: `END_USER_CREDITS = "off"` (a node starting turns the tenant's metering off), apply, roll; later remove
+  the line. Unset never touches the tenant's settings.
+- `scripts/ops.ts budget <user>` then shows camelRun's count, the person's balance and ledger; setting their own budget
+  sets their `bot:*` allowance in camelRun first.
+- The dashboard's spend keeps its sources: bots' and previews' costs are still recorded as they end, and camel-builder's
+  day is read from camelRun's `builder` bucket (less previews' row) instead of the agent's spend limit.
+
 ## Protecting servers and owners
 
 - **Moderation breaker** (moderation-breaker.md): over 20 members banned or kicked, 5 channels deleted or 500 messages

@@ -22,6 +22,7 @@ import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun } from "./camelrun.ts";
+import { EndUserCredits, disableEndUserCredits } from "./credits.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
@@ -52,7 +53,7 @@ import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
-import { GITHUB_TOKEN_PATH, TRIAGE_PATH } from "../ops/triage-agent.ts";
+import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
 import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
@@ -102,6 +103,12 @@ export interface NodeConfig {
     botModelFallback?: string;
     /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
     builderLimits?: Partial<BuilderLimits>;
+    /**
+     * END_USER_CREDITS (src/app/credits.ts): `on`, camelRun's end-user credits keep the builder's and the bots' daily
+     * budgets (configured as the node starts, which fails without them); `off`, the tenant's metering is turned off if
+     * it was on (the rollback). Unset: camel-bots keeps the budgets itself, and the tenant's settings are left alone.
+     */
+    endUserCredits?: "on" | "off";
   };
   /**
    * The web app's API (/api, /auth, /builder/mcp, and /mcp with its OAuth server; src/api): sign-in with Discord, bots, the builder. Off without it.
@@ -269,7 +276,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const credits = config.camelRun.endUserCredits === "on"
+    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD })
+    : undefined;
+  if (credits) await startCredits(credits, config.web?.publicUrl);
+  else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new CamelRun(camelRunConfig));
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
@@ -285,7 +297,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
-    runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
+    runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(credits ? { credits } : {}),
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
@@ -428,6 +440,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
+      ...(credits ? { credits } : {}),
       drafts, reports,
     });
     const built = builder;
@@ -508,7 +521,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), ...(credits ? { credits } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
@@ -637,7 +650,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, ...(credits ? { credits } : {}), node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
@@ -746,4 +759,29 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       if (!config.pool) (pool as V8Exec).close();
     },
   };
+}
+
+/**
+ * END_USER_CREDITS=on, as a node starts: camelRun's end-user credits configured (credits.configure), tried 3 times, or
+ * the node does not start, since with the flag on nothing else keeps the budgets. Then this environment's triage agent,
+ * if there is one, spends from its own bucket (its allowance is its cap); a failure there is logged.
+ */
+async function startCredits(credits: EndUserCredits, publicUrl: string | undefined): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await credits.configure();
+      break;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "end_user_credits_configure_failed", attempt, status: (error as { status?: number }).status ?? null, error: (error as Error).message }));
+      if (attempt >= 3) throw new Error(`END_USER_CREDITS=on, but camelRun's end-user credits could not be configured: ${(error as Error).message}`);
+      await new Promise(resolve => setTimeout(resolve, 1_000 * attempt));
+    }
+  }
+  if (!publicUrl) return;
+  try {
+    const agent = await credits.camelRun.agentId(triageKey(publicUrl), AbortSignal.timeout(15_000));
+    if (agent) await credits.camelRun.configure(agent, { bucket: TRIAGE_BUCKET }, AbortSignal.timeout(15_000));
+  } catch (error) {
+    console.error(JSON.stringify({ type: "triage_bucket_failed", error: (error as Error).message }));
+  }
 }

@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { CUT_SHORT, cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { CUT_SHORT, DAILY_LIMIT_MESSAGE, cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 import { NO_ANSWER_MESSAGE } from "./refusal";
 
 const bots = [
@@ -195,6 +195,11 @@ describe("a turn the model provider refused", () => {
 
   it("leaves other failures alone", () => {
     expect(blocks(chatRows([refused("529 overloaded_error")], bots))).toEqual([]);
+  });
+
+  it("says a turn camelRun's end-user credit stopped is the daily limit, not camelRun's words", () => {
+    const message = { ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), parts: [text("t1", "Half of it")] };
+    expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Half of it", DAILY_LIMIT_MESSAGE]);
   });
 });
 

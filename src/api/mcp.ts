@@ -6,7 +6,8 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "./builder.ts";
+import { creditRefused } from "../app/credits.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
@@ -224,6 +225,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       await releaseTeamMessages(db, lead.team);
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
+      // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
+      if (creditRefused(error)) throw new ToolError(dailyBuilderLimit(builder.limits.dailyUsd));
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
     }

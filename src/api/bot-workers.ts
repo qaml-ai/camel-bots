@@ -102,6 +102,11 @@ export interface WorkersConfig {
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   /** camel-builder's BUILDER_PROMPT: in `lean`, the workers' prompt is lean too (LEAN_WORKER_INSTRUCTIONS). */
   prompt?: PromptMode;
+  /**
+   * With end-user credits (src/app/credits.ts): the bucket of its owner's credit a worker spends from, camel-builder's.
+   * Its runs started by camel-builder spend from their parent's anyway; this covers any other.
+   */
+  bucket?: string;
 }
 
 const CALL_MS = 5_000;
@@ -142,6 +147,7 @@ export class BotWorkers {
     const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
       definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker",
     });
+    if (this.config.bucket) await this.config.call("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: this.config.bucket }, CALL_MS, "set the worker's credit bucket");
     await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
     return session.id;
   }

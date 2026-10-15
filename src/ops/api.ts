@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
+import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { clip, opsEvent } from "./events.ts";
 import { healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
@@ -30,6 +31,11 @@ export interface OpsApiConfig {
   triage?: Triage;
   /** For `heal`: the team's Discord user ids (OPS_MCP_USERS), whose bots are never healed. */
   team?: string[];
+  /**
+   * END_USER_CREDITS=on (src/app/credits.ts): `budget` reads each bot's day and the person's ledger from camelRun, which
+   * keeps them, and setting a person's own budget sets their allowance there too.
+   */
+  credits?: EndUserCredits;
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -129,6 +135,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     try {
       const person = await onePerson(body.user);
       if (person instanceof Response) return person;
+      // camelRun first: when it fails nothing has changed. Each node also gives it everyone's own as it starts.
+      if (config.credits) {
+        try { await config.credits.setBotAllowance(person.id, usd); }
+        catch (error) { return json({ error: `camelRun refused the allowance, nothing was changed: ${clip(error)}` }, 502); }
+      }
       const { rows: [before] } = await db.query("update users u set ai_daily_usd = $2 from users old where u.id = $1 and old.id = u.id returning old.ai_daily_usd", [person.id, usd]);
       await opsEvent(db, "ai_budget_set", person.id, { usd, before: before.ai_daily_usd === null ? null : Number(before.ai_daily_usd), author: body.author.slice(0, 100) }, config.node ?? null);
       return json(await budgetOf(person));
@@ -146,10 +157,35 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       left join bot_ai_spend s on s.bot = b.bot and s.day = (now() at time zone 'utc')::date
       where b.owner = $1 order by b.created_at`, [person.id]);
     const ownUsd = own.ai_daily_usd === null ? null : Number(own.ai_daily_usd);
-    return {
+    const base = {
       user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: ownUsd ?? config.aiDailyUsd ?? null,
       bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
     };
+    return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
+  }
+
+  /**
+   * With end-user credits, what camelRun counts: each bot's day (its bucket's spend, allowance and balance alike), the
+   * person's own allowance there, their balance, and their latest ledger entries. A read that fails says so, and the
+   * day's records here stand.
+   */
+  async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number }>) {
+    const usd = (micro: number) => Math.round(micro / 100) / 1e4;
+    try {
+      const [user, ledger] = await Promise.all([credits.today(owner, bots.map(bot => botBucket(bot.id))), credits.ledger(owner, { limit: 10 })]);
+      const own = user.overrides.allowances["bot:*"];
+      return {
+        source: "camelRun",
+        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4 })),
+        credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
+        ledger: ledger.entries.map(entry => ({
+          at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),
+          allowanceUsd: usd(entry.allowance), call: typeof entry.metadata?.kind === "string" ? entry.metadata.kind : null,
+        })),
+      };
+    } catch (error) {
+      return { source: "camel-bots", creditError: clip(error) };
+    }
   }
 
   /** The one user `user` (an id or a name) is, or the answer that says there is none, or more than one. */

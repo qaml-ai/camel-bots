@@ -23,7 +23,12 @@
 // - a prompt has some text, unless a file is audio it transcribes; its files are strictly {path}, {name?, data (base64),
 //   contentType?} or {url, name?, contentType?}, 20 at most, their inline bytes 4 MiB in all as camelRun counts them
 //   (`promptRefusal`);
-// - creates answer 201; errors are `{ error, code }`.
+// - creates answer 201; errors are `{ error, code }`;
+// - end-user credits (camelai-run src/end-user-credits.ts), once turned on: work with a subject spends from its bucket
+//   (the call's, the prompt's, else the agent's, else "default"), its allowance (the bucket's key, else the longest
+//   "prefix*", else "*", the person's own over the tenant's) first, then their balance. A call is refused (402
+//   END_USER_CREDIT) when nothing is left to hold; a stateless run holds what is left, up to its cost, for `runMs`, and
+//   one that costs more is cut there (code end_user_credit), charged what it held: concurrent runs never both see it.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -64,6 +69,8 @@ export interface FakeAgent {
   aborts?: number;
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
+  /** Its end-user credit bucket, as PATCH /v1/agents/:id/configuration set it. */
+  bucket?: string;
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
   spendLimit?: { usd: number; spent: number };
   /** Its wake-ups (GET, POST and DELETE /v1/agents/:id/schedules), oldest first. */
@@ -131,6 +138,12 @@ export function promptRefusal(body: any): { status: number; code: string; error:
   return undefined;
 }
 
+/** An end user, as the fake's end-user credits keep them: micro-USD, today's spend and holds by bucket. */
+export interface FakeEndUser {
+  id: string; balance: number; allowances: Record<string, number>; dailyLimit: number | null;
+  spent: Record<string, number>; held: Record<string, number>; ledger: Array<Record<string, any>>;
+}
+
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
@@ -158,6 +171,50 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     runCostUsd: 0.02, imageBytes: 120 * 1024, imageCostUsd: 0.0132, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
   };
   const toolCalls: FakeToolCall[] = [];
+  /** End-user credits: the tenant's settings, its end users by id, and how long a metered stateless run holds its credit. */
+  const credits = {
+    settings: { enabled: false, allowances: {} as Record<string, number>, dailyLimit: null as number | null, markupBps: 0, lowBalance: null as number | null, updatedAt: null as number | null },
+    users: new Map<string, FakeEndUser>(),
+    runMs: 0,
+  };
+  const endUser = (id: string): FakeEndUser => {
+    let user = credits.users.get(id);
+    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [] });
+    return user;
+  };
+  const allowanceOf = (user: FakeEndUser, bucket: string) => {
+    const merged: Record<string, number> = { ...credits.settings.allowances, ...user.allowances };
+    if (Object.hasOwn(merged, bucket)) return merged[bucket]!;
+    const prefix = Object.keys(merged).filter(key => key !== "*" && key.endsWith("*") && bucket.startsWith(key.slice(0, -1))).sort((a, b) => b.length - a.length)[0];
+    return prefix ? merged[prefix]! : merged["*"] ?? 0;
+  };
+  const bucketDay = (user: FakeEndUser, bucket: string) => {
+    const allowance = allowanceOf(user, bucket);
+    const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
+    return { bucket, allowance, allowanceSpent, paidSpent: Math.max(0, (user.spent[bucket] ?? 0) - allowance), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
+  };
+  const endUserView = (user: FakeEndUser, buckets: string[]) => ({
+    id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit,
+    markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, dailyLimit: user.dailyLimit },
+    today: { day: new Date().toISOString().slice(0, 10), paidSpent: 0, buckets: buckets.map(bucket => bucketDay(user, bucket)) },
+  });
+  /** What the subject's bucket can still hold now (allowance left, then balance), or null when credits are off or there is no subject. */
+  const creditLeft = (subject: unknown, bucket: string): number | null => {
+    if (!credits.settings.enabled || typeof subject !== "string" || !subject) return null;
+    const user = endUser(subject);
+    return bucketDay(user, bucket).allowanceLeft + Math.max(0, user.balance);
+  };
+  const creditRefusal = (subject: string, bucket: string): [number, unknown] =>
+    [402, { error: `This end user has used today's allowance for ${bucket}, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];
+  /** Charge `micro` to the subject's bucket, recorded as a usage entry. */
+  const charge = (subject: string, bucket: string, micro: number, kind: string) => {
+    const user = endUser(subject);
+    const before = bucketDay(user, bucket).allowanceLeft;
+    user.spent[bucket] = (user.spent[bucket] ?? 0) + micro;
+    const covered = Math.min(before, micro);
+    user.balance -= micro - covered;
+    user.ledger.unshift({ id: user.ledger.length + 1, kind: "usage", amount: -(micro - covered), raw: micro, allowance: covered, bucket, key: `usage_${randomBytes(4).toString("hex")}`, reference: null, metadata: { kind }, balanceAfter: user.balance, createdAt: Date.now() });
+  };
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
   /** By key (the upsert's Idempotency-Key). */
@@ -277,6 +334,21 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
+    if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
+    if (path === "/v1/end-user-settings" && method === "PUT") {
+      for (const key of ["enabled", "allowances", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
+      credits.settings.updatedAt = Date.now();
+      return [200, credits.settings];
+    }
+    const endUserPath = /^\/v1\/end-users\/([^/]+)(\/ledger)?$/.exec(path);
+    if (endUserPath && method === "GET" && endUserPath[2]) return [200, { entries: endUser(decodeURIComponent(endUserPath[1]!)).ledger.slice(0, Number(query.get("limit") ?? 50)) }];
+    if (endUserPath && method === "GET") return [200, endUserView(endUser(decodeURIComponent(endUserPath[1]!)), (query.get("buckets") ?? "").split(",").filter(Boolean))];
+    if (endUserPath && method === "PATCH" && !endUserPath[2]) {
+      const user = endUser(decodeURIComponent(endUserPath[1]!));
+      for (const [key, value] of Object.entries(body?.allowances ?? {})) { if (value === null) delete user.allowances[key]; else user.allowances[key] = value as number; }
+      if (body?.dailyLimit !== undefined) user.dailyLimit = body.dailyLimit;
+      return [200, endUserView(user, [])];
+    }
     if (path === "/v1/models" && method === "GET") return [200, settings.models.filter(entry => query.get("available") !== "true" || entry.available)];
     // An image made on its own (POST /v1/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
     // `imageReply` says otherwise (a status and body: a refusal).
@@ -284,6 +356,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       images.push(body);
       const refused = settings.imageReply?.(body);
       if (refused) return refused;
+      const left = creditLeft(body.subject, body.bucket ?? "default");
+      if (left !== null && left <= 0) return creditRefusal(body.subject, body.bucket ?? "default");
+      if (left !== null) charge(body.subject, body.bucket ?? "default", Math.round(settings.imageCostUsd * 1e6), "image");
       const jpeg = body.format === "jpeg";
       const data = Buffer.concat([Buffer.from(jpeg ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(settings.imageBytes)]);
       const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
@@ -292,6 +367,21 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
       runs.push(body);
+      const bucket = body.bucket ?? "default";
+      const left = creditLeft(body.subject, bucket);
+      if (left !== null) {
+        if (left <= 0) return creditRefusal(body.subject, bucket);
+        const user = endUser(body.subject);
+        const cost = Math.round(settings.runCostUsd * 1e6);
+        const held = Math.min(cost, left);
+        user.held[bucket] = (user.held[bucket] ?? 0) + held;
+        await new Promise(resolve => setTimeout(resolve, credits.runMs));
+        user.held[bucket]! -= held;
+        charge(body.subject, bucket, held, "response");
+        if (held < cost) {
+          return [200, { id: `run_${runs.length}`, status: "failed", text: "", output: null, error: { code: "end_user_credit", message: `This end user has used today's allowance for ${bucket}`, stopped: "spend_limit", limit: "end_user", reason: "balance" }, usage: { costUsd: held / 1e6 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
+        }
+      }
       return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...settings.runReply?.(body) }];
     }
 
@@ -407,6 +497,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       }
       if (rest === "configuration" && method === "PATCH") {
         if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
+        if (body?.bucket !== undefined) agent.bucket = body.bucket ?? undefined;
         return [200, { id: agent.id }];
       }
       if (rest === "events" && method === "GET") {
@@ -438,6 +529,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (refused) refuse(refused.status, refused.code, refused.error);
         const known = agent.prompts.find(prompt => prompt.requestId === body.requestId);
         if (known) return [200, { id: known.requestId, state: "running" }];
+        // Refused at accept when its end user has nothing left in the bucket it spends from.
+        const bucket = body.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
+        const left = creditLeft(agent.body?.subject, bucket);
+        if (left !== null && left <= 0) return creditRefusal(agent.body.subject, bucket);
         supersede(agent);
         agent.prompts.push(body);
         agent.requests.set(body.requestId, { id: body.requestId, state: "running" });
@@ -628,7 +723,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, images, settings, model,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, images, settings, model, credits, endUser,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */
