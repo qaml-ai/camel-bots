@@ -76,6 +76,9 @@ const triageLimits = {
   ...(whole(env.TRIAGE_SIGNAL_PEOPLE) ? { signalPeople: whole(env.TRIAGE_SIGNAL_PEOPLE)! } : {}),
   ...(whole(env.TRIAGE_SIGNAL_HOURS) ? { signalHours: whole(env.TRIAGE_SIGNAL_HOURS)! } : {}),
   ...(whole(env.TRIAGE_SIGNAL_QUIET_HOURS) ? { signalQuietHours: whole(env.TRIAGE_SIGNAL_QUIET_HOURS)! } : {}),
+  // TRIAGE_FUNNEL_DROP_PERCENT (50): funnel_drop's issue opens while that share of a day's sign-ups built nothing, and
+  // closes once it is below.
+  ...(whole(env.TRIAGE_FUNNEL_DROP_PERCENT) && whole(env.TRIAGE_FUNNEL_DROP_PERCENT)! <= 100 ? { funnelDropPercent: whole(env.TRIAGE_FUNNEL_DROP_PERCENT)! } : {}),
 };
 // TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
 // triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.
