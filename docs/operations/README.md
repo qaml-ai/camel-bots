@@ -146,6 +146,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+| `END_USER_CREDITS` | `on` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
 
@@ -175,7 +176,7 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 ### End-user credits (`END_USER_CREDITS`)
 
-Off (unset) in production for now. With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
+On in production (`app_env`). With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
 above instead of this app (src/app/credits.ts): each person is an end user, each bot's AI spends from their bucket
 `bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its turns, workers,
 drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit before every
