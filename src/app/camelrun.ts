@@ -4,6 +4,8 @@
  * node's API key; nothing here logs a token or a prompt.
  */
 
+import type { EndUser } from "@camelai/run";
+
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
@@ -70,23 +72,6 @@ export const monthTotal = (days: UsageDay[], now = new Date()) => {
   const month = now.toISOString().slice(0, 7);
   return days.filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
 };
-
-/**
- * camelRun's end-user credits (docs/guides/end-user-credits.md in camelRun), the fields read here. Amounts are integer
- * micro-USD (1 USD = 1,000,000).
- */
-export interface EndUserSettings { enabled: boolean; allowances: Record<string, number>; dailyLimit: number | null; markupBps: number; lowBalance: number | null; updatedAt: number | null }
-/** One bucket of an end user's day: its allowance, what it spent of it and of the balance, and what calls hold. */
-export interface EndUserBucketDay { bucket: string; allowance: number; allowanceSpent: number; paidSpent: number; held: number; allowanceLeft: number }
-export interface EndUser {
-  id: string; enabled: boolean; balance: number; held: number; available: number; dailyLimit: number | null; markupBps: number;
-  overrides: { allowances: Record<string, number>; dailyLimit: number | null };
-  today: { day: string; paidSpent: number; buckets: EndUserBucketDay[] };
-}
-export interface EndUserLedgerEntry {
-  id: number; kind: "grant" | "refund" | "adjustment" | "usage"; amount: number; raw: number; allowance: number; bucket: string | null;
-  key: string; reference: string | null; metadata: Record<string, unknown>; balanceAfter: number; createdAt: number;
-}
 
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
@@ -163,31 +148,13 @@ export class CamelRun {
     await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body, ...(signal ? { signal } : {}) });
   }
 
-  /** The tenant's end-user credit settings (GET /v1/end-user-settings). */
-  async endUserSettings(signal?: AbortSignal): Promise<EndUserSettings> {
-    return (await this.call<EndUserSettings>("GET", "/v1/end-user-settings", signal ? { signal } : {}))!;
-  }
-
-  /** Change the tenant's end-user credit settings (PUT /v1/end-user-settings): fields left out keep their values. */
-  async configureEndUsers(body: Partial<Omit<EndUserSettings, "updatedAt">>, signal?: AbortSignal): Promise<EndUserSettings> {
-    return (await this.call<EndUserSettings>("PUT", "/v1/end-user-settings", { body, ...(signal ? { signal } : {}) }))!;
-  }
-
-  /** An end user's credit (GET /v1/end-users/:id), today's spend of each of `buckets` with it. */
+  /**
+   * An end user's credit (GET /v1/end-users/:id), today's spend of each of `buckets` with it. Here rather than the SDK's
+   * `agents.endUsers.get`, which takes no signal and retries: the builder's admit bounds this read with its own.
+   */
   async endUser(id: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
     const query = buckets.length ? `?buckets=${buckets.map(encodeURIComponent).join(",")}` : "";
     return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
-  }
-
-  /** An end user's own allowances (merged; null removes one) and daily limit (PATCH /v1/end-users/:id). */
-  async updateEndUser(id: string, body: { allowances?: Record<string, number | null>; dailyLimit?: number | null }, signal?: AbortSignal): Promise<EndUser> {
-    return (await this.call<EndUser>("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body, ...(signal ? { signal } : {}) }))!;
-  }
-
-  /** A page of an end user's ledger, newest first (GET /v1/end-users/:id/ledger): `next` is the older page's `before`. */
-  async endUserLedger(id: string, options: { limit?: number; before?: number } = {}, signal?: AbortSignal): Promise<{ entries: EndUserLedgerEntry[]; next?: number }> {
-    const query = [options.limit ? `limit=${options.limit}` : "", options.before !== undefined ? `before=${options.before}` : ""].filter(Boolean).join("&");
-    return (await this.call<{ entries: EndUserLedgerEntry[]; next?: number }>("GET", `/v1/end-users/${encodeURIComponent(id)}/ledger${query ? `?${query}` : ""}`, signal ? { signal } : {}))!;
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */

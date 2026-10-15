@@ -288,7 +288,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD })
     : undefined;
   if (credits) await startCredits(credits, config.web?.publicUrl);
-  else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new CamelRun(camelRunConfig));
+  else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
