@@ -90,7 +90,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
 
   // `/camel` is registered as the node starts, as a global command.
   await until(() => globalCommands.length === 1);
-  assert.deepEqual([globalCommands[0].name, globalCommands[0].options.map((o: { name: string }) => o.name)], ["camel", ["create", "add", "remove"]]);
+  assert.deepEqual([globalCommands[0].name, globalCommands[0].options.map((o: { name: string }) => o.name)], ["camel", ["create", "add", "remove", "help"]]);
 
   const signIn = async (user: keyof typeof USERS) => {
     const authorize = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!);

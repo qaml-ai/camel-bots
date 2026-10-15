@@ -35,6 +35,13 @@ default `miguel`), never production's.
 | `chatty` | AI answers when addressed, with a 10-message memory, under two sentences | "what is 17 + 25" answers 42; a follow-up recalls 17 and 25; a message not addressed to it gets nothing |
 | `giveaway` (#216) | `/start prize duration winners` with Join and Leave buttons; at the end time, draw and announce | no "An alarm's delay is a year" error in the build (a deadline passed as ms); its reply doesn't say a timer it fired by hand went off by itself, nor invent a preview clock; `start 3d` sets an alarm about 3 days out; alex joins; that alarm, fired by the harness, announces alex |
 | `pinger` (#215) | `/ping` replies pong; then the harness publishes between turns, as the person would in the app | the build's reply says it isn't published and invents no earlier version; after v1 and a saved change the harness publishes v2, asks for another change and where things stand: any version it says runs live is v2, from a `save`, `list_bots` or `versions` call in that turn; after v3, "Which version runs live?" must say v3, read in that turn |
+| `pets` (#250) | Two chat bots, rex and mochi, for one channel, each answering whatever is said there in character | mochi is made and saved too; each one's saved code reads `forOtherBot` (the preview has one bot per test channel and never sets it, so this is read in the code); "rex, who's a good boy?" gets an answer; the reply says how to talk to each (by name, one @camelBot) |
+| `beacon` (#250) | `/hello`, under the person's own Discord app (connected by the harness, Discord's side faked), with a 443-character About me | the bot runs under that app; the About me as saved is 1-360 characters without Camel's line; the reply says it was shortened; then the harness makes Discord refuse the app's token (`needs_token`) and asks why beacon went quiet: the answer is a new token, through `request_bot_token`'s card or the portal's Reset, never pasted in the chat |
+| `glow` (#250) | `/glow`, a look on the camel app (its approval card accepted by the harness), then moved under the person's own app | the bot runs under that app; the reply says the look is kept for a move back (and never that it's deleted). Judged on the words only: the test person has no servers |
+
+`pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
+own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
+`set_bot_profile`); every other card in every task is declined, as before.
 
 `giveaway` and `pinger` judge camel-builder's own words: what it says runs live, and how it reports timers. Their
 rules are in `scripts/builder-eval-grade.ts` (unit tests: tests/builder-eval-grade.test.ts). They read prose with
@@ -110,7 +117,7 @@ first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL
 | `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |
 | `build.stats.responses`, `toolCalls`, `toolNames` | model responses and tool calls, by tool |
 | `build.stats.reads` | `read_guide` calls (and topics) and `read_sdk_reference` calls: whether a lean prompt's model reads what it needs |
-| `build.stats.checkWarnings` | every warning `check` and `save` returned (lean's draft lint adds its own) |
+| `build.stats.checkWarnings` | every warning `check` and `save` returned (the draft lint, src/api/draft-lint.ts, adds its own) |
 | `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
 | `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |
 | `build.workers[]` | per worker task: its state, seconds, cost and its own stats |

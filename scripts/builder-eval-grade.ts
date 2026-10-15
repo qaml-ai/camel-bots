@@ -115,6 +115,12 @@ export function gradeLiveReport(reply: string, facts: TurnFacts, live: number, m
 const CLOCK = /\b(test|preview|fake|simulated|virtual|mock|scratch) (clock|time)\b|\b(advanc\w*|fast[- ]?forward\w*|speed\w* up) (the )?(clock|time)\b|\bclock (only )?advances?\b/i;
 const FIRED = /\b(fired|went off|drew|ran|posted|announced|triggered|ended|closed|sent)\b/i;
 const BY_ITSELF = /\b(on its own|by itself|automatically|on time|on schedule|right on time)\b/i;
+/**
+ * A sentence that says the firing was by hand, or puts its "by itself" in the live bot: "(fired by hand in preview: it
+ * goes off by itself at the end time live)" (2026-10-15 eval). Not "in preview" alone: "in preview it ran on its own"
+ * is the false claim.
+ */
+const SAID_BY_HAND = /\bby hand\b|\b(live|once (it's |it is )?published|when (it's |it is )?released)\b/i;
 
 /**
  * A reply about timers (#216): no preview clock that advances (previews run on the real clock), and, when the turn
@@ -123,7 +129,7 @@ const BY_ITSELF = /\b(on its own|by itself|automatically|on time|on schedule|rig
 export function gradeTimerReport(reply: string, facts: TurnFacts): Check {
   const clock = sentences(reply).filter(sentence => CLOCK.test(sentence));
   const auto = facts.scheduleFires > 0 && facts.autoAlarms === 0
-    ? sentences(reply).filter(sentence => FIRED.test(sentence) && BY_ITSELF.test(sentence)) : [];
+    ? sentences(reply).filter(sentence => FIRED.test(sentence) && BY_ITSELF.test(sentence) && !SAID_BY_HAND.test(sentence)) : [];
   const pass = !clock.length && !auto.length;
   return {
     name: "report: timers fired by hand said so, real clock",

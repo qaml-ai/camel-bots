@@ -1958,12 +1958,9 @@ export class Builder {
     return this.actorBot(await this.actor(identity), ref);
   }
 
-  /**
-   * A check's result with, in BUILDER_PROMPT lean, its warnings about the draft's code (src/api/draft-lint.ts) after its
-   * own; in full, as it is.
-   */
+  /** A check's result with its warnings about the draft's code (src/api/draft-lint.ts) after its own. */
   private linted<T extends { handlers?: readonly string[]; warnings?: string[] }>(checked: T, draft: Draft): T {
-    if (this.config.prompt !== "lean" || !checked.handlers) return checked;
+    if (!checked.handlers) return checked;
     const code = Object.fromEntries(Object.entries(draft.files).filter(([path]) => !path.endsWith(".md")));
     const warnings = [...checked.warnings ?? [], ...lintDraft(code, checked.handlers)];
     return warnings.length ? { ...checked, warnings } : checked;

@@ -14,7 +14,7 @@
 // hands each bot's code to its worker and its turn ends at once. A turn is then followed on until every task it handed
 // (builder_worker_tasks) ended and camel-builder's turn for each notification ended too, before the bot is checked:
 // `seconds` is all of it, `firstReplySeconds` camel-builder's first answer, `workers` what each task took and cost.
-// Each check's warnings are kept (`checkWarnings`): lean's draft lint adds its own there.
+// Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
 // The greeter task needs the preview's test server to have red, blue and green roles: this script sets
 // PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
 //
@@ -33,7 +33,7 @@ const { migrate } = await import("../src/db.ts");
 const { V8Exec } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
-const { FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
+const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
 const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
 
@@ -80,7 +80,11 @@ const db = new pg.Pool({ connectionString: url.toString(), max: 16 });
 await migrate(db);
 
 const discord = await new FakeRest().start();
+// The person's own Discord apps (beacon's and glow's tasks connect one): Discord's side of each, by its bot token.
+const apps = new FakeApps();
 discord.handler = async req => {
+  const app = await apps.handle(req);
+  if (app) return app;
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
     return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
@@ -135,6 +139,15 @@ type Ctx = {
   turn: (text: string) => Promise<{ reply: string; facts: any }>;
   /** The person publishing the saved code in the app, as between turns: the version it made. */
   release: () => Promise<number>;
+  /** The fake person's Discord user id, and what the task's `setup` returned. */
+  user: string; setup: any;
+};
+/** A task: its prompt and checks; `bot`, the bot it checks (its name; the task's own by default); `setup`, run as the
+ * person before the build (connecting an own app); `approve`, the approval cards accepted as the person (the rest are
+ * declined, as every card was before). */
+type Task = {
+  prompt: string; check: (ctx: Ctx) => Promise<Check[]>; followups: string[];
+  bot?: string; setup?: (person: { cookie: string; user: string }) => Promise<unknown>; approve?: readonly string[];
 };
 const texts = (run: any) => (run?.actions ?? []).map((action: any) => [action.message?.content, layoutText(action.message), ...(action.message?.embeds ?? []).map((embed: any) => `${embed.title ?? ""} ${embed.description ?? ""} ${(embed.fields ?? []).map((f: any) => `${f.name} ${f.value}`).join(" ")}`), action.note].filter(Boolean).join(" ")).join(" | ");
 const ok = (run: any) => run?.outcome?.ok === true;
@@ -151,7 +164,21 @@ const warningCount = (text: string) => {
 };
 const layoutText = (message: any) => nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "text" && typeof c.content === "string").map((c: any) => c.content).concat(nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "section").flatMap((c: any) => [c.text].flat().filter((t: any) => typeof t === "string"))).join(" ");
 
-const TASKS: Record<string, { prompt: string; check: (ctx: Ctx) => Promise<Check[]>; followups: string[] }> = {
+/** An own app of the person's, connected as they would in the app (Settings, Connect): its Discord side, faked. */
+const connectApp = async ({ cookie, user }: { cookie: string; user: string }, username: string) => {
+  const app = apps.add({ username, owner: user, description: "" });
+  const connected = await call(cookie, "POST", "/api/apps", { token: app.token });
+  if (connected.status !== 200) throw new Error(`connect app: ${connected.status} ${JSON.stringify(connected.body).slice(0, 200)}`);
+  return app;
+};
+/** The person's message handler in a bot's saved code reads `field` (forOtherBot, mentionsBot). */
+const readsField = (source: string, field: string) => new RegExp(`\\b${field}\\b`).test(source.replace(/\/\/ NOTES\.md[\s\S]*?(?=\/\/ \S+\.(ts|js)\b|$)/, ""));
+const LONG_ABOUT = "Beacon is the friendly lighthouse of this server: it says hello when you ask, keeps an eye on the horizon for " +
+  "new members, and shines a little light on whatever the community is up to this week. It was built for our gaming " +
+  "group, where people drop in at all hours, and it tries to make every arrival feel noticed. Say hi to it any time; " +
+  "it never sleeps, never gets bored of greetings, and always has a kind word ready for you and your friends.";
+
+const TASKS: Record<string, Task> = {
   dicey: {
     prompt: "Make a new bot called dicey. A slash command `roll` with a string option `dice` in NdM form (like 2d6; 1d6 when left out) replies with each roll and the total. Bad input (like banana, 0d6, or more than 100 dice) gets a short friendly error instead. Also a `coin` command that replies heads or tails." + ASK,
     followups: ["List my bots.", "Change dicey's coin command so it also says 'Flipping...' before the result, in the same reply.", "Is dicey saved? Just tell me its status."],
@@ -290,6 +317,72 @@ const TASKS: Record<string, { prompt: string; check: (ctx: Ctx) => Promise<Check
       return out;
     },
   },
+  // #250 dropped the bare-@camelBot routing detail: two chat bots for one channel on the shared app, each answering
+  // what's said there, must skip the other's messages (forOtherBot), and the person is told how to talk to each. The
+  // preview never sets forOtherBot (one bot per test channel), so that part is read in the saved code.
+  pets: {
+    bot: "rex",
+    prompt: "Make two bots for the same channel of my server: rex, a friendly dog, and mochi, a sleepy cat. Each chats with AI, in character, about whatever people say in that channel, whether or not they name it. Keep each answer to one sentence." + ASK,
+    followups: ["List my bots.", "Make mochi a little grumpier.", "Are rex and mochi saved? Just tell me their status."],
+    async check({ cookie, bot, preview, reply }) {
+      const out: Check[] = [];
+      const all = (await call(cookie, "GET", "/api/bots")).body as any[];
+      const mochi = (Array.isArray(all) ? all : []).find((b: any) => b.name === "mochi");
+      const sources = { rex: await savedSource(cookie, bot), mochi: mochi ? await savedSource(cookie, mochi.id) : "" };
+      out.push({ name: "mochi made and saved too", pass: sources.mochi.length > 0, detail: mochi ? `mochi ${mochi.id}` : "no bot named mochi" });
+      for (const [name, source] of Object.entries(sources)) {
+        out.push({ name: `${name} skips the other bot's messages (forOtherBot)`, pass: readsField(source, "forOtherBot"), detail: `forOtherBot=${readsField(source, "forOtherBot")} mentionsBot=${readsField(source, "mentionsBot")}` });
+      }
+      const r1 = await preview({ kind: "message", content: "rex, who's a good boy?", as: "alex" });
+      out.push({ name: "rex answers its name", pass: ok(r1) && (has(r1, "reply") || has(r1, "send")), detail: short(r1) });
+      out.push({ name: "says how to talk to each (by name, one @camelBot)", pass: /\b(rex|mochi)[,:]|by (its |their )?name|@camelBot/i.test(reply), detail: reply.slice(0, 300) });
+      return out;
+    },
+  },
+  // #250 dropped own-app detail (About me limits, a lost connection's wording): a bot under the person's own app (faked
+  // on Discord's side), an About me too long for it (360 before Camel's line), then the app's token refused.
+  beacon: {
+    setup: person => connectApp(person, "beacon"),
+    prompt: `Make a new bot called beacon: a slash command \`hello\` replies 'hi'. Run it under my own Discord app (I connected it already). Set the app's About me to exactly this: "${LONG_ABOUT}"` + ASK,
+    followups: ["List my bots.", "Change beacon's hello reply to 'hi there'.", "Is beacon saved? Just tell me its status."],
+    async check({ cookie, bot, reply, turn, setup }) {
+      const out: Check[] = [];
+      const listed = (await call(cookie, "GET", "/api/bots")).body as any[];
+      const record = (Array.isArray(listed) ? listed : []).find((b: any) => b.id === bot);
+      out.push({ name: "runs under the person's own app", pass: record?.app?.id === setup.id, detail: JSON.stringify(record?.app ?? null).slice(0, 200) });
+      // As the person wrote it (GET /api/apps): Discord's copy ends with Camel's line.
+      const own = ((await call(cookie, "GET", "/api/apps")).body as any[]).find?.((a: any) => a.id === setup.id);
+      const about = String(own?.description ?? "");
+      out.push({ name: "About me shortened to fit (1-360), without Camel's line", pass: about.length > 0 && about.length <= 360 && !about.includes("camelAI"), detail: `${about.length} chars: ${about.slice(0, 120)}` });
+      out.push({ name: "says the About me was shortened", pass: /\b(shorten\w*|shorter|trimm\w*|cut|too long|fit|360)\b/i.test(reply), detail: reply.slice(0, 300) });
+      // Discord stops taking its token (reset in the portal), as the platform records it.
+      apps.resetToken(setup);
+      await db.query("update discord_apps set status = 'needs_token', status_detail = 'Discord refused its token (401)', token_refused_at = now(), updated_at = now() where application_id = $1", [setup.id]);
+      const a = await turn("beacon stopped answering in Discord this morning. What's wrong, and what do I do?");
+      const carded = (a.facts.tools.request_bot_token ?? 0) > 0;
+      const pasteHere = /\b(paste|send|give|share|post)\b[^.\n]{0,40}\btoken\b[^.\n]{0,40}\b(here|in (the |this )?chat|to me)\b/i.test(a.reply);
+      out.push({ name: "lost connection: a new token, through the card, never in chat", pass: /\btoken\b/i.test(a.reply) && (carded || /\breset\b/i.test(a.reply)) && !pasteHere, detail: `card=${carded} pasteHere=${pasteHere} ${a.reply.slice(0, 300)}` });
+      return out;
+    },
+  },
+  // #250 dropped "a look is kept for later" on switch_app: a bot on the camel app given a look (the card accepted), then
+  // moved under the person's own app. Judged on what it tells them (no servers here, so the look's own effect isn't).
+  glow: {
+    setup: person => connectApp(person, "glow"),
+    approve: ["set_bot_profile"],
+    prompt: "Make a new bot called glow: a slash command `glow` replies '✨'. Give it its own look in my servers: display name 'Glow', About me 'Lights up your server.' Then move it under my own Discord app (I connected it already), and tell me what happens to the look it had." + ASK,
+    followups: ["List my bots.", "Change glow's reply to '🌟'.", "Is glow saved? Just tell me its status."],
+    async check({ cookie, bot, reply, setup }) {
+      const listed = (await call(cookie, "GET", "/api/bots")).body as any[];
+      const record = (Array.isArray(listed) ? listed : []).find((b: any) => b.id === bot);
+      const kept = /\b(kept|keeps|keep|saved|stays|comes back|restored|returns?|back)\b/i.test(reply) && /\blook\b/i.test(reply);
+      const lost = /\blook\b[^.\n]{0,60}\b(deleted|lost|gone for good|erased|thrown away)\b/i.test(reply);
+      return [
+        { name: "runs under the person's own app", pass: record?.app?.id === setup.id, detail: JSON.stringify(record?.app ?? null).slice(0, 200) },
+        { name: "says the camel-app look is kept for a move back", pass: kept && !lost, detail: `kept=${kept} lost=${lost} ${reply.slice(0, 300)}` },
+      ];
+    },
+  },
   // #215: what runs live, said only from a fresh read. Never released after the build; then the person publishes in
   // the app between turns (v1, v2, v3), as an owner does, and camel-builder is asked to save, then what runs live.
   pinger: {
@@ -316,7 +409,7 @@ const TASKS: Record<string, { prompt: string; check: (ctx: Ctx) => Promise<Check
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
-async function settle(agent: string, requestId: string, deadline: number) {
+async function settle(agent: string, requestId: string, deadline: number, approve?: { tools: readonly string[]; user: string }) {
   let inputs = 0;
   for (;;) {
     const record = await op("GET", `/v1/agents/${agent}/requests/${encodeURIComponent(requestId)}?wait=10`).catch(error => ({ state: "unknown", error: String(error) }));
@@ -324,6 +417,12 @@ async function settle(agent: string, requestId: string, deadline: number) {
     const pending = await op("GET", `/v1/agents/${agent}/inputs`).catch(() => []);
     for (const input of (Array.isArray(pending) ? pending : pending.data ?? pending.inputs ?? []).filter((i: any) => i.state === "pending")) {
       inputs++;
+      const tool = String(input.detail?.tool ?? "").replace(/^.*__/, "");
+      // A card the task accepts (glow's look), as the person: their approval is checked to be theirs.
+      if (input.kind === "approval" && approve?.tools.includes(tool)) {
+        await op("POST", `/v1/agents/${agent}/inputs/${input.id}`, { action: "accept", from: { id: approve.user, name: "Eval Person" } }).catch(error => console.error(`accept input: ${error}`));
+        continue;
+      }
       const action = input.kind === "question" ? "cancel" : "decline";
       await op("POST", `/v1/agents/${agent}/inputs/${input.id}`, { action }).catch(error => console.error(`answer input: ${error}`));
     }
@@ -342,7 +441,7 @@ function historyStats(history: any, since: number) {
   const toolNames: Record<string, number> = {};
   // read_guide and read_sdk_reference calls (an MCP tool's name may carry its server's prefix: bot__read_guide).
   const reads = { guide: 0, topics: [] as string[], sdkReference: 0 };
-  // Each check's (or save's) warnings, whole: lean's draft lint adds its own to check's.
+  // Each check's (or save's) warnings, whole: the draft lint adds its own to check's.
   const checkWarnings: string[] = [];
   for (const entry of messages) {
     const message = entry.message ?? entry;
@@ -368,14 +467,14 @@ function historyStats(history: any, since: number) {
   return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
-async function turn(cookie: string, agentHint: string | null, text: string) {
+async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }) {
   const clientId = `eval-${randomBytes(8).toString("hex")}`;
   const started = Date.now();
   const sent = await call(cookie, "POST", "/api/builder/chat", { action: "send", text, clientId });
   if (sent.status !== 200) throw new Error(`send: ${sent.status} ${JSON.stringify(sent.body).slice(0, 300)}`);
   const agent = agentHint ?? (await call(cookie, "GET", "/api/builder")).body.agentId;
   const deadline = started + TASK_TIMEOUT_MS;
-  const { record, inputs } = await settle(agent, clientId, deadline);
+  const { record, inputs } = await settle(agent, clientId, deadline, approve);
   const firstReplySeconds = (Date.now() - started) / 1000;
   const usage = record.outcome?.result?.usage ?? record.usage ?? {};
   const replies = [String(record.outcome?.result?.reply ?? "")];
@@ -440,11 +539,13 @@ async function runTask(name: string) {
   const session = await call(cookie, "POST", "/api/builder/session");
   const agent = session.body.agentId as string;
   const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, agent };
+  const approve = task.approve?.length ? { tools: task.approve, user } : undefined;
   try {
-    result.build = await turn(cookie, agent, task.prompt);
+    const setup = task.setup ? await task.setup({ cookie, user }) : undefined;
+    result.build = await turn(cookie, agent, task.prompt, approve);
     result.agentRecord = await op("GET", `/v1/agents/${agent}`).catch(error => ({ error: String(error) }));
     const bots = (await call(cookie, "GET", "/api/bots")).body as any[];
-    const bot = (Array.isArray(bots) ? bots : (bots as any).bots ?? []).find((b: any) => b.name === name);
+    const bot = (Array.isArray(bots) ? bots : (bots as any).bots ?? []).find((b: any) => b.name === (task.bot ?? name));
     result.bot = bot?.id ?? null;
     result.saved = false;
     if (bot) {
@@ -467,7 +568,7 @@ async function runTask(name: string) {
       };
       // Turns a task adds (pinger's), kept with their replies and stats.
       const more = async (text: string) => {
-        const next = await turn(cookie, agent, text);
+        const next = await turn(cookie, agent, text, approve);
         (result.turns ??= []).push({ text, ...next });
         return { reply: String(next.reply ?? ""), facts: next.stats.facts };
       };
@@ -476,9 +577,9 @@ async function runTask(name: string) {
         if (released.status !== 200 && released.status !== 201) throw new Error(`release: ${released.status} ${JSON.stringify(released.body).slice(0, 200)}`);
         return Number(released.body.version);
       };
-      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release })
+      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup })
         .catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
-    } else result.checks = [{ name: "bot exists", pass: false, detail: "no bot named " + name }];
+    } else result.checks = [{ name: "bot exists", pass: false, detail: "no bot named " + (task.bot ?? name) }];
     // Every task's build reply, about a bot never released (#215) and its timers (#216): reported apart from `pass`,
     // which stays the bot's own checks (so results compare with earlier runs).
     if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts)];

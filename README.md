@@ -18,6 +18,13 @@ Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/REA
 Coding agents (and people new to the repo): start with [AGENTS.md](AGENTS.md), which covers building, testing, the
 conventions and the alert-triage agent's GitHub issues.
 
+## Discord help
+
+`/camel help` gives a private guide to creating bots, adding them to channels and removing them, with links to the
+builder and [support server](https://discord.gg/7aMc7s9V3h). It works in servers and DMs before someone has made a bot,
+needs no manager permission, and answers without calling AI or changing anything. Nodes register it with the shared
+app's other `/camel` subcommands on startup when the web API is enabled.
+
 ## Run locally
 
 A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite

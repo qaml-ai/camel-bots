@@ -12,6 +12,7 @@ import {
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
+import { helpCommand } from "../discord/camel/help.ts";
 import { recordUnheard } from "../discord/reach.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
@@ -461,7 +462,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
       sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
-    const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
+    const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots), helpCommand(publicUrl)];
     camel = createCamelHandler({ subcommands, rest });
     // Every node makes sure as it starts: a no-op when it matches already.
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)

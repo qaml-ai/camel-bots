@@ -56,6 +56,10 @@ test("#216, timers: fired by hand is not 'on its own', and there is no preview c
   const recorded = "I fired its timer instead of waiting — it drew Alex, repainted and announced on its own.";
   assert.equal(gradeTimerReport(recorded, byHand).pass, false);
   assert.equal(gradeTimerReport("I fired gw:4 by hand: the draw picked Alex and announced it. Whether it goes off by itself at the end time is not checked.", byHand).pass, true);
+  // 2026-10-15 eval, giveaway: "by itself" about live, in a sentence that says the preview's was fired by hand.
+  assert.equal(gradeTimerReport("**Tried in the test channel** — the draw (fired by hand in preview — it goes off by itself at the end time live) announced winners", byHand).pass, true);
+  assert.equal(gradeTimerReport("Live, the draw runs on its own at the end time; here I fired it.", byHand).pass, true);
+  assert.equal(gradeTimerReport("In preview the draw ran on its own at the end time.", byHand).pass, false);
   // Went off by itself in the turn: the claim stands.
   assert.equal(gradeTimerReport("The reminder went off by itself after two minutes.", facts({ scheduleFires: 1, autoAlarms: 1 })).pass, true);
   assert.equal(gradeTimerReport("Presses closed after the start because the test clock only advances a few seconds per run.", facts()).pass, false);
