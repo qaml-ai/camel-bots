@@ -32,8 +32,7 @@ Await each call before the next (or use `transaction`): calls run one at a time.
 - **Several camel bots in one server (the shared camel app).** They are one Discord user, @camelBot, so an
   @mention alone can't say which: `mentionsBot` is true for one bot only. A message is a bot's when it starts with its
   name or prefix (`@camelBot mochi roll`, `mochi, roll`, `m!roll`) or replies to its message. A bare `@camelBot hi` is
-  the one bot that could answer it (bots with a `message` handler, those in the channel first); of several, the last
-  to post in that channel (or the thread's parent), else the first added to the server. Every other bot in the
+  the one bot that could answer it; of several, the last to post there, else the first added. Every other bot in the
   channel still gets it, with `mentionsBot: false` and `forOtherBot: true`. A bot answering messages starts its
   `message` handler with this (another may join later), unless it must see every message (moderation, logging):
 
@@ -54,7 +53,7 @@ Await each call before the next (or use `transaction`): calls run one at a time.
 ## Schedules and alarms
 
 - A schedule (the manifest's, or `ctx.schedule.every`) and an alarm (`ctx.schedule.at`) each run the `schedule`
-  handler as an event; their names are one namespace per bot (a manifest schedule changes only with a release).
+  handler as an event; their names are one namespace per bot.
 - A repeating schedule fires at most once per time; an alarm once, and not once cancelled or replaced.
 - A failed handler isn't run again, for either (write what it must not lose before it acts); neither runs while the
   bot is paused.
