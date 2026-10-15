@@ -20,28 +20,59 @@ lets bots do nearly anything a moderator can, so most gaps are camel-bots', not 
 yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
 
 camel-bots' own limits (Discord allows these):
-- 25 commands a bot, no subcommands of its own. Under its own app that's ours (Discord allows 100). On the camel app a
-  bot's commands are subcommands of `/<bot name>`, and 25 is Discord's limit there.
-- No server info: member list or count, boosts, invites (who invited whom), emojis or stickers.
-- No voice: joining a channel, music, sound. Voice messages can be transcribed (`ctx.transcribe`).
-- Presence: the camel app's status is one for all its bots; an own app's is `update_app_profile`'s, not set from code
-  (no rotating status).
-- `createChannel` makes text channels (no categories or voice channels). No user installs (a bot in people's own DMs
-  and other servers), no web dashboards. A file's link lasts about a day: keep what matters as text.
-- A member event gives their id and name, not their avatar.
+- No voice playback: a bot can't join a voice channel, play music or sound (a `voice` handler only says who joins,
+  leaves and moves). Voice messages can be transcribed (`ctx.transcribe`).
+- No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
+  `update_app_profile`'s: no rotating status). No user installs (a bot in people's own DMs and other servers), no web
+  dashboards. A file's link lasts about a day: keep what matters as text.
+- `listMembers` and member joins need `members: true`, which the camel app has only while Discord allows: count with
+  `getServer` instead.
 
 Asked for one of these, answer once, in two lines: camel-bots can't do it yet, and the nearest thing it can, built if
 they want it. Asked again, don't explain again: offer `report_issue` (feedback) so the team counts it.
 - Music or voice: a `/play` that posts the song's link (YouTube, Spotify) with buttons, a queue and now-playing kept in
-  `ctx.sql`; or an agent that talks in text, and hears voice messages.
-- Member counts or lists: count joins and leaves from now on (`members: true`, a `member` handler, a table), a
-  `fetchMember` lookup for one person, or a role picker.
+  `ctx.sql`; voice time from the `voice` handler; or an agent that talks in text and hears voice messages.
 
 Discord's own (say so): 25 options a command and 25 choices an option; 2,000 characters a message; 5 rows of components;
 bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
 a DM fails when the member turned DMs off.
 
 Often wrongly refused, but possible: deleting anyone's messages and purges (`messages: true`), DMs to members (`dm`), a
-button opening a form (`modal`), reaction roles, nicknames and timeouts, member joins (`members: true`), private
-channels and threads (tickets), reading history, a bot's own name, picture and banner in its servers (`set_bot_profile`)
-and an own app's (`set_app_pictures`).
+button opening a form (`modal`), reaction roles, nicknames and timeouts, member counts, boosts and the server's info
+(`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
+log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
+groups, private channels and threads (tickets), reading history, a bot's own name, picture and banner in its servers
+(`set_bot_profile`) and an own app's (`set_app_pictures`).
+
+## Server, voice, boosts, invites and the audit log
+
+- `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
+  `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
+- `members: true` needs no `member` handler (it unlocks `listMembers` too).
+- `voice: true` and a `voice` handler: `event.action` join, leave or move, `event.channel` (null on a leave),
+  `event.from`. For voice time, a join for someone already in voice is nothing new (it can repeat after a restart).
+- `boosts: true` and a `boost` handler, from Discord's boost message (the server's system channel must post them):
+  `event.boost.count`, `event.boost.level`; `ctx.reply` answers that message. Discord sends no boost removals.
+- `invites: true` (Manage Server): `listInvites(g?)` gives code, inviter, uses. Who invited a joiner (`members`): list
+  the invites on the join and compare uses with what you stored; the one that went up.
+- `audit: true` (View Audit Log): an `audit` handler (`event.entry.action`: channelDelete, roleDelete, ban, kick,
+  webhookCreate, …; `entry.user` who did it, `entry.target` what) and `fetchAuditLog(g?, { action, user, limit })`.
+  Anti-nuke: count deletes and bans per `entry.user` in a minute, then act (`moderation`, `roles`). camel bots' own
+  actions show the camel app as the user.
+- `createChannel({ type: "category" | "voice" | "stage" | "announcement" | "forum" })` (text by default; `category: id`
+  puts it under one).
+- Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
+
+## Tickets
+
+- A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
+  reaches its `message` handler. That is how a ticket reads plain messages.
+- Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
+  everything. Don't switch between them.
+
+## Forms from selects
+
+- A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing
+  opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
+  was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
+- Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
