@@ -45,6 +45,12 @@ const STORED = (name: string) => `The bot stores ${name}: a bot's data is its ow
 const FIXED_CHANNEL = "`ctx.discord.send` to a fixed channel id: a bot posts only in channels it is added to, and an id is one " +
   "server's channel. Use the event's channel, or one a command sets and ctx.kv keeps; before it's published, check the bot is " +
   "added there (list_installs).";
+const MENTION_CAP = (count: number) => `Mentions capped at ${count} (\`.slice(0, ${count})\`): everyone past ${count} isn't mentioned, ` +
+  "so isn't notified (an \"and N more\" names no one). If the person asked for everyone (everyone going, every member of " +
+  "a role), mention them all: a message holds 2,000 characters (about 80 mentions), so send the rest in more messages. " +
+  "Keep a cap only if they agreed to one, and say it in your summary.";
+/** A list cut this short or shorter is a top-N (a leaderboard), not everyone. */
+const MENTION_CAP_MIN = 20;
 
 const UNCHECKED_MODERATION = "The bot bans, kicks, times out, purges or changes roles, and nothing checks who asked: as written " +
   "anyone who can use it can moderate the server. Give each such slash command `requires` (`requires: [\"ban\"]`; Discord " +
@@ -160,6 +166,33 @@ function fileHits(path: string, content: string): Hit[] {
     }
   }
 
+  // A slice's end: a number, or a top-level const holding one (`const MAX_MENTIONS = 50`).
+  const cap = (node: ts.Expression): number | undefined => {
+    node = unwrapped(node);
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (!ts.isIdentifier(node)) return undefined;
+    for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      const found = statement.declarationList.declarations.find(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === node.getText(source));
+      const value = found?.initializer && unwrapped(found.initializer);
+      if (value && ts.isNumericLiteral(value)) return Number(value.text);
+    }
+    return undefined;
+  };
+  // Whether a slice's items become mentions: in its own statement, or (assigned to a name) in a statement of its block
+  // that uses the name.
+  const mentionsAfter = (slice: ts.Node): boolean => {
+    let statement: ts.Node = slice;
+    while (statement.parent && !ts.isBlock(statement.parent) && !ts.isSourceFile(statement.parent)) statement = statement.parent;
+    if (statement.getText(source).includes("<@")) return true;
+    let declaration: ts.Node = slice.parent;
+    while (ts.isParenthesizedExpression(declaration) || ts.isAsExpression(declaration)) declaration = declaration.parent;
+    if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+    const name = new RegExp(`\\b${declaration.name.text}\\b`);
+    const block = statement.parent as ts.Block | ts.SourceFile;
+    return block.statements.some(other => other !== statement && other.getText(source).includes("<@") && name.test(other.getText(source)));
+  };
+
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
@@ -183,6 +216,11 @@ function fileHits(path: string, content: string): Hit[] {
         while (ts.isBinaryExpression(start) && start.operatorToken.kind === ts.SyntaxKind.PlusToken) start = start.left;
         const key = literal(start)?.text;
         if (key && SECRET_NAME.test(key.split(/[:/]/)[0] ?? "")) hit(first, STORED(`people's ${key.split(/[:/]/)[0]} (kv key "${key}")`), "stored-secret");
+      }
+      // #240: "mentions everyone Going" built as going.slice(0, 50) and "and N more" left the rest un-notified.
+      if (method === "slice" && node.arguments.length === 2) {
+        const count = cap(node.arguments[1]!);
+        if (count !== undefined && count >= MENTION_CAP_MIN && /^0$/.test(node.arguments[0]!.getText(source)) && mentionsAfter(node)) hit(node, MENTION_CAP(count), "mention-cap");
       }
       if (method === "send" && /\bdiscord$/.test(receiver) && first) {
         const channel = literal(first);

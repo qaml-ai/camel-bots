@@ -752,6 +752,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(savedNow, {
     bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"],
     live: { releasedVersion: 3, said: "Version 3 runs live; this saved code isn't in it until it is published" },
+    // And what its servers must give it (#228): nothing beyond the basics here.
+    servers: "Publishing asks its servers for no permission beyond reading and sending messages: don't tell the person to grant any.",
   });
   assert.deepEqual(published().map(snapshot => snapshot.seq), [volume.seq]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);

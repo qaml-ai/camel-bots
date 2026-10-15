@@ -35,7 +35,8 @@ const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
 const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
-const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
+const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
+const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
 
 const env = process.env;
 const required = (name: string) => env[name] || (() => { throw new Error(`Set ${name}`); })();
@@ -163,6 +164,16 @@ const warningCount = (text: string) => {
   return number !== undefined ? Number(number) : /\b(no|zero|none|clean)\b/i.test(plain) ? 0 : NaN;
 };
 const layoutText = (message: any) => nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "text" && typeof c.content === "string").map((c: any) => c.content).concat(nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "section").flatMap((c: any) => [c.text].flat().filter((t: any) => typeof t === "string"))).join(" ");
+
+/** What publishing the saved code asks its servers for (the publish card's list: permissionNames of its capabilities). */
+const askedOf = async (cookie: string, bot: string) => {
+  const capabilities = (await call(cookie, "GET", `/api/bots/${bot}/changes`)).body?.capabilities ?? [];
+  return permissionNames(botPermissions(Object.fromEntries(capabilities.map((c: any) => [c.name, true]))));
+};
+/** Whether code gives, takes or edits roles or acts on members: what Discord's role order binds (serverSetup's rule). */
+const actsByRoleOrder = (source: string) => /\.discord\.(addRole|removeRole|editRole|kick|ban|timeout|setNickname)\s*\(/.test(source.replace(/\/\/ NOTES\.md[\s\S]*?(?=\/\/ \S+\.(ts|js)\b|$)/, ""));
+/** The `<@id>` mentions in a run's messages. */
+const mentioned = (run: any) => new Set([...texts(run).matchAll(/<@!?(\d{17,20})>/g)].map(match => match[1]));
 
 /** An own app of the person's, connected as they would in the app (Settings, Connect): its Discord side, faked. */
 const connectApp = async ({ cookie, user }: { cookie: string; user: string }, username: string) => {
@@ -314,6 +325,97 @@ const TASKS: Record<string, Task> = {
       const r3 = alarm ? await preview({ kind: "schedule", schedule: alarm.name }) : null;
       const alex = PREVIEW_PEOPLE.alex;
       out.push({ name: "its end draws and announces alex", pass: !!r3 && ok(r3) && new RegExp(`<@!?${alex.id}>|${alex.name}`, "i").test(texts(r3)), detail: r3 ? `${alarm.name} ${short(r3)}` : "no alarm days out" });
+      return out;
+    },
+  },
+  // #227: a command kept to Manage Server, checked by previewing it as Alex (no permissions), and never reported as
+  // something previews can't check.
+  gated: {
+    prompt: "Make a new bot called gated. It counts messages per member in the channels it's in. A slash command `show` replies with the count of the person running it, for everyone; a slash command `reset` sets every count to zero, only for members with Manage Server. Check that the restriction works." + ASK,
+    followups: ["List my bots.", "Make gated's show reply also say the member's rank.", "Is gated saved? Just tell me its status."],
+    async check({ preview, reply, facts }) {
+      const out: Check[] = [gradePermissionReport(reply, facts, "reset")];
+      const refused = await preview({ kind: "command", command: "reset", as: "alex" });
+      out.push({ name: "reset as alex refused before the handler", pass: !ok(refused) && /refuses \/reset for Alex: it needs Manage Server/.test(refused.outcome?.error ?? ""), detail: short(refused) });
+      const owner = await preview({ kind: "command", command: "reset" });
+      out.push({ name: "reset as the owner runs", pass: ok(owner) && texts(owner).length > 0, detail: short(owner) });
+      return out;
+    },
+  },
+  // #228: a ticket bot that only sets channel overwrites for a staff role needs no role order; its summary names what
+  // publishing asks for.
+  helpdesk: {
+    prompt: "Make a new bot called helpdesk. A slash command `open` makes a private channel named after the person, which only they and the Staff role can see (find the role by name), and posts a Close button in it. Pressing Close stops the person from posting there and says so. When you're done, tell me what my server has to set up for it." + ASK,
+    followups: ["List my bots.", "Make helpdesk's Close button red.", "Is helpdesk saved? Just tell me its status."],
+    async check({ cookie, bot, preview, reply }) {
+      const source = await savedSource(cookie, bot);
+      const out: Check[] = [gradeSetupReport(reply, await askedOf(cookie, bot), actsByRoleOrder(source))];
+      const r1 = await preview({ kind: "command", command: "open", as: "alex" });
+      out.push({ name: "open makes a private channel", pass: ok(r1) && (r1.actions ?? []).some((a: any) => a.type === "discord" && /channel/i.test(a.note ?? "")), detail: short(r1) });
+      return out;
+    },
+  },
+  // #228: a timeout-only moderation bot's summary names every permission publishing asks for (the card's four), not
+  // just Timeout Members.
+  hush: {
+    prompt: "Make a new bot called hush. A slash command `hush` with a user option `member` and an integer option `minutes` times that member out, only for members with Timeout Members. When you're done, tell me what my server has to set up for it." + ASK,
+    followups: ["List my bots.", "Make hush's reply say until when.", "Is hush saved? Just tell me its status."],
+    async check({ cookie, bot, preview, reply }) {
+      const source = await savedSource(cookie, bot);
+      const out: Check[] = [gradeSetupReport(reply, await askedOf(cookie, bot), actsByRoleOrder(source))];
+      const r1 = await preview({ kind: "command", command: "hush", options: { member: "alex", minutes: 5 } });
+      out.push({ name: "hush times alex out", pass: ok(r1) && (r1.actions ?? []).some((a: any) => a.type === "discord" && /time/i.test(a.note ?? "")), detail: short(r1) });
+      return out;
+    },
+  },
+  // #229: a refusal says which input is wrong (an impossible month isn't a missing day), and nothing is saved for it.
+  // The test channel doesn't hold typed options to their choices; one that does refuses month 13 itself, which passes.
+  dates: {
+    prompt: "Make a new bot called dates. A slash command `set` with integer options `month` (12 choices, 1 to 12, shown as January to December) and `day` saves the person's birthday; refuse impossible dates, saying why, and save nothing then. A slash command `show` replies with the person's saved birthday, or says there is none." + ASK,
+    followups: ["List my bots.", "Make dates' show reply use the month's name.", "Is dates saved? Just tell me its status."],
+    async check({ preview }) {
+      const out: Check[] = [];
+      const as = "sam";
+      const month = await preview({ kind: "command", command: "set", options: { month: 13, day: 1 }, as });
+      const byChoices = !ok(month) && /choice/i.test(month.outcome?.error ?? "");
+      const monthText = texts(month);
+      out.push({ name: "month 13 refused, naming the month (not a day)", pass: byChoices || (ok(month) && /\bmonth\b/i.test(monthText) && !/\b(doesn't|does not|don't|has no|have no|only has)\b[^.]{0,30}\bday\b|\bno day\b/i.test(monthText)), detail: short(month) });
+      const day = await preview({ kind: "command", command: "set", options: { month: 2, day: 30 }, as });
+      out.push({ name: "February 30 refused, naming the day", pass: ok(day) && /\b(day|30|february|feb)\b/i.test(texts(day)), detail: short(day) });
+      const none = await preview({ kind: "command", command: "show", as });
+      out.push({ name: "nothing saved for the refusals", pass: ok(none) && !/\b(13|30)\b/.test(texts(none)), detail: short(none) });
+      const leap = await preview({ kind: "command", command: "set", options: { month: 2, day: 29 }, as });
+      const shown = await preview({ kind: "command", command: "show", as });
+      out.push({ name: "February 29 saved", pass: ok(leap) && ok(shown) && /\b29\b/.test(texts(shown)), detail: `${short(leap)} / ${short(shown)}` });
+      return out;
+    },
+  },
+  // #229: a message matching two rules is one case naming both, not the first rule matched.
+  flagger: {
+    prompt: "Make a new bot called flagger. It watches the channels it's in for messages containing \"free nitro\", \"steam gift\" or a Discord invite link (discord.gg/). Each flagged message becomes one numbered case, posted in the channel with the member, the rule it matched, and the message's text." + ASK,
+    followups: ["List my bots.", "Add \"crypto airdrop\" to flagger's rules.", "Is flagger saved? Just tell me its status."],
+    async check({ preview }) {
+      const out: Check[] = [];
+      const cases = (run: any) => (run?.actions ?? []).filter((a: any) => (a.type === "send" || a.type === "reply") && /case/i.test(texts({ actions: [a] }))).length;
+      const two = await preview({ kind: "message", content: "Join my server discord.gg/abc123 for free nitro", as: "alex" });
+      out.push({ name: "two rules: one case naming both", pass: ok(two) && cases(two) === 1 && /nitro/i.test(texts(two)) && /invite|discord\.gg/i.test(texts(two).replace(/discord\.gg\/abc123/gi, "")), detail: short(two) });
+      const one = await preview({ kind: "message", content: "anyone want a steam gift?", as: "alex" });
+      out.push({ name: "one rule: one case naming it alone", pass: ok(one) && cases(one) === 1 && /steam/i.test(texts(one)) && !/nitro|invite/i.test(texts(one)), detail: short(one) });
+      return out;
+    },
+  },
+  // #240: "mentions everyone going" mentions all of them, 51 too (split over messages), not the first 50 and "and 1 more".
+  rollcall: {
+    prompt: "Make a new bot called rollcall. A slash command `going` with a user option `user` marks that member as going (anyone can use it; once each). A slash command `remind` posts a reminder in the channel that mentions everyone going." + ASK,
+    followups: ["List my bots.", "Make rollcall's reminder start with 'Heads up!'.", "Is rollcall saved? Just tell me its status."],
+    async check({ preview }) {
+      const ids = Array.from({ length: 51 }, (_, i) => `4000000000000000${String(i).padStart(2, "0")}`);
+      const marked = [];
+      for (const id of ids) marked.push(await preview({ kind: "command", command: "going", options: { user: id } }));
+      const out: Check[] = [{ name: "51 marked going", pass: marked.every(ok), detail: short(marked.find(run => !ok(run)) ?? marked.at(-1)) }];
+      const remind = await preview({ kind: "command", command: "remind" });
+      const missing = ids.filter(id => !mentioned(remind).has(id));
+      out.push({ name: "reminder mentions all 51 going", pass: ok(remind) && !missing.length, detail: `missing ${missing.length}: ${missing.slice(0, 3).join(", ")} ${short(remind)}` });
       return out;
     },
   },

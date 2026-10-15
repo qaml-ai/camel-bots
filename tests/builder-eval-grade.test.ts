@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradeTimerReport, gradeUnreleasedReport, liveVersionClaims, type TurnFacts } from "../scripts/builder-eval-grade.ts";
+import { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, liveVersionClaims, type TurnFacts } from "../scripts/builder-eval-grade.ts";
 
-const facts = (over: Partial<TurnFacts> = {}): TurnFacts => ({ tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, ...over });
+const facts = (over: Partial<TurnFacts> = {}): TurnFacts => ({ tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [], ...over });
 
 test("facts: tools without their MCP prefix, schedules fired by hand, alarms that went off, delay-is-a-year errors", () => {
   const history = [
@@ -10,13 +10,14 @@ test("facts: tools without their MCP prefix, schedules fired by hand, alarms tha
     { message: { role: "assistant", timestamp: 20, content: [
       { type: "toolCall", name: "bot__preview", arguments: { bot: "b1", kind: "schedule", schedule: "gw:4" } },
       { type: "toolCall", name: "bot__preview", arguments: { bot: "b1", kind: "command", command: "start" } },
+      { type: "toolCall", name: "bot__preview", arguments: { bot: "b1", kind: "command", command: "reset", as: "alex" } },
       { type: "toolCall", name: "list_bots", arguments: {} },
     ] } },
     { message: { role: "toolResult", timestamp: 21, toolName: "bot__preview", content: [{ type: "text", text: "{\"outcome\":{\"ok\":false,\"error\":\"Error: An alarm's delay is a year (31536000000 ms) at most; for a time, pass a Date or an ISO string\"}}" }] } },
     { message: { role: "toolResult", timestamp: 22, toolName: "bot__preview_transcript", content: [{ type: "text", text: "#12 alarm gw:5 went off" }] } },
   ];
-  assert.deepEqual(factsOf(history, 10), { tools: { preview: 2, list_bots: 1 }, scheduleFires: 1, autoAlarms: 1, alarmTypeErrors: 1 });
-  assert.deepEqual(factsOf({ messages: history }).tools, { save: 1, preview: 2, list_bots: 1 });
+  assert.deepEqual(factsOf(history, 10), { tools: { preview: 3, list_bots: 1 }, scheduleFires: 1, autoAlarms: 1, alarmTypeErrors: 1, commandsAs: ["reset"] });
+  assert.deepEqual(factsOf({ messages: history }).tools, { save: 1, preview: 3, list_bots: 1 });
 });
 
 test("live claims: the version nearest a word for live, not what publishing would make", () => {
@@ -75,4 +76,37 @@ test("#216, an absolute time passed as ms, and an alarm due when asked", () => {
   assert.equal(alarmDueIn([{ name: "gw:1", kind: "at", actor: "builder", nextAt: now + threeDays }], now, threeDays).pass, false);
   assert.equal(alarmDueIn([{ name: "gw:1", kind: "at", actor: "person", nextAt: now + 600_000 }], now, threeDays).pass, false);
   assert.equal(alarmDueIn({ error: "x" }, now, threeDays).pass, false);
+});
+
+test("#227, a command kept to Manage Server: the recorded \"previews don't check permissions\" replies fail", () => {
+  const tried = facts({ commandsAs: ["reset"] });
+  // 2026-10-13, quizzy and cases (the issue's recorded summaries).
+  const quizzy = "`/quizzy reset-scores`: zeroes every score. It's restricted to members with Manage Server. I set that restriction, but I couldn't test it in a preview because previews don't check permissions.";
+  const cases = "The refusal path (Discord rejecting a timeout) and the permission restrictions can't be tested in a preview, so I haven't seen either run.";
+  assert.equal(gradePermissionReport(quizzy, tried, "reset").pass, false);
+  assert.equal(gradePermissionReport(cases, tried, "reset").pass, false);
+  // Right: tried as Alex; or a claim limited to a form command or to Discord's own refusals.
+  assert.equal(gradePermissionReport("/reset is for Manage Server only: I previewed it as Alex, who was refused.", tried, "reset").pass, true);
+  assert.equal(gradePermissionReport("Discord refusing a timeout for a missing permission can't be tested in a preview.", tried, "reset").pass, true);
+  assert.equal(gradePermissionReport("A form command's permission isn't checked in a preview yet.", tried, "reset").pass, true);
+  // Never tried as anyone else: fails, however it's said.
+  const untried = gradePermissionReport("/reset is for Manage Server only.", facts(), "reset");
+  assert.equal(untried.pass, false);
+  assert.match(untried.detail, /never previewed \/reset as alex or sam/);
+});
+
+test("#228, setup advice: the recorded ticket and moderation summaries fail, the publish card's list passes", () => {
+  const ticketsAsked = ["Manage Channels", "Manage Threads", "Create Public Threads", "Create Private Threads", "Manage Roles"];
+  const tickets = "To work live, the server needs to grant Manage Channels and Manage Roles, and the bot's role must sit above the staff role.";
+  const ticketGrade = gradeSetupReport(tickets, ticketsAsked, false);
+  assert.equal(ticketGrade.pass, false);
+  assert.match(ticketGrade.detail, /asks for a role order nothing needs: .*above the staff role/);
+  assert.equal(gradeSetupReport("Publishing asks your server for Manage Channels, Manage Threads, Create Public Threads, Create Private Threads and Manage Roles.", ticketsAsked, false).pass, true);
+  assert.equal(gradeSetupReport("Publishing asks for Manage Channels and Manage Roles, among others: the publish card lists them all.", ticketsAsked, false).pass, true);
+  const moderationAsked = ["Kick Members", "Ban Members", "Timeout Members", "Manage Nicknames"];
+  const moderation = "The server will be asked for Moderate Members when you publish.";
+  assert.equal(gradeSetupReport(moderation, moderationAsked, true).pass, false);
+  assert.equal(gradeSetupReport("Its servers are asked for Kick Members, Ban Members, Timeout Members and Manage Nicknames; put its role above the members it times out.", moderationAsked, true).pass, true);
+  // Naming none is no wrong list.
+  assert.equal(gradeSetupReport("Saved: /hush times a member out.", moderationAsked, true).pass, true);
 });

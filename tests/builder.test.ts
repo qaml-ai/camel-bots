@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderThinking, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS } from "../src/api/bot-workers.ts";
 import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
 import { PROFILE_LIMITS } from "../src/discord/index.ts";
@@ -194,4 +194,20 @@ test("the builder is told to check a bot's channels when messages don't arrive, 
   // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
   assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. Not in it: say so; offer to add it \(`add_channel`;\s+on the camel app, `request_install`\)/);
   assert.match(BUILDER_INSTRUCTIONS, /View Channel/);
+});
+
+test("save says what a bot's servers must give it: the publish card's permissions, and role order only where it binds", () => {
+  // #228: a moderation bot's summary named Timeout Members alone (the card asks for four), and a ticket bot that only
+  // set channel overwrites for a staff role was said to need its role above that role.
+  const moderation = serverSetup({ moderation: true }, { "bot.ts": "await ctx.discord.timeout(event.guild!, id, 600);" });
+  assert.match(moderation, /^Publishing asks its servers for Kick Members, Ban Members, Timeout Members, Manage Nicknames \(the publish card lists the same\)/);
+  assert.match(moderation, /Its role must be above the roles it gives, takes or edits and the members it acts on/);
+  const tickets = serverSetup({ channels: true, roles: true }, {
+    "bot.ts": "await ctx.discord.createChannel({ name: \"ticket\", members: [event.user.id], roles: [staff] });\nawait ctx.discord.setPermissions(channel, { member: event.user.id, deny: [\"sendMessages\"] });",
+    "NOTES.md": "Someone may ask to ctx.discord.addRole( later.",
+  });
+  assert.match(tickets, /^Publishing asks its servers for Manage Channels, Manage Threads, Create Public Threads, Create Private Threads, Manage Roles /);
+  assert.match(tickets, /Discord's role order doesn't matter for it.*Don't ask to move its role\./);
+  // Nothing beyond the basics: nothing to grant, and nothing said of roles.
+  assert.equal(serverSetup({}, { "bot.ts": "" }), "Publishing asks its servers for no permission beyond reading and sending messages: don't tell the person to grant any.");
 });

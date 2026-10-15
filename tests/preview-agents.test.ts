@@ -528,10 +528,11 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } } } });
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: "admins" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
   // Alex has no permissions in the test server: a command that requires some is refused, as Discord would. The run
-  // says so as its outcome (#223: reason refused, not an error of the bot's or of the tool's).
+  // says so as its outcome (#223: reason refused, not an error of the bot's or of the tool's), and that the preview
+  // checked it (#227: builders told people previews can't check permissions).
   const refused = await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" });
   assert.equal(refused.outcome.reason, "refused");
-  assert.match(refused.outcome.error, /Discord refuses \/give for Alex: it needs Manage Roles, and Alex has no permissions in the test server.*the bot didn't run/);
+  assert.match(refused.outcome.error, /Discord refuses \/give for Alex: it needs Manage Roles, and Alex has no permissions in the test server\. Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run\. To run the handler, preview it without as/);
   assert.deepEqual(refused.actions, []);
   assert.match((await tool("preview_transcript", { bot: "people", limit: 1 })).runs, /used \/give as Alex.*refused by Discord, as live \(not an error/);
   // #221: a command with a form is refused before its form opens, and again on submit, as live; the owner's runs.
@@ -542,6 +543,9 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.match(await tool("preview", { bot: "people", kind: "command", command: "settings" }), /\/settings opens a form/);
   const owned = await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!" }, selected: { mode: ["on"] } });
   assert.deepEqual(owned.actions[0].message, { content: `form {"prefix":"!"}` });
+  // Run as the owner, it says how to check the restriction; what has none says nothing of it.
+  assert.match(gave.permissions, /^\/give needs Manage Roles \(its requires\)\. You ran it as the server's owner.*preview it as alex/);
+  assert.equal(first.permissions, undefined);
 
   // Under its own app without Message Content, Discord blanks a message that doesn't mention the bot; a mention gets through.
   await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, flags) values ('900000000000000001', $1, '900000000000000002', 'Pebble', 'k', 't', 'ready', 0)`, [ANA.id]);
