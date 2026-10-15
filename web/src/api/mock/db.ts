@@ -1,6 +1,7 @@
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
+import { MAX_APPS } from "@/lib/app-setup";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -345,11 +346,11 @@ const seedPebble = (now: number) =>
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
  * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added; `?mock=app-deleted` too, its
- * app deleted on Discord, with four other apps (the deleted one doesn't count toward five). `?mock=problems` adds pebble,
+ * app deleted on Discord, with four other apps (the deleted one doesn't count toward the limit). `?mock=problems` adds pebble,
  * nimbus, whose own app isn't in its server yet, and juniper, whose own app is turned off. `?mock=reach` and
  * `?mock=unheard` add nimbus answering on its own app, with a channel it can't see or one its owner wrote in that it
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
- * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
+ * needing a new token, Biscuit, Waffles turned off): five of the MAX_APPS one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
  * #general, where camel isn't. `?mock=looks`: mochi has a look (its uploaded picture is its picture in Camel too), and is
  * also in Cozy Corner's #general, where when it was added isn't known, and Book Club's #reading, where Discord took all
@@ -372,7 +373,7 @@ export function seedState(scenario: string | null): MockState {
     pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
     add(pebble);
   }
-  // `?mock=app-deleted`: pebble's app was deleted on Discord; four more apps, so it's what keeps the owner under five.
+  // `?mock=app-deleted`: pebble's app was deleted on Discord; four more apps.
   if (scenario === "app-deleted") {
     const pebble = seedPebble(now);
     const detail = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it.";
@@ -404,16 +405,14 @@ export function seedState(scenario: string | null): MockState {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
     penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
   }
-  // Discord apps you connected before that run no bot: one (`free-app`), or five, the most there can be (`apps-full`).
+  // Discord apps you connected before that run no bot: one (`free-app`), or MAX_APPS, the most there can be
+  // (`apps-full`), the last of them needing a new token.
   if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));
   if (scenario === "apps-full") {
-    state.apps.push(
-      freeApp(now, "1300000000000000101", "Marble"),
-      freeApp(now, "1300000000000000102", "Lantern"),
-      freeApp(now, "1300000000000000103", "Tinsel"),
-      freeApp(now, "1300000000000000104", "Pinecone"),
-      freeApp(now, "1300000000000000105", "Clockwork", "needs_token"),
-    );
+    const names = ["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Clockwork"];
+    names.slice(-MAX_APPS).forEach((name, index, all) => {
+      state.apps.push(freeApp(now, `13000000000000001${String(index + 1).padStart(2, "0")}`, name, index === all.length - 1 ? "needs_token" : "ready"));
+    });
   }
   if (scenario === "problems") {
     add(seedOwnApp(

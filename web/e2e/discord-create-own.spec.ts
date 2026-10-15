@@ -144,16 +144,16 @@ test("an app you connected before is one click, with no token; back on step 2 it
   expect(bot.name).toBe("marble");
 });
 
-test("at the limit of 5 apps, only one you connected before works", async ({ page }) => {
+test("at the limit of 10 apps, only one you connected before works", async ({ page }) => {
   await toConnect(page, "apps-full");
-  await expect(page.getByText(/You've connected 5 Discord apps, the most one account can have\. Use one you connected before, or Camel's app instead/)).toBeVisible();
+  await expect(page.getByText(/You've connected 10 Discord apps, the most one account can have\. Use one you connected before, or Camel's app instead/)).toBeVisible();
   const before = page.getByRole("group", { name: "Apps you connected before" });
   // Clockwork needs a new token first, so it isn't offered.
-  await expect(before.getByRole("button")).toHaveText(["Marble", "Lantern", "Tinsel", "Pinecone"]);
+  await expect(before.getByRole("button")).toHaveText(["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble"]);
   await expect(button(page, "Continue")).toBeDisabled();
   // A new app's token can't be connected.
   await token(page).fill(tokenFor("1300000000000000042"));
-  await expect(page.getByText(/^You've connected 5 Discord apps, the most one account can have\. Remove one you don't use/)).toBeVisible();
+  await expect(page.getByText(/^You've connected 10 Discord apps, the most one account can have\. Remove one you don't use/)).toBeVisible();
   await expect(button(page, "Continue")).toBeDisabled();
   await before.getByRole("button", { name: "Lantern" }).click();
   await expect(button(page, "Continue")).toBeEnabled();

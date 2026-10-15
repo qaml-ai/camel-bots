@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault } from "../src/discord/index.ts";
+import { LocalTokenVault, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, type FakeApp } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -303,7 +303,7 @@ test("two tokens sent at once for one request: one is taken, the other is a 409,
   await db.query("update builder_token_requests set claimed_until = now() - interval '1 second' where id = $1", [held.id]);
   assert.equal((await submit(ana, held.id, third.token)).status, 200);
   assert.equal(await claimOf(held.id), null);
-  // Not wanted any more: let it go (the person has five apps at most).
+  // Not wanted any more: let it go (the person has MAX_APPS_PER_OWNER apps at most).
   for (const app of [won, third.id]) assert.equal((await api(ana, "DELETE", `/api/apps/${app}`)).status, 204);
   for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
 });
@@ -406,15 +406,15 @@ test("Discord refusing the token (another's app, another account's, one too many
   refuseEndpoint = true;
   try { await refused(newApp({ username: "Unreachable" }).token, 502, "endpoint"); }
   finally { refuseEndpoint = false; }
-  // A sixth app.
-  while ((await api(ana, "GET", "/api/apps")).body.length < 5) assert.equal((await api(ana, "POST", "/api/apps", { token: newApp({}).token })).status, 200);
-  await refused(newApp({ username: "Sixth" }).token, 409, "limit");
+  // One app past the limit.
+  while ((await api(ana, "GET", "/api/apps")).body.length < MAX_APPS_PER_OWNER) assert.equal((await api(ana, "POST", "/api/apps", { token: newApp({}).token })).status, 200);
+  await refused(newApp({ username: "One more" }).token, 409, "limit");
   for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
 });
 
 test("connect asks nothing once the person has as many apps as there can be", async () => {
-  for (let n = 0; n < 5; n++) assert.equal((await api(bo, "POST", "/api/apps", { token: apps.add({ owner: USERS.bo.id, username: `Bo ${n}` }).token })).status, 200);
-  assert.match((await requestToken({}, { key: "bo-3", as: asBo })).value, /has 5 Discord apps connected, the most there can be/);
+  for (let n = 0; n < MAX_APPS_PER_OWNER; n++) assert.equal((await api(bo, "POST", "/api/apps", { token: apps.add({ owner: USERS.bo.id, username: `Bo ${n}` }).token })).status, 200);
+  assert.match((await requestToken({}, { key: "bo-3", as: asBo })).value, new RegExp(`has ${MAX_APPS_PER_OWNER} Discord apps connected, the most there can be`));
   assert.equal((await db.query("select count(*)::int as n from builder_token_requests where owner = $1", [USERS.bo.id])).rows[0].n, 0);
 });
 

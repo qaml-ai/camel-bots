@@ -208,11 +208,11 @@ test("connect: seals the token, points the interactions endpoint at us, and a ne
   assert.equal(await apps().get(BO, app.id), null);
 });
 
-test("connect: at most five apps per owner, and an endpoint Discord refuses leaves nothing behind", { skip }, async () => {
+test("connect: at most MAX_APPS_PER_OWNER apps per owner, and an endpoint Discord refuses leaves nothing behind", { skip }, async () => {
   const made = [];
   for (let i = 0; i < MAX_APPS_PER_OWNER; i++) made.push(await apps().connect(ANA, fakes.add({ owner: ANA }).token));
   await assert.rejects(apps().connect(ANA, fakes.add({ owner: ANA }).token), (error: AppError) => error.code === "limit");
-  // Reconnecting one it already has is not a sixth.
+  // Reconnecting one it already has is not one more.
   assert.equal((await apps().connect(ANA, fakes.byId(made[0].applicationId)!.token)).generation, 2);
 
   const refused = fakes.add({ owner: BO });
@@ -334,16 +334,16 @@ test("the limit counts only apps not deleted on Discord; at the limit, connectin
   const made = [];
   for (let i = 0; i < MAX_APPS_PER_OWNER; i++) made.push(fakes.add({ owner: ANA }));
   for (const app of made) await d.connect(ANA, app.token);
-  const sixth = fakes.add({ owner: ANA });
-  await assert.rejects(d.connect(ANA, sixth.token), (error: AppError) => error.code === "limit" && /deleted on Discord doesn't count/.test(error.message));
-  // One is deleted on Discord, though nothing has noticed yet: the sixth connects all the same.
+  const extra = fakes.add({ owner: ANA });
+  await assert.rejects(d.connect(ANA, extra.token), (error: AppError) => error.code === "limit" && /deleted on Discord doesn't count/.test(error.message));
+  // One is deleted on Discord, though nothing has noticed yet: the extra one connects all the same.
   fakes.deleteApp(made[2]!);
-  const connected = await d.connect(ANA, sixth.token);
+  const connected = await d.connect(ANA, extra.token);
   assert.equal(connected.status, "ready");
   assert.equal((await d.find(made[2]!.id))!.status, "deleted");
   assert.equal(await d.counted(ANA), MAX_APPS_PER_OWNER);
   assert.equal((await d.list(ANA)).length, MAX_APPS_PER_OWNER + 1);
-  // Full again: a seventh is refused, and removing the deleted one doesn't make room (it didn't count).
+  // Full again: another is refused, and removing the deleted one doesn't make room (it didn't count).
   await assert.rejects(d.connect(ANA, fakes.add({ owner: ANA }).token), (error: AppError) => error.code === "limit");
   await d.remove(ANA, made[2]!.id);
   assert.equal(await d.find(made[2]!.id), null);

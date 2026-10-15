@@ -35,7 +35,7 @@ export interface FoundApp {
  * Step 3 on your own app, "Connect your Discord app" (docs/discord-ui.md). You make the app in Discord and paste its bot
  * token into the private token field: it's checked as it's pasted (`POST /api/apps/check`) and connected (`POST
  * /api/apps`), and Camel sets up the rest itself. The token is never kept in the page. Or pick an app you connected
- * before that runs no bot; at the limit of 5 apps, only those work.
+ * before that runs no bot; at the limit of MAX_APPS apps, only those work.
  */
 export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onClear, onCamel }: {
   /** What to name the app in Discord: the suggested name, capitalized. */
