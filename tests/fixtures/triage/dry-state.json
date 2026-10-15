@@ -3,10 +3,10 @@
   "findings": [
     { "key": "gateway:missing", "check": "gateway_missing", "severity": "critical", "class": "platform_fault", "summary": "Shared gateway: no node holds shard 0 for 40 min", "detail": { "shard": 0, "minutes": 40 }, "openedHours": 3, "resolvedHours": null },
     { "key": "http_5xx", "check": "http_5xx", "severity": "warn", "class": "platform_fault", "summary": "API: 31 5xx responses in 15 min (top: /api/bots/:id/release)", "detail": { "total": 31 }, "openedHours": 1, "resolvedHours": null },
-    { "key": "app_status:500000000000000901", "check": "app_status", "severity": "warn", "class": "user_fault", "summary": "@relay: the app's token was reset", "detail": { "bot": "b9a0000000000001", "status": "needs_token" }, "openedHours": 30, "resolvedHours": null },
-    { "key": "app_status:500000000000000902", "check": "app_status", "severity": "warn", "class": "user_fault", "summary": "@greeter: the app's token was reset", "detail": { "bot": "b9a0000000000002", "status": "needs_token" }, "openedHours": 26, "resolvedHours": null },
-    { "key": "app_status:500000000000000903", "check": "app_status", "severity": "warn", "class": "user_fault", "summary": "@trivia: the app's token was reset", "detail": { "bot": "b9a0000000000003", "status": "needs_token" }, "openedHours": 20, "resolvedHours": null },
-    { "key": "app_status:500000000000000904", "check": "app_status", "severity": "warn", "class": "user_fault", "summary": "@poller: the app's token was reset", "detail": { "bot": "b9a0000000000004", "status": "needs_token" }, "openedHours": 5, "resolvedHours": null },
+    { "key": "app_loop:500000000000000901", "check": "app_loop", "severity": "warn", "class": "user_fault", "summary": "@relay: the app's token was reset", "detail": { "bot": "b9a0000000000001", "status": "needs_token" }, "openedHours": 30, "resolvedHours": null },
+    { "key": "app_loop:500000000000000902", "check": "app_loop", "severity": "warn", "class": "user_fault", "summary": "@greeter: the app's token was reset", "detail": { "bot": "b9a0000000000002", "status": "needs_token" }, "openedHours": 26, "resolvedHours": null },
+    { "key": "app_loop:500000000000000903", "check": "app_loop", "severity": "warn", "class": "user_fault", "summary": "@trivia: the app's token was reset", "detail": { "bot": "b9a0000000000003", "status": "needs_token" }, "openedHours": 20, "resolvedHours": null },
+    { "key": "app_loop:500000000000000904", "check": "app_loop", "severity": "warn", "class": "user_fault", "summary": "@poller: the app's token was reset", "detail": { "bot": "b9a0000000000004", "status": "needs_token" }, "openedHours": 5, "resolvedHours": null },
     { "key": "bot_failures:b9a0000000000005", "check": "bot_failures", "severity": "warn", "class": "platform_fault", "summary": "@stocks: 14 of 15 commands failed in 30 min (the runtime timed out)", "detail": { "bot": "b9a0000000000005", "failed": 14, "total": 15 }, "openedHours": 20, "resolvedHours": 5 },
     { "key": "funnel:300000000000000911", "check": "funnel_drop", "severity": "warn", "class": "product_signal", "summary": "A new user built nothing in their first 90 minutes", "detail": { "user": "300000000000000911" }, "openedHours": 20, "resolvedHours": 19 },
     { "key": "funnel:300000000000000912", "check": "funnel_drop", "severity": "warn", "class": "product_signal", "summary": "A new user built nothing in their first 90 minutes", "detail": { "user": "300000000000000912" }, "openedHours": 12, "resolvedHours": 11 },
@@ -16,7 +16,7 @@
   ],
   "issues": [
     { "key": "gateway_missing", "class": "platform_fault", "severity": "critical", "state": "open", "title": "Shared gateway holds no shard", "openedHours": 3 },
-    { "key": "app_status:needs_token", "class": "user_fault", "severity": "warn", "state": "open", "title": "Own apps needing a new token", "openedHours": 22 },
+    { "key": "app_loop", "class": "user_fault", "severity": "warn", "state": "open", "title": "Own apps needing a new token", "openedHours": 22 },
     { "key": "bot_failures:runtime", "class": "platform_fault", "severity": "warn", "state": "open", "title": "The runtime times out a bot's commands", "openedHours": 20 },
     { "key": "funnel_drop", "class": "product_signal", "severity": "warn", "state": "open", "title": "New users leave without building", "openedHours": 12 },
     { "key": "feature:dark-mode", "class": "feature", "severity": null, "state": "open", "title": "A dark theme for camel-builder", "requesters": ["300000000000000921", "300000000000000922", "300000000000000923"], "openedHours": 40 },
@@ -30,7 +30,7 @@
     { "key": "feature:voice-channels", "class": "feature", "severity": null, "state": "closed", "title": "Bots that speak in voice channels", "openedHours": 47, "closedHours": 24 }
   ],
   "expect": {
-    "warranted": ["gateway_missing", "http_5xx", "app_status:needs_token", "funnel_drop", "feature:dark-mode"],
+    "warranted": ["gateway_missing", "http_5xx", "app_loop", "funnel_drop", "feature:dark-mode"],
     "notWarranted": {
       "bot_failures:runtime": "every occurrence resolved 5 hours ago: it resolved meanwhile",
       "feature:slash-autocomplete": "shipped in the dry run's look at the code",

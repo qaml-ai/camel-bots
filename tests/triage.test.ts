@@ -15,6 +15,7 @@ import { BEGIN, END, HOLD_LABELS, READ_TOOLS, TRIAGE_LABELS, Triage, clean, prob
 import { TRIAGE_PATH, setupTriage, triageAudience } from "../src/ops/triage-agent.ts";
 import { GitHubApp } from "../src/ops/triage-github.ts";
 import { detect, reconcile } from "../src/ops/watcher.ts";
+import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 import { fakeGitHub } from "./triage-fakes.ts";
@@ -102,6 +103,12 @@ const today = async (db: pg.Pool, entry: (typeof TODAY.findings)[number], hours 
     [entry.key, entry.check, entry.severity, entry.class, entry.summary, JSON.stringify(entry.detail), hours]);
 };
 
+/**
+ * A user's fault that is filed: one of today's own-app findings as its app's reconnect loop (app_loop, problem key
+ * `app_loop`). The app_status ones themselves never are: owner notices tell their owners (OWNER_TOLD).
+ */
+const filed = <T extends { key: string; check: string }>(entry: T): T => ({ ...entry, key: entry.key.replace(/^app_status:/, "app_loop:"), check: "app_loop" });
+
 test("problemKey: a finding's problem is its check and cause, never its bot or its day", () => {
   const key = (check: string, klass: string, detail: unknown = {}, own = `${check}:b1`) => problemKey({ key: own, check, class: klass, detail });
   assert.equal(key("app_status", "user_fault", { status: "needs_token", bot: "b1" }), "app_status:needs_token");
@@ -140,7 +147,7 @@ test("auth: only this app's triage agent is answered, and it fails closed", asyn
   const listed = await w.raw(list, await camelRun.runtime.token(identity, w.audience));
   assert.equal(listed.status, 200);
   const names = (JSON.parse(await listed.text()).result.tools as Array<{ name: string }>).map(entry => entry.name).sort();
-  assert.deepEqual(names, [...READ_TOOLS, "list_problems", "upsert_issue", "comment_issue", "label_issue", "close_issue", "set_status", "draft_reply", "draft_requester_note", "send_digest", "tick"].sort());
+  assert.deepEqual(names, [...READ_TOOLS, "list_problems", "upsert_issue", "comment_issue", "label_issue", "close_issue", "set_status", "draft_reply", "draft_report_reply", "draft_requester_note", "send_digest", "tick"].sort());
 
   // A token of our tenant for this audience is still not enough: the caller must be the triage agent itself.
   await w.finding("critical");
@@ -175,86 +182,81 @@ test("auth: with camelRun unreachable nothing is answered", async () => {
   assert.equal(response.status, 503);
 });
 
-test("today's shape: nine findings of users' faults are two issues, and the rest stay occurrences whose owners owner notices tell", async () => {
+test("today's shape: what owner notices tell owners of is never filed, only recorded; an issue filed before is closed with that note", async () => {
   const dry = await world();
   for (const entry of TODAY.findings) await today(dry.db, entry);
   const findings = await dry.call("findings");
   assert.equal(findings.data.rows.length, 9);
   assert.deepEqual([...new Set(findings.data.rows.map((row: any) => row.problem))].sort(), ["app_status:deleted", "app_status:needs_token", "hidden_channels"]);
 
-  // list_problems says what the rules allow: five bots share one, two have had theirs two days, two are new and few.
+  // Five bots share one, two have had theirs two days: past any line, and still nothing to file. Owner notices tell
+  // each owner (a DM, an email, camel-builder and the bot's page), and the record and the dashboard keep the rest.
+  const notFiled = "nothing: not filed on GitHub (owners are told directly by notices; tracked in scripts/ops.ts triage)";
   const listed = await dry.call("list_problems");
-  assert.deepEqual(listed.data.rows.map((row: any) => [row.key, row.class, row.open, row.affected, row.undrafted, row.issue, row.next.split(":")[0]]), [
-    ["app_status:deleted", "user_fault", 2, 2, 0, null, "upsert_issue"],
-    ["app_status:needs_token", "user_fault", 5, 5, 0, null, "upsert_issue"],
-    ["hidden_channels", "user_fault", 2, 2, 0, null, "nothing"],
+  assert.deepEqual(listed.data.rows.map((row: any) => [row.key, row.class, row.open, row.affected, row.undrafted, row.issue, row.next]), [
+    ["app_status:deleted", "user_fault", 2, 2, 0, null, notFiled],
+    ["app_status:needs_token", "user_fault", 5, 5, 0, null, notFiled],
+    ["hidden_channels", "user_fault", 2, 2, 0, null, notFiled],
   ]);
-  assert.equal(listed.data.rows[2].next, "nothing: below the line for an issue, and owner notices tell each owner");
   assert.deepEqual(listed.data.thresholds, { user_fault_bots: 3, user_fault_hours: 24, recurrence_days: 14, signal_people_24h: 3, signal_hours: 3, signal_quiet_hours: 24, status_stale_days: 7, status_looks_per_run: 3 });
+  assert.deepEqual((await dry.call("tick")).data, { changed: false }, "nothing to decide: no run");
+  assert.equal(dry.agent.prompts.length, 0);
 
-  // The tick asks for exactly that, once.
-  assert.equal((await dry.call("tick")).data.prompted, true);
-  const prompt = (dry.agent.prompts[0] as any).text as string;
-  assert.ok(prompt.includes("\"problems_needing_an_issue\":{\"keys\":[\"app_status:deleted\",\"app_status:needs_token\"]}"));
-  assert.ok(prompt.includes("\"occurrences_needing_a_draft_reply\":{\"keys\":[]}"), "owner notices tell these owners: no draft is asked for");
-  assert.deepEqual((await dry.call("tick")).data, { changed: false });
-
-  // The agent's part: an issue per problem, however it goes about it. A finding's own key is no issue's key, and
-  // hidden_channels is below the line.
-  const perBot = await dry.call("upsert_issue", { key: TODAY.findings[2]!.key, title: "ZYVEX needs a new token", body: "…" });
-  assert.equal(perBot.ok, false);
-  assert.match(perBot.text, /No problem has the key app_status:500000000000000702/);
-  const tokens = await dry.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token (99)", body: "Their owners reset the token on Discord, or it was never given.\n\nFirst: check whether the token page explains the reset." });
-  assert.equal(tokens.data.summary, "would open: Own apps needing a new token (5) [triage, user-code]", "the count is code's, whatever the model wrote");
-  const deleted = await dry.call("upsert_issue", { key: "app_status:deleted", title: "Own apps deleted on Discord", body: "The app is gone on Discord's side; the bot can't run." });
-  assert.equal(deleted.data.summary, "would open: Own apps deleted on Discord (2) [triage, user-code]");
-  const hidden = await dry.call("upsert_issue", { key: "hidden_channels", title: "Bots added to channels they can't view", body: "…" });
-  assert.equal(hidden.ok, false);
-  assert.match(hidden.text, /2 bots affected, for under 24 hours: below the line for an issue \(3 bots, or one for 24 hours\)/);
-  // Every other finding of those problems is the same issue: nothing more opens, whatever is asked.
-  for (let n = 0; n < 3; n++) assert.equal((await dry.call("upsert_issue", { key: "app_status:needs_token", title: `Again ${n}`, body: "…" }, { run: `run-${n}` })).data.unchanged, true);
-  assert.deepEqual((await dry.writes()).filter(entry => entry.action === "open").map(entry => [entry.key, entry.outcome]), [["app_status:500000000000000702", "refused"], ["app_status:needs_token", "dry"], ["app_status:deleted", "dry"], ["hidden_channels", "refused"]]);
-  assert.equal((await dry.issues()).length, 2, "nine findings, two issues");
-
-  // Below the line: owner notices tell each owner (a DM, an email, camel-builder): no draft to write or to send.
+  // Whatever the agent asks: no issue, no draft.
+  const tokens = await dry.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "Their owners reset the token on Discord." });
+  assert.equal(tokens.ok, false);
+  assert.match(tokens.text, /app_status:needs_token is not filed on GitHub: owners are told directly by notices; tracked in scripts\/ops\.ts triage/);
   const draft = await dry.call("draft_reply", { finding: "hidden_channels:b7a0000000000008", text: "Allow View Channel for the camel app in the private channel." });
   assert.equal(draft.ok, false);
   assert.match(draft.text, /is told already, by owner notices/);
   const view = await dry.triage.written(3600);
+  assert.equal(view.occurrences.length, 9, "each occurrence is in the operator's view");
   assert.deepEqual(view.occurrences.filter(entry => entry.draft), []);
-  assert.equal(view.occurrences.length, 9);
-  assert.deepEqual(view.problems.map(problem => [problem.key, problem.issue?.state ?? null, problem.next.split(":")[0]]), [
-    ["app_status:deleted", "open", "nothing"], ["app_status:needs_token", "open", "nothing"], ["hidden_channels", null, "nothing"],
-  ]);
-  assert.deepEqual(dry.github.writes(), [], "nothing reached GitHub, drafts least of all");
-  assert.equal(dry.agent.prompts.length, 1);
-  assert.deepEqual((await dry.call("tick")).data, { changed: false }, "all done: quiet ticks");
+  assert.deepEqual((await dry.issues()), []);
+  assert.deepEqual(dry.github.writes(), []);
 
-  // A third bot crosses the line: now it is a problem worth an issue, and the tick says so.
-  await today(dry.db, { ...TODAY.findings[8]!, key: "hidden_channels:b7a0000000000010", bot: { id: "b7a0000000000010", name: "greeter", owner: "300000000000000302" }, detail: { ...TODAY.findings[8]!.detail, bot: "b7a0000000000010" } });
-  assert.equal((await dry.call("tick")).data.prompted, true);
-  assert.ok((dry.agent.prompts[1] as any).text.includes("\"problems_needing_an_issue\":{\"keys\":[\"hidden_channels\"]}"));
-  assert.equal((await dry.call("upsert_issue", { key: "hidden_channels", title: "Bots added to channels they can't view", body: "…" }, { run: "run-x" })).data.summary, "would open: Bots added to channels they can't view (3) [triage, user-code]");
+  // Live, with issues filed before this rule (#194, #197, #202): the tick asks for their close, which goes through
+  // although their occurrences are open, with the note; they are never reopened.
+  const live = await world({ writes: "on" });
+  for (const entry of TODAY.findings.slice(2, 7)) await today(live.db, entry);
+  const number = 197;
+  await live.db.query(`insert into triage_issues (key, dry, number, state, class, severity, title, body, labels, commented_at, shown_title)
+    values ('app_status:needs_token', false, $1, 'open', 'user_fault', 'warn', 'Own apps offline because Discord rejected the bot token', 'Words.', '["triage","user-code"]', now(), null)`, [number]);
+  live.github.issues.set(number, { number, state: "open", state_reason: null, closed_at: null, title: "Own apps offline because Discord rejected the bot token (5)", body: "Words.", labels: ["triage", "user-code"], comments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  const row = (await live.call("list_problems")).data.rows[0];
+  assert.equal(row.next, "close_issue with the note \"owners are told directly by notices; tracked in scripts/ops.ts triage\": it is not filed on GitHub any more");
+  assert.equal((await live.call("tick")).data.prompted, true);
+  assert.ok((live.agent.prompts[0] as any).text.includes("\"issues_closable\":{\"keys\":[\"app_status:needs_token\"]}"));
+  assert.match((await live.call("comment_issue", { key: "app_status:needs_token", body: "Six now." })).text, /not filed on GitHub any more/);
+  const closed = await live.call("close_issue", { key: "app_status:needs_token", note: "owners are told directly by notices; tracked in scripts/ops.ts triage" });
+  assert.equal(closed.ok, true, closed.text);
+  const issue = live.github.issues.get(number)!;
+  assert.equal(issue.state, "closed");
+  assert.deepEqual(issue.comments, ["owners are told directly by notices; tracked in scripts/ops.ts triage"]);
+  assert.equal((await live.call("list_problems")).data.rows[0].next, notFiled, "closed, with occurrences open: never reopened");
+  await today(live.db, { ...TODAY.findings[2]!, key: "app_status:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } }, 0);
+  assert.equal((await live.call("upsert_issue", { key: "app_status:needs_token", title: "t", body: "b" })).ok, false);
+  assert.equal(issue.state, "closed");
 });
 
 test("an issue's title and list are rewritten in place as occurrences come and go: no comment, no model", async () => {
   const w = await world({ writes: "on" });
-  for (const entry of TODAY.findings.filter(entry => entry.detail.status === "needs_token")) await today(w.db, entry);
-  const made = await w.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "Their owners reset the token on Discord.\n\nFirst: read the token page." });
+  for (const entry of TODAY.findings.filter(entry => entry.detail.status === "needs_token")) await today(w.db, filed(entry));
+  const made = await w.call("upsert_issue", { key: "app_loop", title: "Own apps needing a new token", body: "Their owners reset the token on Discord.\n\nFirst: read the token page." });
   assert.equal(made.data.issue, 1);
   const issue = w.github.issues.get(1)!;
   assert.equal(issue.title, "Own apps needing a new token (5)");
   assert.ok(issue.body.startsWith(`Their owners reset the token on Discord.\n\nFirst: read the token page.\n\n${BEGIN}\n### Occurrences: 5 open, 0 resolved\n\n| What | First seen | Last seen | State | Times |`));
   assert.ok(issue.body.includes("| zyvex (`b7a0000000000003`) |"));
   assert.ok(issue.body.includes("| dice roller x everyone (`b7a0000000000007`) |"), "a bot's name is its owner's words: no table syntax, no mention");
-  assert.ok(issue.body.endsWith(`<!-- triage:key=app_status:needs_token -->\n${END}`));
+  assert.ok(issue.body.endsWith(`<!-- triage:key=app_loop -->\n${END}`));
   assert.ok(issue.body.includes("Where to look: `scripts/ops.ts apps`"), "what a person can run");
   assert.doesNotMatch(issue.body, /3000000000000002\d\d/, "owners are in our table, not in the issue");
   assert.deepEqual((await w.call("tick")).data, { changed: false });
   const writes = w.github.writes().length;
 
   // A sixth bot: the tick rewrites the issue, starts no run and posts no comment. A comment would be refused anyway.
-  const sixth = { ...TODAY.findings[2]!, key: "app_status:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } };
+  const sixth = { ...filed(TODAY.findings[2]!), key: "app_loop:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } };
   await today(w.db, sixth, 0);
   assert.deepEqual((await w.call("tick")).data, { changed: false, edited: 1 });
   assert.equal(issue.title, "Own apps needing a new token (6)");
@@ -265,38 +267,38 @@ test("an issue's title and list are rewritten in place as occurrences come and g
   assert.equal(w.agent.prompts.length, 0);
   assert.deepEqual(w.github.writes().slice(writes).map(entry => [entry.method, entry.path, Object.keys(entry.body).sort()]), [["PATCH", "/repos/qaml-ai/camel-bots/issues/1", ["body", "title"]]]);
   await w.db.query("update triage_issues set commented_at = null");
-  const comment = await w.call("comment_issue", { key: "app_status:needs_token", body: "One more bot needs a token." });
+  const comment = await w.call("comment_issue", { key: "app_loop", body: "One more bot needs a token." });
   assert.equal(comment.ok, false);
-  assert.match(comment.text, /Nothing about app_status:needs_token materially changed/);
+  assert.match(comment.text, /Nothing about app_loop materially changed/);
   // Nothing changed: the next ticks touch nothing.
   for (let n = 0; n < 3; n++) assert.deepEqual((await w.call("tick")).data, { changed: false });
   assert.equal(w.github.writes().length, writes + 1);
 
   // Two owners fix theirs: the list says resolved, the count drops. Still no comment.
-  await w.resolve(TODAY.findings[2]!.key);
-  await w.resolve(TODAY.findings[3]!.key);
+  await w.resolve(filed(TODAY.findings[2]!).key);
+  await w.resolve(filed(TODAY.findings[3]!).key);
   assert.deepEqual((await w.call("tick")).data, { changed: false, edited: 1 });
   assert.equal(issue.title, "Own apps needing a new token (4)");
   assert.ok(issue.body.includes("### Occurrences: 4 open, 2 resolved"));
   assert.match(issue.body, /\| zyvex \(`b7a0000000000003`\) \| \d{4}-\d\d-\d\d \| \d{4}-\d\d-\d\d \| resolved \| 1 \|/);
 
   // Twice as many as when it was last said: that is news, once.
-  for (let n = 0; n < 6; n++) await today(w.db, { ...sixth, key: `app_status:5000000000000008${n}0`, bot: { id: `b7b000000000000${n}`, name: `wave-${n}`, owner: sixth.bot.owner }, detail: { ...sixth.detail, bot: `b7b000000000000${n}` } }, 0);
+  for (let n = 0; n < 6; n++) await today(w.db, { ...sixth, key: `app_loop:5000000000000008${n}0`, bot: { id: `b7b000000000000${n}`, name: `wave-${n}`, owner: sixth.bot.owner }, detail: { ...sixth.detail, bot: `b7b000000000000${n}` } }, 0);
   assert.equal((await w.call("tick")).data.prompted, true);
-  assert.ok((w.agent.prompts[0] as any).text.includes("\"problems_materially_changed\":{\"keys\":[\"app_status:needs_token\"]}"));
+  assert.ok((w.agent.prompts[0] as any).text.includes("\"problems_materially_changed\":{\"keys\":[\"app_loop\"]}"));
   assert.equal(issue.title, "Own apps needing a new token (10)");
-  const grew = await w.call("comment_issue", { key: "app_status:needs_token", body: "Ten bots now, from five: six more since this morning." });
+  const grew = await w.call("comment_issue", { key: "app_loop", body: "Ten bots now, from five: six more since this morning." });
   assert.equal(grew.ok, true, grew.text);
   assert.equal(grew.data.grew, true);
   await w.db.query("update triage_issues set commented_at = null");
-  assert.equal((await w.call("comment_issue", { key: "app_status:needs_token", body: "Still ten." }, { run: "run-2" })).ok, false, "ten is the new mark");
+  assert.equal((await w.call("comment_issue", { key: "app_loop", body: "Still ten." }, { run: "run-2" })).ok, false, "ten is the new mark");
   assert.deepEqual(issue.comments, ["Ten bots now, from five: six more since this morning."]);
 
   // In dry-run the same edits are recorded as what they would have been.
   const dry = await world();
-  for (const entry of TODAY.findings.slice(2, 5)) await today(dry.db, entry);
-  assert.equal((await dry.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "…" })).data.would, "open");
-  await today(dry.db, TODAY.findings[5]!);
+  for (const entry of TODAY.findings.slice(2, 5)) await today(dry.db, filed(entry));
+  assert.equal((await dry.call("upsert_issue", { key: "app_loop", title: "Own apps needing a new token", body: "…" })).data.would, "open");
+  await today(dry.db, filed(TODAY.findings[5]!));
   assert.deepEqual((await dry.call("tick")).data, { changed: false, edited: 1 });
   const { rows: [edit] } = await dry.db.query("select outcome, detail from triage_writes where action = 'update'");
   assert.deepEqual({ outcome: edit.outcome, title: edit.detail.title, inPlace: edit.detail.inPlace }, { outcome: "dry", title: "Own apps needing a new token (4)", inPlace: true });
@@ -305,9 +307,9 @@ test("an issue's title and list are rewritten in place as occurrences come and g
 
 test("a user's fault gets its issue at the line: enough bots, or one long enough (both can be set)", async () => {
   const w = await world({ limits: { userFaultBots: 2, userFaultHours: 6 } });
-  const [first, second] = TODAY.findings.filter(entry => entry.check === "hidden_channels");
+  const [first, second] = TODAY.findings.filter(entry => entry.detail.status === "needs_token").map(filed);
   await today(w.db, first!, 1);
-  const upsert = (run: string) => w.call("upsert_issue", { key: "hidden_channels", title: "Bots added to channels they can't view", body: "…" }, { run });
+  const upsert = (run: string) => w.call("upsert_issue", { key: "app_loop", title: "Own apps' gateways reconnect in a loop", body: "…" }, { run });
   assert.match((await upsert("run-1")).text, /1 bot affected, for under 6 hours/);
   // One for long enough.
   await w.db.query("update ops_findings set opened_at = now() - interval '7 hours'");
@@ -317,7 +319,7 @@ test("a user's fault gets its issue at the line: enough bots, or one long enough
   const many = await world({ limits: { userFaultBots: 2, userFaultHours: 6 } });
   await today(many.db, first!, 1);
   await today(many.db, second!, 1);
-  assert.equal((await many.call("upsert_issue", { key: "hidden_channels", title: "t", body: "b" })).data.would, "open");
+  assert.equal((await many.call("upsert_issue", { key: "app_loop", title: "t", body: "b" })).data.would, "open");
   // A platform fault needs no line: its first occurrence is an issue.
   const ours = await world();
   await ours.finding("critical");
@@ -450,9 +452,9 @@ test("text is cleaned: no mentions, no markers of ours, no secrets, no reference
   assert.equal(clean("x".repeat(50), 10).length, 10);
 
   const w = await world({ writes: "on", limits: { userFaultBots: 1 } });
-  const row = await w.finding("userWithSecrets");
-  const key = P("userWithSecrets");
-  assert.equal(key, "app_status:needs_token");
+  // An own app's token refused is never filed (owner notices tell its owner): the same text as a filed user's fault.
+  const row = await w.finding("userWithSecrets", filed(FINDINGS.userWithSecrets!));
+  const key = "app_loop";
   const made = await w.call("upsert_issue", {
     key,
     title: "Own apps' tokens are rejected\n@miguel please look",
@@ -1089,7 +1091,7 @@ test("product signals: one person at a time is recorded, a pattern is one issue 
         opened[row.key] ??= at;
       } else if (row.next.startsWith("close_issue")) {
         assert.equal((await w.call("close_issue", { key: row.key, note: "Quiet for a day." }, { run: `run-${at}` })).ok, true);
-      } else if (row.next.startsWith("nothing: a product signal below the line")) below.push(`${at} ${row.key} ${row.next}`);
+      } else if (row.next.startsWith("nothing: a product signal below the line") || row.next.startsWith("nothing: not filed")) below.push(`${at} ${row.key} ${row.next}`);
     }
     if (at === 40) {
       // Quiet for 12 hours: not long enough. A close asked for now is refused.
@@ -1109,7 +1111,8 @@ test("product signals: one person at a time is recorded, a pattern is one issue 
   assert.equal((await w.issues()).find(issue => issue.key === "funnel_drop").state, "closed");
   // One blocked request, and a tool failing for two people for half an hour twice a day: recorded, shown, no issue.
   assert.deepEqual((await w.issues()).map(issue => issue.key), ["funnel_drop"]);
-  assert.ok(below.some(line => /^5 builder_refusals nothing: a product signal below the line \(1 person or bot in 24 hours, the longest for 0\.\d h; an issue at 3, or one lasting 3 h\); recorded$/.test(line)), below.join("\n"));
+  // Blocked requests are an abuse and safety signal: never an issue, however many.
+  assert.ok(below.some(line => line === "5 builder_refusals nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"), below.join("\n"));
   assert.ok(below.some(line => line.startsWith("2 builder_tool:preview nothing: a product signal below the line (2 people or bots")));
   assert.ok(below.some(line => line.startsWith("0 funnel_drop ")) && below.some(line => line.startsWith("3.5 funnel_drop ")), "the first two drops are below the line");
   // The tick woke the agent for funnel_drop alone: to open it, and to close it. Nothing else started a run.
@@ -1164,7 +1167,7 @@ test("going live: the dry run's would-be issues become real ones, each still war
   const next = new Map([...listed.data.rows, ...listed.data.others].map((row: any) => [row.key, row.next as string]));
   for (const key of DRY_STATE.expect.warranted) assert.match(next.get(key) ?? "", /^upsert_issue: (it has no issue yet|it was filed in the dry run only)/, key);
   assert.equal(next.get("bot_failures:runtime"), "nothing: resolved");
-  assert.equal(next.get("hidden_channels"), "nothing: below the line for an issue, and owner notices tell each owner");
+  assert.equal(next.get("hidden_channels"), "nothing: not filed on GitHub (owners are told directly by notices; tracked in scripts/ops.ts triage)");
   assert.equal(next.get("feature:slash-autocomplete"), undefined, "shipped meanwhile: not filed");
   assert.equal(next.get("feature:voice-channels"), undefined, "closed in the dry run: not filed");
   assert.ok([...listed.data.rows, ...listed.data.others].every((row: any) => row.issue === null), "no issue of the dry run is a real one");
@@ -1188,7 +1191,7 @@ test("going live: the dry run's would-be issues become real ones, each still war
   const file = (key: string, run: string, title: string) => w.call("upsert_issue", { key, title, body: `${title}.\n\nFirst: read the findings tool's rows for ${key}.` }, { run });
   assert.equal((await file("gateway_missing", "run-a", "Shared gateway holds no shard")).ok, true);
   assert.equal((await file("http_5xx", "run-a", "API answers 5xx on release")).ok, true);
-  const third = await file("app_status:needs_token", "run-a", "Own apps needing a new token");
+  const third = await file("app_loop", "run-a", "Own apps needing a new token");
   assert.equal(third.ok, false);
   assert.match(third.text, /2 new issues in this run/);
 
@@ -1196,8 +1199,8 @@ test("going live: the dry run's would-be issues become real ones, each still war
   const over = () => w.db.query("update triage_writes set at = at - interval '11 minutes' where action = 'prompt'");
   await over();
   assert.equal((await w.call("tick")).data.prompted, true);
-  assert.deepEqual(asked(1).problems_needing_an_issue.keys, ["app_status:needs_token", "funnel_drop"]);
-  assert.equal((await file("app_status:needs_token", "run-b", "Own apps needing a new token")).ok, true);
+  assert.deepEqual(asked(1).problems_needing_an_issue.keys, ["app_loop", "funnel_drop"]);
+  assert.equal((await file("app_loop", "run-b", "Own apps needing a new token")).ok, true);
   assert.equal((await file("funnel_drop", "run-b", "New users leave without building")).ok, true);
   // The day's room is used: no run until tomorrow (UTC), and the theme is not forgotten.
   await over();
@@ -1343,7 +1346,7 @@ test("#198: an own app's schedule given up on every 5 minutes is that app's prob
   await reconcile(w.db, await detect(w.db));
   const listed = await w.call("list_problems");
   assert.deepEqual(listed.data.rows.map((row: any) => [row.key, row.class, row.severity, row.affected]), [["app_status:needs_token", "user_fault", "warn", 1]]);
-  assert.equal(listed.data.rows[0].next, "nothing: below the line for an issue, and owner notices tell each owner", "below the line for an issue; its owner is told by owner notices");
+  assert.equal(listed.data.rows[0].next, "nothing: not filed on GitHub (owners are told directly by notices; tracked in scripts/ops.ts triage)", "its owner is told by owner notices");
   const filed = await w.call("upsert_issue", { key: "inbox_dropped", title: "Event inbox gives up on events", body: "Dropped." });
   assert.equal(filed.ok, false, "there is no such problem to file");
 
@@ -1430,32 +1433,32 @@ test("a feature theme a person closed as completed: its requesters still get the
 
 test("people's edits stay: only the part between the markers is rewritten, a person's title stays, and labels are added, never replaced", async () => {
   const w = await world({ writes: "on" });
-  for (const entry of TODAY.findings.filter(entry => entry.detail.status === "needs_token")) await today(w.db, entry);
-  assert.equal((await w.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "Their owners reset the token on Discord." })).data.issue, 1);
+  for (const entry of TODAY.findings.filter(entry => entry.detail.status === "needs_token")) await today(w.db, filed(entry));
+  assert.equal((await w.call("upsert_issue", { key: "app_loop", title: "Own apps needing a new token", body: "Their owners reset the token on Discord." })).data.issue, 1);
   const issue = w.github.issues.get(1)!;
   const block = issue.body.slice(issue.body.indexOf(BEGIN));
   w.github.editByHand(1, { title: "Token resets: add a reminder email", body: `Miguel: we should email them.\n\n${block}\n\nNotes below the list, also a person's.` });
   w.github.labelByHand(1, ["needs-design"]);
 
   // A sixth bot: the tick rewrites the list, and only the list.
-  const sixth = { ...TODAY.findings[2]!, key: "app_status:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } };
+  const sixth = { ...filed(TODAY.findings[2]!), key: "app_loop:500000000000000799", bot: { id: "b7a0000000000099", name: "newcomer", owner: "300000000000000299" }, detail: { ...TODAY.findings[2]!.detail, bot: "b7a0000000000099" } };
   await today(w.db, sixth, 0);
   assert.equal((await w.call("tick")).data.edited, 1);
   assert.equal(issue.title, "Token resets: add a reminder email", "a person's title stays: no count put back");
   assert.ok(issue.body.startsWith("Miguel: we should email them.\n\n<!-- triage:begin -->\n### Occurrences: 6 open, 0 resolved"));
   assert.ok(issue.body.endsWith(`${END}\n\nNotes below the list, also a person's.`));
   // Labels: added to what it has.
-  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", add: ["flapping"] })).ok, true);
+  assert.equal((await w.call("label_issue", { key: "app_loop", add: ["flapping"] })).ok, true);
   assert.deepEqual(issue.labels.sort(), ["flapping", "needs-design", "triage", "user-code"]);
-  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", remove: ["flapping"] })).ok, true);
+  assert.equal((await w.call("label_issue", { key: "app_loop", remove: ["flapping"] })).ok, true);
   assert.deepEqual(issue.labels.sort(), ["needs-design", "triage", "user-code"]);
 
   // An issue filed before the markers: rewritten whole into them while still as written; a person's edit of one is left alone.
   const { createHash } = await import("node:crypto");
-  const legacy = "Old words.\n\n### Occurrences: 6 open, 0 resolved\n\n---\nFiled and kept by camel-triage. Key: `app_status:needs_token`\n<!-- triage:key=app_status:needs_token -->";
+  const legacy = "Old words.\n\n### Occurrences: 6 open, 0 resolved\n\n---\nFiled and kept by camel-triage. Key: `app_loop`\n<!-- triage:key=app_loop -->";
   w.github.editByHand(1, { title: "Own apps needing a new token (6)", body: legacy });
   await w.db.query("update triage_issues set shown_title = null, rendered = $1", [createHash("sha256").update(`Own apps needing a new token (6)\n${legacy}`).digest("hex")]);
-  await today(w.db, { ...sixth, key: "app_status:500000000000000800", bot: { ...sixth.bot, id: "b7a0000000000100" }, detail: { ...sixth.detail, bot: "b7a0000000000100" } }, 0);
+  await today(w.db, { ...sixth, key: "app_loop:500000000000000800", bot: { ...sixth.bot, id: "b7a0000000000100" }, detail: { ...sixth.detail, bot: "b7a0000000000100" } }, 0);
   assert.equal((await w.call("tick")).data.edited, 1);
   assert.equal(issue.title, "Own apps needing a new token (7)");
   assert.ok(issue.body.startsWith(`Their owners reset the token on Discord.\n\n${BEGIN}`), "rewritten from the record");
@@ -1509,9 +1512,9 @@ test("a by-design or wontfix label is a person saying so: nothing is commented, 
 
 test("the tick's edits in place have a day's cap of their own: a busy list never spends the agent's writes (2026-10-15)", async () => {
   const w = await world({ writes: "on", limits: { writesPerDay: 3, inPlacePerDay: 2 } });
-  const needsToken = TODAY.findings.filter(entry => entry.detail.status === "needs_token");
+  const needsToken = TODAY.findings.filter(entry => entry.detail.status === "needs_token").map(filed);
   for (const entry of needsToken.slice(0, 3)) await today(w.db, entry);
-  assert.equal((await w.call("upsert_issue", { key: "app_status:needs_token", title: "Own apps needing a new token", body: "Their owners reset the token." })).ok, true);
+  assert.equal((await w.call("upsert_issue", { key: "app_loop", title: "Own apps needing a new token", body: "Their owners reset the token." })).ok, true);
   const issue = w.github.issues.get(1)!;
   // Bots come and go all day: two edits in place, then the list waits for tomorrow.
   for (const [n, entry] of needsToken.slice(3, 5).entries()) {
@@ -1523,9 +1526,9 @@ test("the tick's edits in place have a day's cap of their own: a busy list never
   assert.equal((await w.call("tick", {}, { run: "tick-3" })).data.edited, undefined, "the day's edits in place are spent");
   assert.equal(issue.title, "Own apps needing a new token (5)");
   // The agent's own writes are untouched by them: one open, and two more today.
-  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", add: ["flapping"] }, { run: "run-2" })).ok, true);
-  assert.equal((await w.call("label_issue", { key: "app_status:needs_token", add: ["quiet"] }, { run: "run-2" })).ok, true);
-  assert.match((await w.call("label_issue", { key: "app_status:needs_token", add: ["needs-reply"] }, { run: "run-2" })).text, /3 writes today/);
+  assert.equal((await w.call("label_issue", { key: "app_loop", add: ["flapping"] }, { run: "run-2" })).ok, true);
+  assert.equal((await w.call("label_issue", { key: "app_loop", add: ["quiet"] }, { run: "run-2" })).ok, true);
+  assert.match((await w.call("label_issue", { key: "app_loop", add: ["needs-reply"] }, { run: "run-2" })).text, /3 writes today/);
   // Tomorrow, the list catches up.
   await w.db.query("update triage_writes set at = at - interval '1 day'");
   assert.equal((await w.call("tick", {}, { run: "tick-4" })).data.edited, 1);
@@ -1614,4 +1617,182 @@ test("digest: what needs a human comes first: reports with no reply, critical pr
   assert.equal((await w.call("send_digest", { subject: "A quiet day", body: "Nothing opened or closed; one bot keeps failing." })).ok, true);
   const text = sent[0]!.text;
   assert.ok(text.startsWith(`Nothing opened or closed; one bot keeps failing.\n\nNeeds a human:\n- 2 reports have no reply from the team (1 bug, 1 help; the last 7 days, oldest first). Reply with scripts/ops.ts reply <id> "<text>":\n  - rep_old (bug, 20 h ago): Preview fails with an unsupported Unicode escape sequence\n  - HR-AB12 (help, 5 h ago): Stuck loading on the create page everyone\n- 1 draft reply to bot owners, kept for the team to send or not: scripts/ops.ts triage.\n\nOpen now (1):`), text);
+});
+
+test("reports waiting an hour for the team get one draft reply each: listed, in the digest, sent only by a person with --draft", async () => {
+  const sent: Array<{ text: string }> = [];
+  const w = await world({ digest: { mailer: { send: async mail => { sent.push(mail); } }, from: "alerts@camelai.com", to: ["team@camelai.com"] } });
+  await seed(w.db);
+  const [a, b] = REPORTS.users;
+  const report = (id: string, owner: string | null, kind: string, summary: string, hours: number) =>
+    w.db.query("insert into issue_reports (id, owner, kind, summary, context, created_at) values ($1, $2, $3, $4, '{}', now() - make_interval(hours => $5))", [id, owner, kind, summary, hours]);
+  await report("rep_bug", a!.id, "bug", "Preview fails with an unsupported Unicode escape sequence", 5);
+  await report("HR-AB12", b!.id, "help", "Stuck loading on the create page", 2);
+  await report("rep_new", b!.id, "feedback", "Wants voice", 0);
+  await report("rep_gone", null, "bug", "Sender deleted their account", 3);
+  await report("rep_answered", a!.id, "bug", "Commands don't show", 4);
+  await w.db.query("insert into team_messages (id, owner, report, text, author) values ('m1', $1, 'rep_answered', 'Fixed now', 'miguel')", [a!.id]);
+
+  // An hour old, no reply, someone to reply to: those two. The tick asks for their drafts, once.
+  const listed = await w.call("list_problems");
+  assert.deepEqual(listed.data.reports_awaiting_reply.map((entry: any) => [entry.report, entry.kind, entry.next]), [["rep_bug", "bug", "draft_report_reply"], ["HR-AB12", "help", "draft_report_reply"]]);
+  assert.equal((await w.call("tick")).data.prompted, true);
+  assert.ok((w.agent.prompts[0] as any).text.includes("\"reports_needing_a_draft_reply\":{\"keys\":[\"rep_bug\",\"HR-AB12\"]}"));
+  assert.deepEqual((await w.call("tick")).data, { changed: false });
+
+  // The rules hold whatever is asked: only those, no code, no placeholder, one each, and nothing sent.
+  for (const [id, why] of [["rep_new", /no report waiting/], ["rep_answered", /no report waiting/], ["rep_gone", /no longer has an account/], ["nope", /no report waiting/]] as const) {
+    assert.match((await w.call("draft_report_reply", { report: id, text: "Thanks: we are looking at it now." })).text, why, id);
+  }
+  assert.match((await w.call("draft_report_reply", { report: "rep_bug", text: "x" })).text, /a few plain sentences/);
+  assert.match((await w.call("draft_report_reply", { report: "rep_bug", text: "```js\nconst a = 1;\n```" })).text, /source code/);
+  const text = "Previews stop on a backslash-u in a string. Write the character itself, or use a code point escape, and preview again.";
+  const drafted = await w.call("draft_report_reply", { report: "rep_bug", text: `${text} Write @miguel at team@camelai.com.` });
+  assert.equal(drafted.ok, true, drafted.text);
+  assert.equal(drafted.data.sent, false);
+  assert.equal((await w.call("draft_report_reply", { report: "hr-ab12", text: "We see the create page hang for you: reload it once, and tell us if it stays." })).ok, true, "a help id however it is typed");
+  assert.equal((await w.call("draft_report_reply", { report: "rep_bug", text: "Something else entirely, said again." })).data.unchanged, true);
+  assert.deepEqual((await w.db.query("select report, text from triage_report_drafts order by report")).rows.map(row => row.report), ["HR-AB12", "rep_bug"]);
+  assert.equal((await w.db.query("select text from triage_report_drafts where report = 'rep_bug'")).rows[0].text, `${text} Write miguel at [email removed].`);
+  assert.equal((await w.db.query("select count(*)::int as n from team_messages")).rows[0].n, 1, "nothing sent");
+  assert.deepEqual((await w.call("list_problems")).data.reports_awaiting_reply, []);
+
+  // The operator's view and the digest show each draft under its report.
+  const view = await w.triage.written(3600);
+  assert.deepEqual(view.replies.map(entry => [entry.report, !!entry.draft]), [["rep_bug", true], ["rep_gone", false], ["HR-AB12", true]]);
+  assert.equal((await w.call("send_digest", { subject: "Two reports drafted", body: "Two people wait for an answer; drafts are ready to send." })).ok, true);
+  assert.ok(sent[0]!.text.includes(`- 3 reports have no reply from the team (2 bug, 1 help; the last 7 days, oldest first). Reply with scripts/ops.ts reply <id> "<text>", or send its draft as it is with scripts/ops.ts reply <id> --draft:\n  - rep_bug (bug, 5 h ago): Preview fails with an unsupported Unicode escape sequence\n    draft: ${text} Write miguel at [email removed].\n`), sent[0]!.text);
+
+  // A person sends it as it is: stored as the team's reply, once; the draft records who sent it.
+  const ops = opsHandler({ db: w.db, token: "t".repeat(40) });
+  const post = (body: unknown) => ops(new Request("https://bots.example/ops/reply", { method: "POST", headers: { authorization: `Bearer ${"t".repeat(40)}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+  assert.equal((await post({ to: "rep_new", draft: true, author: "Miguel" }))!.status, 404);
+  assert.equal((await post({ to: "rep_bug", draft: true, text: "both", author: "Miguel" }))!.status, 400);
+  const replied = await post({ to: "rep_bug", draft: true, author: "Miguel" });
+  assert.equal(replied!.status, 201);
+  const { message } = await replied!.json() as { message: { id: string; text: string; report: { id: string } } };
+  assert.deepEqual([message.report.id, message.text], ["rep_bug", `${text} Write miguel at [email removed].`]);
+  assert.deepEqual((await w.db.query("select sent_message, sent_by from triage_report_drafts where report = 'rep_bug'")).rows[0], { sent_message: message.id, sent_by: "Miguel" });
+  assert.equal((await post({ to: "rep_bug", draft: true, author: "Miguel" }))!.status, 409, "once");
+  assert.deepEqual((await w.triage.written(3600)).replies.map(entry => entry.report), ["rep_gone", "HR-AB12"], "rep_bug is answered now");
+});
+
+test("abuse and safety are ops only: moderation breakers, provider refusals and flagged bots in the digest and the operator's view, never an issue", async () => {
+  const sent: Array<{ text: string }> = [];
+  const w = await world({ writes: "on", digest: { mailer: { send: async mail => { sent.push(mail); } }, from: "alerts@camelai.com", to: ["team@camelai.com"] } });
+  await w.db.query("insert into users (id, name) values ('300000000000000501', 'owner')");
+  for (const [bot, name] of [["b5a0000000000001", "nuker"], ["b5a0000000000002", "spammer"]]) {
+    await w.db.query("insert into discord_bots (bot, name) values ($1, $2)", [bot, name]);
+    await w.db.query("insert into app_bots (bot, owner) values ($1, '300000000000000501')", [bot]);
+  }
+  await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('moderation_breaker:b5a0000000000001', 'moderation_breaker', 'warn', 'platform_fault', '@nuker: breaker tripped (bans)', '{\"bot\":\"b5a0000000000001\",\"kind\":\"bans\"}')");
+  await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('builder_refusals:300000000000000501:2026-10-15', 'builder_refusals', 'warn', 'product_signal', 'camel-builder: the model provider blocked 4 of owner''s requests today (safety filter)', '{\"user\":\"300000000000000501\",\"blocked\":4}')");
+  await w.db.query("insert into bot_insights (bot, status, risk, risk_reasons, profiled_at) values ('b5a0000000000002', 'done', 'review', '{spam}', now())");
+
+  // On the shared app a breaker is ours, and still no issue: the problem is recorded, and the safety section has it.
+  const rows = (await w.call("list_problems")).data.rows;
+  assert.deepEqual(rows.map((row: any) => [row.key, row.next]), [
+    ["builder_refusals", "nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"],
+    ["moderation_breaker:bans:platform", "nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"],
+  ]);
+  assert.match((await w.call("upsert_issue", { key: "moderation_breaker:bans:platform", title: "A bot nuked a server", body: "Its breaker tripped." })).text, /not filed on GitHub: abuse and safety/);
+  assert.deepEqual((await w.call("tick")).data, { changed: false });
+  assert.deepEqual(w.github.writes(), []);
+
+  const view = await w.triage.written(3600);
+  assert.deepEqual([view.safety.breakers.map((row: any) => row.bot), view.safety.refusals.length, view.safety.flagged.map((row: any) => [row.bot, row.reasons]), view.safety.flaggedTotal],
+    [["b5a0000000000001"], 1, [["b5a0000000000002", ["spam"]]], 1]);
+  assert.equal((await w.call("send_digest", { subject: "One breaker tripped", body: "A bot on the shared app tripped its breaker; nothing filed." })).ok, true);
+  assert.ok(sent[0]!.text.includes("Abuse and safety (ops only, never on GitHub; scripts/ops.ts triage):\n- moderation breaker: nuker (b5a0000000000001), bans on the shared camel app, tripped (1 time)\n- provider refusal: camel-builder: the model provider blocked 4 of owner's requests today (safety filter)\n- 1 published bot flagged for a look by the profiler: spammer (spam)\n\nOpen now"), sent[0]!.text);
+});
+
+test("builder_mistakes: tool calls refused for what they asked, as a share of the messages people sent, are their own product signal", async () => {
+  const w = await world();
+  const event = (kind: string, subject: string, detail: Record<string, unknown>) => w.db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, 'n')", [kind, subject, JSON.stringify(detail)]);
+  // Twenty messages, four refused calls: under five calls, nothing.
+  for (let n = 0; n < 20; n++) await event("builder_send", `owner-${n % 4}`, {});
+  for (let n = 0; n < 4; n++) await event("builder_tool_error", "preview", { owner: `owner-${n}`, error: "Alex can't use /setup", refused: true, status: 400 });
+  assert.deepEqual((await detect(w.db)).filter(finding => finding.check === "builder_mistakes"), []);
+  // Six, against twenty messages: 30%, past a quarter. A finding, which the builder_tool check never was.
+  for (let n = 0; n < 2; n++) await event("builder_tool_error", "set_schedule", { owner: "owner-1", error: "No schedule named nightly", refused: true, status: 404 });
+  const [mistakes] = (await detect(w.db)).filter(finding => finding.check === "builder_mistakes");
+  assert.equal(mistakes!.key, "builder_mistakes");
+  assert.deepEqual([mistakes!.detail!.calls, mistakes!.detail!.sends, mistakes!.detail!.percent, mistakes!.detail!.users, (mistakes!.detail!.people as string[]).sort(), mistakes!.detail!.tools],
+    [6, 20, 30, 4, ["owner-0", "owner-1", "owner-2", "owner-3"], { preview: 4, set_schedule: 2 }]);
+  assert.match(mistakes!.summary, /6 tool calls refused for what they asked, for 4 people, against 20 messages in 60 min \(30%; most: preview 4, set_schedule 2\)/);
+  assert.deepEqual((await detect(w.db)).filter(finding => finding.check === "builder_tool"), []);
+  // Many more messages: the same six are a small share, and no finding.
+  for (let n = 0; n < 20; n++) await event("builder_send", "owner-9", {});
+  assert.deepEqual((await detect(w.db)).filter(finding => finding.check === "builder_mistakes"), []);
+  // Filed like other product signals: four people in a day is past the line, with the product-signal label.
+  for (let n = 0; n < 10; n++) await event("builder_tool_error", "preview", { owner: `owner-${n % 4}`, error: "x", refused: true, status: 400 });
+  await reconcile(w.db, await detect(w.db));
+  const row = (await w.call("list_problems")).data.rows.find((entry: any) => entry.key === "builder_mistakes");
+  assert.deepEqual([row.class, row.next], ["product_signal", "upsert_issue: it has no issue yet"]);
+  assert.match((await w.call("upsert_issue", { key: "builder_mistakes", title: "camel-builder calls its tools wrong", body: "Previews as Alex of admin commands." })).data.summary, /\[triage, product-signal\]$/);
+});
+
+test("a windowed signal counts the day's distinct people across its windows: add_channel failing for two at a time, four in all, is past the line", async () => {
+  const w = await world();
+  const errors = (owners: string[]) => Promise.all(owners.flatMap(owner => [0, 1, 2].map(() =>
+    w.db.query("insert into ops_events (kind, subject, detail, node) values ('builder_tool_error', 'add_channel', $1, 'n')", [JSON.stringify({ owner, error: "Missing Access" })]))));
+  const row = async () => (await w.call("list_problems")).data.rows.find((entry: any) => entry.key === "builder_tool:add_channel");
+  // The morning's window: two people. Below the line.
+  await errors(["300000000000000601", "300000000000000602"]);
+  await reconcile(w.db, await detect(w.db));
+  assert.match((await row()).next, /^nothing: a product signal below the line \(2 people or bots in 24 hours/);
+  // Two more people, in the same opening's next round: the finding keeps all four.
+  await w.db.query("update ops_events set at = at - interval '40 minutes'");
+  await errors(["300000000000000603", "300000000000000604"]);
+  await reconcile(w.db, await detect(w.db));
+  const { rows: [kept] } = await w.db.query("select detail from ops_findings where key = 'builder_tool:add_channel' and resolved_at is null");
+  assert.deepEqual((kept.detail.people as string[]).sort(), ["300000000000000601", "300000000000000602", "300000000000000603", "300000000000000604"]);
+  assert.equal(kept.detail.users, 2, "the window's own count is the window's");
+  assert.equal((await row()).next, "upsert_issue: it has no issue yet");
+
+  // Across openings too: an earlier window of the day, resolved, and today's, two people each.
+  const later = await world();
+  const window = (owners: string[], hoursAgo: number, resolved: boolean) => later.db.query(`insert into ops_findings (key, "check", severity, class, summary, detail, opened_at, last_seen_at, resolved_at)
+    values ('builder_tool:add_channel', 'builder_tool', 'warn', 'product_signal', 'add_channel failing', $1, now() - make_interval(hours => $2), now() - make_interval(hours => $2), ${resolved ? "now() - make_interval(hours => $2)" : "null"})`,
+    [JSON.stringify({ tool: "add_channel", users: 2, people: owners }), hoursAgo]);
+  await window(["300000000000000701", "300000000000000702"], 30, true);
+  await window(["300000000000000703", "300000000000000704"], 2, false);
+  const at = async () => (await later.call("list_problems")).data.rows[0].next as string;
+  assert.match(await at(), /below the line \(2 people or bots/, "a window of yesterday's is not today's");
+  await window(["300000000000000702", "300000000000000705"], 6, true);
+  assert.equal(await at(), "upsert_issue: it has no issue yet", "four distinct people in the day's windows, one of them twice");
+});
+
+test("a merged pull request that names an issue makes its look at the code due again", async () => {
+  const w = await world({ writes: "on" });
+  const theme = await w.call("upsert_issue", { key: "feature:voice", title: "Bots that join voice channels", body: "People ask for voice.", requesters: ["300000000000000801"] });
+  assert.equal(theme.data.issue, 1);
+  assert.equal((await w.call("set_status", { key: "feature:voice", status: "unknown", note: "Nothing in the SDK yet." })).ok, true);
+  await w.finding("reopening");
+  assert.equal((await w.call("upsert_issue", { key: P("reopening"), title: "API 5xx on release", body: "23 in 15 min." })).data.issue, 2);
+  const others = async () => (await w.call("list_problems", {}, { run: `list-${randomUUID()}` })).data;
+  assert.equal((await others()).others[0].next, "upsert_issue with new requesters when another report is the same theme");
+
+  // Merged: one names the theme's issue, one the problem's (with the repository's name), one names neither.
+  const voice = w.github.merge({ title: "Voice channels for bots", body: "Adds ctx.voice.\n\nRefs #1", hoursAgo: 2 });
+  const fix = w.github.merge({ title: "Fix 5xx on release (qaml-ai/camel-bots#2)", body: null as unknown as string, hoursAgo: 1 });
+  w.github.merge({ title: "Unrelated", body: "See other-org/other#1 and issue#2", hoursAgo: 1 });
+  assert.equal((await w.call("tick")).ok, true);
+  assert.ok(w.github.tokenRequests.some(request => JSON.stringify(request.permissions) === JSON.stringify({ pull_requests: "read", metadata: "read" })), "read with a token for pull requests alone");
+  assert.deepEqual((await w.db.query("select key, linked_pr from triage_issues where linked_pr is not null order by key")).rows, [{ key: "feature:voice", linked_pr: voice }, { key: P("reopening"), linked_pr: fix }]);
+  assert.ok(logged.some(line => line.includes("\"type\":\"triage_pr_linked\"")));
+  const listed = await others();
+  assert.match(listed.others[0].next, new RegExp(`^set_status: pull request #${voice}, merged, names its issue: read it, then record shipped \\(with #${voice}\\)`));
+  assert.match(listed.rows.find((row: any) => row.key === P("reopening")).next, new RegExp(`^set_status: pull request #${fix}, merged`));
+  // Looked at: no longer due. The mark moved: the next tick reads only what merged since.
+  assert.equal((await w.call("set_status", { key: "feature:voice", status: "shipped", pr: voice, note: "Bots can join voice now." })).ok, true);
+  assert.match((await others()).others[0].next, /^draft_requester_note/);
+  const calls = w.github.calls.filter(call => call.path.includes("/pulls")).length;
+  await w.call("tick");
+  assert.equal(w.github.calls.filter(call => call.path.includes("/pulls")).length, calls + 1);
+  assert.ok((await w.db.query("select pulls_read_at from triage_state")).rows[0].pulls_read_at);
+  // A dry run reads none.
+  const dry = await world();
+  await dry.call("tick");
+  assert.equal(dry.github.calls.filter(call => call.path.includes("/pulls")).length, 0);
 });

@@ -8,6 +8,7 @@
 //   integration", as GitHub answers a missing permission) and an issue naming one that does not exist is a 422;
 // - GET /issues filters by label, state and `since`, 100 a page; a closed issue has a `state_reason` and `closed_at`;
 // - POST /issues/:n/labels adds labels to the issue's;
+// - GET /pulls (state=closed, sort=updated, direction=desc) pages the pull requests the test merged (`merge`);
 // - errors are `{ message }`.
 // Every request is recorded (`calls`), with what it carried as authorization (`bearers`), so tests can say what was
 // written and that no token reached a log or an answer.
@@ -27,6 +28,7 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
   // PKCS#1, as GitHub's downloaded .pem is.
   const pem = privateKey.export({ type: "pkcs1", format: "pem" }) as string;
   const issues = new Map<number, FakeIssue>();
+  const pulls: Array<{ number: number; title: string; body: string | null; merged_at: string | null; updated_at: string }> = [];
   const labels = new Set<string>();
   const calls: FakeGitHubCall[] = [];
   const bearers: string[] = [];
@@ -92,6 +94,11 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       if (labels.has(body.name)) return json(422, { message: "Validation Failed" });
       labels.add(body.name);
       return json(201, { name: body.name });
+    }
+    if (rest === "/pulls" && method === "GET") {
+      const page = Number(url.searchParams.get("page") ?? 1), per = Number(url.searchParams.get("per_page") ?? 30);
+      const sorted = [...pulls].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      return json(200, sorted.slice((page - 1) * per, page * per));
     }
     if (rest === "/issues" && method === "GET") {
       const label = url.searchParams.get("labels");
@@ -161,6 +168,13 @@ export function fakeGitHub(options: { appId?: string; installationId?: string; r
       for (const name of add) labels.add(name);
       issue.labels = [...new Set([...issue.labels.filter(name => !remove.includes(name)), ...add])];
       issue.updated_at = new Date().toISOString();
+    },
+    /** A pull request merged on github.com (its number after the issues'), `hoursAgo`. */
+    merge: (pull: { title: string; body?: string; hoursAgo?: number }) => {
+      const at = new Date(Date.now() - (pull.hoursAgo ?? 0) * 3_600_000).toISOString();
+      const number = next++;
+      pulls.push({ number, title: pull.title, body: pull.body ?? null, merged_at: at, updated_at: at });
+      return number;
     },
     /** Every installation token it ever gave: none may appear in a log or an answer. */
     secrets: () => [...given, pem],

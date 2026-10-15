@@ -95,16 +95,30 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
   };
 
-  /** POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user. */
+  /**
+   * POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user.
+   * `{to, draft: true, author}` instead of `text`: the triage agent's draft for that report (triage_report_drafts), as
+   * it is, once; the draft records who sent it, when, and the message.
+   */
   async function reply(request: Request): Promise<Response> {
-    const body = await request.json().catch(() => null) as { to?: unknown; text?: unknown; author?: unknown } | null;
-    if (!body || typeof body.to !== "string" || typeof body.text !== "string" || typeof body.author !== "string") {
-      return json({ error: "a JSON body: {\"to\": \"<report id, user id or name>\", \"text\": \"…\", \"author\": \"<who>\"}" }, 400);
+    const body = await request.json().catch(() => null) as { to?: unknown; text?: unknown; draft?: unknown; author?: unknown } | null;
+    const fromDraft = body?.draft === true;
+    if (!body || typeof body.to !== "string" || (fromDraft ? body.text !== undefined : typeof body.text !== "string") || typeof body.author !== "string") {
+      return json({ error: "a JSON body: {\"to\": \"<report id, user id or name>\", \"text\": \"…\", \"author\": \"<who>\"}, or {\"to\": \"<report id>\", \"draft\": true, \"author\": \"<who>\"}" }, 400);
     }
     try {
-      const sent = await sendTeamMessage(db, { to: body.to, text: body.text, author: body.author });
+      let text = body.text as string;
+      let draft: string | null = null;
+      if (fromDraft) {
+        const { rows: [found] } = await db.query("select report, text, sent_at from triage_report_drafts where lower(report) = lower($1)", [body.to.trim()]);
+        if (!found) return json({ error: `no draft reply for report ${body.to}: scripts/ops.ts triage lists the drafts` }, 404);
+        if (found.sent_at) return json({ error: `report ${found.report}'s draft was sent already, ${(found.sent_at as Date).toISOString()}` }, 409);
+        ({ text, report: draft } = found);
+      }
+      const sent = await sendTeamMessage(db, { to: draft ?? body.to, text, author: body.author });
+      if (draft) await db.query("update triage_report_drafts set sent_message = $2, sent_at = now(), sent_by = $3 where report = $1", [draft, sent.id, sent.author]);
       // Metadata only: never the text.
-      await opsEvent(db, "team_reply", sent.user.id, { message: sent.id, report: sent.report?.id ?? null, author: sent.author, chars: sent.text.length }, config.node ?? null);
+      await opsEvent(db, "team_reply", sent.user.id, { message: sent.id, report: sent.report?.id ?? null, author: sent.author, chars: sent.text.length, ...(draft ? { draft: true } : {}) }, config.node ?? null);
       return json({ message: sent }, 201);
     } catch (error) {
       const status = (error as { status?: number }).status;
