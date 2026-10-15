@@ -90,7 +90,7 @@ export const THRESHOLDS = Object.freeze({
   gatewayMissingConfirmMin: 10,
   /** The inbox: `stale` events pending over 2 minutes (for `confirmMin`), any pending at `attempts` tries, any dropped in the last hour. */
   inbox: { stale: 20, confirmMin: 5, attempts: 5 },
-  /** camel-builder: one tool's errors (`errors` from `users` people) or `turnErrors` failed turns, in `windowMin`. */
+  /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
   /** API 5xx: `count` in `windowMin`. */
   http5xx: { windowMin: 10, count: 5 },
@@ -455,6 +455,8 @@ async function builder(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
     select subject as tool, count(*)::int as n, count(distinct detail->>'owner')::int as users, (array_agg(detail->>'error' order by id desc))[1] as example
     from ops_events where kind = 'builder_tool_error' and at > now() - make_interval(mins => $1)
+      -- A call the tool refused for what it asked (a 4xx: src/api/builder.ts recordToolErrors) is no fault of the tool's.
+      and not coalesce((detail->>'refused')::boolean, false)
     group by 1 having count(*) >= $2 and count(distinct detail->>'owner') >= $3`, [windowMin, errors, users]);
   const findings: Finding[] = rows.map(row => ({
     key: `builder_tool:${row.tool}`, check: "builder_tool", severity: "warn",

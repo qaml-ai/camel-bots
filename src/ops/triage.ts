@@ -92,6 +92,19 @@ export interface TriageLimits {
    */
   statusStaleDays: number;
   statusChecksPerRun: number;
+  /**
+   * funnel_drop is a rate, not a count: about a third of each day's sign-ups build nothing in their first half hour, so
+   * "3 people in 24 hours" is always true and its issue never closed (#200, 2026-10-15). Its issue opens only while
+   * this share (percent) of the last 24 hours' sign-ups dropped (TRIAGE_FUNNEL_DROP_PERCENT), and closes once the
+   * share is below it again. With no sign-ups counted, every drop is the share.
+   */
+  funnelDropPercent: number;
+  /**
+   * The tick's edits in place of an issue's title and list (refresh), a UTC day: code's own, counted apart from the
+   * agent's writes (writesPerDay). Counted together, one busy list (funnel_drop's, 49 edits on 2026-10-15) spent the
+   * day's 60 by mid-afternoon, and from then nothing at all could be filed or closed.
+   */
+  inPlacePerDay: number;
   /** GitHub failures in a row that open the breaker, and for how long (a 403 or 429 opens it at once). */
   githubFailures: number;
   breakerMinutes: number;
@@ -99,18 +112,29 @@ export interface TriageLimits {
 export const TRIAGE_LIMITS: Readonly<TriageLimits> = {
   issuesPerRun: 5, issuesPerDay: 20, writesPerRun: 20, writesPerDay: 60, closesPerRun: 5, commentHours: 6, reopensPerDay: 2, resolveGraceMinutes: 60,
   promptsPerDay: 40, digestsPerDay: 1, userFaultBots: 3, userFaultHours: 24, recurDays: 14, notPlannedDays: 30, alarmBlipTimes: 3, alarmBlipMinutes: 10, githubFailures: 3, breakerMinutes: 30,
-  signalPeople: 3, signalHours: 3, signalQuietHours: 24, statusStaleDays: 7, statusChecksPerRun: 3,
+  signalPeople: 3, signalHours: 3, signalQuietHours: 24, statusStaleDays: 7, statusChecksPerRun: 3, funnelDropPercent: 50, inPlacePerDay: 200,
 };
 
 /** Every label the tools may put on an issue; `triage` is on each one. */
-export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "quiet", "feature-request", "severity-critical", "needs-reply", "flapping"] as const;
+export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "product-signal", "quiet", "feature-request", "severity-critical", "needs-reply", "flapping"] as const;
 /**
  * Labels a person puts on an issue to say its problem is by design: camel-triage then files and reopens nothing for it
  * until the label is removed (triage_issues.held_label, read from GitHub by list_problems). Made in the repository
  * with the others, but never put on an issue by the tools.
  */
 export const HOLD_LABELS = ["by-design", "wontfix"] as const;
-const CLASS_LABELS: Record<string, string> = { platform_fault: "platform-fault", user_fault: "user-code", product_signal: "funnel", quiet: "quiet", feature: "feature-request" };
+const CLASS_LABELS: Record<string, string> = { platform_fault: "platform-fault", user_fault: "user-code", product_signal: "product-signal", quiet: "quiet", feature: "feature-request" };
+/** The sign-up funnel's checks keep `funnel`; every other product signal (camel-builder's errors, Discord's lines) is `product-signal`. */
+const FUNNEL_CHECKS = ["funnel_drop", "signups_quiet"];
+const classLabel = (kind: string, check?: string) => kind === "product_signal" && check && FUNNEL_CHECKS.includes(check) ? "funnel" : CLASS_LABELS[kind] ?? "quiet";
+/**
+ * Users' faults whose owners the product tells already (src/ops/owner-notices.ts, docs/operations/owner-notices.md: a
+ * DM, an email, camel-builder's app news and the bot's page): an app whose token Discord refused, deleted, turned off
+ * or offline; a bot stopped by its moderation breaker; sends refused for Missing Permissions; a channel its app can't
+ * view. No draft reply for these: the team would only be asked to send what was sent.
+ */
+const OWNER_TOLD = ["app_status", "app_gateway", "moderation_breaker", "missing_permissions", "hidden_channels"];
+const ownerTold = (problem: { class: string; check: string }) => problem.class === "user_fault" && OWNER_TOLD.includes(problem.check);
 /** The ops tools the agent reads, of src/ops/mcp.ts's: no accounts list, no servers, and no AI-written bot summaries. */
 export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots"] as const;
 /** A key: a problem's (problemKey), a watcher finding's (`check:subject`), or one the agent makes for what is no finding (FREE_KEY). */
@@ -311,6 +335,8 @@ interface Problem {
   signal: Array<{ who: string; people: number; opened: string; hours: number }>;
   /** For an alarm: when it went to ALARM in the last 24 hours, and how long its last firing lasted and when it began (if it is over). */
   alarm_times: Date[]; lasted_minutes: number | null; last_opened: Date | null;
+  /** For funnel_drop: the share of the last 24 hours' sign-ups that dropped, in percent (funnelRate). */
+  rate?: { drops: number; signups: number; percent: number };
 }
 interface Call { agent: string; run: string; idempotencyKey: string }
 /** An issue as rendered: its title, its whole text, and the part of it code keeps (`block`). */
@@ -581,7 +607,9 @@ export class Triage {
         count(*) filter (where today and action = 'open')::int as opened_day, count(*) filter (where run = $1 and action = 'open')::int as opened_run,
         count(*) filter (where run = $1 and action = 'close')::int as closed_run
       from (select action, run, (at at time zone 'utc')::date = ${TODAY} as today from triage_writes
-        where outcome in ('done', 'dry') and action <> 'prompt' and dry = $2 and at > now() - interval '2 days') w`, [run, this.dry]);
+        where outcome in ('done', 'dry') and action <> 'prompt' and dry = $2 and at > now() - interval '2 days'
+          -- The tick's edits in place are code's, with a day's cap of their own (refresh): never the agent's room.
+          and not coalesce((detail->>'inPlace')::boolean, false)) w`, [run, this.dry]);
     const { limits } = this;
     if (n.day >= limits.writesPerDay) throw new Refused(`That's ${limits.writesPerDay} writes today, the most in a day. Nothing more is written until tomorrow (UTC).`);
     if (n.run >= limits.writesPerRun) throw new Refused(`That's ${limits.writesPerRun} writes in this run, the most in one. Finish with your summary.`);
@@ -647,7 +675,27 @@ export class Triage {
           filter (where class = 'product_signal' and (resolved_at is null or resolved_at > now() - interval '24 hours')), '[]') as signal
       from triage_occurrences o where (resolved_at is null or resolved_at > now() - make_interval(days => $3)) and ($1::text is null or problem = $1)
       group by problem order by problem`, [key ?? null, this.limits.userFaultHours, this.limits.recurDays]);
-    return rows.map(row => ({ ...row, settled: !!row.quiet_since && row.quiet_since.getTime() < Date.now() - this.quietMinutes(row.class) * 60_000 })) as Problem[];
+    const problems = rows.map(row => ({ ...row, settled: !!row.quiet_since && row.quiet_since.getTime() < Date.now() - this.quietMinutes(row.class) * 60_000 })) as Problem[];
+    const funnel = problems.find(problem => problem.key === "funnel_drop");
+    if (funnel) funnel.rate = await this.funnelRate(sql, funnel);
+    return problems;
+  }
+
+  /**
+   * funnel_drop as a share: the people who dropped in the last 24 hours (its occurrences then) against the sign-ups
+   * they came from (the users who signed up in that day, as the watcher's funnel window lags it: 30 minutes earlier).
+   * The drops are never more than all of them: with no sign-ups counted, every drop is the share.
+   */
+  private async funnelRate(sql: Sql | Db, problem: Problem) {
+    const drops = new Set(problem.signal.map(entry => entry.who)).size;
+    const { rows: [n] } = await sql.query("select count(*)::int as signups from users where created_at > now() - interval '24 hours 30 minutes' and created_at <= now() - interval '30 minutes'");
+    const signups = Math.max(n.signups as number, drops);
+    return { drops, signups, percent: signups ? Math.round(1000 * drops / signups) / 10 : 0 };
+  }
+
+  /** funnel_drop below its share: its issue may close, and none is opened (a product signal's other lines are counts). */
+  private funnelBelow(problem: Problem) {
+    return !!problem.rate && problem.rate.percent < this.limits.funnelDropPercent;
   }
 
   /** How long a problem's occurrences must all stay resolved before its issue closes: a product signal's a day, others' an hour. */
@@ -664,7 +712,7 @@ export class Triage {
     const recent = problem.signal.filter(entry => Date.parse(entry.opened) > (since?.getTime() ?? 0));
     const people = Math.max(new Set(recent.map(entry => entry.who)).size, ...recent.map(entry => entry.people), 0);
     const hours = Math.max(0, ...recent.map(entry => entry.hours));
-    return { people, hours, past: people >= this.limits.signalPeople || hours >= this.limits.signalHours };
+    return { people, hours, past: (people >= this.limits.signalPeople || hours >= this.limits.signalHours) && !this.funnelBelow(problem) };
   }
 
   /**
@@ -691,6 +739,7 @@ export class Triage {
   /** Where a product signal stands against its line, in words: for a refusal and the operator's view. */
   private signalLine(problem: Problem, since?: Date | null) {
     const { people, hours } = this.signalOf(problem, since);
+    if (problem.rate) return `${problem.rate.drops} of ${problem.rate.signups} sign-ups in 24 hours dropped (${problem.rate.percent}%); an issue at ${this.limits.funnelDropPercent}% and ${this.limits.signalPeople} people`;
     return `${people} ${people === 1 ? "person or bot" : "people or bots"} in 24 hours${since ? " since its issue closed" : ""}, the longest for ${hours.toFixed(1)} h; an issue at ${this.limits.signalPeople}, or one lasting ${this.limits.signalHours} h`;
   }
   private belowSignal(key: string, problem: Problem, since?: Date | null) {
@@ -767,7 +816,7 @@ export class Triage {
     const day = (at: Date | null) => at ? at.toISOString().slice(0, 10) : "";
     const cell = (text: string) => clean(text.replace(/[|`<>\[\]]/g, " "), 60).replace(/\s+/g, " ");
     const { rows } = FREE_KEY.test(row.key) ? { rows: [] } : await sql.query(`
-      select finding, "check", bot, bot_name, first_seen, last_seen, resolved_at, count from triage_occurrences
+      select finding, "check", class, bot, bot_name, first_seen, last_seen, resolved_at, count from triage_occurrences
       where problem = $1 and (resolved_at is null or resolved_at > now() - make_interval(days => $2))
       order by resolved_at is null desc, first_seen, finding`, [row.key, this.limits.recurDays]);
     const open = rows.filter(entry => !entry.resolved_at);
@@ -793,7 +842,10 @@ export class Triage {
     const look = FREE_KEY.test(row.key) ? "scripts/ops.ts reports" : fixFor(rows[0]?.check ?? "", null).replace(/^scripts\/ops\.ts bot$/, "scripts/ops.ts bot <id>");
     lines.push("", `Where to look: \`${look}\`${look.includes("<id>") ? " (each bot's id is in the table)" : ""}, the /ops dashboard, and the check's runbook in docs/operations/observability.md.`);
     const block = `${BEGIN}\n${lines.join("\n").trim()}\n\n---\n${FOOTER} Key: \`${row.key}\`\n${marker(row.key)}\n${END}`;
-    return { title: affected > 1 ? `${row.title} (${affected})` : row.title, affected, block, body: `${row.body}\n\n${block}` };
+    // A product signal's open count comes and goes within the hour (funnel_drop's title was renamed 25 times in a day):
+    // its title stays as written, and the list says how many.
+    const counted = affected > 1 && !rows.some(entry => entry.class === "product_signal");
+    return { title: counted ? `${row.title} (${affected})` : row.title, affected, block, body: `${row.body}\n\n${block}` };
   }
 
   private answer(did: string, row: { key: string; number: number | null; title: string; labels: string[] }, more: Record<string, unknown> = {}) {
@@ -908,7 +960,9 @@ export class Triage {
     const shown = await this.render(sql, row);
     const rendered = sha(`${shown.title}\n${shown.body}`);
     if (rendered === row.rendered) return false;
-    try { await this.cap(sql, run); } catch (error) { if (error instanceof Refused) return false; throw error; }
+    const { rows: [edits] } = await sql.query(`select count(*)::int as n from triage_writes where action = 'update' and outcome in ('done', 'dry') and dry = $1
+      and coalesce((detail->>'inPlace')::boolean, false) and at > now() - interval '2 days' and (at at time zone 'utc')::date = ${TODAY}`, [this.dry]);
+    if (edits.n >= this.limits.inPlacePerDay) return false;
     const sent = await this.send(sql, row, { shown });
     if (!sent || sent.closed) return false;
     await sql.query("update triage_issues set rendered = $3, shown_title = $4, updated_at = now() where key = $1 and dry = $2", [row.key, this.dry, rendered, sent.shownTitle]);
@@ -929,7 +983,7 @@ export class Triage {
     const severity = free ? null : problem!.critical ? "critical" : "warn";
     const unknown = (args.labels ?? []).filter(label => !(TRIAGE_LABELS as readonly string[]).includes(label));
     if (unknown.length) throw new Refused(`labels: only ${TRIAGE_LABELS.join(", ")} (not ${unknown.map(label => JSON.stringify(label.slice(0, 40))).join(", ")})`);
-    const labels = [...new Set(["triage", CLASS_LABELS[kind] ?? "quiet", ...(severity === "critical" ? ["severity-critical"] : []), ...(args.labels ?? [])])];
+    const labels = [...new Set(["triage", classLabel(kind, problem?.check), ...(severity === "critical" ? ["severity-critical"] : []), ...(args.labels ?? [])])];
     const asked = [...new Set(args.requesters ?? [])];
     if (asked.some(id => !REQUESTER.test(id))) throw new Refused("requesters: internal user ids as the reports tool gives them (user_id), nothing else");
     const title = oneLine(runnable(args.title), MAX_TITLE).replace(/\s*\(\d+\)$/, "");
@@ -1061,7 +1115,7 @@ export class Triage {
     const free = FREE_KEY.test(args.key);
     const [problem] = free ? [] : await this.problems(sql, args.key);
     const worse = !!problem?.critical && row.severity !== "critical";
-    const grew = !!problem && problem.affected >= 2 * Math.max(row.noted, 1);
+    const grew = !!problem && this.grew(problem, row.noted);
     if (!free && !worse && !grew) throw new Refused(`Nothing about ${args.key} materially changed since its issue last said so (${problem?.affected ?? 0} affected, ${row.noted} then; no worse): its occurrence list is kept up to date without a comment.`);
     if (row.commented_recently && !worse) throw new Refused(`The issue for ${args.key} had a comment in the last ${this.limits.commentHours} hours, and it is no worse: one comment in ${this.limits.commentHours} hours. Keep the news for the next one.`);
     await this.cap(sql, call.run);
@@ -1071,6 +1125,15 @@ export class Triage {
     await sql.query("update triage_issues set commented_at = now(), updated_at = now(), severity = $3, labels = $4, noted = $5 where key = $1 and dry = $2",
       [args.key, this.dry, worse ? "critical" : row.severity, JSON.stringify(labels), problem ? problem.affected : row.noted]);
     return { action: "comment", issue: row.number, detail: { comment: body, worse, grew }, result: this.answer("comment", { ...row, labels }, { ...(worse ? { worse: true } : {}), ...(grew ? { grew: true } : {}) }), touchedGitHub: !this.dry };
+  }
+
+  /**
+   * Twice as many affected as when its issue last said so: news worth a comment. Not for a product signal, whose open
+   * count is a window's (one to six new users at a time, all day): its list shows it, and only worse is news. Counted,
+   * it started a run every half hour for a comment the six-hour rule then refused (funnel_drop, 2026-10-15).
+   */
+  private grew(problem: Problem, noted: number) {
+    return problem.class !== "product_signal" && problem.affected >= 2 * Math.max(noted, 1);
   }
 
   private async label(sql: Sql, call: Call, args: { key: string; add?: string[]; remove?: string[] }): Promise<Done> {
@@ -1098,8 +1161,8 @@ export class Triage {
     // A problem's issue closes only once the watcher has had every occurrence resolved for a while: never because text said so.
     if (!FREE_KEY.test(args.key)) {
       const [problem] = await this.problems(sql, args.key);
-      if (problem?.open) throw new Refused(`${problem.open} ${problem.open === 1 ? "occurrence" : "occurrences"} of ${args.key} ${problem.open === 1 ? "is" : "are"} still open: its issue stays open`);
-      if (problem && !problem.settled) throw new Refused(`The last occurrence of ${args.key} resolved less than ${this.quietMinutes(problem.class) >= 120 ? `${this.quietMinutes(problem.class) / 60} hours` : `${this.quietMinutes(problem.class)} minutes`} ago: it may come back. Close it in a later run.`);
+      if (problem?.open && !this.funnelBelow(problem)) throw new Refused(`${problem.open} ${problem.open === 1 ? "occurrence" : "occurrences"} of ${args.key} ${problem.open === 1 ? "is" : "are"} still open: its issue stays open`);
+      if (problem && !problem.settled && !this.funnelBelow(problem)) throw new Refused(`The last occurrence of ${args.key} resolved less than ${this.quietMinutes(problem.class) >= 120 ? `${this.quietMinutes(problem.class) / 60} hours` : `${this.quietMinutes(problem.class)} minutes`} ago: it may come back. Close it in a later run.`);
     }
     await this.cap(sql, call.run, "close");
     const shown = await this.render(sql, row);
@@ -1115,9 +1178,10 @@ export class Triage {
    * (scripts/ops.ts triage) and send themselves, or not. Never sent, and never in GitHub. One per opening of the occurrence.
    */
   private async draft(sql: Sql, call: Call, args: { finding: string; text: string }): Promise<Done> {
-    const { rows: [found] } = await sql.query("select finding, problem, class, resolved_at, draft, drafted_at >= opened_at as current from triage_occurrences where finding = $1", [args.finding]);
+    const { rows: [found] } = await sql.query("select finding, problem, \"check\", class, resolved_at, draft, drafted_at >= opened_at as current from triage_occurrences where finding = $1", [args.finding]);
     if (!found) throw new Refused(`No occurrence has the finding key ${args.finding.slice(0, 80)}: use a finding's key exactly as the findings tool gives it`);
     if (found.class !== "user_fault") throw new Refused("A draft reply is for the owner of a user's fault: this is not one");
+    if (ownerTold(found)) throw new Refused(`The owner of ${found.finding} is told already, by owner notices (a DM, an email, camel-builder and the bot's page): no draft is needed.`);
     if (found.resolved_at) throw new Refused(`${found.finding} is resolved: its owner needs no reply`);
     const text = clean(args.text, MAX_DRAFT);
     if (!text) throw new Refused("A draft needs text");
@@ -1201,13 +1265,45 @@ export class Triage {
     if (placeholder(written) || written.length < MIN_DIGEST || written.split(/\s+/).length < 4) throw new Refused(`body: the day's summary in plain sentences (${MIN_DIGEST} characters at least), not a placeholder. Nothing was sent; the day's digest is still to send.`);
     if (sourceLike(args.body)) throw new Refused(NO_CODE);
     const subject = `[camel-triage]${this.dry ? " [dry-run]" : ""} ${headline}`;
-    const text = `${written}\n\n${await this.openNow(sql)}\n\n${await this.ledger(sql)}`;
+    const text = `${written}\n\n${await this.needsHuman(sql)}\n\n${await this.openNow(sql)}\n\n${await this.ledger(sql)}`;
     const mail = this.config.digest;
     if (mail) {
       try { await mail.mailer.send({ to: mail.to, from: mail.from, subject, text }, AbortSignal.timeout(15_000)); }
       catch (error) { throw new Refused(`The digest could not be sent (${scrub(error, 120)}): don't retry in this run`); }
     }
     return { action: "digest", detail: { subject, text, emailed: !!mail }, result: mail ? { dryRun: false, did: "send the digest", to: "the team" } : { dryRun: true, would: "send the digest", summary: `would email the team: ${subject}` } };
+  }
+
+  /**
+   * The digest's first list, made by code: what only a person can do. People's reports with no reply from the team
+   * (the reports tool's `replies`, the last 7 days, the team's own left out, an hour old at least: on 2026-10-15 none
+   * of 36 had one, and nothing said so), each problem open and critical, and the drafts and notes kept for the team to
+   * send. A report's summary is the reporter's words (cleaned, cut): for the team's eyes only, as the digest is.
+   */
+  private async needsHuman(sql: Sql): Promise<string> {
+    const lines: string[] = [];
+    let reports: Array<{ id: string; at: string; kind: string; user_id: string | null; summary: string; replies: number }> = [];
+    try { reports = (await this.read("reports", { days: 7 })).rows as typeof reports; }
+    catch { lines.push("- Reports could not be read just now: see scripts/ops.ts reports."); }
+    const hour = Date.now() - 3_600_000;
+    const unanswered = reports.filter(report => !report.replies && Date.parse(report.at) < hour && !(report.user_id && this.config.team.includes(report.user_id)))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (unanswered.length) {
+      const kinds = Object.entries(unanswered.reduce<Record<string, number>>((all, report) => ({ ...all, [report.kind]: (all[report.kind] ?? 0) + 1 }), {})).map(([kind, n]) => `${n} ${kind}`).join(", ");
+      lines.push(`- ${unanswered.length} ${unanswered.length === 1 ? "report has" : "reports have"} no reply from the team (${kinds}; the last 7 days, oldest first). Reply with scripts/ops.ts reply <id> "<text>":`);
+      for (const report of unanswered.slice(0, 10)) lines.push(`  - ${oneLine(report.id, 40)} (${oneLine(report.kind, 20)}, ${Math.round((Date.now() - Date.parse(report.at)) / 3_600_000)} h ago): ${oneLine(report.summary ?? "", 110)}`);
+      if (unanswered.length > 10) lines.push(`  - and ${unanswered.length - 10} more (scripts/ops.ts reports)`);
+    }
+    const { problems } = await this.state(sql);
+    for (const problem of problems.filter(row => row.open > 0 && row.severity === "critical")) {
+      lines.push(`- ${problem.key} is critical now${problem.issue?.number ? `: issue #${problem.issue.number} ${problem.issue.state}` : ""}.`);
+    }
+    const { rows: [kept] } = await sql.query(`
+      select (select count(*)::int from triage_occurrences where class = 'user_fault' and resolved_at is null and draft is not null and not ("check" = any($1))) as drafts,
+        (select count(*)::int from triage_issues where dry = $2 and requester_note is not null and requester_note_at > now() - interval '7 days') as notes`, [OWNER_TOLD, this.dry]);
+    if (kept.drafts) lines.push(`- ${kept.drafts} draft ${kept.drafts === 1 ? "reply" : "replies"} to bot owners, kept for the team to send or not: scripts/ops.ts triage.`);
+    if (kept.notes) lines.push(`- ${kept.notes} ${kept.notes === 1 ? "note" : "notes"} for people who asked for a feature that shipped, kept for the team to send or not: scripts/ops.ts triage.`);
+    return lines.length ? ["Needs a human:", ...lines].join("\n") : "Needs a human: nothing.";
   }
 
   /** The digest's account of what is open now, made by code: each problem with an open occurrence, the worst first, and its issue. */
@@ -1295,17 +1391,20 @@ export class Triage {
       const brief = !problem.open && problem.key.startsWith("alarm:") && !eligible && !issue;
       const signal = problem.class === "product_signal";
       const next = issue?.state === "open"
-        ? !problem.open && problem.settled ? "close_issue: every occurrence is resolved" : !issue.held_label && (problem.critical && issue.severity !== "critical" || problem.affected >= 2 * Math.max(issue.noted, 1)) ? "comment_issue: it materially changed"
+        ? !problem.open && problem.settled ? "close_issue: every occurrence is resolved"
+        : this.funnelBelow(problem) ? `close_issue: ${problem.rate!.percent}% of the last 24 hours' sign-ups dropped, under the ${this.limits.funnelDropPercent}% line`
+        : !issue.held_label && (problem.critical && issue.severity !== "critical" || this.grew(problem, issue.noted)) ? "comment_issue: it materially changed"
         : signal && !problem.open && problem.quiet_since ? `nothing: quiet since ${problem.quiet_since.toISOString().slice(0, 16)}Z; its issue closes after ${this.limits.signalQuietHours} hours quiet, and a recurrence before then is this same issue` : "nothing: its list keeps itself up to date"
         : hold ? `nothing: ${hold}`
         : issue && longAgo && (signal ? eligible : problem.open || eligible) ? `upsert_issue: back, and its issue closed over ${this.limits.recurDays} days ago: a new issue`
         : issue && (signal ? eligible : problem.open || eligible) ? "upsert_issue: it is back, and reopens its issue" : eligible ? "upsert_issue: it has no issue yet"
         : brief ? `nothing: a brief alarm, over by itself (${problem.alarm_times.length} in 24 hours); recorded`
         : signal ? `nothing: a product signal below the line (${this.signalLine(problem, since)}); recorded`
-        : problem.open ? (problem.undrafted ? "draft_reply for each occurrence without one: below the line for an issue" : "nothing: below the line for an issue, drafts written") : "nothing: resolved";
+        : problem.open ? (ownerTold(problem) ? "nothing: below the line for an issue, and owner notices tell each owner" : problem.undrafted ? "draft_reply for each occurrence without one: below the line for an issue" : "nothing: below the line for an issue, drafts written") : "nothing: resolved";
       return {
         key: problem.key, class: problem.class, check: problem.check, severity: problem.critical ? "critical" : "warn", open: problem.open, affected: problem.affected, occurrences: problem.total,
-        oldest_open: problem.oldest_open, last_seen: problem.last_seen, undrafted: problem.class === "user_fault" ? problem.undrafted : 0, issue: shown(issue) ?? null, next,
+        oldest_open: problem.oldest_open, last_seen: problem.last_seen, undrafted: problem.class === "user_fault" && !ownerTold(problem) ? problem.undrafted : 0, issue: shown(issue) ?? null, next,
+        ...(problem.rate ? { funnel_24h: problem.rate } : {}),
       };
     });
     // What is left has no occurrence in the window: feature themes and reports, and issues whose findings are long gone.

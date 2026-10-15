@@ -60,7 +60,10 @@ gives it with each row (`problem`), so the agent never invents one.
   **only past its own line** (below); a **user's fault only past a line**: 3 distinct bots affected, or one occurrence open 24 hours
   (`TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`). Below it the occurrences are recorded, and the agent writes
   each owner a **draft reply** (`draft_reply`), kept in our table for the team to read and send themselves: never
-  sent by anything here, never in GitHub.
+  sent by anything here, never in GitHub. **Not** for the faults owner notices tell the owner of already
+  (docs/operations/owner-notices.md: an own app's token refused, deleted, off or offline; the moderation breaker;
+  Missing Permissions; a channel its app can't view; `OWNER_TOLD`): `next` says `nothing: … owner notices tell each
+  owner`, and `draft_reply` refuses (until 2026-10-15 the team was handed 12 drafts of what had been sent).
 - **Product signals** (`funnel_drop`, `builder_refusals`, `builder_tool:<tool>`, `builder_budget`, …) are windowed
   checks: one new user who built nothing in their first 90 minutes, one person's blocked request, a tool failing for
   two people for half an hour. Each clears within the hour, so with the first rules every new one opened, closed and
@@ -76,6 +79,16 @@ gives it with each row (`problem`), so the agent never invents one.
     only past the line again, counting what came after the close.
   - **Below the line** it is recorded, shown in `scripts/ops.ts triage` (`next: nothing: a product signal below the
     line (1 person or bot in 24 hours, …); recorded`), read by the digest's run, and starts no run.
+  - **funnel_drop is a share, not a count.** About a third of each day's sign-ups build nothing in their first half
+    hour (29 of 86 on 2026-10-15), so "3 people in 24 hours" was always true and #200 could never close. Its issue opens
+    only while `TRIAGE_FUNNEL_DROP_PERCENT` (50) percent of the last 24 hours' sign-ups dropped (and at least 3 people),
+    and `next` says `close_issue` once the share is under it again, drops still open or not. `list_problems` gives
+    the numbers (`funnel_24h`: drops, signups, percent).
+  - **No count in a product signal's title, no comment for one more.** Its open count is a window's and comes and goes
+    within the hour (#200 was renamed 25 times on 2026-10-15; each one more drop started a run for a comment the
+    six-hour rule then refused). The list under the text says how many; only a warn turned critical is news.
+  - **Labels**: `funnel` for the sign-up funnel's checks (funnel_drop, signups_quiet), `product-signal` for the rest
+    (camel-builder's errors and refusals, Discord's lines). Until 2026-10-15 every product signal was `funnel`.
   - Platform faults keep their rules: an issue at once, closed after an hour of OK.
 - **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour (a product signal: 24 hours). A problem back within 14
   days reopens the same issue, which then says "Recurred N times"; later than that it is a new issue that names the
@@ -83,7 +96,11 @@ gives it with each row (`problem`), so the agent never invents one.
   issue](#when-a-person-acts-on-an-issue).
 - **Reports and feature requests** have no key, so the agent matches them by meaning: `list_problems` gives it every
   open issue and those closed in the last 14 days to search first. A feature theme is `feature:<slug>` with its
-  requesters counted once each; another report of the theme adds its requester to that issue.
+  requesters counted once each; another report of the theme adds its requester to that issue. A bug report no issue
+  covers is `report:<slug>`, one per bug, its reporters counted the same way (until 2026-10-15 the instructions said
+  nothing of bugs, and none of a week's 16 bug reports was filed). Help requests are never issues: the digest lists
+  those with no reply. A theme or report just opened gets its look at the code in the same run (#247, a request for
+  what #117 shipped, stayed open five hours).
 
 **What it can write**, and what code decides whatever the model asks:
 
@@ -105,7 +122,9 @@ gives it with each row (`problem`), so the agent never invents one.
   the /ops dashboard; `runnable` in src/ops/triage.ts), and adds a "Where to look" line under the occurrences: the
   check's ops command (`fixFor` in src/ops/watcher.ts), the dashboard and the runbook.
 - **Caps** (TRIAGE_LIMITS) count problems, not occurrences: 5 new issues a run and 20 a day; 20 writes a run and 60 a
-  day (an edit in place and a draft are each a write); 5 closes a run; 40 runs started a day; one digest a day.
+  day (a draft is a write); 5 closes a run; 40 runs started a day; one digest a day. The tick's edits in place have
+  their own cap, 200 a day (`inPlacePerDay`), and count for none of the agent's: on 2026-10-15 funnel_drop's 49 edits
+  spent the day's 60 writes by 15:40 UTC, and nothing could be filed or closed for the rest of the day.
 - **Breaker**: three GitHub failures in a row, or one 403 or 429, and no write is tried for 30 minutes
   (`triage_breaker` in the log).
 
@@ -143,13 +162,14 @@ left; the write tools hold to it whatever the model asks. Each change it sees is
 |---|---|---|
 | `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. |
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
-| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
+| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds **Needs a human** (people's reports of the last 7 days with no reply from the team, an hour old or more, oldest first with their ids for `scripts/ops.ts reply`; each critical problem open; drafts and requester notes waiting), what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
 | `TRIAGE_SIGNAL_PEOPLE` | `3` | A product signal gets an issue once this many distinct people or bots had it in 24 hours. |
 | `TRIAGE_SIGNAL_HOURS` | `3` | Or once one occurrence lasted this long. |
 | `TRIAGE_SIGNAL_QUIET_HOURS` | `24` | A product signal's issue closes only after the signal has been quiet this long. |
+| `TRIAGE_FUNNEL_DROP_PERCENT` | `50` | funnel_drop's issue opens while this share (percent) of the last 24 hours' sign-ups built nothing, and closes once it is under it. |
 | `TRIAGE_ALARM_PREFIXES` | unset | The name prefixes (comma separated) of the CloudWatch alarms read on each tick, in `AWS_REGION`. Unset, none is. |
 | `TRIAGE_ALARM_BLIP_TIMES` | `3` | An alarm that cleared by itself gets an issue once it fired this many times in 24 hours. |
 | `TRIAGE_ALARM_BLIP_MINUTES` | `10` | Or once it stayed in ALARM this many minutes. |

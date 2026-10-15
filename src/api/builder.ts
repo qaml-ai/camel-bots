@@ -2667,8 +2667,11 @@ function recordToolErrors<T extends Record<string, { execute: (args: any, contex
     execute: async (args: unknown, context: ToolContext) => {
       try { return await definition.execute(args, context); }
       catch (error) {
-        // Asking the person (InputRequired) is how a call waits, not a failure.
-        if (!(error instanceof InputRequired)) void opsEvent(db, "builder_tool_error", name, { owner: context.identity?.subject ?? null, error: clipError(error) });
+        // Asking the person (InputRequired) is how a call waits, not a failure. A 4xx the tool answered (a preview as
+        // Alex of a command that needs Manage Server, a schedule the bot never set) is the call refused for what it
+        // asked, not the tool failing: `refused`, which the watcher's builder_tool check leaves out (#213). A 429 is not one.
+        const refused = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
+        if (!(error instanceof InputRequired)) void opsEvent(db, "builder_tool_error", name, { owner: context.identity?.subject ?? null, error: clipError(error), ...(refused ? { refused: true, status: (error as ApiError).status } : {}) });
         throw error;
       }
     },
