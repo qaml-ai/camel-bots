@@ -195,6 +195,25 @@ const PICK_KINDS: Record<string, PickKind> = { user: "user", role: "role", menti
  * Why a submitted form's customId names no command's form (#213: camel-builder gave a button's customId without its
  * modal): the commands that have one, and the manifest's modals a button opens.
  */
+/** Whether a preview gives a form any values. */
+const formValues = (input: Pick<PreviewInput, "fields" | "selected" | "checked">) =>
+  [input.fields, input.selected, input.checked].some(given => !!given && Object.keys(given).length > 0);
+
+/**
+ * A preview as meant when its kind and its fields disagree (camel-builder's usual slips): an interaction named by
+ * `command` alone is that command run (or its form, with values); a command named by `customId` alone, an interaction.
+ * Empty strings are left out, as not given.
+ */
+export function previewAsked(input: PreviewInput): PreviewInput {
+  const asked = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== "")) as PreviewInput;
+  if (asked.kind === "interaction" && !asked.customId && asked.command) {
+    const { command, ...rest } = asked;
+    return formValues(asked) ? { ...rest, customId: command } : { ...rest, kind: "command", command };
+  }
+  if (asked.kind === "command" && !asked.command && asked.customId) return { ...asked, kind: "interaction" };
+  return asked;
+}
+
 function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: string): string {
   const command = manifest.commands?.find(entry => entry.name === customId);
   const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name);
@@ -340,7 +359,9 @@ export function previewForm(
       }
     }
   }
-  if (missing.length) throw badRequest(`The form needs ${missing.map(where).join(", ")}`);
+  // Nothing given at all: likely meant to open the form, which a preview can't show (only its submit).
+  const empty = !Object.keys(given.fields ?? {}).length && !Object.keys(given.selected ?? {}).length && !Object.keys(given.checked ?? {}).length && !uploads.length;
+  if (missing.length) throw badRequest(`The form needs ${missing.map(where).join(", ")}${empty ? ": it was submitted empty (a preview submits a form with its values; it can't show it open)" : ""}`);
   return {
     fields: out.fields,
     ...(Object.keys(out.selected).length ? { selected: out.selected } : {}),
@@ -946,6 +967,7 @@ export class Bots {
     const actor = options.actor ?? "person";
     const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
+    input = previewAsked(input);
     const person = input.as ? PREVIEW_PEOPLE[input.as] : undefined;
     if ((input.as && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex or sam; channel: try or general");
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
@@ -987,7 +1009,7 @@ export class Bots {
       };
       event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) } });
     } else if (input.kind === "command") {
-      if (!input.command) throw badRequest("command: which subcommand to run");
+      if (!input.command) throw badRequest("command: the command's name, as its manifest names it (no /). A button or select is kind interaction, with its customId");
       const made = await this.made(bot, previewGeneration);
       const { command, options: values = {} } = input;
       // Its files fill its attachment options, in order, as Discord's file pickers would.
@@ -1116,7 +1138,7 @@ export class Bots {
       // As one of its agents would call it: the agent that did, or the manifest's first agent, for a preview key.
       event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
-      if (!input.customId) throw badRequest("customId: which component was used");
+      if (!input.customId) throw badRequest("customId: the button's or select's customId (a preview's actions list them); a command's form: customId the command's name, with its fields. A slash command itself is kind command");
       const { customId, values, fields, selected, checked, modal } = input;
       // The message the component is on, when it is one the preview showed (else one that reads like one).
       const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
@@ -1148,10 +1170,20 @@ export class Bots {
         const picker = values?.length && input.messageId ? await this.componentType(bot, input.messageId, customId) : undefined;
         const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
-        event = () => ({
-          ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
-          interaction: { id: id(), token: "preview" }, message: { id: messageId },
-        });
+        event = bundled => {
+          // A command's name with no values: its form, submitted empty (previewForm says what it needs, if anything).
+          const spec = input.messageId ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const form = spec && commandModal(bundled.manifest, spec.modal);
+          if (form) {
+            refuse(spec!, customId);
+            const given = previewForm(form, {}, [], base.user, made);
+            return { ...base, kind: "interaction", customId, ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+          }
+          return {
+            ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
+            interaction: { id: id(), token: "preview" }, message: { id: messageId },
+          };
+        };
       }
     }
     const runs = this.runs;

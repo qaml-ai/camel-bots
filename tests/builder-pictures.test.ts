@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, PICTURE_LIMITS } from "../src/api/builder.ts";
+import { CHAT_PATH, PICTURE_LIMITS, downloadRefused } from "../src/api/builder.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -151,7 +151,7 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   const port = (links.address() as AddressInfo).port;
   const linked = await call("save_file", { url: `http://127.0.0.1:${port}/attachments/1/2/cat.png?ex=abc`, name: "cat.png" });
   assert.deepEqual(workspace().get(linked.path.slice("/workspace".length))!.content, served);
-  assert.match(String(await call("save_file", { url: `http://127.0.0.1:${port}/gone.png` })), /answered 404: the link may have expired/);
+  assert.match(String(await call("save_file", { url: `http://127.0.0.1:${port}/gone.png` })), /refused the download \(HTTP 404\).*upload the file in the chat/);
   // A picture sent in a Discord DM goes along as a file, and what it shows after the person's words.
   await node.builderDm!.message({
     id: "800000000000000001", channel_id: "700000000000000001", author: USERS.ana, content: "like this",
@@ -165,4 +165,12 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   // Its limits are the ones a file has everywhere.
   assert.equal(PICTURE_LIMITS.fileBytes, 20 * 1024 * 1024);
   await db.end();
+});
+
+test("save_file's refused links: a Discord attachment's expired, another site's refusing our server (#288)", () => {
+  assert.match(downloadRefused("cdn.discordapp.com", 404), /^cdn\.discordapp\.com answered HTTP 404: the link has expired .*send the file again$/);
+  assert.match(downloadRefused("media.discordapp.net", 403), /the link has expired/);
+  assert.equal(downloadRefused("imgs.search.brave.com", 403), "imgs.search.brave.com refused the download (HTTP 403): that site doesn't give the file to our server, so trying it again won't help; ask the person to upload the file in the chat instead of a link");
+  assert.doesNotMatch(downloadRefused("notdiscordapp.com", 403), /expired/);
+  assert.match(downloadRefused("cdn.discordapp.com", 503), /couldn't give the file now \(HTTP 503\): try once more later/);
 });
