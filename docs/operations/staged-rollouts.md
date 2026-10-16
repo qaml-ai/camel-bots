@@ -34,10 +34,12 @@ With `END_USER_CREDITS=on` and `END_USER_CREDITS_OWNERS` set, only those owners'
 their end user and bucket to camelRun; everyone else's budgets stay camel-bots' own, as with credits off.
 
 camelRun meters by tenant, and every agent acts for its owner (its subject), so everyone's agents are still metered by
-camelRun. An agent no bucket was set for spends from `default`, which is `"*"` ($0) once credits are on for everyone.
+camelRun. An agent no bucket was set for spends from `default`, which is a person's camel-builder day
+(`BUILDER_DAILY_USD`) once credits are on for everyone: every agent's bucket is set as it is made, so `default` is only a
+fallback, there so a missed agent degrades instead of being refused (as camel-builder's replies were on 2026-10-16).
 While staged the tenant gives `default` $1,000 a day (`STAGED_DEFAULT_USD`), so the agents of owners not covered aren't
 refused (camel-bots' own per-turn and daily limits still bound them), and each covered owner has their own `default` of
-$0. Covered owners' work sees exactly what everyone's will. The #167 bug, for one, would have failed only their turns.
+a camel-builder day. Covered owners' work sees exactly what everyone's will. The #167 bug, for one, would have failed only their turns.
 
 What staging can't protect: a fault in camelRun's metering itself (holds on every metered run) reaches everyone's
 agents, covered or not. The smoke and `agent_turns` are what catch that.

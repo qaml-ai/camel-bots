@@ -145,11 +145,10 @@ export class BotWorkers {
    * (`{ builder: "worker", bot }`) are set when it is made, out of the model's reach; the tools go by them.
    */
   async ensure(owner: string, bot: string, draft: VolumeHandle): Promise<string> {
-    const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
-      definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker",
-    });
     const bucket = this.config.bucket?.(owner);
-    if (bucket) await this.config.call("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket }, CALL_MS, "set the worker's credit bucket");
+    const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
+      definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker", ...(bucket ? { bucket } : {}),
+    });
     await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
     return session.id;
   }
