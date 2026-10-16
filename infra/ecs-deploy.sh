@@ -112,3 +112,26 @@ unhealthy=$(aws elbv2 describe-target-health --target-group-arn "$tg" \
 for host in "${HOSTNAMES[@]}"; do
   echo "https://$host/healthz: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' "https://$host/healthz" || echo unreachable)"
 done
+
+# The post-deploy smoke (src/ops/smoke.ts): the release's first node runs one real agent turn and ctx.ai call of a team
+# bot (SMOKE_BOT) on camelRun. Healthy targets don't show that bots' AI works (2026-10-15: every agent turn failed while
+# /healthz was green), so its result is the last gate. "off": SMOKE_BOT unset. A dirty or superseded tag isn't waited for.
+if [[ -z "${superseded:-}" && "$tag" != *-dirty-* ]]; then
+  # The web service's revision: its nodes answer at the public name (src/app/main.ts, smokeRelease).
+  web=${revision[${SERVICES[0]}]##*/}
+  smoke_url="https://${HOSTNAMES[0]}/healthz/smoke?release=${tag:0:12}-${web%:*}-r${web##*:}"
+  smoke_deadline=$((SECONDS + 600))
+  while :; do
+    state=$(curl -sS -m 10 "$smoke_url" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state","none"))' 2>/dev/null || echo unreachable)
+    case "$state" in
+      ok) echo "smoke: ok"; break ;;
+      off) echo "smoke: off (SMOKE_BOT is unset)"; break ;;
+      failed)
+        echo "smoke FAILED for ${tag:0:12} (${web}): bots' agent turns or ctx.ai fail on camelRun. Logs: smoke_failed, agent_turn_ended (camelRunError)." >&2
+        echo "Roll back: infra/ecs-deploy.sh <previous tag>, or undo the app_env change and apply." >&2
+        exit 1 ;;
+    esac
+    ((SECONDS < smoke_deadline)) || { echo "smoke: no result after 10 minutes ($state): see the logs for smoke_ok/smoke_failed" >&2; exit 1; }
+    sleep 10
+  done
+fi

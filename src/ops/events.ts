@@ -14,7 +14,9 @@ export type OpsEventKind =
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
   | "bot_profile_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
-  | "create_flow_step";
+  | "create_flow_step"
+  // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
+  | "smoke_ok" | "smoke_failed";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

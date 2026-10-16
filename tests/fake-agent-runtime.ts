@@ -1,6 +1,7 @@
 // A fake camelRun for bots' agents (src/app/agents.ts, turns.ts): definitions, keyed agents, prompts that run a
 // scripted turn (events to long-poll, tool calls to the bots' MCP endpoint with identity tokens it signs, an outcome
 // to read), abort and delete. Its keys are testRuntime()'s, served at /.well-known so the node verifies its tokens.
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
@@ -42,6 +43,8 @@ export async function fakeAgentRuntime() {
     refuseError: "refused",
     /** And this code (by default SPEND_LIMIT for a 402, RATE_LIMITED otherwise): END_USER_CREDIT, an end user's credit. */
     refuseCode: "",
+    /** What POST /v1/runs answers instead of "OK" (fields of the run: `status`, `error`, `text`...). */
+    runReply: undefined as undefined | ((body: any) => Record<string, unknown>),
     /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
     transcription: null as null | { status: number; body: unknown },
     /** POST /v1/images answers this status and body (a 4-byte "PNG" of the asked size by default). */
@@ -92,6 +95,10 @@ export async function fakeAgentRuntime() {
     if (req.method === "POST" && /^\/v1\/agents\/[^/]+\/links$/.test(path)) {
       if (!state.files.has(String(body?.path))) return send(404, { error: "No such file" });
       return send(201, { url: `/signed${String(body.path).split("/").map(encodeURIComponent).join("/")}`, method: "GET", path: body.path, expiresAt: Date.now() + 900_000 });
+    }
+    // A stateless run (ctx.ai): answered at once, "OK" unless `runReply` says otherwise.
+    if (req.method === "POST" && path === "/v1/runs") {
+      return send(200, { id: `run_${randomBytes(4).toString("hex")}`, status: "completed", text: "OK", output: null, error: null, usage: { costUsd: 0.0001 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...state.runReply?.(body) });
     }
     if (req.method === "POST" && path === "/v1/transcriptions") {
       if (state.transcription) return send(state.transcription.status, state.transcription.body);

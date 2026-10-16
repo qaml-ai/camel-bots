@@ -79,6 +79,12 @@ times in a day (triage-agent.md, "AWS alarms").
   contains this one (`git merge-base --is-ancestor`), Deploy logs "Production already runs …; not deploying" and stops
   rather than roll production back. Concurrent deploys queue (`concurrency: deploy-production`), and a deploy that a
   newer one replaced stops waiting ("superseded").
+- **The post-deploy smoke.** With `SMOKE_BOT` (`app_env`: a team bot with an agent), the first node of each deploy
+  (image tag and task definition revision, so a settings-only roll counts) runs one real agent turn of that bot and one
+  ctx.ai call on camelRun, as the bot's own would run, on its own key: nothing reaches Discord or the bot
+  (src/ops/smoke.ts). `infra/ecs-deploy.sh` waits for it at `/healthz/smoke` and fails when it failed; the watcher's
+  `smoke` finding (critical) alerts, with camelRun's words, as does `agent_turns` when turns fail across bots. Healthy
+  targets alone don't show bots' AI works: on 2026-10-15 every agent turn failed while /healthz was green.
 - **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,
   `inbox`.
 - **Roll back**: revert the commit on main, which deploys like any other. To go back faster, an operator runs

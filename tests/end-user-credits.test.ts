@@ -135,9 +135,10 @@ test("the dashboard's camel-builder spend with credits: camelRun's builder bucke
   assert.deepEqual(done, { closed: 0, read: 1, failed: 0 });
   const row = async () => (await db.query("select usd::float as usd, closed from builder_spend_daily where owner = 'cap'")).rows[0];
   assert.deepEqual(await row(), { usd: 1.5, closed: false });
-  // Yesterday's (the day is over): not read again (camelRun answers for today only), closed on its last reading.
-  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = 'cap'");
-  await db.query("update builder_spend_daily set day = day - 1 where owner = 'cap'");
+  // A day that is over: not read again (camelRun answers for today only), closed on its last reading. Two days back, so
+  // the 2 minutes after UTC midnight (SPEND_LIMITS.closeAfterMs, when yesterday isn't closed yet) can't fail it.
+  await db.query("update builder_agents set spend_day = spend_day - 2 where owner = 'cap'");
+  await db.query("update builder_spend_daily set day = day - 2 where owner = 'cap'");
   const closed = await captureBuilderSpend(db, read, { credit: (owner, signal) => creditBuilderSpent(db, credits, owner, signal) });
   assert.deepEqual(closed, { closed: 1, read: 0, failed: 0 });
   assert.deepEqual(await row(), { usd: 1.5, closed: true });

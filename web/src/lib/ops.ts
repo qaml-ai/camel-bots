@@ -974,7 +974,7 @@ export const BLOCKER_PARTS = [
 export const CHECKS: Record<string, string> = {
   bot_failures: "Bot events failing", mass_moderation: "A bot moderating many people at once", missing_permissions: "A bot missing Discord permissions",
   silent_bot: "Bot went quiet", app_status: "Own app needs a fix", app_gateway: "Own app can't connect", app_loop: "Own app keeps reconnecting",
-  gateway: "Shared gateway trouble", gateway_missing: "Shared gateway not running",
+  gateway: "Shared gateway trouble", gateway_missing: "Shared gateway not running", smoke: "Post-deploy smoke failed", agent_turns: "Agent turns failing",
   inbox_backlog: "Events waiting too long", inbox_retries: "Events retried many times", inbox_dropped: "Events given up on", builder_tool: "camel-builder tool errors",
   builder_turns: "camel-builder replies failed", builder_refusals: "camel-builder blocked by the AI provider", http_5xx: "Server errors",
   funnel_drop: "New user stuck", builder_budget: "Hit the daily builder budget", slow_drain: "Slow handover on a deploy", camelrun_spend: "camelRun spend",

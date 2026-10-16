@@ -323,7 +323,14 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
-    console.log(JSON.stringify({ type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd }));
+    // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
+    // never told: here, so operators can read why without camelRun's API.
+    const result = record.outcome?.result;
+    const why = end.phase === "error" ? (record.outcome?.error ?? result?.error ?? null) : null;
+    console.log(JSON.stringify({
+      type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
+      ...(why ? { camelRunError: String(why).slice(0, 300), camelRunCode: result?.code ?? null } : {}),
+    }));
     await this.deliver(ended);
   }
 

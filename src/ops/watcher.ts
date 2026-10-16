@@ -35,6 +35,8 @@ export const FINDING_CLASSES: readonly FindingClass[] = ["platform_fault", "user
 export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze({
   gateway: "platform_fault",
   gateway_missing: "platform_fault",
+  smoke: "platform_fault",
+  agent_turns: "platform_fault",
   inbox_backlog: "platform_fault",
   inbox_retries: "platform_fault",
   inbox_dropped: "platform_fault",
@@ -73,6 +75,11 @@ export const classOf = (finding: Pick<Finding, "check" | "class">): FindingClass
 
 /** Every threshold, in one place; docs/operations/observability.md explains each. */
 export const THRESHOLDS = Object.freeze({
+  /**
+   * Agent turns across all bots and previews failing before they ran (camelRun's record has an error: "The agent could
+   * not run this turn"): at least `failures` in `windowMin`, and over `rate` of the turns that ended then.
+   */
+  agentTurns: { windowMin: 30, failures: 5, rate: 0.5 },
   /** A bot's handler failures: at least `failures` in `windowMin`, and over `rate` of its events then. */
   botFailures: { windowMin: 15, failures: 5, rate: 0.3 },
   /**
@@ -233,8 +240,40 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
+}
+
+/** The post-deploy smoke (src/ops/smoke.ts) failed for the release the newest live node runs, in the last 6 hours. */
+async function smoke(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select e.detail->>'release' as release, e.subject as bot, e.detail, e.at from ops_events e
+    where e.kind = 'smoke_failed' and e.at > now() - interval '6 hours'
+      and not exists (select 1 from ops_events ok where ok.kind = 'smoke_ok' and ok.detail->>'release' = e.detail->>'release' and ok.id > e.id)
+    order by e.id desc limit 1`);
+  return rows.map(row => {
+    const failed = row.detail?.agent?.ok === false ? `agent turn: ${row.detail.agent.error}` : `ctx.ai: ${row.detail?.ai?.error}`;
+    return {
+      key: `smoke:${row.release}`, check: "smoke", severity: "critical",
+      summary: `Release ${row.release}: the post-deploy smoke failed on @${row.bot} (${clip(failed, 160)})`,
+      detail: { release: row.release, bot: row.bot, agent: row.detail?.agent ?? null, ai: row.detail?.ai ?? null },
+    };
+  });
+}
+
+/** Agent turns (bots' and previews') failing before they ran, across bots: camelRun refusing to run them. */
+async function agentTurns(db: Db): Promise<Finding[]> {
+  const { windowMin, failures, rate } = THRESHOLDS.agentTurns;
+  const { rows: [row] } = await db.query(`
+    select count(*)::int as n, count(*) filter (where outcome->'error'->>'code' = 'failed')::int as failed,
+      count(distinct bot) filter (where outcome->'error'->>'code' = 'failed')::int as bots
+    from bot_agent_turns where ended_at > now() - make_interval(mins => $1)`, [windowMin]);
+  if (!row || row.failed < failures || row.failed / row.n <= rate) return [];
+  return [{
+    key: "agent_turns:failing", check: "agent_turns", severity: "critical",
+    summary: `Agent turns: ${row.failed} of ${row.n} failed before they ran in ${windowMin} min, on ${row.bots} bot${row.bots === 1 ? "" : "s"} (camelRun's record has an error; the logs' agent_turn_ended says which)`,
+    detail: { failed: row.failed, turns: row.n, bots: row.bots, windowMin },
+  }];
 }
 
 async function botFailures(db: Db): Promise<Finding[]> {

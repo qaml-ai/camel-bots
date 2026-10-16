@@ -30,7 +30,7 @@ function shards(value = "all") {
 
 /** On ECS (Fargate), this container's metadata: its networks, and its image. */
 const ecsMetadata = env.ECS_CONTAINER_METADATA_URI_V4
-  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; Networks?: { IPv4Addresses?: string[] }[] }
+  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; Networks?: { IPv4Addresses?: string[] }[]; Labels?: Record<string, string> }
   : undefined;
 
 /** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
@@ -87,6 +87,11 @@ const triageAlarms = alarmPrefixes.length && env.AWS_REGION ? { prefixes: alarmP
 if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const builderThinking = thinkingLevel(env.BUILDER_THINKING);
+/** The smoke's release: `<tag>-<family>-r<revision>` on ECS, else the tag. */
+function smokeRelease(sha: string, labels: Record<string, string> | undefined) {
+  const family = labels?.["com.amazonaws.ecs.task-definition-family"], revision = labels?.["com.amazonaws.ecs.task-definition-version"];
+  return family && revision ? `${sha}-${family}-r${revision}` : sha;
+}
 const builderPrompt = promptMode(env.BUILDER_PROMPT);
 // END_USER_CREDITS: `on`, camelRun's end-user credits keep camel-builder's and the bots' daily budgets (src/app/credits.ts);
 // `off` turns the tenant's metering off (the rollback); unset leaves budgets to camel-bots and the tenant alone.
@@ -130,6 +135,11 @@ const node = await createNode({
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
+  // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts,
+  // which infra/ecs-deploy.sh waits for (src/ops/smoke.ts). Unset: no smoke.
+  // Its key is the image's tag and the task definition's family and revision (an app_env change is a new revision of the
+  // same image, and needs its own smoke): what infra/ecs-deploy.sh asks /healthz/smoke for.
+  ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),

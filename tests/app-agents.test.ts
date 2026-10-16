@@ -17,6 +17,9 @@ import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { BotAgents, toolsAudience } from "../src/app/agents.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
+import { CamelRunAi } from "../src/app/ai.ts";
+import { runSmoke, smokeState } from "../src/ops/smoke.ts";
+import { detect } from "../src/ops/watcher.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -528,6 +531,51 @@ test("with end-user credits: a turn spends from its owner's bot bucket, camelRun
   camelRun.state.script = async turn => { await turn.say("half an answ"); return { reply: "half an answ", stopped: "spend_limit", code: "end_user_credit", costUsd: 0.01 }; };
   const rows = await send("long one");
   assert.deepEqual([rows.at(-1)!.outcome.phase, rows.at(-1)!.outcome.stopped], ["done", "budget"]);
+});
+
+test("the post-deploy smoke: one real agent turn of the bot, never its turn, and ctx.ai; once per release; a failure is a critical finding, as are agent turns failing across bots", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  const ai = new CamelRunAi({ db: a.db, url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 });
+  const smoke = (release: string) => runSmoke({ db: a.db, agents: a.agents, ai, bot: BOT, release, node: "node-a" });
+
+  // Healthy: the turn ran on the bot's agent for the smoke's own key, and nothing was recorded or delivered for the bot.
+  const ok = await smoke("abc-camel-bots-r1");
+  assert.equal(ok?.state, "ok", JSON.stringify(ok));
+  const prompt = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST").at(-1)!;
+  assert.match(prompt.body.text, /automated health check/);
+  assert.deepEqual(prompt.body.metadata, { bot: BOT, smoke: "1" });
+  assert.equal((await env.turnRows()).length, 0);
+  assert.deepEqual((await smokeState(a.db, "abc-camel-bots-r1")).state, "ok");
+  assert.deepEqual(await smokeState(a.db, "never-ran"), { state: "none" });
+  // Once per release: another node of it runs none.
+  assert.equal(await smoke("abc-camel-bots-r1"), null);
+
+  // The run failing on camelRun (its result an error, as 2026-10-15's were): failed, with camelRun's words, and the
+  // watcher's critical `smoke` finding until a later smoke of that release passes.
+  camelRun.state.script = async () => ({ error: "This end user is out of credit: \"default\" has no free allowance", code: "failed" });
+  const failed = await smoke("abc-camel-bots-r2");
+  assert.equal(failed?.state, "failed");
+  assert.match(failed!.agent!.error!, /out of credit/);
+  assert.equal(failed!.ai!.ok, true);
+  const findings = await detect(a.db);
+  const found = findings.find(finding => finding.check === "smoke");
+  assert.deepEqual([found?.key, found?.severity], ["smoke:abc-camel-bots-r2", "critical"]);
+  assert.match(found!.summary, /post-deploy smoke failed on @support \(agent turn: This end user is out of credit/);
+  // ctx.ai failing alone fails it too.
+  camelRun.state.script = async turn => { await turn.say("OK"); return { reply: "OK", costUsd: 0.001 }; };
+  camelRun.state.runReply = () => ({ status: "failed", text: "", error: { code: "runtime_error", message: "no" } });
+  assert.equal((await smoke("abc-camel-bots-r3"))?.state, "failed");
+  camelRun.state.runReply = undefined;
+
+  // Agent turns failing before they ran, across bots: 5 of 6 in 30 minutes.
+  for (let i = 0; i < 6; i++) {
+    await a.db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, ended_at) values ($1, $2, 'support', 'k', 'agent', 'delivered', 0.25, $3, now())`,
+      [`tsmoke${i}`, i % 2 ? BOT : "other", JSON.stringify(i ? { phase: "error", text: "", error: { code: "failed", message: "The agent could not run this turn" } } : { phase: "done", text: "hi" })]);
+  }
+  const turns = (await detect(a.db)).find(finding => finding.check === "agent_turns");
+  assert.deepEqual([turns?.severity, turns?.detail], ["critical", { failed: 5, turns: 6, bots: 2, windowMin: 30 }]);
 });
 
 test("the tool endpoint: only this bot's agents, in this tenant, for its owner, its released tools, while not paused", { skip, timeout: 120_000 }, async () => {
