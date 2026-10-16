@@ -21,7 +21,10 @@ declare module "camel-bots" {
     at: number;
   }
 
-  /** A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. */
+  /**
+   * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. Messages by bots
+   * (other camel bots too) and webhooks never arrive.
+   */
   export interface MessageEvent extends EventBase {
     kind: "message";
     message: {
