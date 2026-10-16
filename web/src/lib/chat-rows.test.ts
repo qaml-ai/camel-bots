@@ -212,5 +212,11 @@ describe("a turn that ended on its steps", () => {
     expect(texts({ ...cut, parts: [...cut.parts, text("x", "Done.")] })).toEqual(["Done."]);
     expect(texts({ ...cut, stopReason: "aborted" })).toEqual([]);
     expect(texts({ ...cut, parts: [tool("t2", "bot__publish_bot", { bot: "b1" }, { state: "input_required", input: input("approval", { tool: "bot__publish_bot" }) })] })).toEqual([]);
+    // A card called beside another step (request_install with list_bots): waiting on the card, or closed by a new message.
+    const install = tool("t3", "bot__request_install", { bot: "b1" }, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1/add?request=r1" }) });
+    expect(texts({ ...cut, parts: [install, tool("t4", "bot__list_bots")] })).toEqual([]);
+    expect(texts({ ...cut, parts: [{ ...install, state: "error", input: undefined }, tool("t4", "bot__list_bots")] })).toEqual([]);
+    // A card answered earlier in the turn, then steps after its words: those steps were cut short.
+    expect(texts({ ...cut, parts: [install, text("y", "Added. Now the code."), tool("t5", "bot__check", { bot: "b1" })] })).toContain(CUT_SHORT);
   });
 });

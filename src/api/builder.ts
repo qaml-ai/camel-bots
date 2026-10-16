@@ -432,7 +432,8 @@ export class Builder {
    * messages waiting for them (each taken once: claimTeamMessages), then problems with their bots they may not know
    * about (appNews), then what they tried in their bots' test channels (previewNews). `team` is what was taken, for
    * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
-   * waiting).
+   * waiting). The web chat shows the person's message from camelRun's history, blocks and all: a new block's tag goes in
+   * web/src/lib/preview-news.ts too, or the person sees it.
    */
   async lead(owner: string, text = ""): Promise<{ text: string | null; team: TeamMessage[] }> {
     let team: TeamMessage[] = [];

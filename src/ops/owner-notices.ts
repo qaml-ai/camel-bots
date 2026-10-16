@@ -605,7 +605,7 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
   if (problem.kind === "app_not_in_server" && problem.appName) {
     return `@${problem.botName}: live, but its app, ${name(problem.appName)}, isn't in ${someServers(problem.servers.map(name))}, the server${problem.servers.length > 1 ? "s" : ""} of its channels, so it answers nobody there. Tell them in one line, with its page, where Add to server adds the app in one click: ${new URL(`/bots/${problem.bot}`, publicUrl)}`;
   }
-  return `@${problem.botName}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`;
+  return `@${problem.botName}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`;
 }
 
 /** Lines one `<app-news>` block holds at most; the rest wait for a later message. */
@@ -655,7 +655,9 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
   if (!lines.length) return null;
   return [
     "<app-news>",
-    "camel bots found these problems with the person's bots. They may not know yet (a DM or email doesn't reach everyone). Tell them first, briefly, with the fix (your tools for it are named), then answer their message:",
+    // A card waits for the person and ends the turn until they answer: called first, it took the place of their message
+    // (a new bot's first ask went unanswered for an older bot's Add to Discord card).
+    "camel bots found these problems with the person's bots. They may not know yet (a DM or email doesn't reach everyone). Tell them briefly, with the fix (your tools for it are named), and still do what their message asks: a card that waits for them (request_install) comes only once their message is answered, last:",
     ...lines,
     "</app-news>",
   ].join("\n");

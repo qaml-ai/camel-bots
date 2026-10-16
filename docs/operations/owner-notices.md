@@ -107,7 +107,8 @@ when they next write to it (web, DM or the ChatGPT app): `appNews` leads their n
 naming each problem that lasted 10 minutes and that it wasn't told of yet: an own app running one of their bots whose
 token Discord refused (each token once), or that was deleted on Discord, a channel a bot can't view, and a bot live for
 an hour with nowhere to answer (`unplaced:<bot>`: it calls request_install, or, for an own app missing from the server,
-links the bot's page). Each is told once (`builder_app_news`, by key). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
+links the bot's page). Their message is answered first: request_install's card waits for them, so it comes last. Each is
+told once (`builder_app_news`, by key). The web chat never shows the block (web/src/lib/preview-news.ts). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
 channels' reach).
 
 ## Sending is on by default

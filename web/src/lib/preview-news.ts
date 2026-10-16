@@ -1,12 +1,16 @@
 /**
- * What the server puts before the person's own words in their message to camel-builder: the camel team's messages to
- * them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), then what they tried in their bots' test
- * channels since their last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts). The chat shows the
- * team's messages as the team's, before the person's words, and the news folded away under them. After their words, the
- * files they attached (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
+ * What the server puts before the person's own words in their message to camel-builder (src/api/builder.ts `lead`): the
+ * camel team's messages to them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), problems with their
+ * bots (`<app-news>…</app-news>`, src/ops/owner-notices.ts), what they tried in their bots' test channels since their
+ * last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts), and their bots whose saved code isn't live
+ * (`<unpublished>…</unpublished>`). The chat shows the team's messages as the team's, before the person's words, and
+ * the news folded away under them; the rest is camel-builder's alone, never shown. After their words, the files they
+ * attached (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
  */
 import { splitAttached } from "@shared/attached";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
+/** Blocks for camel-builder alone (the person's own words can't hold one: the server breaks theirs, `ownWords`). */
+const HIDDEN = /^<(app-news|unpublished)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
 
@@ -19,15 +23,28 @@ export interface TeamNote {
 export function splitPreviewNews(message: string): { team: TeamNote[]; news: string | null; text: string; files: Array<{ path: string; name: string; contentType: string }> } {
   const { text, files } = splitAttached(message);
   const team: TeamNote[] = [];
+  let news: string | null = null;
   let rest = text;
-  for (let match = TEAM.exec(rest); match; match = TEAM.exec(rest)) {
-    const note = teamNote(match[1], match[2]);
-    if (!note) break;
-    team.push(note);
-    rest = rest.slice(match[0].length);
+  // The server's blocks, each at the very front in turn, whatever their order.
+  for (;;) {
+    const teamBlock: RegExpExecArray | null = TEAM.exec(rest);
+    const note = teamBlock && teamNote(teamBlock[1], teamBlock[2]);
+    if (teamBlock && note) {
+      team.push(note);
+      rest = rest.slice(teamBlock[0].length);
+      continue;
+    }
+    const newsBlock: RegExpExecArray | null = news === null ? NEWS.exec(rest) : null;
+    if (newsBlock) {
+      news = newsBlock[1];
+      rest = rest.slice(newsBlock[0].length);
+      continue;
+    }
+    const hidden: RegExpExecArray | null = HIDDEN.exec(rest);
+    if (!hidden) break;
+    rest = rest.slice(hidden[0].length);
   }
-  const match = NEWS.exec(rest);
-  return match ? { team, news: match[1], text: rest.slice(match[0].length), files } : { team, news: null, text: rest, files };
+  return { team, news, text: rest, files };
 }
 
 function teamNote(id: string, json: string): TeamNote | null {

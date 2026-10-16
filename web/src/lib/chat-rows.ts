@@ -218,9 +218,12 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
       work.parts.push(part);
       work.bot = nameOf(current);
     }
-    // Ended on its steps, with no answer after them (its time limit stopped it): said, with how to go on.
+    // Ended on its steps, with no answer after them (its time limit stopped it): said, with how to go on. Not when those
+    // steps hold a card: the turn waits on it (or a new message closed it), whatever step ran beside it (list_bots in
+    // the same step as request_install's card ends the message, and isn't a time limit).
     const last = message.parts.findLast((part) => part.type !== "reasoning");
-    const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !cardKind(last) && !isWorkerCall(last);
+    const steps = message.parts.slice(message.parts.findLastIndex((part) => part.type === "text") + 1);
+    const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !isWorkerCall(last) && !steps.some((part) => part.type === "tool" && cardKind(part));
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
     // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit, not in camelRun's words.
