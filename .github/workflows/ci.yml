@@ -49,6 +49,45 @@ jobs:
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+  camelrun:
+    # camel-bots against camelRun's real server (tests/camelrun-real.test.ts): qaml-ai/run at CAMELRUN_REF (a repository
+    # variable: the commit production's camelRun runs; main without it), its own server and Postgres schema, a fake
+    # model. The fakes miss what camelRun does that we didn't know to model (2026-10-15: qaml-ai/run#167).
+    needs: v8-exec
+    timeout-minutes: 20
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    services:
+      postgres:
+        image: ${{ github.ref == 'refs/heads/main' && contains(fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]'), 'self-hosted') && 'public.ecr.aws/docker/library/postgres:16-alpine' || 'postgres:16-alpine' }}
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["127.0.0.1::5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: qaml-ai/run, ref: "${{ vars.CAMELRUN_REF || 'main' }}", path: camelrun }
+      - uses: actions/download-artifact@v4
+        with: { name: v8-exec, path: sandbox/v8-exec/target/release }
+      - run: chmod +x sandbox/v8-exec/target/release/v8-exec
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: "package-lock.json\ncamelrun/package-lock.json" }
+      - name: Ensure SQLite development headers
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        run: |
+          if ! dpkg-query -W -f='${Status}' libsqlite3-dev 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update -q
+            sudo apt-get install -yq libsqlite3-dev
+          fi
+      - run: npm ci
+      - run: npm ci
+        working-directory: camelrun
+      - run: npm run build:native
+      - run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/camelrun-real.test.ts
+        env:
+          CAMELRUN_CHECKOUT: ${{ github.workspace }}/camelrun
+          REQUIRE_CAMELRUN: "1"
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
   v8-exec:
     # The sandbox for bot code (sandbox/v8-exec, vendored from qaml-ai/run), built as camelRun's CI builds it.
     timeout-minutes: 20

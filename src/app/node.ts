@@ -23,6 +23,7 @@ import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun } from "./camelrun.ts";
 import { EndUserCredits, disableEndUserCredits } from "./credits.ts";
+import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
@@ -159,6 +160,13 @@ export interface NodeConfig {
    * each (src/ops/read-tokens.ts).
    */
   ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  /**
+   * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
+   * tag without one), `delayMs` (10 s) after the first node
+   * of it starts, one real agent turn and ctx.ai call of the team's bot `bot` (SMOKE_BOT) on camelRun. Its result is at
+   * /healthz/smoke, which infra/ecs-deploy.sh waits for. Off without it, or without a release.
+   */
+  smoke?: { bot: string; delayMs?: number; release?: string };
   /**
    * What published bots do, for the team's dashboard (src/ops/profiler.ts): every 15 minutes on the node holding
    * `ops:profiler`, a model run per changed live bot on the node's camelRun key, under `monthlyUsd` (PROFILER_MONTHLY_USD,
@@ -372,6 +380,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
   });
   let accepting = true;
+  const smokeRelease = config.smoke?.release ?? config.issueReports?.release?.sha;
   const internal = async (request: Request, path: string): Promise<Response> => {
     if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
     const body = await request.json() as any;
@@ -536,6 +545,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
     if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
+    // The post-deploy smoke's state for a release (this node's by default): no error text, which the logs have.
+    if (path === "/healthz/smoke") {
+      const release = new URL(request.url).searchParams.get("release") || smokeRelease;
+      if (!config.smoke || !release) return json({ state: "off" });
+      return json({ release, ...await smokeState(db, release) });
+    }
     if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {
@@ -647,6 +662,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // `madeWith`: the made-with line this release adds; while a live node says another (or none: a release from before
   // it said), own apps get the line before (DiscordApps' #madeWithLine).
   await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways), madeWith: MADE_WITH_LINE }, config.node);
+  const smokeTimer = config.smoke && smokeRelease ? setTimeout(() => {
+    void runSmoke({ db, agents, ai, bot: config.smoke!.bot, release: smokeRelease, node: config.node })
+      .catch(error => console.error(JSON.stringify({ type: "smoke_error", error: (error as Error).message })));
+  }, config.smoke.delayMs ?? 10_000) : undefined;
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
@@ -716,6 +735,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   return {
     node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
+      clearTimeout(smokeTimer);
       const started = Date.now();
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
@@ -747,6 +767,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       if (ownsPool) await db.end();
     },
     async crash() {
+      clearTimeout(smokeTimer);
       stopTaking();
       turns!.crash();
       await builderDm?.crash();

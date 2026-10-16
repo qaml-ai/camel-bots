@@ -5,7 +5,7 @@ import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
-import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, creditRefused, type EndUserCredits } from "./credits.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -35,6 +35,9 @@ const FOLLOW_RETRY_MS = 60_000;
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
 export const dailyLimit = (usd: number) => `This bot has used today's AI budget ($${usd}); it resets at midnight UTC`;
+
+/** The post-deploy smoke's agent key (BotAgents.smoke): its own agent, apart from every key the bot uses. */
+export const SMOKE_KEY = "camel-smoke";
 
 /** Where a turn's answer streams in Discord (src/app/stream.ts). */
 export interface StreamTarget {
@@ -441,6 +444,43 @@ export class BotAgents {
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
+  }
+
+  /**
+   * The post-deploy smoke's agent turn (src/ops/smoke.ts): one real turn of `bot`'s first agent on camelRun, as `send`
+   * starts one (its agent, its owner as subject, the bot's bucket with end-user credits, a turn's spend limit), but on
+   * its own key (SMOKE_KEY) and never recorded as the bot's turn, so nothing is delivered to the bot or posted to
+   * Discord. Waits for its record to settle, up to `timeoutMs`: ok when it ended with a reply and no error.
+   */
+  async smoke(bot: string, timeoutMs = 120_000): Promise<{ ok: boolean; error?: string; code?: string; ms: number; costUsd: number }> {
+    const started = Date.now();
+    const { name, manifest } = await this.declared(bot, null).catch(async () => {
+      // A bot with several agents: its first.
+      const version = await this.options.versions.released(bot);
+      return pickAgent(version?.manifest ?? {}, Object.keys(version?.manifest?.agents ?? {})[0] ?? null);
+    });
+    const agentId = await this.agentFor(bot, name, SMOKE_KEY, manifest);
+    const id = `smoke_${randomBytes(12).toString("hex")}`;
+    try {
+      await this.camelRun.prompt(agentId, {
+        text: "This is an automated health check. Reply with the single word OK. Do not call any tools.", requestId: id,
+        spendLimit: { usd: 0.05 }, metadata: { bot, smoke: "1" }, ...(this.options.credits ? { bucket: botBucket(bot) } : {}),
+      });
+    } catch (error) {
+      const { status, code } = error as CamelRunError;
+      return { ok: false, error: `camelRun refused the prompt (${status ?? "no status"}${code ? ` ${code}` : ""}): ${(error as Error).message}`.slice(0, 300), ms: Date.now() - started, costUsd: 0 };
+    }
+    let record: RequestRecord | undefined;
+    while (Date.now() - started < timeoutMs) {
+      record = await this.camelRun.request(agentId, id, 10).catch(() => undefined);
+      if (record && record.state !== "running") break;
+    }
+    const result = record?.outcome?.result;
+    const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0);
+    const ms = Date.now() - started;
+    if (!record || record.state === "running") return { ok: false, error: `the turn did not end in ${Math.round(timeoutMs / 1000)} s`, ms, costUsd };
+    const error = record.outcome?.error ?? result?.error ?? (result?.reply?.trim() ? undefined : "it ended with no reply");
+    return error ? { ok: false, error: String(error).slice(0, 300), ...(result?.code ? { code: result.code } : {}), ms, costUsd } : { ok: true, ms, costUsd };
   }
 
   /**
