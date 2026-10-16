@@ -27,20 +27,20 @@ export function splitPreviewNews(message: string): { team: TeamNote[]; news: str
   let rest = text;
   // The server's blocks, each at the very front in turn, whatever their order.
   for (;;) {
-    const teamBlock = TEAM.exec(rest);
+    const teamBlock: RegExpExecArray | null = TEAM.exec(rest);
     const note = teamBlock && teamNote(teamBlock[1], teamBlock[2]);
     if (teamBlock && note) {
       team.push(note);
       rest = rest.slice(teamBlock[0].length);
       continue;
     }
-    const newsBlock = news === null ? NEWS.exec(rest) : null;
+    const newsBlock: RegExpExecArray | null = news === null ? NEWS.exec(rest) : null;
     if (newsBlock) {
       news = newsBlock[1];
       rest = rest.slice(newsBlock[0].length);
       continue;
     }
-    const hidden = HIDDEN.exec(rest);
+    const hidden: RegExpExecArray | null = HIDDEN.exec(rest);
     if (!hidden) break;
     rest = rest.slice(hidden[0].length);
   }
