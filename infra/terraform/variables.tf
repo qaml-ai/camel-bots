@@ -131,6 +131,7 @@ variable "app_env" {
     BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash"
     BUILDER_THINKING   = "high"
     END_USER_CREDITS   = "off"
+    SMOKE_BOT          = "b994232c8b6635fdf"
   }
 }
 
