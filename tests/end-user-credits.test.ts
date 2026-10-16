@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { EndUserCredits, STAGED_DEFAULT_USD, bucketOfAgent, disableEndUserCredits, refusedAtStart } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
+import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
 import { detect } from "../src/ops/watcher.ts";
 import { OwnerAllowlist } from "../src/app/staged.ts";
@@ -174,7 +175,8 @@ test("a node with END_USER_CREDITS=on: camel-builder's agent spends from the per
     await node.crash().catch(() => {});
     await Promise.all([discord.stop(), fake.close()]);
   });
-  // Configured as it started.
+  // Configured as it started (in the background).
+  await node.creditsConfigured;
   assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: 10_000_000, "*": 0 });
 
   const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
@@ -390,4 +392,49 @@ test("a turn camelRun refused as it came to start it, for its budget, is a budge
   }
   assert.equal((await detect(db)).filter(finding => finding.check === "agent_turns").length, 0);
   await db.query("delete from bot_agent_turns");
+});
+
+test("END_USER_CREDITS=on with camelRun down: the node's setup doesn't block, keeps trying with backoff, raises end_user_credits, and clears it once configured", async () => {
+  const fake = await fakeCamelRun();
+  after(() => fake.close());
+  await db.query("delete from ops_events where kind like 'end_user_credits%'");
+  const credits = new EndUserCredits({ db, camelRun: { url: fake.url, apiKey: fake.apiKey }, builderDailyUsd: 10, botDailyUsd: 1, triageDailyUsd: 10 });
+  fake.down("PUT", /^\/v1\/end-user-settings$/, 503);
+  const setup = await quiet(async () => {
+    const started = Date.now();
+    const setup = startCredits(credits, undefined, db, "node-down", 5);
+    // Returned at once: the node goes on serving.
+    assert.ok(Date.now() - started < 100);
+    for (let i = 0; i < 400; i++) {
+      const { rows } = await db.query("select count(*)::int as n from ops_events where kind = 'end_user_credits_unconfigured' and node = 'node-down'");
+      if (rows[0].n >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return setup;
+  });
+  const open = (await detect(db)).filter(finding => finding.check === "end_user_credits");
+  assert.deepEqual(open.map(finding => [finding.key, finding.severity]), [["end_user_credits:unconfigured", "critical"]]);
+  assert.deepEqual(open[0]!.detail!.nodes, ["node-down"]);
+  assert.equal(fake.credits.settings.enabled, false);
+
+  fake.heal();
+  await setup.done;
+  assert.equal(fake.credits.settings.enabled, true);
+  assert.equal((await detect(db)).filter(finding => finding.check === "end_user_credits").length, 0);
+
+  // Stopped (a node draining) while it waits: it gives up at once.
+  fake.down("PUT", /^\/v1\/end-user-settings$/, 503);
+  const stopped = await quiet(async () => {
+    const again = startCredits(credits, undefined, db, "node-stopped", 60_000);
+    for (let i = 0; i < 400; i++) {
+      const { rows } = await db.query("select count(*)::int as n from ops_events where kind = 'end_user_credits_unconfigured' and node = 'node-stopped'");
+      if (rows[0].n >= 1) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    again.stop();
+    return again;
+  });
+  await stopped.done;
+  fake.heal();
+  await db.query("delete from ops_events where kind like 'end_user_credits%'");
 });
