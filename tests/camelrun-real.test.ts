@@ -20,7 +20,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { CamelRun } from "../src/app/camelrun.ts";
+import { Agents } from "@camelai/run";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { runSmoke } from "../src/ops/smoke.ts";
 import type { MessageEvent } from "../src/types.ts";
@@ -143,8 +143,8 @@ test("a node with END_USER_CREDITS=on runs a bot's agent turn, its tool and ctx.
       // Run by hand below, once the bot is released.
       smoke: { bot: "support", release: "contract-camel-bots-r1", delayMs: 3_600_000 },
     });
-    const client = new CamelRun({ url: camelRun.url, apiKey: TOKEN });
-    const settings = await client.endUserSettings();
+    const endUsers = new Agents({ url: camelRun.url, apiKey: TOKEN }).endUsers;
+    const settings = await endUsers.settings();
     assert.deepEqual([settings.enabled, settings.allowances["bot:*"], settings.allowances["*"]], [true, 1_000_000, 0]);
 
     // The support agent, released, owned by ana.
@@ -180,7 +180,7 @@ test("a node with END_USER_CREDITS=on runs a bot's agent turn, its tool and ctx.
     assert.match((await ai.run(BOT, { prompt: "say hi" })).text, /shipped/);
 
     // Both were charged to ana's bucket for the bot, nothing to the "default" bucket (whose allowance is $0).
-    const ledger = await client.endUserLedger("ana", { limit: 50 });
+    const ledger = await endUsers.ledger("ana", { limit: 50 });
     const buckets = new Set(ledger.entries.filter(entry => entry.kind === "usage").map(entry => entry.bucket));
     assert.deepEqual([...buckets], [`bot:${BOT}`], JSON.stringify(ledger.entries));
     const usage = ledger.entries.filter(entry => entry.kind === "usage").map(entry => entry.metadata?.kind);
