@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { EndUserCredits, disableEndUserCredits } from "../src/app/credits.ts";
-import { CamelRun } from "../src/app/camelrun.ts";
+import { Agents } from "@camelai/run";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { captureBuilderSpend, creditBuilderSpent } from "../src/ops/spend.ts";
@@ -46,7 +46,7 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   assert.deepEqual(camelRun.endUser("rich").allowances, {});
 
   // END_USER_CREDITS=off: turned off once; a camelRun with it off already is not asked to change.
-  const fake = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey });
+  const fake = new Agents({ url: camelRun.url, apiKey: camelRun.apiKey }).endUsers;
   await disableEndUserCredits(fake);
   assert.equal(camelRun.credits.settings.enabled, false);
   const puts = () => camelRun.calls.filter(call => call.method === "PUT" && call.path === "/v1/end-user-settings").length;
@@ -224,8 +224,8 @@ test("a node with END_USER_CREDITS=on: camel-builder's agent spends from the per
   const set = await call("POST", "/ops/budget", { user: user.id, usd: 3, author: "test" }, ops);
   assert.equal(set.status, 200, JSON.stringify(set.body));
   assert.deepEqual([fake.endUser(user.id).allowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
-  // camelRun refusing it changes nothing here either.
-  fake.fail("PATCH", /^\/v1\/end-users\//, 503);
+  // camelRun refusing it changes nothing here either (down: the SDK retries a lone 503).
+  fake.down("PATCH", /^\/v1\/end-users\//, 503);
   const failed = await call("POST", "/ops/budget", { user: user.id, usd: 4, author: "test" }, ops);
   assert.equal(failed.status, 502);
   assert.equal(Number((await node.db.query("select ai_daily_usd from users where id = $1", [user.id])).rows[0].ai_daily_usd), 3);

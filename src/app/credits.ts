@@ -15,7 +15,8 @@
  * `off`, a node that starts turns the tenant's metering off if it was on: the rollback.
  */
 import type pg from "pg";
-import { CamelRun, type CamelRunConfig, type EndUser } from "./camelrun.ts";
+import { Agents, type EndUser, type EndUsers } from "@camelai/run";
+import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 
 export const BUILDER_BUCKET = "builder";
@@ -53,9 +54,11 @@ export interface CreditsOptions {
 export class EndUserCredits {
   readonly options: CreditsOptions;
   readonly camelRun: CamelRun;
+  readonly endUsers: EndUsers;
   constructor(options: CreditsOptions) {
     this.options = options;
     this.camelRun = new CamelRun(options.camelRun);
+    this.endUsers = new Agents(options.camelRun).endUsers;
   }
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
@@ -70,7 +73,7 @@ export class EndUserCredits {
    * Every node does it as it starts: the same settings again change nothing.
    */
   async configure(): Promise<void> {
-    await this.camelRun.configureEndUsers({ enabled: true, allowances: this.allowances() }, AbortSignal.timeout(15_000));
+    await this.endUsers.configure({ enabled: true, allowances: this.allowances() });
     const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
     for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
     console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length }));
@@ -78,7 +81,7 @@ export class EndUserCredits {
 
   /** A person's own daily AI allowance for each of their bots (`scripts/ops.ts budget`); null: everyone's again. */
   async setBotAllowance(owner: string, usd: number | null): Promise<void> {
-    await this.camelRun.updateEndUser(owner, { allowances: { "bot:*": usd === null ? null : microUsd(usd) } }, AbortSignal.timeout(15_000));
+    await this.endUsers.update(owner, { allowances: { "bot:*": usd === null ? null : microUsd(usd) } });
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
@@ -88,7 +91,7 @@ export class EndUserCredits {
 
   /** A page of a person's ledger, newest first. */
   ledger(owner: string, options: { limit?: number; before?: number } = {}) {
-    return this.camelRun.endUserLedger(owner, options, AbortSignal.timeout(15_000));
+    return this.endUsers.ledger(owner, options);
   }
 }
 
@@ -120,11 +123,11 @@ export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
  * END_USER_CREDITS=off: the tenant's metering turned off when it is on, the rollback of `on` (unset leaves it alone).
  * Allowances and people's own are kept for the next time. Never throws: a failure is logged.
  */
-export async function disableEndUserCredits(camelRun: CamelRun): Promise<void> {
+export async function disableEndUserCredits(endUsers: EndUsers): Promise<void> {
   try {
-    const settings = await camelRun.endUserSettings(AbortSignal.timeout(15_000));
+    const settings = await endUsers.settings();
     if (!settings.enabled) return;
-    await camelRun.configureEndUsers({ enabled: false }, AbortSignal.timeout(15_000));
+    await endUsers.configure({ enabled: false });
     console.log(JSON.stringify({ type: "end_user_credits_disabled" }));
   } catch (error) {
     // A camelRun without end-user credits (a test's fake, say): nothing to turn off.
