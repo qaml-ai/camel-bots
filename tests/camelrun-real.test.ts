@@ -149,6 +149,7 @@ test("a node with END_USER_CREDITS=on runs a bot's agent turn, its tool and ctx.
       smoke: { bot: "support", release: "contract-camel-bots-r1", delayMs: 3_600_000 },
     });
     const endUsers = new Agents({ url: camelRun.url, apiKey: TOKEN }).endUsers;
+    await node.creditsConfigured;
     const settings = await endUsers.settings();
     assert.deepEqual([settings.enabled, settings.allowances["bot:*"], settings.allowances["*"]], [true, 1_000_000, 0]);
 
