@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
 import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
@@ -176,19 +176,31 @@ export class Dispatcher {
    * A read of a preview's database (its test data), on its owner: the statement runs inside an event that is then
    * rolled back, so nothing it does is kept, with the store's own statement limits. Rows and values are capped.
    */
-  previewQuery(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult> {
+  async previewQuery(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult> {
+    const answer = await this.previewQueryAnswer(request, hops);
+    if ("error" in answer) throw new Error(answer.error);
+    return answer;
+  }
+
+  /**
+   * previewQuery's answer, the statement's own error (no such column, a syntax error) as data: on another node, it is
+   * the asker's mistake to show as such, not a failed forward (an HTTP 500 there).
+   */
+  previewQueryAnswer(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult | { error: string }> {
     return this.onOwner(request.store, hops, async () => {
       const database = await this.options.store.open(request.store);
       await database.beginEvent();
       try {
-        const rows = await database.sql.query(request.sql, request.params ?? []);
+        let rows: SqlRow[];
+        try { rows = await database.sql.query(request.sql, request.params ?? []); }
+        catch (error) { return { error: (error as Error).message }; }
         const columns = rows.length ? Object.keys(rows[0]) : [];
         const shown = rows.slice(0, PREVIEW_QUERY_LIMITS.rows).map(row => columns.map(column => shownValue(row[column])));
         return { columns, rows: shown, ...(rows.length > shown.length ? { more: rows.length - shown.length } : {}) };
       } finally {
         database.abortEvent();
       }
-    }, "/internal/preview-query", request, response => response.json() as Promise<PreviewQueryResult>);
+    }, "/internal/preview-query", request, response => response.json() as Promise<PreviewQueryResult | { error: string }>);
   }
 
   /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */
