@@ -62,6 +62,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   builder_tool: "product_signal",
   builder_turns: "product_signal",
   builder_refusals: "product_signal",
+  /** camel-builder's own mistakes: tool calls refused for what they asked (a 4xx: a preview it can't run, a tool it named wrong). */
+  builder_mistakes: "product_signal",
   /** At 95 servers (5 from Discord's cap), a platform_fault. */
   guild_count: "product_signal",
   /** At 9,000 users (1,000 from Discord's review line), a platform_fault. */
@@ -69,6 +71,12 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   silent_bot: "quiet",
   slow_drain: "quiet",
 });
+
+/**
+ * The most people's ids a windowed finding keeps (detail.people): who it was about, kept across the rounds of one
+ * opening (reconcile adds each round's to the last), so triage can count a day's distinct people across windows.
+ */
+const MAX_PEOPLE = 100;
 
 /** A finding's class: its own, else its check's; a check missing from CHECK_CLASS is a product_signal (never emailed alone). */
 export const classOf = (finding: Pick<Finding, "check" | "class">): FindingClass => finding.class ?? CHECK_CLASS[finding.check] ?? "product_signal";
@@ -100,6 +108,11 @@ export const THRESHOLDS = Object.freeze({
   inbox: { stale: 20, confirmMin: 5, attempts: 5 },
   /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
+  /**
+   * camel-builder's mistakes: tool calls refused for what they asked (a 4xx), at least `calls` in `windowMin`, and at
+   * least `rate` of the messages people sent it then (a mistake every fourth message is the builder, not one person).
+   */
+  builderMistakes: { windowMin: 60, calls: 5, rate: 0.25 },
   /** API 5xx: `count` in `windowMin`. */
   http5xx: { windowMin: 10, count: 5 },
   /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
@@ -493,15 +506,17 @@ async function inbox(db: Db): Promise<Finding[]> {
 async function builder(db: Db): Promise<Finding[]> {
   const { windowMin, errors, users, turnErrors } = THRESHOLDS.builder;
   const { rows } = await db.query(`
-    select subject as tool, count(*)::int as n, count(distinct detail->>'owner')::int as users, (array_agg(detail->>'error' order by id desc))[1] as example
+    select subject as tool, count(*)::int as n, count(distinct detail->>'owner')::int as users, (array_agg(detail->>'error' order by id desc))[1] as example,
+      (array_agg(distinct detail->>'owner') filter (where detail->>'owner' is not null))[1:${MAX_PEOPLE}] as people
     from ops_events where kind = 'builder_tool_error' and at > now() - make_interval(mins => $1)
-      -- A call the tool refused for what it asked (a 4xx: src/api/builder.ts recordToolErrors) is no fault of the tool's.
+      -- A call the tool refused for what it asked (a 4xx: src/api/builder.ts recordToolErrors) is no fault of the tool's: builder_mistakes.
       and not coalesce((detail->>'refused')::boolean, false)
     group by 1 having count(*) >= $2 and count(distinct detail->>'owner') >= $3`, [windowMin, errors, users]);
   const findings: Finding[] = rows.map(row => ({
     key: `builder_tool:${row.tool}`, check: "builder_tool", severity: "warn",
-    summary: `camel-builder tool ${row.tool}: ${row.n} errors for ${row.users} people in ${windowMin} min`, detail: { tool: row.tool, errors: row.n, users: row.users, example: row.example },
+    summary: `camel-builder tool ${row.tool}: ${row.n} errors for ${row.users} people in ${windowMin} min`, detail: { tool: row.tool, errors: row.n, users: row.users, people: row.people ?? [], example: row.example },
   }));
+  findings.push(...await builderMistakes(db));
   // Today's failed turns (UTC), the provider's refusals told apart: those are its safety filter, not our failures.
   const { rows: turns } = await db.query(`
     select e.subject, u.name, e.detail, e.at > now() - make_interval(mins => $1) as recent from ops_events e left join users u on u.id = e.subject
@@ -509,7 +524,7 @@ async function builder(db: Db): Promise<Finding[]> {
   const failed = turns.filter(row => row.recent && !turnRefused(row.detail));
   if (failed.length >= turnErrors) {
     const people = new Set(failed.map(row => row.subject)).size;
-    findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${failed.length} turns failed for ${people} people in ${windowMin} min`, detail: { failed: failed.length, users: people, example: failed[0].detail?.error ?? null } });
+    findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${failed.length} turns failed for ${people} people in ${windowMin} min`, detail: { failed: failed.length, users: people, people: [...new Set(failed.map(row => row.subject as string))].slice(0, MAX_PEOPLE), example: failed[0].detail?.error ?? null } });
   }
   // One per person and day, and only once; a product_signal, so the digest lists it and counts the day's blocked turns.
   const day = new Date().toISOString().slice(0, 10);
@@ -528,6 +543,34 @@ async function builder(db: Db): Promise<Finding[]> {
     });
   }
   return findings;
+}
+
+/**
+ * camel-builder's mistakes as a rate: the tool calls refused for what they asked (a 4xx the tool answered: a preview as
+ * Alex of a command that needs Manage Server, a schedule the bot never set, a tool or command it named wrong), against
+ * the messages people sent it in the same window. The builder_tool check leaves these out (#213): they are no fault of
+ * the tool's, but many of them are the builder's prompt or its tools' descriptions misleading it.
+ */
+async function builderMistakes(db: Db): Promise<Finding[]> {
+  const { windowMin, calls, rate } = THRESHOLDS.builderMistakes;
+  const { rows: [row] } = await db.query(`
+    select count(*) filter (where kind = 'builder_tool_error')::int as n, count(*) filter (where kind = 'builder_send')::int as sends,
+      count(distinct detail->>'owner') filter (where kind = 'builder_tool_error')::int as users,
+      (array_agg(distinct detail->>'owner') filter (where kind = 'builder_tool_error' and detail->>'owner' is not null))[1:${MAX_PEOPLE}] as people,
+      (array_agg(subject || ': ' || coalesce(detail->>'error', '') order by id desc) filter (where kind = 'builder_tool_error'))[1] as example
+    from ops_events where at > now() - make_interval(mins => $1)
+      and (kind = 'builder_send' or kind = 'builder_tool_error' and coalesce((detail->>'refused')::boolean, false))`, [windowMin]);
+  if (!row || row.n < calls || row.n < rate * row.sends) return [];
+  const { rows: tools } = await db.query(`
+    select subject as tool, count(*)::int as n from ops_events
+    where kind = 'builder_tool_error' and coalesce((detail->>'refused')::boolean, false) and at > now() - make_interval(mins => $1)
+    group by 1 order by 2 desc, 1 limit 5`, [windowMin]);
+  const share = row.sends ? Math.round(100 * row.n / row.sends) : 100;
+  return [{
+    key: "builder_mistakes", check: "builder_mistakes", severity: "warn",
+    summary: `camel-builder: ${row.n} tool calls refused for what they asked, for ${row.users} people, against ${row.sends} messages in ${windowMin} min (${share}%; most: ${tools.map(entry => `${entry.tool} ${entry.n}`).join(", ")})`,
+    detail: { calls: row.n, sends: row.sends, percent: share, users: row.users, people: row.people ?? [], tools: Object.fromEntries(tools.map(entry => [entry.tool, entry.n])), example: row.example },
+  }];
 }
 
 /** Whether a builder_turn_error event is the provider refusing the turn (flagged when recorded; older ones by their error). */
@@ -755,7 +798,12 @@ export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS
           returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail])
       : await db.query(`
           insert into ops_findings (key, "check", severity, class, summary, detail, notify_after) values ($1, $2, $3, $4, $5, $6, now() + $7 * interval '1 millisecond')
-          on conflict (key) where resolved_at is null do update set last_seen_at = now(), summary = excluded.summary, detail = excluded.detail,
+          on conflict (key) where resolved_at is null do update set last_seen_at = now(), summary = excluded.summary,
+            -- Who a windowed finding was about (detail.people): every round's of this opening, not only the last window's.
+            detail = case when jsonb_typeof(ops_findings.detail->'people') = 'array' and jsonb_typeof(excluded.detail->'people') = 'array'
+              then excluded.detail || jsonb_build_object('people', (select coalesce(jsonb_agg(p), '[]') from (select p from (
+                select jsonb_array_elements(excluded.detail->'people') as p union select jsonb_array_elements(ops_findings.detail->'people')) u limit ${MAX_PEOPLE}) l))
+              else excluded.detail end,
             severity = case when excluded.severity = 'critical' then 'critical' else ops_findings.severity end,
             class = case when excluded.class = 'platform_fault' then 'platform_fault' else ops_findings.class end
           returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail, notifyAfter]);
@@ -815,7 +863,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
-    case "builder_tool": case "builder_turns": case "http_5xx": return "scripts/ops.ts errors --since 24h";
+    case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }

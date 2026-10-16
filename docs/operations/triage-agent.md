@@ -15,11 +15,11 @@ GitHub, and every write is recorded as what it would have been) until `TRIAGE_WR
 | Part | Where | What it does |
 |---|---|---|
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
-| GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called. |
+| GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called, and, with a token of its own for Pull requests read, its merged pull requests (to link issues to their fixes). |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
 | AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071, 075, 076 and 078: triage, problems, alarms, status, alarm history, status checks, live, people) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state`, `triage_report_drafts` (migrations/067 to 071, 075, 076, 078 and 085: triage, problems, alarms, status, alarm history, status checks, live, people, report drafts) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make; draft replies to people's reports; the pull request that last named each issue. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -60,16 +60,30 @@ gives it with each row (`problem`), so the agent never invents one.
   **only past its own line** (below); a **user's fault only past a line**: 3 distinct bots affected, or one occurrence open 24 hours
   (`TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`). Below it the occurrences are recorded, and the agent writes
   each owner a **draft reply** (`draft_reply`), kept in our table for the team to read and send themselves: never
-  sent by anything here, never in GitHub. **Not** for the faults owner notices tell the owner of already
-  (docs/operations/owner-notices.md: an own app's token refused, deleted, off or offline; the moderation breaker;
-  Missing Permissions; a channel its app can't view; `OWNER_TOLD`): `next` says `nothing: … owner notices tell each
-  owner`, and `draft_reply` refuses (until 2026-10-15 the team was handed 12 drafts of what had been sent).
+  sent by anything here, never in GitHub.
+- **Never filed** (`notFiled` in src/ops/triage.ts), at any count: kept in the record, `scripts/ops.ts triage`, the
+  digest and the dashboard only.
+  - **The faults owner notices tell the owner of already** (docs/operations/owner-notices.md: an own app's token
+    refused, deleted, off or offline; the moderation breaker; Missing Permissions; a channel its app can't view;
+    `OWNER_TOLD`): an issue only repeated what each owner was told, and nobody on the team could act on it (#194, #197,
+    #202). No draft either: `draft_reply` refuses (until 2026-10-15 the team was handed 12 drafts of what had been
+    sent). `next` says `nothing: not filed on GitHub (owners are told directly by notices; …)`.
+  - **Abuse and safety signals** (`SAFETY`): a moderation breaker tripped (a user's app or the shared one) and the
+    model provider blocking someone's requests (`builder_refusals`). With the bots the profiler flagged for a look
+    (`bot_insights` risk `review`: its reasons, never its AI-written summary), they are the digest's **Abuse and
+    safety** section and `scripts/ops.ts triage`'s, the team's own left out. Who is trying to misuse the product is
+    not for an issue tracker.
+  - An issue filed for one before this rule (2026-10-15) gets `next: close_issue with the note "owners are told
+    directly by notices; tracked in scripts/ops.ts triage"`; the tick asks a run for it, `close_issue` takes it with
+    its occurrences still open, and it is never reopened. `upsert_issue` and `comment_issue` refuse them.
 - **Product signals** (`funnel_drop`, `builder_refusals`, `builder_tool:<tool>`, `builder_budget`, …) are windowed
   checks: one new user who built nothing in their first 90 minutes, one person's blocked request, a tool failing for
   two people for half an hour. Each clears within the hour, so with the first rules every new one opened, closed and
   reopened the issue (`funnel_drop` closed 3 and reopened 3 times in the dry run's first 30 hours). Now:
   - **The line**: 3 distinct people or bots had it in 24 hours (`TRIAGE_SIGNAL_PEOPLE`; a finding that counts several
-    people, like a tool failing for two, counts as that many), or one occurrence lasted 3 hours
+    people, like a tool failing for two, counts as that many; one that names them, `detail.people` of the builder
+    checks, counts each person of the day's windows once: `builder_tool:add_channel` failed 66 times for 4 people on
+    2026-10-15, two at a time, and stayed below the line counted window by window), or one occurrence lasted 3 hours
     (`TRIAGE_SIGNAL_HOURS`). Three is the user fault's number: one or two people is anecdote, three in a day is a
     pattern worth Miguel's time. Three hours is six of the builder checks' 30-minute windows in a row, while a funnel
     drop can't last past its 60-minute window: something that persistent is not one person's bad moment.
@@ -88,7 +102,11 @@ gives it with each row (`problem`), so the agent never invents one.
     within the hour (#200 was renamed 25 times on 2026-10-15; each one more drop started a run for a comment the
     six-hour rule then refused). The list under the text says how many; only a warn turned critical is news.
   - **Labels**: `funnel` for the sign-up funnel's checks (funnel_drop, signups_quiet), `product-signal` for the rest
-    (camel-builder's errors and refusals, Discord's lines). Until 2026-10-15 every product signal was `funnel`.
+    (camel-builder's errors and mistakes, Discord's lines). Until 2026-10-15 every product signal was `funnel`.
+  - **`builder_mistakes`**: camel-builder's tool calls refused for what they asked (the 4xx `builder_tool` leaves out
+    since #213: a preview it can't run, a tool or command named wrong), as a rate: 5 in an hour and a quarter of the
+    messages people sent it then (docs/operations/observability.md). Filed like the others.
+  - **funnel_drop's line stays at 50%** (`TRIAGE_FUNNEL_DROP_PERCENT`), confirmed 2026-10-15.
   - Platform faults keep their rules: an issue at once, closed after an hour of OK.
 - **Lifecycle**: an issue closes only once every occurrence has been resolved for an hour (a product signal: 24 hours). A problem back within 14
   days reopens the same issue, which then says "Recurred N times"; later than that it is a new issue that names the
@@ -101,11 +119,26 @@ gives it with each row (`problem`), so the agent never invents one.
   nothing of bugs, and none of a week's 16 bug reports was filed). Help requests are never issues: the digest lists
   those with no reply. A theme or report just opened gets its look at the code in the same run (#247, a request for
   what #117 shipped, stayed open five hours).
+- **Draft replies to people's reports.** A report (Get help, feedback or a bug report) of the last 7 days with no reply
+  from the team an hour after it came (the team's own left out; on 2026-10-15 none of 36 had one) gets one draft
+  reply: `list_problems` lists them (`reports_awaiting_reply`), the tick asks a run for new ones
+  (`reports_needing_a_draft_reply`), and `draft_report_reply` keeps it in `triage_report_drafts`: two to four plain
+  sentences, factual, no promises or dates, no code, cleaned like any text. **Never sent by anything here.** The
+  digest's Needs a human shows each draft under its report, and `scripts/ops.ts triage` lists them in full; a person
+  sends one as it is with `scripts/ops.ts reply <report> --draft` (once: the draft records who sent it, when, and the
+  message), or writes their own with `scripts/ops.ts reply <report> "<text>"`, which leaves the draft unsent.
+- **Issues linked to the pull requests that fix them.** Each tick (live, not while the breaker is open) reads the pull
+  requests merged since the last read (`triage_state.pulls_read_at`; the first read looks back 14 days), with an
+  installation token asked for Pull requests read alone, and links each one that names a triage issue (`Refs #n`,
+  `Fixes #n`, `qaml-ai/camel-bots#n`, or `#n` anywhere in its title or text) to it (`linked_pr`, `triage_pr_linked`
+  in the log). A link newer than the issue's last look at the code makes that look due again, first in line:
+  `next: set_status: pull request #n, merged, names its issue: …` for a theme or report and for a problem's open
+  issue alike, so a status read before the fix (#204's `unknown`) is read again. One look per link.
 
 **What it can write**, and what code decides whatever the model asks:
 
-- `upsert_issue`, `comment_issue`, `label_issue`, `close_issue` on the configured repository; `draft_reply` into our
-  table; `send_digest` to the team's address. There is no tool that reaches a user, another repository, a pull request
+- `upsert_issue`, `comment_issue`, `label_issue`, `close_issue` on the configured repository; `draft_reply`,
+  `draft_report_reply` and `draft_requester_note` into our tables; `send_digest` to the team's address. There is no tool that reaches a user, another repository, a pull request
   or code.
 - **One issue per problem.** The key must be a problem the watcher has now (or had in the last 14 days), or
   `feature:<slug>` / `report:<slug>`. The issue's text carries `<!-- triage:key=… -->`; a record that was lost is found
@@ -162,7 +195,7 @@ left; the write tools hold to it whatever the model asks. Each change it sees is
 |---|---|---|
 | `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. |
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
-| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds **Needs a human** (people's reports of the last 7 days with no reply from the team, an hour old or more, oldest first with their ids for `scripts/ops.ts reply`; each critical problem open; drafts and requester notes waiting), what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
+| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds **Needs a human** (people's reports of the last 7 days with no reply from the team, an hour old or more, oldest first with their ids for `scripts/ops.ts reply`, each with its draft reply if it has one; each critical problem open; drafts and requester notes waiting), **Abuse and safety** when there is any (moderation breakers and provider refusals of the last 24 hours, bots the profiler flagged; never on GitHub), what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
@@ -356,7 +389,7 @@ The app keeps the read token in memory while it has over 15 minutes left, shares
 that arrive together, and makes at most 12 new ones an hour: past that it refuses for good (a 403, which camelRun does
 not retry), counting only tokens GitHub gave. It answers within 4 seconds or says 503 (camelRun gives an attempt 5
 and asks again). It logs each answer as `triage_github_token` (who asked, whether a new one was made, when it ends; never
-the token). It is not the token the app writes issues with: that one is asked for Issues only.
+the token). It is not the token the app writes issues with: that one is asked for Issues only (and the tick's for merged pull requests, for Pull requests read only).
 
 **What the agent can read**: files, commits and pull requests (titles, text, diffs, review comments) of
 qaml-ai/camel-bots, and code search over its default branch. **What it cannot**: anything else
@@ -574,13 +607,17 @@ planned" tells the agent never to reopen it.
   allow now;
 - **open occurrences of users' faults**, with the bot, its owner and whether a draft reply is stored, then each
   **draft** in full. A draft is the agent's suggestion for a human to send or not; it holds bot names and no secrets;
+- **reports with no reply from the team** after an hour, and each one's **draft reply** in full: send one as it is
+  with `scripts/ops.ts reply <report> --draft`;
+- **abuse and safety**: moderation breakers and provider refusals of the last 24 hours, and the bots flagged for a
+  look (ops only: never on GitHub);
 - each write with its outcome: `done`, `dry`, `refused` (with the rule) or `failed` (GitHub's answer). An `update`
   with no run is the tick's edit in place.
 
-The same rows are in `triage_writes`, `triage_issues` and `triage_occurrences`; a write's `detail` holds the title,
+The same rows are in `triage_writes`, `triage_issues`, `triage_occurrences` and `triage_report_drafts`; a write's `detail` holds the title,
 text and labels as they were or would have been written.
 
-Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text),
+Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text), `triage_pr_linked`, `triage_pulls_failed`,
 `triage_alarm_poll` (the first read, then each change), `triage_alarm_poll_failed`, `triage_breaker`,
 `triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
 

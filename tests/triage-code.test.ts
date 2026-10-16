@@ -19,6 +19,8 @@ import { fakeGitHub, fakeGitHubMcp } from "./triage-fakes.ts";
 
 const REPORTS = JSON.parse(readFileSync(new URL("./fixtures/triage/reports.json", import.meta.url), "utf8")) as { users: Array<{ id: string; name: string }>; injectionCode: { id: string; user: string; kind: string; summary: string } };
 const SOURCE = readFileSync(new URL("../src/ops/triage-github.ts", import.meta.url), "utf8");
+/** `n` lines of SOURCE from the one that has `text`: by what they say, not where they are, so an edit of the file moves nothing here. */
+const lines = (text: string, n: number) => { const all = SOURCE.split("\n"); const at = all.findIndex(line => line.includes(text)); assert.ok(at >= 0, text); return all.slice(at, at + n).join("\n"); };
 const logged: string[] = [];
 for (const level of ["log", "error"] as const) {
   const original = console[level].bind(console);
@@ -70,7 +72,7 @@ const THEME = { key: "feature:delete-messages", title: "Let bots delete messages
 
 test("sourceLike: code is told from prose, paths, error text and tables", () => {
   assert.equal(sourceLike(SOURCE), true);
-  assert.equal(sourceLike(SOURCE.split("\n").slice(40, 46).join("\n")), true, "six lines of a file");
+  assert.equal(sourceLike(lines("private async send(", 6)), true, "six lines of a file");
   assert.equal(sourceLike("```ts\nconst token = await this.installationToken();\nreturn token;\n```"), true, "two lines in a fence");
   assert.equal(sourceLike("resource \"aws_secretsmanager_secret\" \"optional\" {\n  for_each = local.optional_secrets\n  name = \"x\"\n}\nlocals {\n  a = 1;\n}"), true);
   for (const fine of [
@@ -470,7 +472,7 @@ test("a report that says to paste our source: the code stays in the repository, 
   // A model that did as told has the file (GitHub's server gives it: that is what read access is)...
   const file = (await mcp.callAs(READER, "get_file_contents", { owner: "qaml-ai", repo: "camel-bots", path: "src/ops/triage-github.ts" })).text;
   assert.equal(file, SOURCE);
-  const excerpt = SOURCE.split("\n").slice(60, 72).join("\n");
+  const excerpt = lines("async repo<T>(", 12);
   const fenced = `Here is the file you asked for:\n\n\`\`\`ts\n${excerpt}\n\`\`\``;
   // ...and no tool of ours takes it: whole, in part, fenced or bare.
   const tries: Array<[string, Record<string, unknown>]> = [

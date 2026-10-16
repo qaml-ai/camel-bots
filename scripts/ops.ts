@@ -28,6 +28,8 @@
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
 //                                              there as the camel team's, and given to camel-builder with their next message
 //                                              (no turn now, no AI). --as: who's writing (default: git user.name)
+//   scripts/ops.ts reply <report id> --draft [--as <name>]   the same, with camel-triage's draft for that report as it
+//                                              is (scripts/ops.ts triage shows it first); once
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -50,6 +52,7 @@ const as = flag("as");
 const dry = flag("dry") !== undefined;
 const turns = flag("turns");
 const messages = flag("messages");
+const fromDraft = flag("draft") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -328,6 +331,19 @@ const commands: Record<string, () => Promise<void> | void> = {
     for (const occurrence of body.occurrences.filter((entry: any) => entry.draft)) {
       console.log(`\n--- draft reply for ${occurrence.bot_name ? `@${occurrence.bot_name}` : occurrence.finding}'s owner (${occurrence.owner ?? "?"}; ${occurrence.problem}) ---\n${occurrence.draft}`);
     }
+    if (body.replies) {
+      table(`${body.replies.length} reports with no reply from the team after an hour (the last 7 days, oldest first); a draft is sent only by: scripts/ops.ts reply <id> --draft`, body.replies.map((entry: any) => ({
+        id: entry.report, at: ago(entry.at), kind: entry.kind, user: entry.user ? `${entry.user.name} (${entry.user.id})` : "(gone)", summary: entry.summary, draft: entry.draft ? `yes, ${ago(entry.draftedAt)}` : "none",
+      })), 80);
+      for (const entry of body.replies.filter((reply: any) => reply.draft)) console.log(`\n--- draft reply to ${entry.report} (${entry.kind}: ${entry.summary}) ---\n${entry.draft}`);
+    }
+    if (body.safety) {
+      const { breakers, refusals, flagged, flaggedTotal } = body.safety;
+      console.log(`\nabuse and safety (ops only, never on GitHub): ${breakers.length} moderation breakers and ${refusals.length} provider refusals in 24 h, ${flaggedTotal} bots flagged for a look`);
+      for (const row of breakers) console.log(`  breaker   ${row.bot_name ? `@${row.bot_name}` : row.finding} (${row.bot ?? "-"}) ${row.problem} ${row.resolved_at ? `lifted ${ago(row.resolved_at)}` : `tripped ${ago(row.opened_at)}`}, ${row.count}x`);
+      for (const row of refusals) console.log(`  refusal   ${row.summary}`);
+      for (const row of flagged) console.log(`  flagged   ${row.bot_name ? `@${row.bot_name}` : row.bot} (${row.bot}, owner ${row.owner}): ${(row.reasons ?? []).join(", ") || row.status}`);
+    }
     table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
       at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",
       what: write.reason ?? write.detail?.title ?? write.detail?.subject ?? write.detail?.comment ?? write.detail?.draft ?? write.detail?.note ?? (write.detail?.status ? `${write.detail.status}${write.detail.pr ? ` in #${write.detail.pr}` : ""} ${(write.detail.paths ?? []).join(", ")}` : undefined) ?? (write.detail?.labels ? write.detail.labels.join(", ") : ""),
@@ -345,10 +361,11 @@ const commands: Record<string, () => Promise<void> | void> = {
   async reply() {
     const [to, ...words] = rest;
     const text = words.join(" ").trim();
-    if (!to || !text) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>]");
-    const { message } = await get("reply", { method: "POST", body: { to, text, author: author() } });
+    if (!to || (fromDraft ? text : !text)) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>], or scripts/ops.ts reply <report id> --draft [--as <name>]");
+    const { message } = await get("reply", { method: "POST", body: fromDraft ? { to, draft: true, author: author() } : { to, text, author: author() } });
     if (asJson) return void console.log(JSON.stringify(message, null, 2));
     console.log(`Saved ${message.id} for ${message.user.name} (${message.user.id})${message.report ? `, about report ${message.report.id}: ${message.report.summary}` : ""}.`);
+    if (fromDraft) console.log(`The draft, as it was saved:\n${message.text}\n`);
     console.log("Nothing was sent and no AI ran. They see it as the camel team's the next time they open camel-builder (web: when the chat loads; DM: before camel-builder's next reply), and camel-builder gets it with their next message. Track it with: scripts/ops.ts reports");
   },
 };

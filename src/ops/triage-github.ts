@@ -7,7 +7,8 @@ import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
  * repository with Issues write and Metadata read only (whatever else the installation was given), kept in this process's
  * memory until a minute before it expires, and never logged, stored or answered. Every call is under
  * `/repos/<owner>/<repo>` and one of ISSUE_PATHS: nothing here can reach another repository, or anything but issues,
- * their comments and labels.
+ * their comments and labels. Besides, read-only, the merged pull requests (mergedPulls), with a token of its own asked
+ * for Pull requests read alone: to link an issue to the pull request that names it.
  */
 export interface GitHubAppConfig {
   appId: string;
@@ -36,6 +37,9 @@ export class GitHubError extends Error {
   }
 }
 
+/** A merged pull request, as mergedPulls answers it: what it says (to find the issues it names), and when it merged. */
+export interface GitHubPull { number: number; title: string; body: string | null; merged_at: string }
+
 export interface GitHubIssue { number: number; state: "open" | "closed"; state_reason?: string | null; closed_at?: string | null; title: string; body?: string | null; html_url: string; labels: Array<string | { name?: string }>; pull_request?: unknown; updated_at?: string }
 
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -48,8 +52,8 @@ export class GitHubApp {
   private readonly key: KeyObject;
   private readonly owner: string;
   private readonly name: string;
-  private token?: { value: string; expiresAt: number };
-  private minting?: Promise<string>;
+  private tokens = new Map<"issues" | "pulls", { value: string; expiresAt: number }>();
+  private minting = new Map<"issues" | "pulls", Promise<string>>();
 
   /** Throws (without the key in the message) when the key is no private key, or the repository or ids are malformed. */
   constructor(config: GitHubAppConfig) {
@@ -89,22 +93,31 @@ export class GitHubApp {
     return new GitHubError(response.status, `GitHub answered ${response.status} to ${what}${message ? `: ${message.slice(0, 200)}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined);
   }
 
-  /** An installation token for the repository's issues: the one in memory, or a new one. */
-  private installationToken(): Promise<string> {
-    if (this.token && this.token.expiresAt - 60_000 > Date.now()) return Promise.resolve(this.token.value);
-    return this.minting ??= (async () => {
+  /**
+   * An installation token for the repository: for its issues (Issues write), or to read its pull requests (Pull
+   * requests read): the one in memory, or a new one.
+   */
+  private installationToken(kind: "issues" | "pulls" = "issues"): Promise<string> {
+    const kept = this.tokens.get(kind);
+    if (kept && kept.expiresAt - 60_000 > Date.now()) return Promise.resolve(kept.value);
+    const going = this.minting.get(kind);
+    if (going) return going;
+    const minting = (async () => {
       const now = Math.floor(Date.now() / 1000);
       // The App's own JWT (RS256), good for nine minutes, backdated a minute for clock drift, as GitHub asks.
       const unsigned = `${b64(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64(JSON.stringify({ iat: now - 60, exp: now + 540, iss: this.config.appId }))}`;
       const jwt = `${unsigned}.${b64(createSign("RSA-SHA256").update(unsigned).sign(this.key))}`;
-      const response = await this.send("POST", `/app/installations/${this.config.installationId}/access_tokens`, jwt, { repositories: [this.name], permissions: { issues: "write", metadata: "read" } });
+      const permissions = kind === "issues" ? { issues: "write", metadata: "read" } : { pull_requests: "read", metadata: "read" };
+      const response = await this.send("POST", `/app/installations/${this.config.installationId}/access_tokens`, jwt, { repositories: [this.name], permissions });
       if (!response.ok) throw await GitHubApp.failed(response, "the installation token request");
       const answer = await response.json() as { token?: unknown; expires_at?: unknown };
       const expiresAt = Date.parse(String(answer.expires_at));
       if (typeof answer.token !== "string" || !answer.token || !Number.isFinite(expiresAt)) throw new GitHubError(502, "GitHub's installation token answer had no token");
-      this.token = { value: answer.token, expiresAt };
+      this.tokens.set(kind, { value: answer.token, expiresAt });
       return answer.token;
-    })().finally(() => { this.minting = undefined; });
+    })().finally(() => { this.minting.delete(kind); });
+    this.minting.set(kind, minting);
+    return minting;
   }
 
   /**
@@ -136,11 +149,32 @@ export class GitHubApp {
     const what = `${method} ${path.split("?")[0]}`;
     for (let attempt = 0; ; attempt++) {
       const response = await this.send(method, `/repos/${this.owner}/${this.name}${path}`, await this.installationToken(), body);
-      if (response.status === 401 && attempt === 0) { this.token = undefined; continue; }
+      if (response.status === 401 && attempt === 0) { this.tokens.delete("issues"); continue; }
       if (options.gone && (response.status === 404 || response.status === 410)) return null;
       if (!response.ok) throw await GitHubApp.failed(response, what);
       return await response.json() as T;
     }
+  }
+
+  /**
+   * The repository's pull requests merged since `since`, the latest changed first: at most `pages` fifties of the
+   * closed ones, read until one changed before `since`. Read with a token asked for Pull requests read alone.
+   */
+  async mergedPulls(since: Date, pages = 2): Promise<GitHubPull[]> {
+    const found: GitHubPull[] = [];
+    for (let page = 1; page <= pages; page++) {
+      let batch: Array<GitHubPull & { merged_at: string | null; updated_at?: string }> = [];
+      for (let attempt = 0; ; attempt++) {
+        const response = await this.send("GET", `/repos/${this.owner}/${this.name}/pulls?state=closed&sort=updated&direction=desc&per_page=50&page=${page}`, await this.installationToken("pulls"));
+        if (response.status === 401 && attempt === 0) { this.tokens.delete("pulls"); continue; }
+        if (!response.ok) throw await GitHubApp.failed(response, "GET /pulls");
+        batch = await response.json() as typeof batch;
+        break;
+      }
+      for (const pull of batch) if (pull.merged_at && Date.parse(pull.merged_at) > since.getTime()) found.push({ number: pull.number, title: String(pull.title ?? ""), body: pull.body ?? null, merged_at: pull.merged_at });
+      if (batch.length < 50 || batch.some(pull => pull.updated_at && Date.parse(pull.updated_at) < since.getTime())) break;
+    }
+    return found;
   }
 
   /** The repository's issues labelled `label`, open and closed, changed since `since`: at most `pages` hundreds, pull requests left out. */
