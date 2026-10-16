@@ -454,7 +454,7 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   const before = camelRun.calls.length;
   assert.equal((await call(ana, "POST", "/api/builder/session")).body.agentId, agentId);
   assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`),
-    ["POST /v1/agents", `GET /v1/agents/${agentId}/mounts`, `PUT /v1/agents/${agentId}/mounts`, `POST /v1/agents/${agentId}/browser-tokens`]);
+    ["POST /v1/agents", `PATCH /v1/agents/${agentId}/configuration`, `GET /v1/agents/${agentId}/mounts`, `PUT /v1/agents/${agentId}/mounts`, `POST /v1/agents/${agentId}/browser-tokens`]);
   assert.deepEqual(mountsOf(agentId)[0], ["/bot", counterVolume]);
 });
 
@@ -477,47 +477,26 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [counter.id])).rows[0].n, 0);
   assert.match((await tool("preview_transcript", { bot: "counter-bot", limit: 1 })).value.runs, /→ replied \(message \d+\): “answered: what's up\?” \(AI cost \$0\.02\)$/);
 
-  // The day's budget: what the builder's turns and the previews spent of it.
-  const agent = camelRun.agent(agentId)!;
-  agent.spendLimit = { usd: 10, spent: 1.5 };
+  // The day's budget: the person's "builder" bucket as camelRun counts it (their builder's turns and the previews' AI
+  // together), the previews' part from our own row.
+  const day = camelRun.endUser(USERS.ana.id);
+  day.spent.builder = 1_520_000;
   assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
-  // camelRun answering 503 while another of its nodes serves the agent: read again, so not a 500.
-  camelRun.fail("GET", new RegExp(`^/v1/agents/${agentId}$`), 503);
-  camelRun.fail("GET", new RegExp(`^/v1/agents/${agentId}$`), 503);
-  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
-  // Still busy after the retries: a 503 to try again.
-  camelRun.down("GET", new RegExp(`^/v1/agents/${agentId}$`));
+  // camelRun busy: a 503 to try again, not a server error.
+  camelRun.down("GET", /^\/v1\/end-users\//);
   const busy = await call(ana, "GET", "/api/builder/budget");
   assert.deepEqual([busy.status, busy.body.error.code], [503, "busy"]);
   camelRun.heal();
-  // Used up between them: a preview's AI is refused before camelRun runs anything, and so is the person's next message.
-  agent.spendLimit = { usd: 10, spent: 9.98 };
-  const asked = camelRun.runs.length;
+  // Used up between them: camelRun refuses a preview's AI at the line, in the daily limit's words, and the person's next
+  // message is refused before camelRun runs it.
+  day.spent.builder = 10_000_000;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
   assert.match(refused.outcome.error, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
-  assert.equal(camelRun.runs.length, asked);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
-  // A new day: the agent's own limit is what the day's previews left of the budget.
-  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [USERS.ana.id]);
-  await db.query("update builder_preview_spend set usd = 2 where owner = $1", [USERS.ana.id]);
-  assert.equal((await send(ana, CHAT_PATH, "a new day")).status, 200);
-  assert.deepEqual(agent.spendLimit, { usd: 8, spent: 0 });
-  // The limit set under a smaller budget ($5; a row from before the budget was kept has none) and used up, so camelRun
-  // refuses the agent's runs: once a deploy raised the budget, the next message sets it again, to what the day left.
-  await db.query("update builder_agents set spend_usd = null where owner = $1", [USERS.ana.id]);
-  agent.spendLimit = { usd: 3, spent: 3.24 };
-  assert.equal((await send(ana, CHAT_PATH, "raised")).status, 200);
-  assert.deepEqual(agent.spendLimit, { usd: 4.76, spent: 0 });
-  agent.spendLimit = { usd: 4.76, spent: 0.5 };
-  assert.equal((await send(ana, CHAT_PATH, "same budget")).status, 200);
-  assert.deepEqual(agent.spendLimit, { usd: 4.76, spent: 0.5 }, "set once per change");
-  assert.equal((await call(ana, "GET", "/api/builder/budget")).body.spentUsd, 5.74);
-  // Lowered, the same: the day's spend so far is kept.
-  await db.query("update builder_agents set spend_usd = 20 where owner = $1", [USERS.ana.id]);
-  agent.spendLimit = { usd: 4.76, spent: 0.1 };
-  assert.equal((await send(ana, CHAT_PATH, "lowered")).status, 200);
-  assert.deepEqual(agent.spendLimit, { usd: 4.66, spent: 0 });
+  // The agent itself has no limit of its own: the bucket is the day.
+  assert.equal(camelRun.agent(agentId)!.spendLimit, undefined);
+  day.spent.builder = 0;
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });
 
@@ -525,7 +504,7 @@ test("a node started with BUILDER_THINKING revises the builder's definition, as 
   const definition = () => camelRun.definitions.get(definitionKey(publicUrl))!;
   // What a later process (a deploy with the variable changed) upserts when it first needs the definition.
   const started = (config: { thinking?: "low"; model?: string }) => new Builder({
-    db: null as never, auth: null as never, bots: null as never, publicUrl, ...config,
+    db: null as never, auth: null as never, bots: null as never, credits: null as never, publicUrl, ...config,
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   }).definitionId();
   const { revision } = definition();

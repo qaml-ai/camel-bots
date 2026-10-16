@@ -66,7 +66,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     const node = await createNode({
       node: name, database: pool(), dir: dirs.get(name)!, objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
-      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
       schedulerTickMs: 50,
     });
     nodes.push(node);
@@ -216,7 +216,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   const node = await createNode({
     node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
-    camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+    camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
     appGateways: { intervalMs: 50, identifyIntervalMs: 0 },
     web: { publicUrl: "https://bots.example.com", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters" },
     apps: { vault },

@@ -18,8 +18,9 @@
  *   Discord's side, so the gateway node sends OP 4 again for its calls there, and the new answers are forwarded.
  * - camelRun's webhooks (POST /webhooks/camelrun, any node, Standard Webhooks signatures): `voice.utterance` becomes a
  *   `speech` event for the bot, through the inbox (once per event id); `voice.session.ended` (empty, idle, budget,
- *   kicked…) sends the leave OP 4 and says why in the bot's logs. Without end-user credits, each utterance's cost goes
- *   on the bot's day (bot_ai_spend) and a bot past its budget is taken out.
+ *   kicked…) sends the leave OP 4 and says why in the bot's logs. camelRun's end-user credits keep the bot's day: the
+ *   session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. Each utterance's cost is
+ *   recorded on the bot's day (bot_ai_spend) for the dashboard.
  *
  * The voice token is passed to camelRun and never logged or stored here.
  */
@@ -30,7 +31,7 @@ import type { BotEvent, Snowflake, SpeechEvent } from "../types.ts";
 import { GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
 import { SAY_LIMITS } from "../runtime/run.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
-import { botCredit, type Credit } from "./credits.ts";
+import { botCredit } from "./credits.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 
 /** The REST calls voice makes with an app's client. */
@@ -38,9 +39,6 @@ type Rest = Pick<DiscordRest, "get" | "post">;
 
 /** One Discord connection a call can go out on: the shared app's shard for the server, or an own app's. */
 interface Link { botUserId: Snowflake; rest: Rest; command(op: number, d: unknown): boolean }
-
-/** A bot's AI budget as voice uses it (CamelRunAi.voiceWallet). */
-export interface VoiceWallet { credit?: Credit; left(): Promise<number>; record(usd: number): Promise<void>; used: string }
 
 export interface VoiceOptions {
   db: pg.Pool;
@@ -52,10 +50,6 @@ export interface VoiceOptions {
   directory: BotDirectory;
   /** A bot's Discord REST client: its own app's, or the shared app's. */
   restOf(bot: string): Promise<Rest>;
-  /** Its AI budget; under end-user credits `credit` says whose and which bucket. */
-  wallet(bot: string): Promise<VoiceWallet>;
-  /** Whether camelRun keeps the budgets (END_USER_CREDITS=on): the session then names the bot's bucket. */
-  credits: boolean;
   /** Writes a bot event durably and runs it (Inbox.accept); false when its key was written before. */
   accept(key: string, events: BotEvent[]): Promise<boolean>;
   /** camelRun's webhook endpoint secret (whsec_…), for `voice.*` events. */
@@ -153,12 +147,10 @@ export class VoiceCalls {
       throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
     }
     if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
-    const wallet = await this.#options.wallet(bot);
-    if (!wallet.credit && (await wallet.left()) <= 0) throw new HostError(wallet.used);
-    const credit = wallet.credit ?? await botCredit(this.#options.db, bot);
+    const credit = await botCredit(this.#options.db, bot);
     const app = profile.app ?? this.#options.sharedAppId;
     return await this.#toGateway(app, raw.guild_id, {
-      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, ...(this.#options.credits ? { bucket: credit.bucket } : {}), ...(speak ? { speak } : {}),
+      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
   }
 
@@ -175,7 +167,7 @@ export class VoiceCalls {
   /**
    * ctx.voice.say: speak `text` in the call the bot is in (in `guild`, or its only one), with camelRun's text-to-speech.
    * It returns once camelRun took it (it plays after what the bot is saying, or at once with `interrupt`). Billed per
-   * second spoken to the bot's day (or its bucket), like transcription.
+   * second spoken to the bot's day (its bucket), like transcription.
    */
   async say(bot: string, guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean } = {}): Promise<{ speechId: string }> {
     if (typeof text !== "string" || !text.trim()) throw new HostError("ctx.voice.say takes the text to speak");
@@ -183,8 +175,6 @@ export class VoiceCalls {
     if (options.voice !== undefined && (typeof options.voice !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/i.test(options.voice))) throw new HostError("voice is a voice's name (alloy, verse…)");
     const call = await this.#botCall(bot, guild);
     if (!call.speak) throw new HostError("The bot is muted in this call (it joined before it could speak): leave and join again to talk");
-    const wallet = await this.#options.wallet(bot);
-    if (!wallet.credit && (await wallet.left()) <= 0) throw new HostError(wallet.used);
     const body = { text, ...(options.voice ? { voice: options.voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) };
     try {
       // A 503 is the session moving between camelRun's nodes: once more, shortly after.
@@ -520,8 +510,8 @@ export class VoiceCalls {
   }
 
   /**
-   * An utterance: the bot's `speech` event, once per webhook event (the inbox's key), if the session is still its call.
-   * Without end-user credits its cost goes on the bot's day then (once), and a bot past its budget is taken out.
+   * An utterance: the bot's `speech` event, once per webhook event (the inbox's key), if the session is still its call;
+   * its cost then recorded on the bot's day for the dashboard (bot_ai_spend; camelRun's end-user credit keeps the budget).
    */
   async #utterance(id: string, data: Record<string, any>): Promise<void> {
     const { db } = this.#options;
@@ -533,18 +523,17 @@ export class VoiceCalls {
       at: Number(data.endedAt) || Date.now(), text, seconds: Number(data.seconds) || 0, language: typeof data.language === "string" ? data.language : null,
     };
     if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
-    const wallet = await this.#options.wallet(call.bot);
-    if (wallet.credit) return;
-    await wallet.record(Number(data.costUsd) || 0);
-    if ((await wallet.left()) > 0) return;
-    await this.#toGateway(call.app, call.guild, { op: "leave", bot: call.bot, app: call.app, guild: call.guild })
-      .then(() => this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED.budget}`))
-      .catch(error => console.error(JSON.stringify({ type: "voice_budget_leave_failed", bot: call.bot, error: (error as Error).message })));
+    const usd = Number(data.costUsd) || 0;
+    if (usd > 0) {
+      await db.query(`
+        insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+        on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [call.bot, usd]);
+    }
   }
 
   /**
-   * Something the bot said ended (done, interrupted, stopped): without end-user credits its cost goes on the bot's day
-   * once per event, and a bot past its budget is taken out of the call.
+   * Something the bot said ended (done, interrupted, stopped): its cost recorded on the bot's day for the dashboard, once
+   * per event (bot_ai_spend; camelRun's end-user credit keeps the budget, and ends the session once it is used).
    */
   async #speechEnded(id: string, data: Record<string, any>): Promise<void> {
     const { db } = this.#options;
@@ -552,16 +541,13 @@ export class VoiceCalls {
     const bot = call?.bot ?? (typeof data.metadata?.botId === "string" ? data.metadata.botId : null);
     log("voice_spoke", { bot, session: data.session, speech: data.speechId ?? null, reason: data.reason ?? null, by: data.by ?? null, seconds: data.seconds ?? null });
     if (!bot) return;
-    const wallet = await this.#options.wallet(bot);
     const usd = Number(data.costUsd) || 0;
-    if (wallet.credit || !(usd > 0)) return;
+    if (!(usd > 0)) return;
     const counted = await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, $3) on conflict do nothing", [id, bot, usd]);
     if (!counted.rowCount) return;
-    await wallet.record(usd);
-    if (!call || (await wallet.left()) > 0) return;
-    await this.#toGateway(call.app, call.guild, { op: "leave", bot: call.bot, app: call.app, guild: call.guild })
-      .then(() => this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED.budget}`))
-      .catch(error => console.error(JSON.stringify({ type: "voice_budget_leave_failed", bot: call.bot, error: (error as Error).message })));
+    await db.query(`
+      insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
   }
 
   /** Who spoke, by their member in the server (name, avatar); just the id when Discord doesn't say. */

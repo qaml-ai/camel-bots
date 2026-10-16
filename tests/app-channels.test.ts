@@ -53,7 +53,7 @@ test("a ticket bot makes a private thread and reads its channel once its manifes
   node = await createNode({
     node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
-    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1 },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
   await node.directory.upsertBot({ id: "tickets", name: "tickets" });
   await node.directory.bind("tickets", GUILD, [CHANNEL]);

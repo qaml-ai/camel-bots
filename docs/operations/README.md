@@ -155,8 +155,6 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
-| `END_USER_CREDITS` | `off` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
-| `END_USER_CREDITS_OWNERS` | unset | With `END_USER_CREDITS=on`, only these owners (user ids, or `team`) first: a staged rollout ([staged-rollouts.md](staged-rollouts.md)) |
 | `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
@@ -179,34 +177,35 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 | Limit | Default | Where |
 |---|---|---|
-| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` | src/app/ai.ts. Past it a call fails with a spend-limit error (`ai_spend_limit` in the logs) |
+| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` | camelRun's end-user credits ("End-user credits" below). Past it camelRun refuses a call or cuts a run, and the bot is told its day's budget is used |
 | One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` |
 | A person's camel-builder a UTC day | $50, `BUILDER_DAILY_USD`; and at most 120 messages in 10 minutes | Its previews and drawings count too. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
 | camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
 | triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
 
-### End-user credits (`END_USER_CREDITS`)
+### End-user credits
 
-Off in production: turned on 2026-10-15 (#256), it made every bot agent turn fail for two hours (qaml-ai/run#167), and
-was rolled back (#268). Turn it on again by [staged-rollouts.md](staged-rollouts.md)'s runbook: the team first
-(`END_USER_CREDITS_OWNERS = "team"`), then everyone. With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
-above instead of this app (src/app/credits.ts): each person is an end user, each bot's AI spends from their bucket
-`bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its turns, workers,
-drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit before every
-model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run at the line (code `end_user_credit`);
-people see the same words as before. Every bucket not named has $0, so work sent without the right bucket is refused,
-not free. Each node sets the allowances as it starts, and fails to start if it can't.
+On for everyone since 2026-10-16 18:30 UTC (team first at 17:44; the `END_USER_CREDITS` switch and its staged
+`END_USER_CREDITS_OWNERS` were removed once it held for a week). camelRun's end-user credits keep the two daily budgets
+above, and camel-bots keeps none of its own (src/app/credits.ts): each person is an end user, each bot's AI spends
+from their bucket `bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its
+turns, workers, drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit
+before every model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run at the line (code
+`end_user_credit`); people see the same words as before. Every bucket not named has $0, so work sent without the right
+bucket is refused, not free; each agent's bucket is set as it is made (scripts/credits-backfill-buckets.ts set it on
+the older ones, 2026-10-16). Each node sets the allowances as it starts, in the background while camelRun refuses
+(the watcher's `end_user_credits` alarm is open meanwhile).
 
-- **Turn it on**: [staged-rollouts.md](staged-rollouts.md), "The rollout runbook": `END_USER_CREDITS = "on"` with
-  `END_USER_CREDITS_OWNERS = "team"` in `app_env`'s default ("To change one" above: PR, apply, roll); watch; then
-  without the owners. Every environment on the tenant needs
-  it on (dev nodes too): the settings are the tenant's, and a node without it sends work with no bucket.
-- **Roll back**: `END_USER_CREDITS = "off"` (a node starting turns the tenant's metering off), apply, roll; later remove
-  the line. Unset never touches the tenant's settings.
-- `scripts/ops.ts budget <user>` then shows camelRun's count, the person's balance and ledger; setting their own budget
+- **Every node on the tenant sets its settings**: they are the tenant's, so a dev node on production's tenant with
+  other `AI_DAILY_USD` or `BUILDER_DAILY_USD` would change everyone's allowances as it starts. Dev nodes use their own
+  tenant.
+- **Roll back**: [staged-rollouts.md](staged-rollouts.md), "Rolling back credits": fix camelRun, or turn its metering
+  off (which then bounds nothing but each agent turn's own limit and the tenant's monthly cap).
+- `scripts/ops.ts budget <user>` shows camelRun's count, the person's balance and ledger; setting their own budget
   sets their `bot:*` allowance in camelRun first.
-- The dashboard's spend keeps its sources: bots' and previews' costs are still recorded as they end, and camel-builder's
-  day is read from camelRun's `builder` bucket (less previews' row) instead of the agent's spend limit.
+- The dashboard's spend keeps its sources: bots' and previews' costs are still recorded as they end (`bot_ai_spend`,
+  `builder_preview_spend`: records only; they refuse nothing), and camel-builder's day is read from camelRun's
+  `builder` bucket (less previews' row).
 
 ### Listening in voice (`VOICE`)
 
@@ -216,8 +215,8 @@ WebSocket, audio, DAVE, transcription); camel-bots sends the join on the gateway
 credentials to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance` webhooks
 into events. A bot with `speak` too joins unmuted and talks (`ctx.voice.say` → camelRun's `POST
 /v1/voice/sessions/{id}/speak`, text-to-speech into the call). Hearing is billed per second of speech ($0.0045 a
-minute), talking per second spoken ($0.015 a minute), both to the bot's day (`bot_ai_spend`; talking counted once per
-`voice.speech.ended` in `voice_speech_costs`), or its `bot:<id>` bucket under end-user credits. Calls in progress are `voice_calls` rows; logs say `voice_joined`,
+minute), talking per second spoken ($0.015 a minute), both to the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`, talking once per
+`voice.speech.ended` in `voice_speech_costs`). Calls in progress are `voice_calls` rows; logs say `voice_joined`,
 `voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused`, `voice_join_unanswered`, `voice_spoke`,
 `voice_say_refused`.
 
@@ -280,7 +279,7 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 |---|---|
 | `ai_run_failed` | a bot's `ctx.ai` call failed (`bot`, `code`, `error`) |
 | `ai_model_fallback` | `ctx.ai` retried on `BOT_MODEL_FALLBACK` after the bots' model failed (`bot`, why, `spent`) |
-| `ai_spend_limit` | a bot reached its daily AI budget (`limit: daily`) or the service's (`service`) |
+| `ai_spend_limit` | a bot's `ctx.ai` run was cut at its daily AI budget (`limit: end_user`, camelRun's end-user credit) or the service's (`service`) |
 | `signin_failed`, `signin_completed` | a sign-in with Discord failed (`code`, `stage`, Discord's `status` and error, `ref`), or worked (`isNew`) |
 | `builder_definition_applied`, `builder_definition_failed` | camel-builder's definition saved by a node (once per process) and applied to live builders (`revision`, `agents`, `failed`) |
 | `agent_definition_applied`, `agent_model_followed` | a bot's agents updated at a release, or moved to a new `BOT_MODEL` at their next send |

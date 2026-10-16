@@ -53,7 +53,7 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   node = await createNode({
     node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: counted,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
-    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1 },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
   const { db, directory, dispatcher, versions } = node;
   // The shared gateway's handler and the inbox, as the node wires them.

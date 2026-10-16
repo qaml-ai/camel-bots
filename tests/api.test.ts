@@ -726,7 +726,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const reopen = () => call(ana, "POST", "/api/builder/session");
   assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   await pool().query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
-  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `GET /v1/agents/${agent.id}/mounts`, `POST /v1/agents/${agent.id}/browser-tokens`]);
+  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `PATCH /v1/agents/${agent.id}/configuration`, `GET /v1/agents/${agent.id}/mounts`, `POST /v1/agents/${agent.id}/browser-tokens`]);
   assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   // The agent's file tools write the draft (here, straight into its volume); check and preview read it, save makes it
   // the bot's code, only when it checks clean.

@@ -16,7 +16,6 @@ import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fake
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { BotAgents, toolsAudience } from "../src/app/agents.ts";
-import { EndUserCredits } from "../src/app/credits.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { runSmoke, smokeState } from "../src/ops/smoke.ts";
 import { detect } from "../src/ops/watcher.ts";
@@ -117,11 +116,11 @@ test("how a turn reads: its end from the request's record, its text and status f
   const record = (result: object, extra: object = {}) => ({ id: "t", state: "completed", outcome: { result }, ...extra });
   assert.deepEqual(turnEnd(record({ reply: "hi", usage: { costUsd: 0.01, subagentCostUsd: 0.005 } }), 0.25, 1), { phase: "done", text: "hi", costUsd: 0.015 });
   assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
-  // A spend stop at the turn's budget is the bot's; short of it, the service's monthly cap.
+  // A spend stop at the turn's own budget is the turn's; short of it, the service's monthly cap.
   assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
-  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" });
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget ($0.25) before answering" });
   assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
-  // With end-user credits (END_USER_CREDITS=on): camelRun stopped it at the end of the day's budget, whatever it cost.
+  // camelRun's end-user credit stopped it at the end of the day's budget, whatever it cost.
   const credit = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", usage: { costUsd: 0.01 } };
   assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", costUsd: 0.01 });
   assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" });
@@ -281,7 +280,7 @@ test("a voice message: camelRun transcribes it, its transcript leads the turn's 
   const dispatched = await a.dispatcher.dispatch(voice);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
   const transcription = camelRun.calls.find(call => call.path === "/v1/transcriptions")!;
-  assert.deepEqual(transcription.body, { url, context: { bot: BOT } });
+  assert.deepEqual(transcription.body, { url, context: { bot: BOT }, subject: `bot:${BOT}`, bucket: `bot:${BOT}` });
   assert.equal(transcription.headers.authorization, "Bearer camelrun-key");
   const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
   assert.equal(prompt.body.text, "[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]");
@@ -510,35 +509,28 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   camelRun.state.refusePrompt = 0;
   assert.equal((await env.turnRows()).length, 7);
 
-  // The day's budget, shared with ctx.ai: used up, sends are refused.
+  // The day's budget is camelRun's (src/app/credits.ts): bot_ai_spend, only the dashboard's record, refuses nothing, and
+  // a turn's own limit is a quarter of the day by default.
   await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
-  assert.match((await failure("x"))!, /This bot has used today's AI budget \(\$1\)/);
-  // What is left caps a turn's spend limit.
-  await a.db.query("update bot_ai_spend set usd = 0.9 where bot = $1", [BOT]);
   camelRun.state.script = async () => ({ reply: "ok" });
   assert.equal(await failure("x"), null);
   const prompts = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
-  assert.ok(Math.abs(prompts.at(-1)!.body.spendLimit.usd - 0.1) < 1e-9, JSON.stringify(prompts.at(-1)!.body.spendLimit));
+  assert.deepEqual([prompts.at(-1)!.body.spendLimit, prompts.at(-1)!.body.bucket], [{ usd: 0.25 }, `bot:${BOT}`]);
   // An owner we gave their own budget (users.ai_daily_usd): their bot's day is that, and a turn's default a quarter of it.
   await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 2)");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'rich') on conflict (bot) do update set owner = excluded.owner", [BOT]);
-  await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
   assert.equal(await failure("x"), null);
   const owned = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
   assert.equal(owned.at(-1)!.body.spendLimit.usd, 0.5);
-  await a.db.query("update bot_ai_spend set usd = 2 where bot = $1", [BOT]);
-  assert.match((await failure("x"))!, /This bot has used today's AI budget \(\$2\)/);
 });
 
-test("with end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
+test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);
   const { camelRun, a } = env;
   await a.db.query("insert into users (id, name) values ('ana', 'Ana')");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'ana') on conflict (bot) do update set owner = excluded.owner", [BOT]);
-  // Only its presence matters to the agents: camelRun keeps the days.
-  const credits = new EndUserCredits({ db: a.db, camelRun: { url: camelRun.url, apiKey: "camelrun-key" }, builderDailyUsd: 50, botDailyUsd: 1, triageDailyUsd: 10 });
-  const agents = new BotAgents({ ...a.agents.options, credits });
+  const { agents } = a;
   let turns = 0;
   const send = async (text: string) => {
     await agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
@@ -546,7 +538,7 @@ test("with end-user credits: a turn spends from its owner's bot bucket, camelRun
   };
   const prompts = () => camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
 
-  // bot_ai_spend says the day is used: with credits that is only the dashboard's record, and the turn goes on, spending
+  // bot_ai_spend says the day is used: that is only the dashboard's record, and the turn goes on, spending
   // from the bot's bucket under its owner, its own limit still a share of the day.
   await a.db.query("insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, 5)", [BOT]);
   await send("hello");

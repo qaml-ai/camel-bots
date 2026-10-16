@@ -47,7 +47,7 @@ const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
 const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean } = {}) => new Builder({
-  db: null as never, auth: null as never,
+  db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
   camelRun: { url: camelRun.url, apiKey: "camelrun-key", ...(options.fetch ? { fetch: options.fetch } : {}) },

@@ -6,7 +6,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
-import { BUILDER_BUCKET, botBucket, botSubject, creditRefused, type EndUserCredits } from "./credits.ts";
+import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
@@ -65,7 +65,7 @@ export interface AgentsOptions {
   camelRun: CamelRunConfig;
   versions: Versions;
   node: string;
-  /** Each bot's AI spend per UTC day, shared with ctx.ai (bot_ai_spend), but for an owner the team gave their own (botDailyUsd). */
+  /** Each bot's AI budget per UTC day (camelRun's, shared with ctx.ai), but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
   /** Where camelRun reaches bots' tools (`<publicUrl>/agents/mcp/<bot>`); without it agents get no bot tools. */
   publicUrl?: string;
@@ -81,12 +81,6 @@ export interface AgentsOptions {
   previewDailyUsd?: number;
   /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
   model?: string;
-  /**
-   * END_USER_CREDITS=on (src/app/credits.ts): camelRun keeps the days' budgets, each turn spending from its owner's
-   * bucket (the bot's, or a preview's camel-builder's), and refuses or stops it at the line. A turn's own limit (its
-   * maxUsd, or a share of the day's) still applies.
-   */
-  credits?: EndUserCredits;
 }
 
 /** A preview's turn (bot_agent_turns.preview): whose budget, which test data and code, who ran it, and its run. */
@@ -278,13 +272,6 @@ export class BotAgents {
     }
   }
 
-  /** The bot's day in USD (ctx.ai and agents share it): its budget (botDailyUsd), and what is left of it. */
-  async today(bot: string): Promise<{ dailyUsd: number; left: number }> {
-    const dailyUsd = await botDailyUsd(this.options.db, bot, this.options.dailyUsd);
-    const { rows } = await this.options.db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
-    return { dailyUsd, left: dailyUsd - Number(rows[0]?.usd ?? 0) };
-  }
-
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
   private async declared(bot: string, name: string | null): Promise<{ name: string; config: BotAgentConfig; manifest: BotManifest }> {
     const version = await this.options.versions.released(bot);
@@ -352,8 +339,8 @@ export class BotAgents {
      * session refuses it, by Turns once it ends (the row's `speak`).
      */
     speak?: { session: string };
-    /** With end-user credits: the bucket the turn spends from, and what to say when camelRun refuses it for that credit. */
-    credit?: { bucket: string; used: string };
+    /** The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that credit. */
+    credit: { bucket: string; used: string };
   }): Promise<string> {
     const { db } = this.options;
     const { bot, name, key, agentId, origin, target, interaction, files, preview } = turn;
@@ -380,7 +367,7 @@ export class BotAgents {
     const text = turn.text.trim() || !files.length ? turn.text : files.length === 1 ? "(sent a picture)" : `(sent ${files.length} pictures)`;
     // Its images are the message's files: camelRun keeps them in the agent's workspace, and its history refers to them.
     const prompt = {
-      text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id }, ...(turn.credit ? { bucket: turn.credit.bucket } : {}),
+      text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id }, bucket: turn.credit.bucket,
       ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}), ...(files.length ? { files } : {}),
     };
     try {
@@ -401,7 +388,7 @@ export class BotAgents {
       const status = (error as CamelRunError).status;
       console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
       await turn.onRefused?.(status);
-      if (turn.credit && creditRefused(error)) throw new HostError(turn.credit.used);
+      if (creditRefused(error)) throw new HostError(turn.credit.used);
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       // camelRun's own words for images it won't take: a link it can't fetch (400), files over its size limits (413).
@@ -416,14 +403,6 @@ export class BotAgents {
   private async voiceSession(bot: string, guild: Snowflake): Promise<{ session: string } | null> {
     const { rows } = await this.options.db.query("select session from voice_calls where bot = $1 and guild = $2 and state = 'live' and speak and session is not null", [bot, guild]);
     return rows[0] ? { session: rows[0].session } : null;
-  }
-
-  /** The end-user credits that keep a bot's budget: its owner's, when they cover them (END_USER_CREDITS_OWNERS). */
-  private async creditsOf(bot: string): Promise<EndUserCredits | undefined> {
-    const { credits, db } = this.options;
-    if (!credits || credits.owners.all) return credits;
-    const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-    return credits.for(owner);
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
@@ -446,7 +425,7 @@ export class BotAgents {
     // an answered card) spend from the agent's bucket, and `default` has no allowance.
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key), {
       definition, subject: botSubject(bot, owner), context: { bot, agent: name, key }, name: `${bot}/${name}/${key}`.slice(0, 100),
-      ...(this.options.credits?.covers(owner) ? { bucket: botBucket(bot) } : {}),
+      bucket: botBucket(bot),
     });
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
@@ -466,13 +445,9 @@ export class BotAgents {
     const { bot, event, key, options } = request;
     const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
-    // With end-user credits camelRun keeps the day: the turn is refused at its start, or stopped, at the line.
-    const credits = await this.creditsOf(bot);
-    const { dailyUsd, left } = credits
-      ? { dailyUsd: await botDailyUsd(db, bot, this.options.dailyUsd), left: Infinity }
-      : await this.today(bot);
-    if (left <= 0) throw new HostError(dailyLimit(dailyUsd));
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
+    // camelRun keeps the day (src/app/credits.ts): the turn is refused at its start, or stopped, at the line.
+    const dailyUsd = await botDailyUsd(db, bot, this.options.dailyUsd);
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);
@@ -483,7 +458,7 @@ export class BotAgents {
       ? await this.voiceSession(bot, event.guild) : null;
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      ...(credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}), ...(speak ? { speak } : {}),
+      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, ...(speak ? { speak } : {}),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
@@ -491,7 +466,7 @@ export class BotAgents {
 
   /**
    * The post-deploy smoke's agent turn (src/ops/smoke.ts): one real turn of `bot`'s first agent on camelRun, as `send`
-   * starts one (its agent, its owner as subject, the bot's bucket with end-user credits, a turn's spend limit), but on
+   * starts one (its agent, its owner as subject, the bot's bucket, a turn's spend limit), but on
    * its own key (SMOKE_KEY) and never recorded as the bot's turn, so nothing is delivered to the bot or posted to
    * Discord. Waits for its record to settle, up to `timeoutMs`: ok when it ended with a reply and no error.
    */
@@ -507,7 +482,7 @@ export class BotAgents {
     try {
       await this.camelRun.prompt(agentId, {
         text: "This is an automated health check. Reply with the single word OK. Do not call any tools.", requestId: id,
-        spendLimit: { usd: 0.05 }, metadata: { bot, smoke: "1" }, ...(this.options.credits ? { bucket: botBucket(bot) } : {}),
+        spendLimit: { usd: 0.05 }, metadata: { bot, smoke: "1" }, bucket: botBucket(bot),
       });
     } catch (error) {
       const { status, code } = error as CamelRunError;
@@ -530,10 +505,10 @@ export class BotAgents {
    * A preview's `agent.send` (docs/agents.md, "In the test channel"): a real turn on the preview's own agent for (name,
    * key), from the previewed code's `manifest`, never the live bot's. Its answer streams into a new run of the test
    * channel, which the bot's `agent` handler (on the same code and test data) finishes; it costs the owner's
-   * camel-builder budget (`budget`: what is left of it), not the bot's.
+   * camel-builder budget, not the bot's.
    */
   async sendPreview(request: {
-    bot: string; manifest: BotManifest; preview: Omit<PreviewTurn, "run">; budget: () => Promise<number>;
+    bot: string; manifest: BotManifest; preview: Omit<PreviewTurn, "run">;
     event: BotEvent; name: string | null; key: string; text: string; options: AgentSendOptions; stream?: StreamHost;
   }): Promise<{ turn: string; agent: string }> {
     const { runs } = this.options;
@@ -541,12 +516,9 @@ export class BotAgents {
     const { bot, event, key, options, preview } = request;
     const files = this.checkSend(request);
     const { name, config, manifest } = pickAgent(request.manifest, request.name);
-    // With end-user credits camelRun keeps the owner's camel-builder day (bucket "builder").
-    const credits = this.options.credits?.for(preview.owner);
-    const left = credits ? Infinity : await request.budget();
-    if (left <= 0) throw new HostError(previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd));
+    // camelRun keeps the owner's camel-builder day (bucket "builder").
     const share = (this.options.previewDailyUsd ?? this.options.dailyUsd) * TURN_LIMITS.defaultBudgetShare;
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity, left);
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     const botName = (await this.options.db.query("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
@@ -558,7 +530,7 @@ export class BotAgents {
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        ...(credits ? { credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) } } : {}),
+        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) },
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);
@@ -607,7 +579,7 @@ export class BotAgents {
     // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's).
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview:${generation}:${code}:${key}`), {
       definition: definition.id, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code }, name: `${bot}/preview/${name}/${key}`.slice(0, 100),
-      ...(this.options.credits?.covers(owner) ? { bucket: BUILDER_BUCKET } : {}),
+      bucket: BUILDER_BUCKET,
     });
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)

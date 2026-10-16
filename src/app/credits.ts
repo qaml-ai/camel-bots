@@ -1,9 +1,8 @@
 /**
- * camelRun's end-user credits (camelRun's docs/guides/end-user-credits.md), behind END_USER_CREDITS=on. camelRun keeps
- * each person's daily allowance per bucket, holds credit before every model call, and refuses work (402
- * END_USER_CREDIT) or stops a run (code end_user_credit) at the line. That replaces camel-bots' own bookkeeping:
- * camel-builder's daily spend limit (Builder.admit) and the bots' daily budgets (bot_ai_spend, src/app/ai.ts), which
- * are then only kept as the dashboard's records.
+ * camelRun's end-user credits (camelRun's docs/guides/end-user-credits.md), on for everyone. camelRun keeps each
+ * person's daily allowance per bucket, holds credit before every model call, and refuses work (402 END_USER_CREDIT) or
+ * stops a run (code end_user_credit) at the line: the bots' daily budgets and camel-builder's are camelRun's, and
+ * camel-bots keeps no budget of its own (bot_ai_spend and builder_preview_spend are only the dashboard's records).
  *
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
@@ -13,33 +12,19 @@
  *
  * Each agent's bucket is set as it is made (and on its update), never only per message: camelRun starts runs of its own
  * (a queued run, a sub-agent's or worker's result, an answered card), which spend from the agent's bucket.
- * scripts/credits-backfill-buckets.ts sets it on agents made before. And `default`, the bucket of an agent none was set
- * for, gets a person's camel-builder day too (DEFAULT_BUCKET's allowance): an agent missed degrades (a day's worth,
- * its own pool) rather than refused outright, as camel-builder's replies were on 2026-10-16. The trade-off: such an
- * agent's work is bounded by that, not its own bucket's (a bot's $1), and a missed bucket is quieter (the ledger's
- * `default` entries show it).
+ * scripts/credits-backfill-buckets.ts sets it on agents made before (applied to all of them on 2026-10-16). An agent
+ * none was set for spends from `default`, which has no allowance: refused, as every bucket not named.
  *
- * Unset, none of this runs and the tenant's settings are left alone (other environments share the tenant). Set to
- * `off`, a node that starts turns the tenant's metering off if it was on: the rollback.
- *
- * Staged (END_USER_CREDITS_OWNERS, src/app/staged.ts; docs/operations/staged-rollouts.md): `on` for those owners only.
- * camel-bots names a subject and bucket only for their bots, builders and previews (`covers`), and keeps everyone
- * else's budgets itself, as with credits off. camelRun meters by tenant, though, and every agent acts for its owner
- * (its subject), so everyone's agents are still metered: an agent no bucket was set for spends from `default`, which
- * the tenant gives STAGED_DEFAULT_USD a day while staged (camel-bots' own limits are what bound them), and each covered
- * owner a person's camel-builder day, as everyone once it is on for all. Their agents' runs see exactly what everyone's will.
+ * The rollback is camelRun's: its tenant's metering turned off (PUT /v1/end-user-settings {"enabled": false},
+ * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
+ * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
 import type pg from "pg";
 import { Agents, type EndUser, type EndUsers } from "@camelai/run";
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
-import { OwnerAllowlist } from "./staged.ts";
 
 export const BUILDER_BUCKET = "builder";
-/** The bucket of an agent no bucket was set for (camelRun's default). */
-export const DEFAULT_BUCKET = "default";
-/** While staged, everyone's allowance in DEFAULT_BUCKET a day: the agents of owners not covered spend from it. */
-export const STAGED_DEFAULT_USD = 1_000;
 export const botBucket = (bot: string) => `bot:${bot}`;
 
 export const microUsd = (usd: number) => Math.round(usd * 1e6);
@@ -57,6 +42,9 @@ export const creditRefused = (error: unknown) => {
   return status === 402 && code === "END_USER_CREDIT";
 };
 
+/** Whether a run ended for its end user's credit (code end_user_credit; stopped spend_limit, limit end_user). */
+export const creditStopped = (result: { code?: unknown } | null | undefined) => result?.code === "end_user_credit";
+
 /**
  * Why camelRun refused a queued run as it came to start it, from its record's outcome.error (camelRun gives words only,
  * no code, for a run refused there): `budget` for its end user's credit (402 END_USER_CREDIT's words) or the agent's own
@@ -70,9 +58,6 @@ export function refusedAtStart(error: unknown): "budget" | "service" | null {
   return null;
 }
 
-/** Whether a run ended for its end user's credit (code end_user_credit; stopped spend_limit, limit end_user). */
-export const creditStopped = (result: { code?: unknown } | null | undefined) => result?.code === "end_user_credit";
-
 export interface CreditsOptions {
   db: pg.Pool;
   camelRun: CamelRunConfig;
@@ -82,13 +67,6 @@ export interface CreditsOptions {
   botDailyUsd: number;
   /** The triage agent's (TRIAGE_DAILY_USD). */
   triageDailyUsd: number;
-  /** END_USER_CREDITS_OWNERS: whose bots, builders and previews name their credit; everyone's by default. */
-  owners?: OwnerAllowlist;
-  /**
-   * Owners a staged rollout gave no `default` (the team's): with credits for everyone, configure gives them the
-   * safety net again, so their agents' runs that name no bucket are bounded rather than refused.
-   */
-  formerlyCovered?: readonly string[];
 }
 
 export class EndUserCredits {
@@ -101,50 +79,27 @@ export class EndUserCredits {
     this.endUsers = new Agents(options.camelRun).endUsers;
   }
 
-  get owners(): OwnerAllowlist { return this.options.owners ?? OwnerAllowlist.everyone; }
-
-  /** Whether camelRun keeps this owner's budgets: everyone's, unless staged (END_USER_CREDITS_OWNERS). */
-  covers(owner: string | null | undefined): boolean { return this.owners.covers(owner); }
-
-  /** These credits when they cover `owner`, else undefined: for code that did `credits ? … : …`. */
-  for(owner: string | null | undefined): EndUserCredits | undefined { return this.covers(owner) ? this : undefined; }
-
-  /**
-   * The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. `default` (an agent no
-   * bucket was set for): a person's camel-builder day (defaultUsd); while staged, STAGED_DEFAULT_USD, of which covered
-   * owners have that day (configure).
-   */
+  /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
   allowances(): Record<string, number> {
     const { builderDailyUsd, botDailyUsd, triageDailyUsd } = this.options;
-    return {
-      [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd),
-      [DEFAULT_BUCKET]: microUsd(this.owners.all ? this.defaultUsd : STAGED_DEFAULT_USD), "*": 0,
-    };
+    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), "*": 0 };
   }
 
-  /** What an agent no bucket was set for may spend a day (DEFAULT_BUCKET): a person's camel-builder day. */
-  get defaultUsd(): number { return this.options.builderDailyUsd; }
-
   /**
-   * Turn metering on with the allowances (PUT /v1/end-user-settings; markup, daily limit and low balance left as they
-   * are), then give each person the team gave their own bots' budget (users.ai_daily_usd) that allowance for every bot.
-   * Every node does it as it starts: the same settings again change nothing.
+   * Metering on with the allowances (PUT /v1/end-user-settings; markup, daily limit and low balance left as they are),
+   * then each person the team gave their own bots' budget (users.ai_daily_usd) that allowance for every bot. Every node
+   * does it as it starts: the same settings again change nothing. A tenant whose metering an operator turned off (off,
+   * and set before: the rollback) is left off, its allowances still brought up to date, and says so (`paused`).
    */
-  async configure(): Promise<void> {
-    await this.endUsers.configure({ enabled: true, allowances: this.allowances() });
+  async configure(): Promise<{ paused: boolean }> {
+    const settings = await this.endUsers.settings();
+    const paused = !settings.enabled && settings.updatedAt !== null;
+    await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances() });
     const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
     for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
-    // Staged: the covered owners' agents spend from `default` what everyone's will.
-    for (const owner of this.owners.owners ?? []) {
-      await this.endUsers.update(owner, { allowances: { [DEFAULT_BUCKET]: microUsd(this.defaultUsd) } });
-    }
-    // For everyone: the owners a staged rollout gave no `default` get the safety net back.
-    if (this.owners.all) {
-      for (const owner of this.options.formerlyCovered ?? []) {
-        await this.endUsers.update(owner, { allowances: { [DEFAULT_BUCKET]: microUsd(this.defaultUsd) } });
-      }
-    }
-    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, owners: this.owners.describe() }));
+    if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused }));
+    return { paused };
   }
 
   /** A person's own daily AI allowance for each of their bots (`scripts/ops.ts budget`); null: everyone's again. */
@@ -208,21 +163,4 @@ export function bucketOfAgent(agent: ListedAgent): { kind: "builder" | "worker" 
   // Previews' agents are named `<bot>/preview/<agent>/<key>`, bots' own `<bot>/<agent>/<key>` (src/app/agents.ts).
   if (name?.startsWith(`${bot}/preview/`)) return { kind: "preview", bucket: BUILDER_BUCKET };
   return { kind: "bot", bucket: botBucket(bot) };
-}
-
-/**
- * END_USER_CREDITS=off: the tenant's metering turned off when it is on, the rollback of `on` (unset leaves it alone).
- * Allowances and people's own are kept for the next time. Never throws: a failure is logged.
- */
-export async function disableEndUserCredits(endUsers: EndUsers): Promise<void> {
-  try {
-    const settings = await endUsers.settings();
-    if (!settings.enabled) return;
-    await endUsers.configure({ enabled: false });
-    console.log(JSON.stringify({ type: "end_user_credits_disabled" }));
-  } catch (error) {
-    // A camelRun without end-user credits (a test's fake, say): nothing to turn off.
-    if ((error as { status?: number }).status === 404) return;
-    console.error(JSON.stringify({ type: "end_user_credits_disable_failed", status: (error as { status?: number }).status ?? null, error: (error as Error).message }));
-  }
 }

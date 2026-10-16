@@ -213,8 +213,8 @@ test("a DM from someone who never signed in: they become a user, and their camel
   assert.deepEqual([prompt.from, prompt.metadata, prompt.files], [{ id: USERS.ana.id, name: "Ana" }, { via: "discord" }, [{ url: "https://cdn.discordapp.com/idea.png", name: "idea.png", contentType: "image/png" }]]);
   assert.match(prompt.requestId, /^dm_[0-9a-f]{24}$/);
   assert.deepEqual((await db.query("select id, name, avatar_url from users where id = $1", [USERS.ana.id])).rows[0], { id: USERS.ana.id, name: "Ana", avatar_url: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` });
-  // The day's limit, set on the agent itself as the first message of the day comes.
-  assert.deepEqual(agent.spendLimit, { usd: 5, spent: 0 });
+  // No limit on the agent itself: camelRun's end-user credits keep the day (its "builder" bucket).
+  assert.deepEqual([agent.spendLimit, agent.bucket], [undefined, "builder"]);
   assert.ok(message);
   await until(() => rest.find("POST", `/channels/${DMS.ana}/typing`).length > typing);
 
@@ -413,8 +413,8 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
   assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
 
-  // What the drawing cost, camelRun counts on the agent's spend limit with its model calls: the person's day.
-  agent.spendLimit!.spent = 0.0062 + 0.0132;
+  // What the drawing cost, camelRun counts in the person's "builder" bucket with its model calls: the person's day.
+  camelRun.endUser(USERS.gu.id).spent.builder = (0.0062 + 0.0132) * 1e6;
   const gu = await signIn("gu");
   assert.equal((await call(gu, "GET", "/api/builder/budget")).body.spentUsd, 0.0194);
   dm("gu", "never mind");
@@ -737,24 +737,19 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await eventually(async () => (await counted())[0]?.messages === 8);
   assert.deepEqual(await counted(), [{ source: "dm", messages: 8 }]);
 
-  // Today's spend used up: refused before camelRun runs anything, from either side.
+  // Today's spend used up (the person's "builder" bucket, camelRun's): refused before camelRun runs anything, from
+  // either side.
   dm("di", "hello");
   await prompted("di", "hello");
-  agentOf("di")!.spendLimit!.spent = 5;
+  camelRun.endUser(USERS.di.id).spent.builder = 5_000_000;
   dm("di", "hello again");
   await until(() => posts("di").some(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
   const refused = await call(di, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
   assert.equal(refused.status, 429);
-  // A new day sets the limit afresh.
-  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [USERS.di.id]);
-  dm("di", "a new day");
-  await prompted("di", "a new day");
-  assert.deepEqual(agentOf("di")!.spendLimit, { usd: 5, spent: 0 });
-
-  // camelRun's end-user credit refusing a message let through (402 END_USER_CREDIT; END_USER_CREDITS=on): the daily
-  // limit's words, not the service's.
-  camelRun.credits.settings.enabled = true;
+  // camelRun's end-user credit refusing a message let through (402 END_USER_CREDIT; the day's read failed, so admit let
+  // it through): the daily limit's words, not the service's.
+  camelRun.down("GET", /^\/v1\/end-users\//, 503);
   try {
     const sent = agentOf("di")!.prompts.length;
     const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
@@ -762,7 +757,10 @@ test("limits: too long a message, too many in the window, and the day's spend, t
     dm("di", "past the line");
     await until(() => limited() > before, 5000);
     assert.equal(agentOf("di")!.prompts.length, sent);
-  } finally { camelRun.credits.settings.enabled = false; }
+  } finally {
+    camelRun.heal();
+    camelRun.endUser(USERS.di.id).spent.builder = 0;
+  }
 });
 
 test("routing: a DM goes to the bot the person last used, a reply to camel-builder comes back to it, and /camel create takes DMs back", async () => {

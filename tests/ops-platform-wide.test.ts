@@ -5,6 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { AiCallStats, CamelRunAi } from "../src/app/ai.ts";
+import { botCredit } from "../src/app/credits.ts";
 import { classOf, detect, type Finding } from "../src/ops/watcher.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -49,10 +50,12 @@ test("ctx.ai's counts: answers and failures of ours counted; a budget used or th
     camelRun.heal();
     // The bot's own mistake: never sent.
     await assert.rejects(ai.run(BOTS[1], { prompt: "", images: [{ url: "https://x.example/a.png" }] }), /images\[0\]/);
-    // Its day used.
-    await db.query("insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, 5)", [BOTS[2]]);
+    // Its day used: camelRun's end-user credit refuses it.
+    const { subject, bucket } = await botCredit(db, BOTS[2]);
+    Object.assign(camelRun.credits.settings, { enabled: true, allowances: { "bot:*": 1_000_000 } });
+    camelRun.endUser(subject).spent[bucket] = 1_000_000;
     await assert.rejects(ai.run(BOTS[2], { prompt: "hi" }), /used today's AI budget/);
-  } finally { console.error = errors; }
+  } finally { console.error = errors; camelRun.credits.settings.enabled = false; }
   const taken = stats.take();
   assert.deepEqual(taken, { ok: 1, failed: 1, bots: [BOTS[1]], kinds: { refused_500: 1 } });
   assert.equal(stats.take(), null, "zero again");

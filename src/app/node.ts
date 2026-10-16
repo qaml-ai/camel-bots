@@ -7,7 +7,7 @@ import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../ty
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
-  HostError, InteractionType, MessageFlags, ResponseType, shardOf,
+  InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
@@ -18,12 +18,11 @@ import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { AiCallStats, CamelRunAi } from "./ai.ts";
-import type { OwnerAllowlist } from "./staged.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun } from "./camelrun.ts";
-import { EndUserCredits, disableEndUserCredits } from "./credits.ts";
+import { EndUserCredits } from "./credits.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
@@ -110,13 +109,10 @@ export interface NodeConfig {
     /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
     builderLimits?: Partial<BuilderLimits>;
     /**
-     * END_USER_CREDITS (src/app/credits.ts): `on`, camelRun's end-user credits keep the builder's and the bots' daily
-     * budgets (configured as the node starts, which fails without them); `off`, the tenant's metering is turned off if
-     * it was on (the rollback). Unset: camel-bots keeps the budgets itself, and the tenant's settings are left alone.
+     * Tests only: false starts the node without configuring camelRun's end-user credits, for a camelRun (or a fake) that
+     * has none. Its calls still name their end user and bucket.
      */
-    endUserCredits?: "on" | "off";
-    /** END_USER_CREDITS_OWNERS (src/app/staged.ts): with `on`, only these owners' budgets go to camelRun; everyone's without it. */
-    endUserCreditsOwners?: OwnerAllowlist;
+    configureCredits?: false;
   };
   /**
    * The web app's API (/api, /auth, /builder/mcp, and /mcp with its OAuth server; src/api): sign-in with Discord, bots, the builder. Off without it.
@@ -248,7 +244,7 @@ export interface BotsNode {
   readonly builderDm?: BuilderDm;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
   readonly serverProfiles?: ServerProfiles;
-  /** END_USER_CREDITS=on: settled once camelRun's end-user credits are configured (in the background: startCredits). */
+  /** Settled once camelRun's end-user credits are configured (in the background: startCredits). */
   readonly creditsConfigured?: Promise<void>;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
@@ -299,30 +295,22 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const credits = config.camelRun.endUserCredits === "on"
-    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, formerlyCovered: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.camelRun.endUserCreditsOwners ? { owners: config.camelRun.endUserCreditsOwners } : {}) })
-    : undefined;
-  const creditsSetup = credits ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
-  if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
+  // camelRun's end-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
+  const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD });
+  const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   const aiStats = new AiCallStats();
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
   const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl }) : undefined;
-  // Previews' AI comes out of their owner's camel-builder budget: the builder, with the web API, knows it.
-  let previewBudget: ((owner: string) => Promise<number>) | undefined;
-  const builderBudget = async (owner: string) => {
-    if (!previewBudget) throw new HostError("AI is not available in previews here");
-    return previewBudget(owner);
-  };
   // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
-    runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(credits ? { credits } : {}),
-    previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
+    runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
+    previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
@@ -331,7 +319,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
   const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
-    restOf: bot => restOf(bot), wallet: bot => ai.voiceWallet(bot), credits: Boolean(credits), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
+    restOf: bot => restOf(bot), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
     ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
   }) : undefined;
@@ -339,7 +327,6 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound,
     ai,
-    previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
@@ -477,11 +464,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
-      ...(credits ? { credits } : {}),
+      credits,
       drafts, reports,
     });
-    const built = builder;
-    previewBudget = owner => built.previewBudget(owner);
     previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
     // Previews' alarms set to go off soon go off when due (each claimed once, by whichever node is first).
     fireAlarms = async () => {
@@ -558,7 +543,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
   }
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), ...(credits ? { credits } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(triage ? { triage } : {}), credits });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
@@ -711,7 +696,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, ...(credits ? { credits } : {}), node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, credits, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
@@ -836,7 +821,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 export const CREDITS_RETRY_MAX_MS = 5 * 60_000;
 
 /**
- * END_USER_CREDITS=on, as a node starts: camelRun's end-user credits configured (credits.configure), then this
+ * As a node starts: camelRun's end-user credits configured (credits.configure), then this
  * environment's triage agent, if there is one, set to spend from its own bucket (its allowance is its cap). In the
  * background: the node serves meanwhile, since every node writes the same settings (the tenant's are most likely
  * already in place), and a node that could not start while camelRun is down would only add an outage of its own. Tried

@@ -11,38 +11,24 @@ in minutes, or before it merges:
 2. **Platform-wide checks** in the watcher, emailed as they open: `smoke`, `agent_turns`, `ai_calls_failing`,
    `bots_failing_wide` and camel-builder's `builder_turns:wide` (observability.md, "Checks").
 3. **Staged flags**: a risky flag goes to the team's accounts first ([below](#staged-flags)).
-4. **The camelRun job** in CI runs a node with `END_USER_CREDITS=on` against camelRun's real server, staged too
-   (docs/ci.md).
+4. **The camelRun job** in CI runs a node against camelRun's real server, end-user credits and all (docs/ci.md).
 
 ### The smoke bot
 
 Production's is pippy (`SMOKE_BOT = "b994232c8b6635fdf"` in `app_env`'s default, #272), a team bot with an agent; its first smoke
-passed on image 92f4a422b9ea. Its cost comes out of its day (`AI_DAILY_USD`; a run is far below a cent). Being the
-team's, it runs covered by any staged flag set to `team`. To replace it: a released team bot (owner on `OPS_MCP_USERS`)
-with an agent, its id in `SMOKE_BOT`, changed as below ("Changing a setting"): the roll's own smoke is the first run.
+passed on image 92f4a422b9ea. Its cost comes out of its day (its `bot:<id>` bucket; a run is far below a cent). Being
+the team's, it runs covered by any staged flag set to `team`. To replace it: a released team bot (owner on
+`OPS_MCP_USERS`) with an agent, its id in `SMOKE_BOT`, changed as below ("Changing a setting"): the roll's own smoke is
+the first run.
 
 ## Staged flags
 
-A flag that changes how every bot's or person's work runs goes to a few owners first. Its `<FLAG>_OWNERS` setting lists
-who (user ids, comma separated; `team` stands for `OPS_MCP_USERS`); unset, it is everyone's. The helper is
-`OwnerAllowlist` (src/app/staged.ts): `parse` it in src/app/main.ts, and ask `covers(owner)` wherever the flag decides.
-A malformed list stops the node at its start, so a typo never turns a flag on for nobody or everyone.
-
-### `END_USER_CREDITS_OWNERS`
-
-With `END_USER_CREDITS=on` and `END_USER_CREDITS_OWNERS` set, only those owners' bots, previews and camel-builder name
-their end user and bucket to camelRun; everyone else's budgets stay camel-bots' own, as with credits off.
-
-camelRun meters by tenant, and every agent acts for its owner (its subject), so everyone's agents are still metered by
-camelRun. An agent no bucket was set for spends from `default`, which is a person's camel-builder day
-(`BUILDER_DAILY_USD`) once credits are on for everyone: every agent's bucket is set as it is made, so `default` is only a
-fallback, there so a missed agent degrades instead of being refused (as camel-builder's replies were on 2026-10-16).
-While staged the tenant gives `default` $1,000 a day (`STAGED_DEFAULT_USD`), so the agents of owners not covered aren't
-refused (camel-bots' own per-turn and daily limits still bound them), and each covered owner has their own `default` of
-a camel-builder day. Covered owners' work sees exactly what everyone's will. The #167 bug, for one, would have failed only their turns.
-
-What staging can't protect: a fault in camelRun's metering itself (holds on every metered run) reaches everyone's
-agents, covered or not. The smoke and `agent_turns` are what catch that.
+A flag that changes how every bot's or person's work runs goes to a few owners first: a `<FLAG>_OWNERS` setting lists
+who (user ids, comma separated; `team` stands for `OPS_MCP_USERS`), and the code asks whether an owner is covered
+wherever the flag decides. A malformed list should stop the node at its start, so a typo never turns a flag on for
+nobody or everyone. End-user credits were rolled out this way (`END_USER_CREDITS_OWNERS`, team first on 2026-10-16
+17:44 UTC, everyone at 18:30); the helper they used, `OwnerAllowlist` (src/app/staged.ts), was removed with them
+once they were on for everyone, and can be brought back from git history (589d680f) for the next staged flag.
 
 ### Changing a setting
 
@@ -60,9 +46,35 @@ the whole default; [README.md](README.md), "Changing production settings"). Each
 2. **Team first**: change `app_env` to the flag on and `<FLAG>_OWNERS = "team"` (as above: PR, apply, roll). Its smoke
    must pass. The smoke bot is the team's, so it runs covered.
 3. **Use it** for real on team accounts: a bot's agent turn in a server, `ctx.ai`, camel-builder (a message, a
-   preview, a drawing). For credits: `scripts/ops.ts budget <your id>` shows camelRun's counts.
+   preview, a drawing).
 4. **Watch 30 minutes**: `scripts/ops.ts findings` (no `agent_turns`, `ai_calls_failing`, `bots_failing_wide`,
    `smoke`), `scripts/ops.ts errors --since 1h`, and the logs' `agent_turn_ended` with `phase: "error"`.
 5. **Everyone**: remove `<FLAG>_OWNERS` from `app_env` (PR, apply, roll). Its smoke must pass. Watch another 30 minutes.
-6. **Roll back** at any step: the flag's rollback value (`END_USER_CREDITS = "off"`), by the same PR, apply and roll.
-   For a staged flag, setting `<FLAG>_OWNERS` back to `team` also takes it off everyone else at the next roll.
+6. **Roll back** at any step: the flag's rollback value, by the same PR, apply and roll. For a staged flag, setting
+   `<FLAG>_OWNERS` back to `team` also takes it off everyone else at the next roll.
+
+## Rolling back credits
+
+End-user credits have no switch in camel-bots any more: camelRun's end-user credits keep every daily budget
+(src/app/credits.ts), and camel-bots keeps none of its own to fall back on. A node refuses to start with
+`END_USER_CREDITS` set to anything but `on`, or with `END_USER_CREDITS_OWNERS` set, so a stale rollback can't
+silently do nothing. What there is instead:
+
+- **A fault in camelRun's metering** (the #167 kind: turns failing or refused for credit they have): fix it in
+  camelRun, or roll camelRun back. camel-bots needs no change.
+- **camelRun's kill switch**: the tenant's metering turned off, with the camel-bots tenant's API key (`CAMELRUN_API_KEY`,
+  never echoed):
+
+  ```sh
+  curl -sS -X PUT https://run.camelai.com/v1/end-user-settings -H "authorization: Bearer $CAMELRUN_API_KEY" \
+    -H 'content-type: application/json' -d '{"enabled": false}'
+  ```
+
+  camelRun then meters nobody, and refuses nothing for credit. It stays off: a node starting sees an operator's off
+  (off, and set before) and leaves it so, bringing only the allowances up to date (`end_user_credits_paused` in its
+  logs). While it is off **no daily budget holds**: a bot's agent turn is still bounded by its own limit (a quarter of
+  the bot's day, or its `maxUsd`), but `ctx.ai`, transcription, images, previews and camel-builder only by the
+  tenant's monthly cap (`CAMELRUN_MONTHLY_CAP_USD`, whose 50% and 80% findings the watcher sends). Keep it short.
+  Turn it back on with `{"enabled": true}` (a node's start never will).
+- **The old code**: reverting this change's PR brings back camel-bots' own budgets and `END_USER_CREDITS=off`, which
+  then needs `END_USER_CREDITS = "off"` in `app_env` (PR, apply, roll).
