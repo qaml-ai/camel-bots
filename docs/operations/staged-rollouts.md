@@ -16,10 +16,10 @@ in minutes, or before it merges:
 
 ### The smoke bot
 
-Production's is pippy (`SMOKE_BOT = "b994232c8b6635fdf"` in `app_env`, #272), a team bot with an agent; its first smoke
+Production's is pippy (`SMOKE_BOT = "b994232c8b6635fdf"` in `app_env`'s default, #272), a team bot with an agent; its first smoke
 passed on image 92f4a422b9ea. Its cost comes out of its day (`AI_DAILY_USD`; a run is far below a cent). Being the
 team's, it runs covered by any staged flag set to `team`. To replace it: a released team bot (owner on `OPS_MCP_USERS`)
-with an agent, its id in `SMOKE_BOT`, `infra/apply.sh`, then roll: the roll's own smoke is the first run.
+with an agent, its id in `SMOKE_BOT`, changed as below ("Changing a setting"): the roll's own smoke is the first run.
 
 ## Staged flags
 
@@ -42,15 +42,25 @@ $0. Covered owners' work sees exactly what everyone's will. The #167 bug, for on
 What staging can't protect: a fault in camelRun's metering itself (holds on every metered run) reaches everyone's
 agents, covered or not. The smoke and `agent_turns` are what catch that.
 
+### Changing a setting
+
+Settings are `app_env`'s default in infra/terraform/variables.tf, never `app_env` in prod.tfvars (a map there replaces
+the whole default; [README.md](README.md), "Changing production settings"). Each change below is:
+
+1. A PR changing the line in `app_env`'s default, merged (the merge deploys code only).
+2. `CONFIRM=apply ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh`
+   (an operator).
+3. `infra/ecs-deploy.sh <current image tag>`: the roll, which waits for the smoke and fails when it fails.
+
 ### The rollout runbook
 
 1. **Merge** the code with the flag off. CI's camelRun job runs it against camelRun's real server.
-2. **Team first**: in `app_env` (prod.tfvars) set the flag on and `<FLAG>_OWNERS = "team"`, `infra/apply.sh`, then
-   `infra/ecs-deploy.sh <running tag>`. Its smoke must pass. The smoke bot is the team's, so it runs covered.
+2. **Team first**: change `app_env` to the flag on and `<FLAG>_OWNERS = "team"` (as above: PR, apply, roll). Its smoke
+   must pass. The smoke bot is the team's, so it runs covered.
 3. **Use it** for real on team accounts: a bot's agent turn in a server, `ctx.ai`, camel-builder (a message, a
    preview, a drawing). For credits: `scripts/ops.ts budget <your id>` shows camelRun's counts.
 4. **Watch 30 minutes**: `scripts/ops.ts findings` (no `agent_turns`, `ai_calls_failing`, `bots_failing_wide`,
    `smoke`), `scripts/ops.ts errors --since 1h`, and the logs' `agent_turn_ended` with `phase: "error"`.
-5. **Everyone**: remove `<FLAG>_OWNERS`, apply, roll. Its smoke must pass. Watch another 30 minutes.
-6. **Roll back** at any step: the flag's rollback value (`END_USER_CREDITS = "off"`), apply, roll. For a staged
-   flag, setting `<FLAG>_OWNERS` back to `team` also takes it off everyone else at the next roll.
+5. **Everyone**: remove `<FLAG>_OWNERS` from `app_env` (PR, apply, roll). Its smoke must pass. Watch another 30 minutes.
+6. **Roll back** at any step: the flag's rollback value (`END_USER_CREDITS = "off"`), by the same PR, apply and roll.
+   For a staged flag, setting `<FLAG>_OWNERS` back to `team` also takes it off everyone else at the next roll.

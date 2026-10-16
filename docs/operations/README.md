@@ -197,7 +197,8 @@ people see the same words as before. Every bucket not named has $0, so work sent
 not free. Each node sets the allowances as it starts, and fails to start if it can't.
 
 - **Turn it on**: [staged-rollouts.md](staged-rollouts.md), "The rollout runbook": `END_USER_CREDITS = "on"` with
-  `END_USER_CREDITS_OWNERS = "team"` in `app_env`, `infra/apply.sh`, roll; watch; then without the owners. Every environment on the tenant needs
+  `END_USER_CREDITS_OWNERS = "team"` in `app_env`'s default ("To change one" above: PR, apply, roll); watch; then
+  without the owners. Every environment on the tenant needs
   it on (dev nodes too): the settings are the tenant's, and a node without it sends work with no bucket.
 - **Roll back**: `END_USER_CREDITS = "off"` (a node starting turns the tenant's metering off), apply, roll; later remove
   the line. Unset never touches the tenant's settings.
