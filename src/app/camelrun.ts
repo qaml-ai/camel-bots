@@ -284,6 +284,16 @@ export class CamelRun {
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
   }
 
+  /** Speak `text` in the session's call (a session made with `speak: true`): camelRun queues it, or plays it now with `interrupt`. */
+  async speak(id: string, body: { text: string; voice?: string; instructions?: string; interrupt?: boolean }): Promise<{ speechId: string }> {
+    return (await this.call<{ speechId: string }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { body, signal: AbortSignal.timeout(15_000) }))!;
+  }
+
+  /** Stop what the session is saying, and what it queued (nothing playing is fine). */
+  async stopSpeaking(id: string): Promise<void> {
+    await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true });
+  }
+
   /** End a session (one gone or ended already is fine). */
   async endVoiceSession(id: string): Promise<void> {
     await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}`, { ok404: true });
@@ -299,6 +309,8 @@ export interface VoiceSessionInput {
   metadata?: Record<string, unknown>;
   ignoreUserIds?: string[];
   notice?: string;
+  /** The session talks too (POST …/speak). */
+  speak?: boolean;
 }
 
 /** Its answer, the fields read here. */

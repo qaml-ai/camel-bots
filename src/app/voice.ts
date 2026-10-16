@@ -28,6 +28,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import type { BotEvent, Snowflake, SpeechEvent } from "../types.ts";
 import { GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
+import { SAY_LIMITS } from "../runtime/run.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { botCredit, type Credit } from "./credits.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
@@ -66,14 +67,14 @@ export interface VoiceOptions {
 }
 
 /** A row of voice_calls. */
-interface Call { app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; state: "joining" | "live"; session: string | null; voice_session: string | null; ignore: Snowflake[] }
+interface Call { app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; state: "joining" | "live"; session: string | null; voice_session: string | null; ignore: Snowflake[]; speak: boolean }
 
 /** A join waiting for Discord's two answers. */
 interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint: string | null; token: string }; done(): void }
 
 /** What /internal/voice takes. */
 export type VoiceRequest =
-  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string }
+  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
@@ -94,6 +95,12 @@ const ENDED: Record<string, string> = {
 const VOICE_CHANNEL = 2;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 const leaveOp = (guild: Snowflake) => ({ guild_id: guild, channel_id: null, self_mute: true, self_deaf: false });
+/** OP 4 into a channel: muted unless the bot speaks (`speak` in its manifest), never deafened (it listens). */
+const joinOp = (guild: Snowflake, channel: Snowflake, speak: boolean) => ({ guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
+/** What camel tells a channel as a bot joins: always that it transcribes, and that it may talk when it can. */
+const noticeText = (name: string, speak: boolean) => speak
+  ? `**${plainName(name)}** is listening, transcribing speech and may talk in this channel. Audio is not stored; only the text goes to the bot.`
+  : `**${plainName(name)}** is listening and transcribing speech in this channel. Audio is not stored; only the text goes to the bot.`;
 /** A bot's name as plain text in the notice: no mentions, no markdown. */
 const plainName = (name: string) => name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 80) || "This bot";
 
@@ -132,8 +139,8 @@ export class VoiceCalls {
 
   // The bot's side: ctx.voice, on the node running its event.
 
-  /** ctx.voice.join: listen in `channel`, a voice channel in one of the bot's servers. */
-  async join(bot: string, channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }> {
+  /** ctx.voice.join: listen in `channel`, a voice channel in one of the bot's servers; unmuted, to talk too, with `speak`. */
+  async join(bot: string, channel: Snowflake, { speak = false }: { speak?: boolean } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
     const { directory } = this.#options;
     const profile = await directory.bot(bot);
@@ -149,7 +156,7 @@ export class VoiceCalls {
     const credit = wallet.credit ?? await botCredit(this.#options.db, bot);
     const app = profile.app ?? this.#options.sharedAppId;
     return await this.#toGateway(app, raw.guild_id, {
-      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, ...(this.#options.credits ? { bucket: credit.bucket } : {}),
+      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, ...(this.#options.credits ? { bucket: credit.bucket } : {}), ...(speak ? { speak } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
   }
 
@@ -161,6 +168,48 @@ export class VoiceCalls {
     if (rows.length > 1) throw new HostError("The bot listens in more than one server: pass the server's id (ctx.voice.leave(guild))");
     const call = rows[0]!;
     return await this.#toGateway(call.app, call.guild, { op: "leave", bot, app: call.app, guild: call.guild }) as { left: boolean };
+  }
+
+  /**
+   * ctx.voice.say: speak `text` in the call the bot is in (in `guild`, or its only one), with camelRun's text-to-speech.
+   * It returns once camelRun took it (it plays after what the bot is saying, or at once with `interrupt`). Billed per
+   * second spoken to the bot's day (or its bucket), like transcription.
+   */
+  async say(bot: string, guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean } = {}): Promise<{ speechId: string }> {
+    if (typeof text !== "string" || !text.trim()) throw new HostError("ctx.voice.say takes the text to speak");
+    if (text.length > SAY_LIMITS.characters) throw new HostError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
+    if (options.voice !== undefined && (typeof options.voice !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/i.test(options.voice))) throw new HostError("voice is a voice's name (alloy, verse…)");
+    const call = await this.#botCall(bot, guild);
+    if (!call.speak) throw new HostError("The bot joined this call without `speak: true` in its manifest, so it is muted: release with it, then join again");
+    const wallet = await this.#options.wallet(bot);
+    if (!wallet.credit && (await wallet.left()) <= 0) throw new HostError(wallet.used);
+    try {
+      const { speechId } = await this.#camelRun.speak(call.session!, { text, ...(options.voice ? { voice: options.voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+      return { speechId };
+    } catch (error) {
+      const { status, code } = error as CamelRunError;
+      console.error(JSON.stringify({ type: "voice_say_refused", bot, session: call.session, status: status ?? null, code: code ?? null }));
+      throw new HostError(status === 404 || status === 409 ? "The bot's voice call ended; join again"
+        : status === 402 ? "This bot has used today's AI budget; it can talk again tomorrow (midnight UTC)"
+        : status === 400 ? `camel couldn't speak that: ${(error as Error).message}` : "camel couldn't speak that; try again");
+    }
+  }
+
+  /** ctx.voice.stop: stop what the bot is saying (and what it queued), in `guild` or its only call. */
+  async stop(bot: string, guild: Snowflake | null): Promise<{ stopped: boolean }> {
+    const call = await this.#botCall(bot, guild);
+    if (!call.speak) return { stopped: false };
+    await this.#camelRun.stopSpeaking(call.session!);
+    return { stopped: true };
+  }
+
+  /** The bot's live call in `guild`, or its only one. */
+  async #botCall(bot: string, guild: Snowflake | null): Promise<Call> {
+    if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and ($2::text is null or guild = $2) and state = 'live'", [bot, guild]);
+    if (!rows.length) throw new HostError("The bot isn't in a voice channel there: ctx.voice.join first");
+    if (rows.length > 1) throw new HostError("The bot is in voice in more than one server: pass the server's id");
+    return rows[0]!;
   }
 
   /** Run a request on the node holding the connection for `app` and `guild`: this one when it does, else each that may. */
@@ -223,10 +272,11 @@ export class VoiceCalls {
   async #join(link: Link, request: Extract<VoiceRequest, { op: "join" }>): Promise<{ channel: Snowflake; guild: Snowflake }> {
     const { db } = this.#options;
     const { bot, app, guild, channel } = request;
+    const speak = request.speak === true;
     // A row left joining by a node that died more than a minute ago is taken over.
     await db.query("delete from voice_calls where app = $1 and guild = $2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
-    const claimed = await db.query("insert into voice_calls (app, guild, bot, channel, state, node) values ($1, $2, $3, $4, 'joining', $5) on conflict (app, guild) do nothing",
-      [app, guild, bot, channel, this.#options.node]);
+    const claimed = await db.query("insert into voice_calls (app, guild, bot, channel, state, node, speak) values ($1, $2, $3, $4, 'joining', $5, $6) on conflict (app, guild) do nothing",
+      [app, guild, bot, channel, this.#options.node, speak]);
     if (!claimed.rowCount) {
       const { rows: [call] } = await db.query<Call>("select * from voice_calls where app = $1 and guild = $2", [app, guild]);
       if (!call) throw new HostError("The bot's voice call there just ended; try again");
@@ -236,7 +286,7 @@ export class VoiceCalls {
       }
       if (call.state === "joining") throw new HostError("The bot is joining voice in this server already");
       // Already in: a move. Discord answers with the bot's new channel, which is forwarded to camelRun (`#self`).
-      if (call.channel !== channel && !link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: true, self_deaf: false })) {
+      if (call.channel !== channel && !link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, call.speak))) {
         throw new HostError("camel's connection to Discord is reconnecting; try again in a minute");
       }
       return { channel, guild };
@@ -252,7 +302,7 @@ export class VoiceCalls {
       if (session) await this.#camelRun.endVoiceSession(session).catch(error => console.error(JSON.stringify({ type: "voice_end_failed", bot, session, error: (error as Error).message })));
       throw new HostError(message);
     };
-    if (!link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: true, self_deaf: false })) {
+    if (!link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, speak))) {
       return fail("camel's connection to Discord is reconnecting; try again in a minute");
     }
     let timer: NodeJS.Timeout | undefined;
@@ -271,7 +321,7 @@ export class VoiceCalls {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
       context: { bot }, metadata: { botId: bot, app, guild }, ignoreUserIds: ignore,
-      notice: `**${plainName(request.name)}** is listening and transcribing speech in this channel. Audio is not stored; only the text goes to the bot.`,
+      notice: noticeText(request.name, speak), ...(speak ? { speak: true } : {}),
     };
     let session;
     try {
@@ -360,7 +410,7 @@ export class VoiceCalls {
       const { rows } = await this.#options.db.query<Call>("select * from voice_calls where app = $1 and state = 'live'", [app]);
       for (const call of rows.filter(row => !guilds || guilds(row.guild))) {
         const link = await this.#link(app, call.guild);
-        const sent = link?.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: call.guild, channel_id: call.channel, self_mute: true, self_deaf: false });
+        const sent = link?.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(call.guild, call.channel, call.speak));
         log("voice_rejoin", { bot: call.bot, app, guild: call.guild, session: call.session, sent: Boolean(sent) });
       }
     })());
@@ -427,6 +477,8 @@ export class VoiceCalls {
     const data = event.data ?? {};
     if (event.type === "voice.utterance") await this.#utterance(event.id, data);
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
+    else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
+    else if (event.type === "voice.speech.started") log("voice_speaking", { session: data.session, speech: data.speechId ?? null, bot: data.metadata?.botId ?? null });
     else if (event.type === "voice.session.started") log("voice_live", { session: data.session, bot: data.metadata?.botId ?? null });
     return new Response(null, { status: 204 });
   }
@@ -449,6 +501,28 @@ export class VoiceCalls {
     if (wallet.credit) return;
     await wallet.record(Number(data.costUsd) || 0);
     if ((await wallet.left()) > 0) return;
+    await this.#toGateway(call.app, call.guild, { op: "leave", bot: call.bot, app: call.app, guild: call.guild })
+      .then(() => this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED.budget}`))
+      .catch(error => console.error(JSON.stringify({ type: "voice_budget_leave_failed", bot: call.bot, error: (error as Error).message })));
+  }
+
+  /**
+   * Something the bot said ended (done, interrupted, stopped): without end-user credits its cost goes on the bot's day
+   * once per event, and a bot past its budget is taken out of the call.
+   */
+  async #speechEnded(id: string, data: Record<string, any>): Promise<void> {
+    const { db } = this.#options;
+    const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
+    const bot = call?.bot ?? (typeof data.metadata?.botId === "string" ? data.metadata.botId : null);
+    log("voice_spoke", { bot, session: data.session, speech: data.speechId ?? null, reason: data.reason ?? null, seconds: data.seconds ?? null });
+    if (!bot) return;
+    const wallet = await this.#options.wallet(bot);
+    const usd = Number(data.costUsd) || 0;
+    if (wallet.credit || !(usd > 0)) return;
+    const counted = await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, $3) on conflict do nothing", [id, bot, usd]);
+    if (!counted.rowCount) return;
+    await wallet.record(usd);
+    if (!call || (await wallet.left()) > 0) return;
     await this.#toGateway(call.app, call.guild, { op: "leave", bot: call.bot, app: call.app, guild: call.guild })
       .then(() => this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED.budget}`))
       .catch(error => console.error(JSON.stringify({ type: "voice_budget_leave_failed", bot: call.bot, error: (error as Error).message })));

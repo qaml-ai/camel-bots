@@ -683,18 +683,34 @@ declare module "camel-bots" {
       cancel(name: string): Promise<void>;
     };
     /**
-     * Listening in voice channels (needs `listen: true`). `join(channel)`: the bot joins that voice channel (in one of
-     * its servers) muted, camel posts a notice in its chat that it is transcribing (always: bots can't turn it off), and
-     * each thing someone says there comes as a `speech` event. One voice channel per server; joining another moves it.
-     * On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
-     * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
-     * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's
-     * AI budget runs out, or when someone disconnects it: the bot's logs say why. Speech is billed to the AI budget
-     * (about $0.0045 a minute of speech; silence is free). A bot's own `/join` and `/leave` commands call these.
+     * Voice channels (needs `listen: true`; `say` and `stop` need `speak: true` too). `join(channel)`: the bot joins
+     * that voice channel (in one of its servers), muted unless it speaks; camel posts a notice in its chat that it is
+     * transcribing (and may talk), always: bots can't turn it off. Each thing someone says there comes as a `speech`
+     * event. One voice channel per server; joining another moves it. On camel's shared app one camel bot can be in
+     * voice per server: join throws while another is. `leave(guild?)`: leaves (the event's server by default); `left`
+     * false when it wasn't in voice there. camel also leaves by itself when nobody else is in the channel for a minute,
+     * after 30 minutes without speech, after 4 hours, when the bot's AI budget runs out, or when someone disconnects
+     * it: the bot's logs say why. Hearing is billed to the AI budget (about $0.0045 a minute of speech; silence is
+     * free). A bot's own `/join` and `/leave` commands call these.
+     *
+     * `say(text, { voice?, interrupt?, guild? })` speaks in the call (2,000 characters at most), after what it is
+     * saying already, or at once with `interrupt: true`; it returns as soon as it is queued, not when it is heard.
+     * Billed per second spoken to the AI budget. `stop(guild?)` stops it, and what it queued. A voice assistant: a
+     * `speech` handler that answers what is meant for it (its name, a wake word), with `say` (heard) and `ctx.reply`
+     * (written in the voice channel's chat):
+     *
+     *     async speech(event, ctx) {
+     *       if (!/\bmochi\b/i.test(event.text)) return;
+     *       const { text } = await ctx.ai(`Answer in one or two spoken sentences: ${event.text}`);
+     *       await ctx.voice.say(text);
+     *       await ctx.reply(text);
+     *     }
      */
     voice: {
       join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
       leave(guild?: Snowflake): Promise<{ left: boolean }>;
+      say(text: string, options?: { voice?: string; interrupt?: boolean; guild?: Snowflake }): Promise<{ speechId: string }>;
+      stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
     };
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
@@ -1012,6 +1028,11 @@ declare module "camel-bots" {
      * its servers are asked for Connect, and its owner sees that it listens when publishing it.
      */
     listen?: boolean;
+    /**
+     * With `listen: true`: it talks in the calls it joins too (ctx.voice.say), so it joins unmuted; its servers are
+     * asked for Speak, and its owner sees that it talks when publishing it.
+     */
+    speak?: boolean;
     /**
      * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
      * servers are asked for View Audit Log, and its owner sees that when publishing it.

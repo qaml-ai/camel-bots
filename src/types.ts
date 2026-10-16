@@ -478,6 +478,9 @@ export interface BotHost {
   voice?: {
     join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
+    /** Speak in the call (the manifest's `speak`): `guild` the event's, or the bot's only call, when null. */
+    say(guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
+    stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
   };
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
@@ -789,6 +792,11 @@ export interface BotManifest {
    * and comes to it as text. Its servers are asked for Connect, and the owner sees that when publishing and adding it.
    */
   listen?: boolean;
+  /**
+   * With `listen`: it talks in the call too (ctx.voice.say, camelRun's text-to-speech), so it joins unmuted. Its servers
+   * are asked for Speak, and the owner sees that when publishing and adding it.
+   */
+  speak?: boolean;
   /**
    * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers
    * are asked for View Audit Log, and the owner sees that when publishing and adding it.

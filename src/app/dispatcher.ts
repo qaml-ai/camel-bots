@@ -59,8 +59,16 @@ export interface DispatcherOptions {
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
-  voice?: { join(bot: string, channel: string): Promise<{ channel: string; guild: string }>; leave(bot: string, guild: string | null): Promise<{ left: boolean }> };
+  voice?: {
+    join(bot: string, channel: string, options: { speak?: boolean }): Promise<{ channel: string; guild: string }>;
+    leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
+    say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
+    stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
+  };
 }
+
+const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest (and a speech handler)";
+const SPEAK_NEEDED = "ctx.voice.say needs `speak: true` in the manifest (with `listen: true`): the bot joins unmuted then";
 
 /**
  * `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay.
@@ -428,19 +436,31 @@ export class Dispatcher {
   }
 
   /** `ctx.voice` for a live event: only with `listen` in the running version's manifest; `leave` without a server takes the event's. */
-  private voiceHost(event: BotEvent, manifest: BotManifest, joined: () => void): NonNullable<BotHost["voice"]> {
+  private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
-    const listens = () => { if (manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)"); };
+    const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
+    const speaks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
     return {
       join: async channel => {
         listens();
-        const result = await voice.join(event.bot, channel);
-        joined();
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true });
+        acted();
         return result;
       },
       leave: async guild => {
         listens();
         return voice.leave(event.bot, guild ?? event.guild ?? null);
+      },
+      // What it says is heard in the call: it has acted.
+      say: async (guild, text, options) => {
+        speaks();
+        const said = await voice.say(event.bot, guild ?? event.guild ?? null, text, options);
+        acted();
+        return said;
+      },
+      stop: async guild => {
+        speaks();
+        return voice.stop(event.bot, guild ?? event.guild ?? null);
       },
     };
   }
@@ -526,15 +546,28 @@ export class Dispatcher {
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {
         join: async channel => {
-          if (request.manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)");
+          if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
-          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen; camel posted that it is transcribing in its chat. Nothing is heard in a preview: try a speech event`, channel);
+          const talks = request.manifest.speak === true;
+          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}; camel posted that it is transcribing${talks ? " and may talk" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
         },
         leave: async () => {
-          if (request.manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)");
+          if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           discord.voiceNote("Left voice");
           return { left: true };
+        },
+        // Nothing is spoken: the words it would say aloud are shown.
+        say: async (_guild, text, options) => {
+          if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+          if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
+          discord.voiceNote(`🔊 Said aloud in voice channel Lounge${options.voice ? ` (voice ${options.voice})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, PREVIEW_VOICE.lounge);
+          return { speechId: "preview" };
+        },
+        stop: async () => {
+          if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
+          discord.voiceNote("Stopped talking in voice");
+          return { stopped: true };
         },
       } } : {}),
       log: () => {},
