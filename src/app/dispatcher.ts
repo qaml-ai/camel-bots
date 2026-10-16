@@ -13,7 +13,7 @@ import type { Outbound } from "./outbound.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
-import { PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
+import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
@@ -58,6 +58,8 @@ export interface DispatcherOptions {
   previewBudget?(owner: string): Promise<number>;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
+  /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
+  voice?: { join(bot: string, channel: string): Promise<{ channel: string; guild: string }>; leave(bot: string, guild: string | null): Promise<{ left: boolean }> };
 }
 
 /**
@@ -305,6 +307,7 @@ export class Dispatcher {
     };
     // Whether it started an agent turn: as good as acting (bot_events.acted), though the turn's answer comes later.
     let startedTurn = false;
+    let joinedVoice = false;
     // Whether it did work people may not see (bot_events.worked): set once a ctx.fetch, AI call, or schedule set or
     // cancelled has succeeded (a refused or failed one leaves it, and so does cancelling one there wasn't); rows it
     // changed are added once they are committed.
@@ -323,6 +326,8 @@ export class Dispatcher {
         cancel: async name => { if (await schedules.cancel(event.bot, name)) worked = true; },
       },
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
+      // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
+      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -371,7 +376,7 @@ export class Dispatcher {
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
-    await this.record(version, event, outcome, discord.acted || startedTurn, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    await this.record(version, event, outcome, discord.acted || startedTurn || joinedVoice, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
   }
 
@@ -419,6 +424,24 @@ export class Dispatcher {
       },
       stop: (name, key) => agents.stop(event.bot, name, key),
       reset: (name, key) => agents.reset(event.bot, name, key),
+    };
+  }
+
+  /** `ctx.voice` for a live event: only with `listen` in the running version's manifest; `leave` without a server takes the event's. */
+  private voiceHost(event: BotEvent, manifest: BotManifest, joined: () => void): NonNullable<BotHost["voice"]> {
+    const voice = this.options.voice!;
+    const listens = () => { if (manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)"); };
+    return {
+      join: async channel => {
+        listens();
+        const result = await voice.join(event.bot, channel);
+        joined();
+        return result;
+      },
+      leave: async guild => {
+        listens();
+        return voice.leave(event.bot, guild ?? event.guild ?? null);
+      },
     };
   }
 
@@ -499,6 +522,21 @@ export class Dispatcher {
         : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
       agent: this.previewAgents(request, discord, payer.left, previewLogs),
+      // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
+      // Where listening is off, as live: ctx.voice says it isn't available.
+      ...(this.options.voice ? { voice: {
+        join: async channel => {
+          if (request.manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)");
+          if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
+          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen; camel posted that it is transcribing in its chat. Nothing is heard in a preview: try a speech event`, channel);
+          return { channel, guild: PREVIEW_GUILD };
+        },
+        leave: async () => {
+          if (request.manifest.listen !== true) throw new HostError("ctx.voice needs `listen: true` in the manifest (and a speech handler)");
+          discord.voiceNote("Left voice");
+          return { left: true };
+        },
+      } } : {}),
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };

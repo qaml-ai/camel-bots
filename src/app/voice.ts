@@ -1,0 +1,513 @@
+/**
+ * Bots listening in voice channels (VOICE=on; camelRun's docs/guides/voice-calls.md). camelRun holds the call itself:
+ * the voice WebSocket, the audio, Discord's end-to-end encryption, and the transcription of each utterance. camel-bots
+ * does what needs the bot's gateway and its Discord app:
+ *
+ * - Join (ctx.voice.join, on whichever node runs the bot): the channel is checked (a voice channel in one of the bot's
+ *   servers, its manifest's `listen`, its AI budget), then the request goes to the node holding the Discord connection
+ *   for that server (the shared app's shard, `shardOf`, or the bot's own app's; app_nodes.gateway says which), over
+ *   /internal/voice. There a `voice_calls` row is claimed (one per app and server: on the shared app one camel bot at
+ *   a time), OP 4 is sent (muted, not deafened), and Discord's two answers are collected: the bot's own
+ *   VOICE_STATE_UPDATE (its voice session_id) and VOICE_SERVER_UPDATE (endpoint and token). They go to camelRun (POST
+ *   /v1/voice/sessions) with the owner as subject, the bot's bucket, and the other bots in the server to ignore. Then
+ *   camel itself posts camelRun's notice in the voice channel's chat: people must know they are transcribed, so bot
+ *   code can't turn it off, and a bot whose notice can't be posted doesn't stay.
+ * - While it lasts (on the gateway node): a later VOICE_SERVER_UPDATE, a move or a new voice session is forwarded
+ *   (PATCH); another bot coming into the channel is added to the ignored; the bot's own VOICE_STATE_UPDATE without a
+ *   channel (disconnected, kicked) ends the session. A fresh IDENTIFY (READY, not a resume) drops the bot from voice on
+ *   Discord's side, so the gateway node sends OP 4 again for its calls there, and the new answers are forwarded.
+ * - camelRun's webhooks (POST /webhooks/camelrun, any node, Standard Webhooks signatures): `voice.utterance` becomes a
+ *   `speech` event for the bot, through the inbox (once per event id); `voice.session.ended` (empty, idle, budget,
+ *   kicked…) sends the leave OP 4 and says why in the bot's logs. Without end-user credits, each utterance's cost goes
+ *   on the bot's day (bot_ai_spend) and a bot past its budget is taken out.
+ *
+ * The voice token is passed to camelRun and never logged or stored here.
+ */
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type pg from "pg";
+import type { BotEvent, Snowflake, SpeechEvent } from "../types.ts";
+import { GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
+import { botCredit, type Credit } from "./credits.ts";
+import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
+
+/** The REST calls voice makes with an app's client. */
+type Rest = Pick<DiscordRest, "get" | "post">;
+
+/** One Discord connection a call can go out on: the shared app's shard for the server, or an own app's. */
+interface Link { botUserId: Snowflake; rest: Rest; command(op: number, d: unknown): boolean }
+
+/** A bot's AI budget as voice uses it (CamelRunAi.voiceWallet). */
+export interface VoiceWallet { credit?: Credit; left(): Promise<number>; record(usd: number): Promise<void>; used: string }
+
+export interface VoiceOptions {
+  db: pg.Pool;
+  node: string;
+  camelRun: CamelRunConfig;
+  internalSecret: string;
+  /** The shared camel app's id: a bot without an own app is in voice under it. */
+  sharedAppId: Snowflake;
+  directory: BotDirectory;
+  /** A bot's Discord REST client: its own app's, or the shared app's. */
+  restOf(bot: string): Promise<Rest>;
+  /** Its AI budget; under end-user credits `credit` says whose and which bucket. */
+  wallet(bot: string): Promise<VoiceWallet>;
+  /** Whether camelRun keeps the budgets (END_USER_CREDITS=on): the session then names the bot's bucket. */
+  credits: boolean;
+  /** Writes a bot event durably and runs it (Inbox.accept); false when its key was written before. */
+  accept(key: string, events: BotEvent[]): Promise<boolean>;
+  /** camelRun's webhook endpoint secret (whsec_…), for `voice.*` events. */
+  webhookSecret: string;
+  /** How long Discord has to answer a join (10 s). */
+  joinTimeoutMs?: number;
+  /** For forwarding to other nodes (tests). */
+  fetch?: typeof globalThis.fetch;
+}
+
+/** A row of voice_calls. */
+interface Call { app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; state: "joining" | "live"; session: string | null; voice_session: string | null; ignore: Snowflake[] }
+
+/** A join waiting for Discord's two answers. */
+interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint: string | null; token: string }; done(): void }
+
+/** What /internal/voice takes. */
+export type VoiceRequest =
+  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string }
+  | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
+  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string };
+type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
+
+/** Why camelRun ended a session, as the bot's logs say it. */
+const ENDED: Record<string, string> = {
+  requested: "it was asked to leave",
+  empty: "nobody else was in the channel",
+  idle: "nobody spoke for a while",
+  max_duration: "the call reached its longest length",
+  budget: "the bot's AI budget for today ran out",
+  kicked: "the bot was disconnected from the channel",
+  credentials: "Discord stopped taking the bot's voice connection",
+  error: "the voice connection failed",
+};
+
+/** Discord's voice channel type (stage channels aren't joined: their audience can't speak). */
+const VOICE_CHANNEL = 2;
+const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
+const leaveOp = (guild: Snowflake) => ({ guild_id: guild, channel_id: null, self_mute: true, self_deaf: false });
+/** A bot's name as plain text in the notice: no mentions, no markdown. */
+const plainName = (name: string) => name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 80) || "This bot";
+
+export class VoiceCalls {
+  readonly #options: VoiceOptions;
+  readonly #camelRun: CamelRun;
+  readonly #pending = new Map<string, Pending>();
+  /** Bots seen in each server's voice channels, from this node's gateways: never transcribed. */
+  readonly #bots = new Map<Snowflake, Set<Snowflake>>();
+  #shared: { gateway(): Gateway | undefined; botUserId(): Promise<Snowflake>; rest: Rest } | null = null;
+  #apps: AppGateways | null = null;
+  /** Work started by gateway dispatches and webhooks, for tests and drain. */
+  readonly running = new Set<Promise<unknown>>();
+
+  constructor(options: VoiceOptions) {
+    this.#options = options;
+    this.#camelRun = new CamelRun(options.camelRun);
+  }
+
+  /** This node holds the shared app's shards: joins for servers on them go out here. */
+  attachShared(shared: { gateway(): Gateway | undefined; botUserId(): Promise<Snowflake>; rest: Rest }): void {
+    this.#shared = shared;
+  }
+
+  /** This node holds the own apps' connections. */
+  attachApps(apps: AppGateways): void {
+    this.#apps = apps;
+  }
+
+  /** Say in app_nodes which Discord connections this node holds, so other nodes send it their joins. */
+  async register(): Promise<void> {
+    const shards = this.#shared?.gateway()?.shards ?? [];
+    const gateway = shards.length || this.#apps ? { shards: shards.map(shard => shard.id), total: shards[0]?.total ?? 0, apps: Boolean(this.#apps) } : null;
+    await this.#options.db.query("update app_nodes set gateway = $2 where node = $1", [this.#options.node, gateway && JSON.stringify(gateway)]);
+  }
+
+  // The bot's side: ctx.voice, on the node running its event.
+
+  /** ctx.voice.join: listen in `channel`, a voice channel in one of the bot's servers. */
+  async join(bot: string, channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }> {
+    if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
+    const { directory } = this.#options;
+    const profile = await directory.bot(bot);
+    if (!profile) throw new HostError("This bot has no Discord profile");
+    const rest = await this.#options.restOf(bot);
+    const raw = await rest.get<{ id: string; type?: number; guild_id?: string }>(`/channels/${channel}`).catch(() => null);
+    if (!raw?.guild_id || !(await directory.botGuilds(bot)).includes(raw.guild_id)) {
+      throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
+    }
+    if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
+    const wallet = await this.#options.wallet(bot);
+    if (!wallet.credit && (await wallet.left()) <= 0) throw new HostError(wallet.used);
+    const credit = wallet.credit ?? await botCredit(this.#options.db, bot);
+    const app = profile.app ?? this.#options.sharedAppId;
+    return await this.#toGateway(app, raw.guild_id, {
+      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, ...(this.#options.credits ? { bucket: credit.bucket } : {}),
+    }) as { channel: Snowflake; guild: Snowflake };
+  }
+
+  /** ctx.voice.leave: leave `guild`'s voice (the event's server, or the one server the bot listens in, when null). */
+  async leave(bot: string, guild: Snowflake | null): Promise<{ left: boolean }> {
+    if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild]);
+    if (!rows.length) return { left: false };
+    if (rows.length > 1) throw new HostError("The bot listens in more than one server: pass the server's id (ctx.voice.leave(guild))");
+    const call = rows[0]!;
+    return await this.#toGateway(call.app, call.guild, { op: "leave", bot, app: call.app, guild: call.guild }) as { left: boolean };
+  }
+
+  /** Run a request on the node holding the connection for `app` and `guild`: this one when it does, else each that may. */
+  async #toGateway(app: Snowflake, guild: Snowflake, request: VoiceRequest): Promise<unknown> {
+    const here = await this.handle(request, { local: true });
+    if (!("notHere" in here)) return answer(here);
+    const { rows } = await this.#options.db.query<{ node: string; url: string; gateway: { shards: number[]; total: number; apps: boolean } }>(`
+      select a.node, a.url, a.gateway from app_nodes a join nodes n using (node)
+      where n.expires_at > now() and a.gateway is not null and a.node <> $1 order by a.updated_at desc`, [this.#options.node]);
+    const shared = app === this.#options.sharedAppId;
+    for (const node of rows.filter(row => shared ? row.gateway.total > 0 && row.gateway.shards.includes(shardOf(guild, row.gateway.total)) : row.gateway.apps)) {
+      let response: Response;
+      try {
+        response = await (this.#options.fetch ?? fetch)(new URL("/internal/voice", node.url), {
+          method: "POST", headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.#options.internalSecret },
+          body: JSON.stringify(request), signal: AbortSignal.timeout(40_000),
+        });
+      } catch (error) {
+        console.error(JSON.stringify({ type: "voice_forward_failed", node: node.node, op: request.op, error: (error as Error).message }));
+        continue;
+      }
+      if (!response.ok) {
+        console.error(JSON.stringify({ type: "voice_forward_failed", node: node.node, op: request.op, status: response.status }));
+        continue;
+      }
+      const answered = await response.json() as VoiceAnswer;
+      if (!("notHere" in answered)) return answer(answered);
+    }
+    // No node holds the connection: a leave still ends the listening (Discord drops the bot from voice with it).
+    if (request.op !== "join") return answer(await this.handle(request, { local: false }));
+    throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
+  }
+
+  // The gateway node's side.
+
+  /**
+   * A request for the connection holding `app` and `guild` (/internal/voice, or this node's own): `notHere` when this
+   * node doesn't hold it live. `local: false` does what can be done without it (a leave's row and session).
+   */
+  async handle(request: VoiceRequest, { local = true } = {}): Promise<VoiceAnswer> {
+    const link = await this.#link(request.app, request.guild);
+    if (!link && local) return { notHere: true };
+    try {
+      if (request.op === "join") return { ok: true, result: await this.#join(link!, request) };
+      if (request.op === "leave") return { ok: true, result: await this.#leave(link, request.app, request.guild, { bot: request.bot }) };
+      return { ok: true, result: await this.#ended(link, request) };
+    } catch (error) {
+      if (error instanceof HostError) return { ok: false, error: error.message };
+      throw error;
+    }
+  }
+
+  async #link(app: Snowflake, guild: Snowflake): Promise<Link | null> {
+    if (app !== this.#options.sharedAppId) return this.#apps?.link(app) ?? null;
+    const shard = this.#shared?.gateway()?.shardFor(guild);
+    if (!this.#shared || !shard?.live) return null;
+    return { botUserId: await this.#shared.botUserId(), rest: this.#shared.rest, command: (op, d) => shard.command(op, d) };
+  }
+
+  async #join(link: Link, request: Extract<VoiceRequest, { op: "join" }>): Promise<{ channel: Snowflake; guild: Snowflake }> {
+    const { db } = this.#options;
+    const { bot, app, guild, channel } = request;
+    // A row left joining by a node that died more than a minute ago is taken over.
+    await db.query("delete from voice_calls where app = $1 and guild = $2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
+    const claimed = await db.query("insert into voice_calls (app, guild, bot, channel, state, node) values ($1, $2, $3, $4, 'joining', $5) on conflict (app, guild) do nothing",
+      [app, guild, bot, channel, this.#options.node]);
+    if (!claimed.rowCount) {
+      const { rows: [call] } = await db.query<Call>("select * from voice_calls where app = $1 and guild = $2", [app, guild]);
+      if (!call) throw new HostError("The bot's voice call there just ended; try again");
+      if (call.bot !== bot) {
+        const other = await this.#options.directory.bot(call.bot);
+        throw new HostError(`${other?.name ?? "Another camel bot"} is listening in voice in this server, and on camel's app one bot can be in voice per server: it has to leave first`);
+      }
+      if (call.state === "joining") throw new HostError("The bot is joining voice in this server already");
+      // Already in: a move. Discord answers with the bot's new channel, which is forwarded to camelRun (`#self`).
+      if (call.channel !== channel && !link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: true, self_deaf: false })) {
+        throw new HostError("camel's connection to Discord is reconnecting; try again in a minute");
+      }
+      return { channel, guild };
+    }
+    const key = `${app}:${guild}`;
+    let pending!: Pending;
+    const answered = new Promise<void>(resolve => { pending = { channel, done: resolve }; });
+    this.#pending.set(key, pending);
+    const fail = async (message: string, session?: string) => {
+      this.#pending.delete(key);
+      await db.query("delete from voice_calls where app = $1 and guild = $2 and bot = $3", [app, guild, bot]);
+      link.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(guild));
+      if (session) await this.#camelRun.endVoiceSession(session).catch(error => console.error(JSON.stringify({ type: "voice_end_failed", bot, session, error: (error as Error).message })));
+      throw new HostError(message);
+    };
+    if (!link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: true, self_deaf: false })) {
+      return fail("camel's connection to Discord is reconnecting; try again in a minute");
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = await Promise.race([
+      answered.then(() => false),
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), this.#options.joinTimeoutMs ?? 10_000); }),
+    ]);
+    clearTimeout(timer);
+    this.#pending.delete(key);
+    if (timedOut || !pending.sessionId || !pending.server) {
+      log("voice_join_unanswered", { bot, app, guild, channel });
+      return fail("Discord didn't let the bot into that voice channel: it needs View Channel and Connect there, and the channel may be full");
+    }
+    const ignore = [...this.#bots.get(guild) ?? []].filter(user => user !== link.botUserId).slice(0, 50);
+    const body: VoiceSessionInput = {
+      discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
+      subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
+      context: { bot }, metadata: { botId: bot, app, guild }, ignoreUserIds: ignore,
+      notice: `**${plainName(request.name)}** is listening and transcribing speech in this channel. Audio is not stored; only the text goes to the bot.`,
+    };
+    let session;
+    try {
+      session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(15_000));
+    } catch (error) {
+      const { status, code } = error as CamelRunError;
+      console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
+      return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
+        : status === 402 ? code === "END_USER_CREDIT" ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
+        : status === 400 && code === "TRANSCRIPTION_UNAVAILABLE" ? "Listening isn't available right now"
+        : "camel couldn't start listening; try again");
+    }
+    try {
+      await link.rest.post(`/channels/${session.notice.channelId}/messages`, { body: { content: session.notice.text, allowed_mentions: { parse: [] } } });
+    } catch (error) {
+      console.error(JSON.stringify({ type: "voice_notice_failed", bot, app, guild, session: session.id, error: (error as Error).message.slice(0, 200) }));
+      return fail("camel couldn't post the notice that the bot is listening in the voice channel's chat (it needs Send Messages there), so it didn't stay", session.id);
+    }
+    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, updated_at = now() where app = $1 and guild = $2",
+      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node]);
+    log("voice_joined", { bot, app, guild, channel, session: session.id });
+    return { channel, guild };
+  }
+
+  /** Stop listening: the row goes first (so the bot's own channel-less voice state isn't taken for a kick), then camelRun's session, then OP 4. */
+  async #leave(link: Link | null, app: Snowflake, guild: Snowflake, { bot, reason = "requested" }: { bot?: string; reason?: string }): Promise<{ left: boolean }> {
+    const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where app = $1 and guild = $2 and ($3::text is null or bot = $3) returning *", [app, guild, bot ?? null]);
+    if (!call) return { left: false };
+    if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(error => console.error(JSON.stringify({ type: "voice_end_failed", bot: call.bot, session: call.session, error: (error as Error).message })));
+    link?.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(guild));
+    log("voice_left", { bot: call.bot, app, guild, session: call.session, reason });
+    if (reason !== "requested") await this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
+    return { left: true };
+  }
+
+  /** camelRun ended the session (its webhook, on any node): leave the channel, and say why in the bot's logs. */
+  async #ended(link: Link | null, request: Extract<VoiceRequest, { op: "ended" }>): Promise<{ left: boolean }> {
+    // Only while it is still the server's call: a session ended after the bot joined afresh leaves the new one be.
+    const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where session = $1 returning *", [request.session]);
+    if (call) link?.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(request.guild));
+    return { left: Boolean(call) };
+  }
+
+  /**
+   * A dispatch on one of this node's connections (`app`: the shared app's id, or an own app's): the bot's own voice
+   * state and voice server (a join's answers, or changes to forward), and bots in voice (to ignore).
+   */
+  dispatch(app: Snowflake, type: string, data: unknown): void {
+    if (type === "GUILD_CREATE") {
+      const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: Array<{ user_id: Snowflake; member?: { user?: RawUser } }> };
+      for (const state of guild?.unavailable ? [] : guild?.voice_states ?? []) if (state.member?.user?.bot && guild.id) this.#botSeen(guild.id, state.user_id);
+      return;
+    }
+    if (type !== "VOICE_STATE_UPDATE" && type !== "VOICE_SERVER_UPDATE") return;
+    this.#track((async () => {
+      if (type === "VOICE_SERVER_UPDATE") {
+        const { guild_id: guild, endpoint, token } = (data ?? {}) as { guild_id?: Snowflake; endpoint?: string | null; token?: string };
+        if (!guild || typeof token !== "string") return;
+        const pending = this.#pending.get(`${app}:${guild}`);
+        if (pending) {
+          pending.server = { endpoint: endpoint ?? null, token };
+          if (pending.sessionId) pending.done();
+          return;
+        }
+        const call = await this.#call(app, guild);
+        if (call?.session) {
+          await this.#camelRun.updateVoiceSession(call.session, { discord: { endpoint: endpoint ?? null, token } });
+          log("voice_server_forwarded", { bot: call.bot, app, guild, session: call.session, moving: endpoint === null || endpoint === undefined });
+        }
+        return;
+      }
+      const state = (data ?? {}) as { guild_id?: Snowflake; channel_id: Snowflake | null; user_id: Snowflake; session_id?: string; member?: RawMember & { user?: RawUser } };
+      if (!state.guild_id || !state.user_id) return;
+      const self = await this.#self(app);
+      if (state.user_id === self) return this.#selfState(app, state.guild_id, state.channel_id ?? null, state.session_id ?? null);
+      if (state.member?.user?.bot) {
+        this.#botSeen(state.guild_id, state.user_id);
+        if (state.channel_id) await this.#ignoreBot(app, state.guild_id, state.channel_id, state.user_id);
+      }
+    })());
+  }
+
+  /** A connection identified afresh (READY): Discord dropped its voice connections, so its calls (`guild`'s, when given) join again. */
+  identified(app: Snowflake, guilds?: (guild: Snowflake) => boolean): void {
+    this.#track((async () => {
+      const { rows } = await this.#options.db.query<Call>("select * from voice_calls where app = $1 and state = 'live'", [app]);
+      for (const call of rows.filter(row => !guilds || guilds(row.guild))) {
+        const link = await this.#link(app, call.guild);
+        const sent = link?.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: call.guild, channel_id: call.channel, self_mute: true, self_deaf: false });
+        log("voice_rejoin", { bot: call.bot, app, guild: call.guild, session: call.session, sent: Boolean(sent) });
+      }
+    })());
+  }
+
+  async #self(app: Snowflake): Promise<Snowflake | null> {
+    if (app === this.#options.sharedAppId) return this.#shared ? this.#shared.botUserId() : null;
+    return this.#apps?.link(app)?.botUserId ?? null;
+  }
+
+  /** The bot's own voice state: a join's session, else a move, a new voice session, or out of voice (kicked). */
+  async #selfState(app: Snowflake, guild: Snowflake, channel: Snowflake | null, voiceSession: string | null): Promise<void> {
+    const pending = this.#pending.get(`${app}:${guild}`);
+    if (pending) {
+      if (channel === pending.channel && voiceSession) {
+        pending.sessionId = voiceSession;
+        if (pending.server) pending.done();
+      }
+      return;
+    }
+    const call = await this.#call(app, guild);
+    if (!call?.session) return;
+    if (!channel) {
+      // Disconnected by someone, or the channel deleted: end the session (camelRun would, after waiting for new credentials).
+      await this.#leave(null, app, guild, { bot: call.bot, reason: "kicked" });
+      return;
+    }
+    const changed = { ...(channel !== call.channel ? { channelId: channel } : {}), ...(voiceSession && voiceSession !== call.voice_session ? { sessionId: voiceSession } : {}) };
+    if (!Object.keys(changed).length) return;
+    await this.#camelRun.updateVoiceSession(call.session, { discord: changed });
+    await this.#options.db.query("update voice_calls set channel = $3, voice_session = coalesce($4, voice_session), updated_at = now() where app = $1 and guild = $2",
+      [app, guild, channel, voiceSession]);
+    log("voice_state_forwarded", { bot: call.bot, app, guild, session: call.session, moved: "channelId" in changed });
+  }
+
+  /** Another bot came into a call's channel: camelRun stops counting or transcribing it. */
+  async #ignoreBot(app: Snowflake, guild: Snowflake, channel: Snowflake, user: Snowflake): Promise<void> {
+    const call = await this.#call(app, guild);
+    if (!call?.session || call.channel !== channel || call.ignore.includes(user) || call.ignore.length >= 50) return;
+    const ignore = [...call.ignore, user];
+    await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
+    await this.#options.db.query("update voice_calls set ignore = $3 where app = $1 and guild = $2", [app, guild, JSON.stringify(ignore)]);
+  }
+
+  #botSeen(guild: Snowflake, user: Snowflake): void {
+    let bots = this.#bots.get(guild);
+    if (!bots) this.#bots.set(guild, (bots = new Set()));
+    bots.add(user);
+  }
+
+  async #call(app: Snowflake, guild: Snowflake): Promise<Call | null> {
+    const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where app = $1 and guild = $2", [app, guild]);
+    return call ?? null;
+  }
+
+  // camelRun's webhooks, on any node.
+
+  /** POST /webhooks/camelrun: a signed `voice.*` event. 2xx once it is handled or written down; 400 when unsigned. */
+  async webhook(request: Request): Promise<Response> {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+    const body = await request.text();
+    if (!verifyWebhook(body, request.headers, this.#options.webhookSecret)) return new Response("bad signature", { status: 400 });
+    const event = JSON.parse(body) as { id: string; type: string; data: Record<string, any> };
+    const data = event.data ?? {};
+    if (event.type === "voice.utterance") await this.#utterance(event.id, data);
+    else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
+    else if (event.type === "voice.session.started") log("voice_live", { session: data.session, bot: data.metadata?.botId ?? null });
+    return new Response(null, { status: 204 });
+  }
+
+  /**
+   * An utterance: the bot's `speech` event, once per webhook event (the inbox's key), if the session is still its call.
+   * Without end-user credits its cost goes on the bot's day then (once), and a bot past its budget is taken out.
+   */
+  async #utterance(id: string, data: Record<string, any>): Promise<void> {
+    const { db } = this.#options;
+    const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
+    const text = typeof data.text === "string" ? data.text : "";
+    if (!call || String(data.metadata?.botId) !== call.bot || !text.trim() || !isSnowflake(data.speakerId)) return;
+    const event: SpeechEvent = {
+      kind: "speech", bot: call.bot, guild: call.guild, channel: call.channel, user: await this.#speaker(call.bot, call.guild, data.speakerId),
+      at: Number(data.endedAt) || Date.now(), text, seconds: Number(data.seconds) || 0, language: typeof data.language === "string" ? data.language : null,
+    };
+    if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
+    const wallet = await this.#options.wallet(call.bot);
+    if (wallet.credit) return;
+    await wallet.record(Number(data.costUsd) || 0);
+    if ((await wallet.left()) > 0) return;
+    await this.#toGateway(call.app, call.guild, { op: "leave", bot: call.bot, app: call.app, guild: call.guild })
+      .then(() => this.#botLog(call.bot, "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED.budget}`))
+      .catch(error => console.error(JSON.stringify({ type: "voice_budget_leave_failed", bot: call.bot, error: (error as Error).message })));
+  }
+
+  /** Who spoke, by their member in the server (name, avatar); just the id when Discord doesn't say. */
+  async #speaker(bot: string, guild: Snowflake, user: Snowflake): Promise<SpeechEvent["user"]> {
+    try {
+      const rest = await this.#options.restOf(bot);
+      const member = await rest.get<RawMember & { user: RawUser }>(`/guilds/${guild}/members/${user}`);
+      if (member?.user?.id === user) return person(member.user, member, guild);
+    } catch {}
+    return { id: user, name: "" };
+  }
+
+  /** camelRun ended a session: the bot leaves the channel (on the node holding its connection), and its logs say why. */
+  async #sessionEnded(data: Record<string, any>): Promise<void> {
+    const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1", [data.session]);
+    if (!call) return;
+    const reason = typeof data.reason === "string" ? data.reason : "error";
+    log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
+    await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session! });
+    if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
+  }
+
+  /** A line in the bot's logs from camel itself, outside any event (event 0). */
+  async #botLog(bot: string, level: "info" | "warn", message: string): Promise<void> {
+    await this.#options.db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now())", [bot, level, message])
+      .catch(error => console.error(JSON.stringify({ type: "voice_log_failed", bot, error: (error as Error).message })));
+  }
+
+  #track(work: Promise<unknown>): void {
+    const tracked = work.catch(error => console.error(JSON.stringify({ type: "voice_dispatch_failed", error: (error as Error).message })));
+    this.running.add(tracked);
+    void tracked.finally(() => this.running.delete(tracked));
+  }
+}
+
+/** What a gateway answered, as the caller gets it: its result, or its refusal as a HostError. */
+function answer(answered: VoiceAnswer): unknown {
+  if ("notHere" in answered) throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
+  if (!answered.ok) throw new HostError(answered.error);
+  return answered.result;
+}
+
+/**
+ * A Standard Webhooks signature (camelRun's webhooks): `webhook-signature` holds `v1,<base64 HMAC-SHA256 of
+ * "<id>.<timestamp>.<body>">` (several, space-separated, during a secret's rotation), keyed with the secret's base64
+ * part, sent within 5 minutes.
+ */
+export function verifyWebhook(body: string, headers: Headers, secret: string, now = Date.now()): boolean {
+  const id = headers.get("webhook-id"), timestamp = headers.get("webhook-timestamp"), signatures = headers.get("webhook-signature");
+  if (!id || !timestamp || !signatures || !/^\d+$/.test(timestamp)) return false;
+  if (Math.abs(now / 1000 - Number(timestamp)) > 300) return false;
+  const expected = createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${timestamp}.${body}`).digest();
+  return signatures.split(" ").some(entry => {
+    const [version, signature] = entry.split(",", 2);
+    if (version !== "v1" || !signature) return false;
+    const given = Buffer.from(signature, "base64");
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+}

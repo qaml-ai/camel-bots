@@ -54,6 +54,7 @@ const CAPABILITY = {
   boosts: "see its servers boosted",
   audit: "read its servers' audit logs and see new entries (its servers are asked for View Audit Log)",
   invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
+  listen: "join voice channels and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

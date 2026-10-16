@@ -7,7 +7,7 @@ import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../ty
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
-  HostError, InteractionType, MessageFlags, ResponseType,
+  HostError, InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
@@ -32,6 +32,7 @@ import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Inbox } from "./inbox.ts";
+import { VoiceCalls } from "./voice.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -196,6 +197,12 @@ export interface NodeConfig {
     /** AWS alarms as occurrences: the name prefixes of the CloudWatch alarms read on each tick, in `region` (tests give `list`; else DescribeAlarms with the task's role). */
     alarms?: { prefixes: string[]; region: string; list?: AlarmLister; history?: AlarmHistory };
   };
+  /**
+   * Bots listening in voice channels (VOICE=on; src/app/voice.ts): ctx.voice, the gateway's part of each call, and
+   * camelRun's `voice.*` webhooks at /webhooks/camelrun, signed with `webhookSecret` (CAMELRUN_WEBHOOK_SECRET). Off
+   * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
+   */
+  voice?: { webhookSecret: string; joinTimeoutMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
@@ -316,6 +323,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
   const outbound = new Outbound(config.outbound);
+  // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
+  const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
+    db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
+    restOf: bot => restOf(bot), wallet: bot => ai.voiceWallet(bot), credits: Boolean(credits), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
+    webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
+  }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound,
@@ -323,6 +336,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     previewBudget: builderBudget,
     ...(previewFiles ? { previewFiles } : {}),
     agents,
+    ...(voice ? { voice } : {}),
     discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
@@ -393,6 +407,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
     if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
+    if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
     if (path === "/internal/bind") {
@@ -540,6 +555,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === "/webhooks/camelrun") return voice ? voice.webhook(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     if (path === GITHUB_TOKEN_PATH) return triage ? triage.exchange(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
@@ -605,15 +621,24 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       inbox: (key, events) => inbox.submit(`shared:${key}`, events),
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}),
     });
+    // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
+    let sharedUser: Promise<string> | undefined;
+    voice?.attachShared({
+      gateway: () => gateway, rest,
+      botUserId: () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; }),
+    });
     const connect = async (intents: number): Promise<void> => {
       const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });
       gateway = shared;
       let dropping = false;
       shared.on("dispatch", (type: string, data: unknown) => {
+        voice?.dispatch(config.discord.applicationId, type, data);
         const done = handle(type, data);
         handling.add(done);
         void done.finally(() => handling.delete(done));
       });
+      // A fresh session (not a resume): Discord dropped the app from voice in that shard's servers, so their calls join again.
+      shared.on("ready", (_data: unknown, shard: number) => voice?.identified(config.discord.applicationId, (guild: string) => shardOf(guild, shared.shards[0]?.total ?? 1) === shard));
       shared.on("resuming", (shard: number) => console.log(JSON.stringify({ type: "gateway_resuming", shard })));
       shared.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "gateway_fatal", code, intents }));
@@ -652,9 +677,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
     appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
-      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), ...appGatewayOptions });
+      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), ...appGatewayOptions,
+      ...(voice ? { voice: { dispatch: (app: string, type: string, data: unknown) => voice.dispatch(app, type, data), identified: (app: string) => voice.identified(app) } } : {}) });
+    voice?.attachApps(appGateways);
     appGateways.start();
   }
+  // Where other nodes send their bots' joins: the Discord connections this node holds.
+  await voice?.register();
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
@@ -755,7 +784,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         // Bring-your-own apps' too, each under its app and token, once the messages they are handling are dispatched.
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
-      await Promise.allSettled([...handling]);
+      await Promise.allSettled([...handling, ...voice?.running ?? []]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
       // Its turns go to the other nodes at once; their streams go on from their rows.

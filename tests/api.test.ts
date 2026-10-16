@@ -536,6 +536,18 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const nuke = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "channelDelete", as: "alex" })).body;
   assert.equal(nuke.actions[0].message.content, `channelDelete by ${PREVIEW_PEOPLE.alex.id} on ${PREVIEW_CHANNELS.general}`);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "nuke" })).status, 400);
+  // A bot listening in voice: publishing shows it listens; a preview's speech is typed (no voice in a test channel).
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { listen: true } satisfies Manifest;
+    export default {
+      async speech(event, ctx) { await ctx.reply(event.user.name + " said " + event.text + " in " + event.channel + " (" + event.seconds + " s)"); },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["listen"]);
+  const heard = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech", content: "add milk to the list", as: "sam" })).body;
+  assert.equal(heard.outcome.ok, true, heard.outcome.error);
+  assert.deepEqual([heard.request.kind, heard.request.content, heard.request.as], ["speech", "add milk to the list", "Sam"]);
+  assert.deepEqual([heard.actions[0].type, heard.actions[0].message.content], ["reply", `Sam said add milk to the list in ${PREVIEW_VOICE.lounge} (2 s)`]);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech" })).status, 400);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

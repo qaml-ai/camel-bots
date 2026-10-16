@@ -14,6 +14,7 @@ export function eventSubject(bot: ActivityBot, event: Pick<Activity, "kind" | "n
   if (event.kind === "messageDeleted") return "a deleted message";
   if (event.kind === "voice") return event.name === "leave" ? "someone leaving voice" : event.name === "move" ? "someone moving voice channels" : "someone joining voice";
   if (event.kind === "boost") return "a boost";
+  if (event.kind === "speech") return "something said in voice";
   if (event.kind === "audit") return event.name ? `an audit log entry (${event.name})` : "an audit log entry";
   return "a message";
 }
@@ -48,6 +49,7 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   // A voice event's name is "join", "leave" or "move"; an audit event's what the entry did.
   if (event.kind === "voice") return { who, action: event.name === "leave" ? "left voice" : event.name === "move" ? "moved voice channels" : "joined voice", code: null, forWhom: null, where };
   if (event.kind === "boost") return { who, action: "boosted the server", code: null, forWhom: null, where };
+  if (event.kind === "speech") return { who, action: who ? "spoke in voice" : "Someone spoke in voice", code: null, forWhom: null, where };
   if (event.kind === "audit") return { who: null, action: "Audit log:", code: event.name ?? null, forWhom: null, where: null };
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }

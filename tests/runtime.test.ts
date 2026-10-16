@@ -41,6 +41,7 @@ const events = {
     bot: "b1", at: 0, kind: "audit", guild: "g1", channel: null, user: { id: "u3", name: "" },
     entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
   },
+  speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en" },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -440,6 +441,34 @@ test("voice, boosts and audit entries run their handlers; servers, members, invi
   await assert.rejects(bundleBot({ "bot.ts": "export default { voice() {} };" }, "bot.ts", { pool }), /the voice handler needs `voice: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { boosts: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.boosts: true needs a boost handler/);
   await assert.rejects(bundleBot({ "bot.ts": "export default { audit() {} };" }, "bot.ts", { pool }), /the audit handler needs `audit: true` in the manifest/);
+});
+
+test("a speech event reaches the speech handler; ctx.voice joins and leaves through the host, or says it isn't available", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { listen: true };
+    export default {
+      async speech(event, ctx) {
+        await ctx.voice.join("v9");
+        await ctx.reply(event.user.name + ": " + event.text + " (" + event.seconds + " s, " + event.language + ")");
+        await ctx.voice.leave();
+        await ctx.voice.leave("g2");
+      },
+    };`);
+  assert.equal(bot.manifest.listen, true);
+  const { host, calls } = fakeHost();
+  const voice: NonNullable<BotHost["voice"]> = {
+    join: async channel => (calls.push(["voice_join", channel]), { channel, guild: "g1" }),
+    leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
+  };
+  const outcome = await run(bot, events.speech, { ...host, voice });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["voice_join", "v9"], ["reply", "speech", "ada: add milk to the list (1.8 s, en)"], ["voice_leave", null], ["voice_leave", "g2"]]);
+  // Where listening is off, the host has no voice.
+  const off = await run(bot, events.speech, fakeHost().host);
+  assert.equal(off.ok, false);
+  assert.match(off.error ?? "", /Listening in voice channels isn't available yet/);
+  await assert.rejects(bundleBot({ "bot.ts": "export default { speech() {} };" }, "bot.ts", { pool }), /the speech handler needs `listen: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler/);
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {

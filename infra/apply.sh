@@ -65,6 +65,9 @@ fi
 if [[ "$(jq -r '.variables.inject_ops_read_token.value' "$plan.json")" == true ]]; then
   "$here/secrets.sh" status OPS_READ_TOKEN >/dev/null || { echo "!! inject_ops_read_token=true while OPS_READ_TOKEN has no value (infra/secrets.sh set OPS_READ_TOKEN first). Not applying." >&2; exit 1; }
 fi
+if [[ "$(jq -r '.variables.inject_camelrun_webhook_secret.value' "$plan.json")" == true ]]; then
+  "$here/secrets.sh" status CAMELRUN_WEBHOOK_SECRET >/dev/null || { echo "!! inject_camelrun_webhook_secret=true while CAMELRUN_WEBHOOK_SECRET has no value (infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET first). Not applying." >&2; exit 1; }
+fi
 if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; then
   for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY; do
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }

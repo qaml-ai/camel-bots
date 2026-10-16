@@ -1,0 +1,298 @@
+// Listening in voice (VOICE=on; src/app/voice.ts) end to end: two nodes over real Postgres and v8-exec, Discord faked at
+// its HTTP and gateway boundary and camelRun at its voice API and webhooks. A bot's /join runs on the node without the
+// gateway, which sends it to the gateway node: OP 4 goes out on the shard, Discord's answers go to camelRun, camel posts
+// the notice; later answers are forwarded, an utterance becomes a speech event, and every way a call ends leaves.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { verifyWebhook } from "../src/app/voice.ts";
+import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const VOICE = "200000000000000005";
+const LOUNGE = "200000000000000006";
+const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
+const OTHER_BOT = "300000000000000099";
+const APP_USER = "999000000000000001";
+const SECRET = `whsec_${Buffer.from("a test webhook secret").toString("base64")}`;
+
+const SOURCE = `
+export const manifest = {
+  listen: true,
+  commands: [
+    { name: "join", description: "Listen", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "leave", description: "Stop listening" },
+  ],
+};
+export default {
+  async command(event, ctx) {
+    if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "left" : "not in voice");
+    try { await ctx.voice.join(String(event.options.channel)); await ctx.reply("listening"); }
+    catch (error) { await ctx.reply("no: " + error.message); }
+  },
+  async speech(event, ctx) { await ctx.reply(event.user.name + " said: " + event.text); },
+};`;
+
+/** camelRun's voice sessions: each create, update and end recorded; `refuse` answers the next create with it. */
+async function fakeCamelRun() {
+  const calls: Array<{ method: string; path: string; body: any }> = [];
+  let next = 1;
+  const state = { refuse: null as null | { status: number; code: string } };
+  const server = createServer(async (req: IncomingMessage, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = text ? JSON.parse(text) : null;
+    calls.push({ method: req.method!, path: req.url!, body });
+    const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+    if (req.method === "POST" && req.url === "/v1/voice/sessions") {
+      if (state.refuse) { const refused = state.refuse; state.refuse = null; return send(refused.status, { error: "refused", code: refused.code }); }
+      return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice } });
+    }
+    if (req.method === "PATCH" && req.url!.startsWith("/v1/voice/sessions/")) return send(200, { id: req.url!.split("/").pop(), state: "reconnecting" });
+    if (req.method === "DELETE" && req.url!.startsWith("/v1/voice/sessions/")) {
+      return send(200, { id: req.url!.split("/").pop(), state: "ended", leave: { op: 4, d: { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false } } });
+    }
+    send(404, { error: "not found" });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  return { calls, state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+/** Resolve once `check` holds (Postgres rows written after a dispatch). */
+async function eventually(check: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+/** A webhook request as camelRun signs it (Standard Webhooks). */
+function signed(event: object, secret = SECRET) {
+  const body = JSON.stringify(event);
+  const id = (event as { id: string }).id, timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${timestamp}.${body}`).digest("base64");
+  return { method: "POST", headers: { "content-type": "application/json", "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` }, body };
+}
+
+async function world(options: { voice: boolean }) {
+  const rest = await new FakeRest().start();
+  const gateway = await new FakeGateway().start();
+  const camelRun = await fakeCamelRun();
+  rest.handler = req => {
+    if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
+    if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    if (req.method === "GET" && req.path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
+    if (req.method === "GET" && (req.path === `/channels/${VOICE}` || req.path === `/channels/${LOUNGE}`)) return { body: { id: req.path.split("/").pop(), type: 2, guild_id: GUILD, name: "Voice" } };
+    if (req.method === "GET" && req.path === `/channels/${CHANNEL}`) return { body: { id: CHANNEL, type: 0, guild_id: GUILD, name: "general" } };
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/members/${USER.id}`) return { body: { user: USER, nick: null, roles: [] } };
+    return undefined;
+  };
+  const keys = ed25519();
+  const { pool } = await testDatabase();
+  const objects = new MemoryObjectStore();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const nodes: BotsNode[] = [];
+  after(async () => {
+    for (const node of nodes) await node.crash().catch(() => {});
+    v8.close();
+    await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
+  });
+  const start = async (name: string, withGateway: boolean) => {
+    const node = await createNode({
+      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+      ...(options.voice ? { voice: { webhookSecret: SECRET, joinTimeoutMs: 3_000 } } : {}),
+    });
+    nodes.push(node);
+    return node;
+  };
+  const a = await start("node-a", true);
+  const b = await start("node-b", false);
+  // The newest connection with a session: after a fresh IDENTIFY, the old session is gone with its connection.
+  const shard = () => gateway.connections.findLast(c => gateway.sessionOf(c) !== undefined && c.closeCode === undefined);
+  await gateway.until(() => gateway.connections.some(c => gateway.sessionOf(c) !== undefined && c.received.some(p => p.op === 1 && p.d !== null)), 15_000);
+
+  const release = async (bot: string) => {
+    const { script, manifest } = await bundleBot({ "bot.ts": SOURCE }, "bot.ts", { pool: v8 });
+    await a.directory.upsertBot({ id: bot, name: bot, description: "Listens" });
+    await a.directory.bind(bot, GUILD, [CHANNEL]);
+    await a.release(bot, (await a.versions.create(bot, script, manifest)).version);
+  };
+  const post = async (node: BotsNode, interaction: object) => {
+    const body = JSON.stringify(interaction);
+    const response = await fetch(`${node.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+    assert.equal(response.status, 200);
+  };
+  /** A /<bot> <sub> command on node B, and its reply once it replaced "thinking…". */
+  const command = async (bot: string, sub: string, options: object[] = []) => {
+    const interaction = {
+      id: snowflake(), application_id: APP, type: 2, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER },
+      data: { id: "600000000000000001", name: bot, type: 1, options: [{ type: 1, name: sub, options }] },
+    };
+    await post(b, interaction);
+    const edits = () => rest.find("PATCH", `/webhooks/${APP}/${interaction.token}/messages/@original`);
+    await until(() => edits().length === 1, 20_000);
+    return edits()[0].body.content as string;
+  };
+  /** The voice state updates (OP 4) the shard sent. */
+  const voiceOps = () => gateway.connections.flatMap(c => c.received.filter(p => p.op === 4).map(p => p.d));
+  const session = () => gateway.sessionOf(shard()!)!;
+  /** Discord's two answers to a join, as the gateway sends them. */
+  const answer = (channel: string, voiceSession: string, token: string) => {
+    gateway.dispatchTo(session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: APP_USER, session_id: voiceSession, member: { user: { id: APP_USER, username: "camel", bot: true } } });
+    gateway.dispatchTo(session(), "VOICE_SERVER_UPDATE", { guild_id: GUILD, token, endpoint: "c-ams12-1a2b.discord.media:443" });
+  };
+  /** Join `channel` with `bot`: Discord answers the OP 4 once the shard sent it. */
+  const join = async (bot: string, channel = VOICE, voiceSession = "vsess-1") => {
+    const sent = voiceOps().length;
+    const reply = command(bot, "join", [{ name: "channel", type: 7, value: channel }]);
+    await until(() => voiceOps().length > sent, 20_000).then(() => answer(channel, voiceSession, `vtoken-${voiceSession}`), () => {});
+    return reply;
+  };
+  const webhook = (node: BotsNode, event: object, secret?: string) => fetch(`${node.url}/webhooks/camelrun`, signed(event, secret));
+  const calls = async () => (await a.db.query("select bot, guild, channel, state, session, voice_session, ignore from voice_calls order by bot")).rows;
+  return { rest, gateway, camelRun, a, b, release, command, join, answer, voiceOps, session, webhook, calls };
+}
+
+test("a bot joins voice, hears speech, follows Discord's changes, and leaves every way a call ends", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  const { rest, gateway, camelRun, a, b } = w;
+  await w.release("listener");
+  await w.release("other");
+  // Another bot (a TTS bot) is in voice already: camelRun is told to ignore it.
+  gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: VOICE, user_id: OTHER_BOT, session_id: "x", member: { user: { id: OTHER_BOT, username: "tts", bot: true } } });
+
+  // /join on node B: the join goes to node A's shard, Discord's answers to camelRun, and camel posts the notice.
+  assert.equal(await w.join("listener"), "listening");
+  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  // The command ran on node B, which holds no gateway: its join went to node A (/internal/voice).
+  assert.deepEqual((await a.db.query("select node from bot_events where bot = 'listener' and kind = 'command' order by id")).rows.map(row => row.node), ["node-b"]);
+  const created = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+  assert.equal(created.length, 1);
+  assert.deepEqual(created[0]!.body.discord, { guildId: GUILD, channelId: VOICE, userId: APP_USER, sessionId: "vsess-1", endpoint: "c-ams12-1a2b.discord.media:443", token: "vtoken-vsess-1" });
+  assert.equal(created[0]!.body.subject, "bot:listener");
+  assert.equal(created[0]!.body.bucket, undefined, "no bucket without end-user credits");
+  assert.deepEqual(created[0]!.body.metadata, { botId: "listener", app: APP, guild: GUILD });
+  assert.deepEqual(created[0]!.body.ignoreUserIds, [OTHER_BOT]);
+  const notice = rest.find("POST", `/channels/${VOICE}/messages`);
+  assert.equal(notice.length, 1);
+  assert.match(notice[0]!.body.content, /^\*\*listener\*\* is listening and transcribing speech in this channel\. Audio is not stored/);
+  assert.deepEqual(notice[0]!.body.allowed_mentions, { parse: [] });
+  assert.deepEqual(await w.calls(), [{ bot: "listener", guild: GUILD, channel: VOICE, state: "live", session: "vs_1", voice_session: "vsess-1", ignore: [OTHER_BOT] }]);
+
+  // Another camel bot on the shared app can't join in that server while it is there.
+  const refused = await w.join("other");
+  assert.match(refused, /^no: listener is listening in voice in this server.*has to leave first/);
+  assert.equal(camelRun.calls.filter(call => call.method === "POST").length, 1);
+
+  // Discord moves the call to another voice server, and someone drags the bot to another channel: both forwarded.
+  gateway.dispatchTo(w.session(), "VOICE_SERVER_UPDATE", { guild_id: GUILD, token: "vtoken-2", endpoint: "c-fra1-9z.discord.media:443" });
+  await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.token === "vtoken-2"), 10_000);
+  assert.deepEqual(camelRun.calls.find(call => call.method === "PATCH")!.body, { discord: { endpoint: "c-fra1-9z.discord.media:443", token: "vtoken-2" } });
+  gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: LOUNGE, user_id: APP_USER, session_id: "vsess-1", member: { user: { id: APP_USER, username: "camel", bot: true } } });
+  await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.channelId === LOUNGE), 10_000);
+  assert.equal(camelRun.calls.filter(call => call.method === "PATCH").at(-1)!.path, "/v1/voice/sessions/vs_1");
+  await eventually(async () => (await w.calls())[0]?.channel === LOUNGE);
+
+  // An utterance, to node B: a speech event, whose reply goes in the voice channel's own chat. Once per event id.
+  const utterance = {
+    id: "evt_1", type: "voice.utterance", created: Math.floor(Date.now() / 1000),
+    data: { session: "vs_1", provider: "discord", guildId: GUILD, channelId: LOUNGE, botUserId: APP_USER, speakerId: USER.id, seq: 1, text: "hello there", language: "en", seconds: 1.2, startedAt: Date.now() - 1200, endedAt: Date.now(), ended: "silence", costUsd: 0.0001, subject: "bot:listener", metadata: { botId: "listener", app: APP, guild: GUILD } },
+  };
+  assert.equal((await w.webhook(b, utterance)).status, 204);
+  assert.equal((await w.webhook(a, utterance)).status, 204);
+  await until(() => rest.find("POST", `/channels/${LOUNGE}/messages`).length === 1, 20_000);
+  assert.equal(rest.find("POST", `/channels/${LOUNGE}/messages`)[0]!.body.content, "Ana said: hello there");
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(rest.find("POST", `/channels/${LOUNGE}/messages`).length, 1, "a redelivered event runs once");
+  const speech = (await a.db.query("select kind, ok, user_id, channel from bot_events where bot = 'listener' and kind = 'speech'")).rows;
+  assert.deepEqual(speech, [{ kind: "speech", ok: true, user_id: USER.id, channel: LOUNGE }]);
+  assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = 'listener'")).rows[0].usd), 0.0001);
+  // Unsigned, or signed with another secret: refused.
+  assert.equal((await w.webhook(b, { ...utterance, id: "evt_2" }, `whsec_${Buffer.from("wrong").toString("base64")}`)).status, 400);
+  assert.equal((await fetch(`${b.url}/webhooks/camelrun`, { method: "POST", body: JSON.stringify(utterance) })).status, 400);
+
+  // /leave: camelRun's session ends and the shard sends the leave.
+  assert.equal(await w.command("listener", "leave"), "left");
+  assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1"));
+  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  assert.deepEqual(await w.calls(), []);
+  assert.equal(await w.command("listener", "leave"), "not in voice");
+
+  // camelRun ends it (nobody else in the channel): the shard leaves, and the bot's logs say why.
+  assert.equal(await w.join("listener", VOICE, "vsess-2"), "listening");
+  const leaves = () => w.voiceOps().filter(d => d.channel_id === null).length;
+  const before = leaves();
+  const ended = { id: "evt_3", type: "voice.session.ended", created: 1, data: { session: "vs_2", provider: "discord", guildId: GUILD, channelId: VOICE, botUserId: APP_USER, subject: "bot:listener", metadata: { botId: "listener" }, reason: "empty", startedAt: 1, endedAt: 2, utterances: 0, speechSeconds: 0, costUsd: 0 } };
+  assert.equal((await w.webhook(b, ended)).status, 204);
+  await until(() => leaves() === before + 1, 10_000);
+  assert.deepEqual(await w.calls(), []);
+  const logs = async () => (await a.db.query("select level, message from bot_logs where bot = 'listener' and event_id = 0 order by id")).rows;
+  assert.deepEqual(await logs(), [{ level: "info", message: `camel: stopped listening in voice channel ${VOICE}: nobody else was in the channel` }]);
+
+  // Someone disconnects the bot: its own voice state without a channel ends the session.
+  assert.equal(await w.join("listener", VOICE, "vsess-3"), "listening");
+  gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: null, user_id: APP_USER, session_id: "vsess-3", member: { user: { id: APP_USER, username: "camel", bot: true } } });
+  await until(() => camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_3"), 10_000);
+  await eventually(async () => (await logs()).length === 2);
+  assert.deepEqual((await logs()).at(-1), { level: "info", message: `camel: stopped listening in voice channel ${VOICE}: the bot was disconnected from the channel` });
+  assert.deepEqual(await w.calls(), []);
+
+  // camelRun refuses (a session for this app and server already): the bot hears why, and the shard leaves.
+  camelRun.state.refuse = { status: 409, code: "VOICE_SESSION_EXISTS" };
+  assert.match(await w.join("listener", VOICE, "vsess-4"), /^no: Another voice session is open/);
+  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  assert.deepEqual(await w.calls(), []);
+
+  // Discord never answers: the join gives up, and the shard leaves.
+  const sent = w.voiceOps().length;
+  assert.match(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), /^no: Discord didn't let the bot into that voice channel/);
+  assert.deepEqual(w.voiceOps().slice(sent).map(d => d.channel_id), [VOICE, null]);
+
+  // A fresh IDENTIFY drops the app from voice on Discord's side: the call joins again, and the new session is forwarded.
+  assert.equal(await w.join("listener", VOICE, "vsess-5"), "listening");
+  const live = w.voiceOps().length;
+  const connections = gateway.connections.length;
+  w.gateway.connections.at(-1)!.send({ op: 9, d: false });
+  await gateway.until(() => gateway.connections.length > connections && w.voiceOps().length > live, 20_000);
+  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  w.answer(VOICE, "vsess-6", "vtoken-6");
+  await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.sessionId === "vsess-6"), 10_000);
+  await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.token === "vtoken-6"), 10_000);
+});
+
+test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: false });
+  await w.release("listener");
+  assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), "no: Listening in voice channels isn't available yet");
+  assert.deepEqual(w.voiceOps(), []);
+  assert.equal(w.camelRun.calls.length, 0);
+  assert.equal((await w.webhook(w.b, { id: "evt_1", type: "voice.utterance", data: {} })).status, 404);
+});
+
+test("camelRun's webhook signatures: Standard Webhooks, within 5 minutes, either secret during a rotation", () => {
+  const body = JSON.stringify({ id: "evt_1" });
+  const now = 1_790_000_000_000;
+  const sign = (secret: string, at = now) => `v1,${createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`evt_1.${at / 1000}.${body}`).digest("base64")}`;
+  const headers = (signature: string, at = now) => new Headers({ "webhook-id": "evt_1", "webhook-timestamp": String(at / 1000), "webhook-signature": signature });
+  const old = `whsec_${Buffer.from("old").toString("base64")}`;
+  assert.ok(verifyWebhook(body, headers(sign(SECRET)), SECRET, now));
+  assert.ok(verifyWebhook(body, headers(`${sign(old)} ${sign(SECRET)}`), SECRET, now));
+  assert.ok(!verifyWebhook(body, headers(sign(old)), SECRET, now));
+  assert.ok(!verifyWebhook(`${body} `, headers(sign(SECRET)), SECRET, now));
+  assert.ok(!verifyWebhook(body, headers(sign(SECRET, now - 600_000), now - 600_000), SECRET, now));
+  assert.ok(!verifyWebhook(body, new Headers(), SECRET, now));
+});

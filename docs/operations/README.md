@@ -207,6 +207,30 @@ not free. Each node sets the allowances as it starts, and fails to start if it c
 - The dashboard's spend keeps its sources: bots' and previews' costs are still recorded as they end, and camel-builder's
   day is read from camelRun's `builder` bucket (less previews' row) instead of the agent's spend limit.
 
+### Listening in voice (`VOICE`)
+
+Off (unset) in production for now. With `VOICE=on`, a bot whose manifest has `listen` joins voice channels
+(`ctx.voice.join`) and gets what people say as `speech` events (src/app/voice.ts). camelRun holds the call (voice
+WebSocket, audio, DAVE, transcription); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice
+credentials to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance` webhooks
+into events. Speech is billed per second of speech ($0.0045 a minute) to the bot's day (`bot_ai_spend`, or its
+`bot:<id>` bucket under end-user credits). Calls in progress are `voice_calls` rows; logs say `voice_joined`,
+`voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused`, `voice_join_unanswered`.
+
+To turn it on, in order:
+
+1. camelRun runs with `AGENT_VOICE=true` (and has an OpenAI key to transcribe with).
+2. A webhook endpoint on the camel-bots tenant for the voice events, made once with the tenant's API key:
+   `POST /v1/webhooks {"url": "https://bots.camelai.com/webhooks/camelrun", "events": ["voice.utterance",
+   "voice.session.started", "voice.session.ended"], "description": "camel-bots voice"}`. Its answer's `secret`
+   (whsec_…, shown once) goes in `infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET`.
+3. `infra/apply.sh inject_camelrun_webhook_secret=true` with `VOICE = "on"` in `app_env`, then roll both services.
+   A node with `VOICE=on` and no secret doesn't start.
+
+Roll back: `VOICE = "off"` (or remove it), apply, roll. Live calls end on their own (camelRun's idle and empty
+limits); `delete from voice_calls` clears what is left. Rotating the secret: `POST /v1/webhooks/:id/secret`, set the
+new one, roll (the old one signs for 24 hours).
+
 ## Protecting servers and owners
 
 - **Moderation breaker** (moderation-breaker.md): over 20 members banned or kicked, 5 channels deleted or 500 messages

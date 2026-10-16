@@ -12,7 +12,7 @@
 # - Optional, set by hand (infra/secrets.sh set <VARIABLE>): features that are off while unset. Terraform creates their
 #   containers without any task getting them, so a task never waits on one with no value, and each is wired into the
 #   tasks only after it has a value, by its own flag (inject_ops_read_token; inject_github_app for the triage GitHub
-#   App's three). docs/operations/manual-secrets.md has the order.
+#   App's three; inject_camelrun_webhook_secret for listening in voice). docs/operations/manual-secrets.md has the order.
 
 locals {
   manual_secrets = {
@@ -27,6 +27,7 @@ locals {
     GITHUB_APP_ID              = "App id of the triage GitHub App (installed on qaml-ai/camel-bots, Issues read/write)."
     GITHUB_APP_INSTALLATION_ID = "Installation id of the triage GitHub App on qaml-ai/camel-bots."
     GITHUB_APP_PRIVATE_KEY     = "Private key (PEM) of the triage GitHub App."
+    CAMELRUN_WEBHOOK_SECRET    = "Signing secret (whsec_…) of camelRun's webhook endpoint for voice.* events (src/app/voice.ts)."
   }
   github_app_secrets = ["GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY"]
   generated_secrets = {
@@ -47,6 +48,8 @@ locals {
     var.inject_ops_read_token ? { OPS_READ_TOKEN = aws_secretsmanager_secret.optional["OPS_READ_TOKEN"].arn } : {},
     # The triage tool server's (src/ops/triage.ts): the three together, and it stays off without TRIAGE=on in app_env.
     var.inject_github_app ? { for name in local.github_app_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
+    # Listening in voice: VOICE=on in app_env needs it, and a node with VOICE=on doesn't start without it.
+    var.inject_camelrun_webhook_secret ? { CAMELRUN_WEBHOOK_SECRET = aws_secretsmanager_secret.optional["CAMELRUN_WEBHOOK_SECRET"].arn } : {},
   )
 }
 
@@ -80,6 +83,12 @@ variable "inject_ops_read_token" {
 
 variable "inject_github_app" {
   description = "Give the tasks the triage GitHub App's credentials (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY). Only once all three have a value (infra/apply.sh refuses). The triage tool server also needs TRIAGE=on in app_env (docs/operations/triage-agent.md). Then roll the services."
+  type        = bool
+  default     = false
+}
+
+variable "inject_camelrun_webhook_secret" {
+  description = "Give the tasks CAMELRUN_WEBHOOK_SECRET (camelRun's voice.* webhooks). Only once camel-bots/CAMELRUN_WEBHOOK_SECRET has a value (infra/apply.sh refuses). Listening also needs VOICE=on in app_env (docs/operations/README.md). Then roll the services."
   type        = bool
   default     = false
 }

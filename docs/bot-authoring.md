@@ -77,3 +77,9 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   channels the bot made and the roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
 
+## Listening in voice
+
+`listen: true` with a `speech` handler: `ctx.voice.join(channelId)` joins a voice channel muted (camel posts there that
+it is transcribing), and what people say comes as `speech` events (`text`, `user`); `ctx.reply` posts in the voice
+channel's chat. Write `/join` (a `channel` option) and `/leave` (`ctx.voice.leave()`). Where listening is off, `join`
+throws saying so. More: `ctx.voice` and `SpeechEvent` in `read_sdk_reference`.

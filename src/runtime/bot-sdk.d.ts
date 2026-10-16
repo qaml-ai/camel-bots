@@ -203,6 +203,21 @@ declare module "camel-bots" {
     message: { id: Snowflake };
   }
 
+  /**
+   * Someone spoke in the voice channel the bot listens in (needs `listen: true`, and ctx.voice.join): what they said
+   * until they paused, transcribed. `channel` is the voice channel: `ctx.reply` posts in its own text chat, where a
+   * text-to-speech bot can read it out (some TTS bots skip other bots' messages unless set to read them). Other bots'
+   * speech never arrives, nor silence. `seconds`: how long they spoke; `language` what was heard (null: not said).
+   * Audio is never stored; the text is the bot's to keep or not.
+   */
+  export interface SpeechEvent extends EventBase {
+    kind: "speech";
+    guild: Snowflake;
+    text: string;
+    seconds: number;
+    language: string | null;
+  }
+
   /** What an audit log entry did; "other" for the rest (`type` is Discord's number). */
   export type AuditAction =
     | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
@@ -303,7 +318,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
 
   export interface Embed {
     title?: string;
@@ -667,6 +682,20 @@ declare module "camel-bots" {
       /** Stop a schedule or alarm; a name with none is fine. */
       cancel(name: string): Promise<void>;
     };
+    /**
+     * Listening in voice channels (needs `listen: true`). `join(channel)`: the bot joins that voice channel (in one of
+     * its servers) muted, camel posts a notice in its chat that it is transcribing (always: bots can't turn it off), and
+     * each thing someone says there comes as a `speech` event. One voice channel per server; joining another moves it.
+     * On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
+     * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
+     * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's
+     * AI budget runs out, or when someone disconnects it: the bot's logs say why. Speech is billed to the AI budget
+     * (about $0.0045 a minute of speech; silence is free). A bot's own `/join` and `/leave` commands call these.
+     */
+    voice: {
+      join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+      leave(guild?: Snowflake): Promise<{ left: boolean }>;
+    };
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
@@ -840,6 +869,8 @@ declare module "camel-bots" {
     boost?: Handler<BoostEvent>;
     /** New audit log entries (with `audit: true`). */
     audit?: Handler<AuditEvent>;
+    /** What people say in the voice channel it joined (with `listen: true`). */
+    speech?: Handler<SpeechEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -976,6 +1007,11 @@ declare module "camel-bots" {
     voice?: boolean;
     /** It hears its servers boosted: the `boost` handler (both or neither). */
     boosts?: boolean;
+    /**
+     * It joins voice channels and hears what people say there (ctx.voice.join, the `speech` handler; both or neither):
+     * its servers are asked for Connect, and its owner sees that it listens when publishing it.
+     */
+    listen?: boolean;
     /**
      * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
      * servers are asked for View Audit Log, and its owner sees that when publishing it.
