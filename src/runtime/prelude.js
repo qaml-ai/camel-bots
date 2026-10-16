@@ -223,6 +223,11 @@
       at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
     }),
+    // Voice channels it listens in (`listen: true`): what people say there comes as `speech` events.
+    voice: Object.freeze({
+      join: channel => call("voice_join", { channel }),
+      leave: guild => call("voice_leave", { guild: guild ?? null }),
+    }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({
       send: (text, options = {}) => {

@@ -362,6 +362,8 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    // Speech: in the voice channel's own text chat, where it was said (as ctx.discord.send there).
+    if (e.kind === "speech") return this.send(e.channel, message);
     const interactive = e.kind === "command" || e.kind === "interaction";
     // A message's reply (a reaction's, an edit's) can't be private in its channel: one asked to be goes to the person
     // it answers as a DM, never to the channel. In a DM it is private as it is.

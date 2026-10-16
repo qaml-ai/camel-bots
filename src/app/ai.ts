@@ -299,6 +299,16 @@ export class CamelRunAi implements Ai {
   }
 
   /**
+   * A bot's speech in voice (src/app/voice.ts), which camelRun transcribes and bills per utterance: its end user and
+   * bucket under end-user credits (camelRun keeps the budget then, and `left` is Infinity), else what is left of the
+   * bot's day and where each utterance's cost is added.
+   */
+  async voiceWallet(bot: string): Promise<{ credit?: Credit; left(): Promise<number>; record(usd: number): Promise<void>; used: string }> {
+    const { credit, left, record, used } = await this.wallet(bot);
+    return { ...(credit ? { credit } : {}), left, record, used };
+  }
+
+  /**
    * `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost added to the bot's day. Audio
    * whose length is known is refused first when the budget left can't pay for it.
    */

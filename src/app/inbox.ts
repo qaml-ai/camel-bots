@@ -62,6 +62,19 @@ export class Inbox {
     })());
   }
 
+  /**
+   * As `submit`, but resolves once `events` are written (false: `key` was submitted before) and runs them after: for a
+   * caller that must answer soon, as a webhook must. A node lost before they run leaves the row for another to retry.
+   */
+  async accept(key: string, events: BotEvent[]): Promise<boolean> {
+    const { db, node, session } = this.#options;
+    const { rowCount } = await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
+      [key, JSON.stringify(events), node, session()]);
+    if (!rowCount) return false;
+    void this.#track(this.#run(key, events, 1));
+    return true;
+  }
+
   start() {
     this.#timer ??= setInterval(() => { this.#sweeping ??= this.sweep().finally(() => { this.#sweeping = undefined; }); }, this.#options.tickMs ?? 1_000);
     this.#timer.unref();

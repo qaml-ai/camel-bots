@@ -270,4 +270,36 @@ export class CamelRun {
   async deleteAgent(agentId: string) {
     await this.call("DELETE", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
+
+  // Voice sessions (camelRun's docs/guides/voice-calls.md; src/app/voice.ts). The Discord voice token goes in a create or
+  // an update's body only: camelRun keeps it encrypted, and nothing here logs a body.
+
+  /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
+  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
+    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
+  }
+
+  /** Forward what changed in Discord's answers (a new voice server, a move, a new session), or the bots to ignore. */
+  async updateVoiceSession(id: string, body: { discord?: { channelId?: string; sessionId?: string; endpoint?: string | null; token?: string }; ignoreUserIds?: string[] }): Promise<void> {
+    await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
+  }
+
+  /** End a session (one gone or ended already is fine). */
+  async endVoiceSession(id: string): Promise<void> {
+    await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}`, { ok404: true });
+  }
 }
+
+/** POST /v1/voice/sessions's body, as camel-bots sends it. */
+export interface VoiceSessionInput {
+  discord: { guildId: string; channelId: string; userId: string; sessionId: string; endpoint: string | null; token: string };
+  subject?: string;
+  bucket?: string;
+  context?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  ignoreUserIds?: string[];
+  notice?: string;
+}
+
+/** Its answer, the fields read here. */
+export interface VoiceSessionCreated { id: string; state: string; notice: { channelId: string; text: string } }

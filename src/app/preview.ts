@@ -188,7 +188,7 @@ export class RecordingDiscordHost implements DiscordHost {
     if (this.event.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
-    if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost") && this.event.guild) {
+    if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") && this.event.guild) {
       const asked = ephemeralOf(message);
       if (asked.ephemeral) return { id: this.dmInstead("ctx.reply", asked.message) };
     }
@@ -212,7 +212,7 @@ export class RecordingDiscordHost implements DiscordHost {
         this.warn("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)");
         return { id: (await this.reply(this.event, message)).id };
       }
-      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost") return { id: this.dmInstead("ctx.discord.send", asked.message) };
+      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") return { id: this.dmInstead("ctx.discord.send", asked.message) };
     }
     const id = fakeId();
     this.actions.push({ type: "send", id, channel: target, message: this.message(message, false), ...await this.warning(target) });
@@ -301,6 +301,11 @@ export class RecordingDiscordHost implements DiscordHost {
 
   // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview
   // has no server, so any channel is the bot's, but the test channels (testChannel).
+
+  /** What ctx.voice would have done live, said (a preview joins nothing). */
+  voiceNote(note: string, channel?: Snowflake) {
+    this.note(note, channel ? { channel } : {});
+  }
 
   private note(note: string, fields: { id?: Snowflake; channel?: Snowflake; name?: string } = {}) {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });

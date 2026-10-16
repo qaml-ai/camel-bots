@@ -101,8 +101,16 @@ export interface AppGatewaysOptions {
   /** Passed to each app's connection (tests use short ones). */
   identifyIntervalMs?: number;
   reconnectBaseMs?: number;
+  /**
+   * Voice calls (src/app/voice.ts): every dispatch of each app's connection, and each new session (READY: a fresh
+   * IDENTIFY, after which Discord has dropped the app's voice connections). `link` sends on an app's connection.
+   */
+  voice?: { dispatch(app: Snowflake, type: string, data: unknown): void; identified(app: Snowflake): void };
   onError?: (error: unknown) => void;
 }
+
+/** An app's connection, for a voice state update: its bot user, its REST client, and a send (false while it is down). */
+export interface AppLink { botUserId: Snowflake; rest: AppClient["rest"]; command(op: number, d: unknown): boolean }
 
 interface Connection {
   app: Snowflake;
@@ -115,8 +123,9 @@ interface Connection {
   /** Its owner's Discord user id. */
   owner: string;
   gateway: Gateway | null;
-  /** The app's REST client for this token (null until connected). */
+  /** The app's REST client for this token, and its bot user (null until connected). */
   rest: AppClient["rest"] | null;
+  botUserId: Snowflake | null;
   /** When its token, endpoint and commands were last checked with Discord (0: at the next reconcile). */
   checkedAt: number;
   /** The check under way, if any. */
@@ -205,6 +214,14 @@ export class AppGateways {
     await Promise.allSettled([...this.#handling]);
   }
 
+  /** An app's connection here, for a voice state update; null when this node doesn't hold it. */
+  link(app: Snowflake): AppLink | null {
+    const connection = this.#connections.get(app);
+    const shard = connection?.gateway?.shards[0];
+    if (!connection?.rest || !connection.botUserId || !shard) return null;
+    return { botUserId: connection.botUserId, rest: connection.rest, command: (op, d) => shard.command(op, d) };
+  }
+
   /** Make the connections match Postgres. One at a time. */
   reconcile(): Promise<void> {
     this.#running ??= this.#reconcile()
@@ -257,7 +274,7 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), presence: presenceKey(app), name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), presence: presenceKey(app), name: app.name, owner: app.owner, gateway: null, rest: null, botUserId: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
     const record = (state: AppGateway["state"], detail: string | null = null) => {
       connection.recorded = connection.recorded
         .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
@@ -275,6 +292,7 @@ export class AppGateways {
       const client = await this.#options.apps.client(app.applicationId);
       if (client.generation !== app.generation) return void this.#connections.delete(app.applicationId);
       connection.rest = client.rest;
+      connection.botUserId = client.botUserId;
       const gateway = new Gateway({
         token: client.token,
         ...(this.#options.sessions ? { sessions: this.#options.sessions, sessionKey: sessionKey(app.applicationId, app.generation, connection.intents) } : {}),
@@ -298,6 +316,7 @@ export class AppGateways {
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
         const moved = voice.observe(type, data);
+        this.#options.voice?.dispatch(app.applicationId, type, data);
         const visibility = channelVisibility(type, data);
         if (visibility && this.#options.directory.channelVisibility) {
           this.#track(this.#options.directory.channelVisibility(app.applicationId, visibility).catch((error) => this.#error(error)));
@@ -353,7 +372,7 @@ export class AppGateways {
       // One line per connection change (rare), so whether an app is connected is visible in the logs.
       const fields = { app: app.applicationId, generation: app.generation };
       gateway.on("resuming", () => log("app_gateway_resuming", fields));
-      gateway.on("ready", () => { log("app_gateway_ready", fields); record("connected"); });
+      gateway.on("ready", () => { log("app_gateway_ready", fields); record("connected"); this.#options.voice?.identified(app.applicationId); });
       gateway.on("resumed", () => { log("app_gateway_resumed", fields); record("connected"); });
       gateway.on("closed", (code: number) => { log("app_gateway_closed", { ...fields, code }); record("reconnecting", `Discord closed the connection (${code})`); });
       gateway.on("sessions", (limit: SessionLimit) => log("app_gateway_sessions", { ...fields, remaining: limit.remaining, total: limit.total, resetAt: new Date(limit.resetAt).toISOString() }));

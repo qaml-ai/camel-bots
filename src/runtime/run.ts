@@ -137,7 +137,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_leave"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -481,6 +481,15 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       });
       const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
+    },
+    // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
+    voice_join: async args => {
+      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      return host.voice.join(string(args.channel, "channel"));
+    },
+    voice_leave: async args => {
+      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      return host.voice.leave(optional(args.guild, "guild", string) ?? null);
     },
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),

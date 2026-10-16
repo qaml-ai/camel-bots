@@ -102,6 +102,10 @@ if (env.END_USER_CREDITS && !endUserCredits) throw new Error(`END_USER_CREDITS i
 const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS;
 // END_USER_CREDITS_OWNERS: with `on`, only these owners (user ids, or `team`) first: a staged rollout (src/app/staged.ts).
 const endUserCreditsOwners = OwnerAllowlist.parse("END_USER_CREDITS_OWNERS", env.END_USER_CREDITS_OWNERS, opsTeam);
+// VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
+// signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
+if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
+const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -153,6 +157,7 @@ const node = await createNode({
   moderationBreaker: breakerLimits(env),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
+  ...(voice ? { voice } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url }));
 

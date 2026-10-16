@@ -34,7 +34,7 @@ import { USAGE_SQL } from "../ops/queries.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -47,7 +47,7 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
@@ -1062,6 +1062,17 @@ export class Bots {
         const { lounge, games } = PREVIEW_VOICE;
         const where = action === "join" ? { channel: lounge } : action === "leave" ? { channel: null, from: lounge } : { channel: games, from: lounge };
         return { kind: "voice", bot, action, guild: PREVIEW_GUILD, ...where, user: base.user, at: Date.now(), member: { bot: false } };
+      };
+    } else if (input.kind === "speech") {
+      // What someone said in voice channel Lounge, typed: a test channel joins no voice, so nothing is really heard.
+      const text = input.content?.trim() ?? "";
+      if (!text) throw badRequest("content: what they said in the voice channel");
+      request = { kind: "speech", content: text, ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
+        // About two and a half words a second, as people speak.
+        const seconds = Math.max(1, Math.round(text.split(/\s+/).length / 2.5 * 10) / 10);
+        return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: Date.now(), text, seconds, language: "en" };
       };
     } else if (input.kind === "boost") {
       const messageId = id();

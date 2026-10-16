@@ -5,7 +5,8 @@
  * Why not @discordjs/ws: it brings a dependency tree (and its own worker/sharding strategy, compression and
  * @discordjs/rest) for what is ~250 lines here, and its retry and identify-throttling behaviors would be another thing
  * to fake in tests. We need one receive-only connection per shard, MESSAGE_CREATE and GUILD_CREATE/DELETE; we send
- * nothing but heartbeats, identify and resume, so the 120-events-a-minute send limit never applies.
+ * heartbeats, identify and resume, presence changes, and a voice state update when a bot joins or leaves a voice channel
+ * (src/app/voice.ts), so the 120-events-a-minute send limit never comes near.
  */
 
 import { randomUUID } from "node:crypto";
@@ -25,7 +26,7 @@ import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { GatewaySession, GatewaySessionStore } from "./gateway-state.ts";
 
-export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, PRESENCE_UPDATE: 3, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
+export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, PRESENCE_UPDATE: 3, VOICE_STATE_UPDATE: 4, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
 
 /** Close codes after which reconnecting can't help (bad token, sharding or intents): stop and report. */
 export const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
@@ -155,6 +156,13 @@ export class Shard extends EventEmitter {
     this.#presence = presence;
     if (this.#live) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
     else this.#presenceUnsent = true;
+  }
+
+  /** Send a command (a voice state update) on the session; false, and nothing sent, while it isn't up. */
+  command(op: number, d: unknown): boolean {
+    if (!this.#live || this.#ws?.readyState !== WebSocket.OPEN) return false;
+    this.#send({ op, d });
+    return true;
   }
 
   get sessionId() {
@@ -507,6 +515,11 @@ export class Gateway extends EventEmitter {
 
   setPresence(presence: Presence): void {
     for (const shard of this.shards) shard.setPresence(presence);
+  }
+
+  /** The shard of this process that receives `guild`'s events, or null when another process runs it. */
+  shardFor(guild: Snowflake): Shard | null {
+    return this.shards.find((shard) => shard.id === shardOf(guild, shard.total)) ?? null;
   }
 
   /** Whether every shard's session is up (false before `start` made them). */

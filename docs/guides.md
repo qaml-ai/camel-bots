@@ -20,8 +20,8 @@ lets bots do nearly anything a moderator can, so most gaps are camel-bots', not 
 yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
 
 camel-bots' own limits (Discord allows these):
-- No voice playback: a bot can't join a voice channel, play music or sound (a `voice` handler only says who joins,
-  leaves and moves). Voice messages can be transcribed (`ctx.transcribe`).
+- No voice playback: a bot can't play music or sound in a voice channel (a `voice` handler says who joins, leaves and
+  moves). It can listen there, as text (`listen`), and transcribe voice messages (`ctx.transcribe`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
   `update_app_profile`'s: no rotating status). No user installs (a bot in people's own DMs and other servers), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
@@ -76,3 +76,43 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
+
+## Listening in voice
+
+A bot can join a voice channel and hear what people say, as text: `listen: true` with a `speech` handler (both or
+neither; its servers are asked for Connect). It doesn't speak or play sound.
+
+- `ctx.voice.join(channelId)` joins a voice channel in its servers, muted; camel posts in the channel's chat that it
+  is transcribing (always; code can't change it). `ctx.voice.leave(guild?)` leaves. Write `/join` (a `channel`
+  option) and `/leave` commands, as below. Joining another channel in the same server moves the bot.
+- `ctx.voice.join(channel)` throws when the id isn't a voice channel in the bot's servers, when another camel bot is in
+  voice there (on the camel app one per server), and where listening is off: catch it and say why in the reply.
+- `speech` events: `event.text`, `event.user` (`name` "" when Discord didn't say), `event.seconds`, `event.language`,
+  `event.channel` (the voice channel). Other bots' speech never arrives. Answer what is meant for the bot (its name,
+  a wake word), not every line; keep a running transcript in `ctx.sql` when it summarizes or takes notes.
+- A text-to-speech bot in the call can read `ctx.reply`'s messages aloud; many skip other bots' messages until their
+  settings allow it: tell the person.
+- Previews: kind `speech` with `content` (what was said; `as`: who). Nothing joins voice from the test channel.
+- camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
+  up, or someone disconnecting it; the bot's logs say which. About $0.0045 a minute of speech; silence is free.
+
+```ts
+export const manifest = {
+  listen: true,
+  commands: [
+    { name: "join", description: "Listen in a voice channel", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "leave", description: "Stop listening" },
+  ],
+} satisfies Manifest;
+export default {
+  async command(event, ctx) {
+    if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Left." : "I'm not in voice.");
+    try { await ctx.voice.join(String(event.options.channel)); await ctx.reply("Listening."); }
+    catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
+  },
+  async speech(event, ctx) {
+    if (!/\bmochi\b/i.test(event.text)) return;
+    await ctx.reply(`${event.user.name || "Someone"} asked: ${event.text}`);
+  },
+} satisfies Bot;
+```

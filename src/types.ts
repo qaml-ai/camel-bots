@@ -187,6 +187,20 @@ export interface BoostEvent extends Omit<EventBase, "guild"> {
   message: { id: Snowflake };
 }
 
+/**
+ * Someone spoke in the voice channel the bot is listening in (the manifest's `listen`; ctx.voice.join): their speech
+ * until a pause, transcribed. `channel` is the voice channel, whose own text chat `ctx.reply` posts in. `user.name` is
+ * their name in the server when Discord gave it ("" when not). `seconds`: how long they spoke; `language`: what the
+ * transcription heard (null when it didn't say).
+ */
+export interface SpeechEvent extends Omit<EventBase, "guild"> {
+  kind: "speech";
+  guild: Snowflake;
+  text: string;
+  seconds: number;
+  language: string | null;
+}
+
 /** What an audit log entry did, by Discord's action type (AUDIT_ACTIONS); "other" for the rest (its `type` says which). */
 export type AuditAction =
   | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
@@ -269,7 +283,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -279,12 +293,12 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
-  messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit",
+  messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
 };
 
 /**
@@ -457,6 +471,14 @@ export interface BotHost {
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
+  /**
+   * Voice channels (the manifest's `listen`; src/app/voice.ts): join one to listen (its speech comes as `speech` events),
+   * and leave (the event's server, or the bot's only one in voice, when null). Absent where listening is off (VOICE).
+   */
+  voice?: {
+    join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+    leave(guild: Snowflake | null): Promise<{ left: boolean }>;
+  };
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
     stop(name: string | null, key: string): Promise<void>;
@@ -762,6 +784,11 @@ export interface BotManifest {
   voice?: boolean;
   /** It hears its servers boosted (the `boost` handler), from Discord's boost messages. */
   boosts?: boolean;
+  /**
+   * It joins voice channels and listens (ctx.voice.join, the `speech` handler): what people say there is transcribed
+   * and comes to it as text. Its servers are asked for Connect, and the owner sees that when publishing and adding it.
+   */
+  listen?: boolean;
   /**
    * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers
    * are asked for View Audit Log, and the owner sees that when publishing and adding it.
