@@ -215,7 +215,7 @@ WebSocket, audio, DAVE, transcription); camel-bots sends the join on the gateway
 credentials to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance` webhooks
 into events. A bot with `speak` too joins unmuted and talks (`ctx.voice.say` → camelRun's `POST
 /v1/voice/sessions/{id}/speak`, text-to-speech into the call). Hearing is billed per second of speech ($0.0045 a
-minute), talking per second spoken, both to the bot's day (`bot_ai_spend`; talking counted once per
+minute), talking per second spoken ($0.015 a minute), both to the bot's day (`bot_ai_spend`; talking counted once per
 `voice.speech.ended` in `voice_speech_costs`), or its `bot:<id>` bucket under end-user credits. Calls in progress are `voice_calls` rows; logs say `voice_joined`,
 `voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused`, `voice_join_unanswered`, `voice_spoke`,
 `voice_say_refused`.

@@ -22,11 +22,11 @@ that connection rejoins. This is the check to run by hand before turning voice o
 
 1. In the web app, connect voice-spike-listener as an own app (paste its token through the token card, never a chat),
    and make a bot under it from the voice guide's example (`listen: true`, `speak: true`, `/join`, `/leave`, a
-   `speech` handler that `say`s and `reply`s what starts with its name). Publish it, add it to the test server and a
+   `speech` handler that `reply`s, spoken by default, to what starts with its name). Publish it, add it to the test server and a
    text channel.
    - Expect the add screen to ask for Connect and Speak, and the publish card to say it listens and talks.
 2. `/join channel:<voice channel>` from the text channel.
-   - Expect: the app's own user in the channel, unmuted; camel's notice (listening, transcribing, may talk) in the
+   - Expect: the app's own user in the channel, unmuted; camel's notice (listening, transcribing, may speak) in the
      voice channel's chat, posted by the app; logs `voice_joined` with `app` = the own app's id; one `voice_calls`
      row with that `app`.
 3. Speak "<bot name>, what time is it" into the call (the person, or `speak.ts` for the sentences).

@@ -55,7 +55,7 @@ const CAPABILITY = {
   audit: "read its servers' audit logs and see new entries (its servers are asked for View Audit Log)",
   invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
   listen: "join voice channels and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
-  speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may talk; its servers are asked for Speak)",
+  speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may speak; its servers are asked for Speak)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

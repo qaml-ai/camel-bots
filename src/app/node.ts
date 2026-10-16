@@ -203,7 +203,7 @@ export interface NodeConfig {
    * camelRun's `voice.*` webhooks at /webhooks/camelrun, signed with `webhookSecret` (CAMELRUN_WEBHOOK_SECRET). Off
    * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
    */
-  voice?: { webhookSecret: string; joinTimeoutMs?: number };
+  voice?: { webhookSecret: string; joinTimeoutMs?: number; speakRetryMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
@@ -329,6 +329,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
     restOf: bot => restOf(bot), wallet: bot => ai.voiceWallet(bot), credits: Boolean(credits), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
+    ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
   }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,

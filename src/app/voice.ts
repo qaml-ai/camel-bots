@@ -60,6 +60,8 @@ export interface VoiceOptions {
   accept(key: string, events: BotEvent[]): Promise<boolean>;
   /** camelRun's webhook endpoint secret (whsec_…), for `voice.*` events. */
   webhookSecret: string;
+  /** How long a say waits before trying once more when camelRun answers 503 (1 s; tests shorten it). */
+  speakRetryMs?: number;
   /** How long Discord has to answer a join (10 s). */
   joinTimeoutMs?: number;
   /** For forwarding to other nodes (tests). */
@@ -99,7 +101,7 @@ const leaveOp = (guild: Snowflake) => ({ guild_id: guild, channel_id: null, self
 const joinOp = (guild: Snowflake, channel: Snowflake, speak: boolean) => ({ guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
 /** What camel tells a channel as a bot joins: always that it transcribes, and that it may talk when it can. */
 const noticeText = (name: string, speak: boolean) => speak
-  ? `**${plainName(name)}** is listening, transcribing speech and may talk in this channel. Audio is not stored; only the text goes to the bot.`
+  ? `**${plainName(name)}** is listening, transcribing speech and may speak in this channel. Audio is not stored; only the text goes to the bot.`
   : `**${plainName(name)}** is listening and transcribing speech in this channel. Audio is not stored; only the text goes to the bot.`;
 /** A bot's name as plain text in the notice: no mentions, no markdown. */
 const plainName = (name: string) => name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 80) || "This bot";
@@ -180,16 +182,24 @@ export class VoiceCalls {
     if (text.length > SAY_LIMITS.characters) throw new HostError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
     if (options.voice !== undefined && (typeof options.voice !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/i.test(options.voice))) throw new HostError("voice is a voice's name (alloy, verse…)");
     const call = await this.#botCall(bot, guild);
-    if (!call.speak) throw new HostError("The bot joined this call without `speak: true` in its manifest, so it is muted: release with it, then join again");
+    if (!call.speak) throw new HostError("The bot is muted in this call (it joined before it could speak): leave and join again to talk");
     const wallet = await this.#options.wallet(bot);
     if (!wallet.credit && (await wallet.left()) <= 0) throw new HostError(wallet.used);
+    const body = { text, ...(options.voice ? { voice: options.voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) };
     try {
-      const { speechId } = await this.#camelRun.speak(call.session!, { text, ...(options.voice ? { voice: options.voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+      // A 503 is the session moving between camelRun's nodes: once more, shortly after.
+      const { speechId } = await this.#camelRun.speak(call.session!, body).catch(async error => {
+        if ((error as CamelRunError).status !== 503) throw error;
+        await new Promise(resolve => setTimeout(resolve, this.#options.speakRetryMs ?? 1_000));
+        return this.#camelRun.speak(call.session!, body);
+      });
       return { speechId };
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_say_refused", bot, session: call.session, status: status ?? null, code: code ?? null }));
-      throw new HostError(status === 404 || status === 409 ? "The bot's voice call ended; join again"
+      throw new HostError(code === "VOICE_SPEAK_DISABLED" ? "The bot's voice session doesn't speak: join again to talk"
+        : code === "VOICE_SPEECH_QUEUE_FULL" || status === 429 ? "The bot has 20 things queued to say already: wait for them, or say it with interrupt: true"
+        : status === 404 || status === 409 ? "The bot's voice call ended; join again"
         : status === 402 ? "This bot has used today's AI budget; it can talk again tomorrow (midnight UTC)"
         : status === 400 ? `camel couldn't speak that: ${(error as Error).message}` : "camel couldn't speak that; try again");
     }
@@ -199,8 +209,7 @@ export class VoiceCalls {
   async stop(bot: string, guild: Snowflake | null): Promise<{ stopped: boolean }> {
     const call = await this.#botCall(bot, guild);
     if (!call.speak) return { stopped: false };
-    await this.#camelRun.stopSpeaking(call.session!);
-    return { stopped: true };
+    return this.#camelRun.stopSpeaking(call.session!);
   }
 
   /**
@@ -364,8 +373,11 @@ export class VoiceCalls {
       console.error(JSON.stringify({ type: "voice_notice_failed", bot, app, guild, session: session.id, error: (error as Error).message.slice(0, 200) }));
       return fail("camel couldn't post the notice that the bot is listening in the voice channel's chat (it needs Send Messages there), so it didn't stay", session.id);
     }
-    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, updated_at = now() where app = $1 and guild = $2",
-      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node]);
+    // camelRun says how the bot should be in the channel; it joined as its manifest said, and changes if they differ.
+    const talks = session.join ? !session.join.self_mute : speak;
+    if (talks !== speak) link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, talks));
+    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, updated_at = now() where app = $1 and guild = $2",
+      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks]);
     log("voice_joined", { bot, app, guild, channel, session: session.id });
     return { channel, guild };
   }
@@ -502,7 +514,7 @@ export class VoiceCalls {
     if (event.type === "voice.utterance") await this.#utterance(event.id, data);
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
     else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
-    else if (event.type === "voice.speech.started") log("voice_speaking", { session: data.session, speech: data.speechId ?? null, bot: data.metadata?.botId ?? null });
+    else if (event.type === "voice.speech.started") log("voice_speaking", { session: data.session, speech: data.speechId ?? null, bot: data.metadata?.botId ?? null, latencyMs: data.latencyMs ?? null });
     else if (event.type === "voice.session.started") log("voice_live", { session: data.session, bot: data.metadata?.botId ?? null });
     return new Response(null, { status: 204 });
   }
@@ -538,7 +550,7 @@ export class VoiceCalls {
     const { db } = this.#options;
     const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
     const bot = call?.bot ?? (typeof data.metadata?.botId === "string" ? data.metadata.botId : null);
-    log("voice_spoke", { bot, session: data.session, speech: data.speechId ?? null, reason: data.reason ?? null, seconds: data.seconds ?? null });
+    log("voice_spoke", { bot, session: data.session, speech: data.speechId ?? null, reason: data.reason ?? null, by: data.by ?? null, seconds: data.seconds ?? null });
     if (!bot) return;
     const wallet = await this.#options.wallet(bot);
     const usd = Number(data.costUsd) || 0;

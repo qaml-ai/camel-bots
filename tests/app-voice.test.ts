@@ -48,7 +48,7 @@ export default {
 async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
-  const state = { refuse: null as null | { status: number; code: string } };
+  const state = { refuse: null as null | { status: number; code: string }, speakRefusals: [] as Array<{ status: number; code: string }>, muteSpeakers: false };
   const server = createServer(async (req: IncomingMessage, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -57,10 +57,15 @@ async function fakeCamelRun() {
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (req.method === "POST" && req.url === "/v1/voice/sessions") {
       if (state.refuse) { const refused = state.refuse; state.refuse = null; return send(refused.status, { error: "refused", code: refused.code }); }
-      return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice } });
+      // As camelRun: how the bot should be in the channel (unmuted when it speaks, unless told to answer otherwise).
+      return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice }, join: { self_mute: !body.speak || state.muteSpeakers, self_deaf: false } });
     }
-    if (req.method === "POST" && /^\/v1\/voice\/sessions\/vs_\d+\/speak$/.test(req.url!)) return send(202, { speechId: `sp_${next++}` });
-    if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(204, null);
+    if (req.method === "POST" && /^\/v1\/voice\/sessions\/vs_\d+\/speak$/.test(req.url!)) {
+      const refused = state.speakRefusals.shift();
+      if (refused) return send(refused.status, { error: "refused", code: refused.code });
+      return send(202, { speechId: `sp_${next++}`, session: req.url!.split("/")[4], state: "queued", position: 0, voice: body.voice ?? "alloy", characters: body.text.length });
+    }
+    if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(200, { stopped: true });
     if (req.method === "PATCH" && req.url!.startsWith("/v1/voice/sessions/")) return send(200, { id: req.url!.split("/").pop(), state: "reconnecting" });
     if (req.method === "DELETE" && req.url!.startsWith("/v1/voice/sessions/")) {
       return send(200, { id: req.url!.split("/").pop(), state: "ended", leave: { op: 4, d: { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false } } });
@@ -116,7 +121,7 @@ async function world(options: { voice: boolean }) {
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
-      ...(options.voice ? { voice: { webhookSecret: SECRET, joinTimeoutMs: 3_000 } } : {}),
+      ...(options.voice ? { voice: { webhookSecret: SECRET, joinTimeoutMs: 3_000, speakRetryMs: 50 } } : {}),
     });
     nodes.push(node);
     return node;
@@ -314,12 +319,12 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   await w.release("mochi", TALKER);
   await w.release("listener");
 
-  // Joined to talk: not muted, a session that speaks, and a notice that says it may talk.
+  // Joined to talk: not muted, a session that speaks, and a notice that says it may speak.
   assert.equal(await w.join("mochi"), "listening");
   assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: false, self_deaf: false });
   const created = camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!;
   assert.equal(created.body.speak, true);
-  assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may talk in this channel\./);
+  assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak in this channel\./);
 
   // What is meant for it is answered aloud, in its session (now, cutting itself off, when asked), and in the voice chat.
   const utterance = (id: string, text: string) => ({
@@ -343,6 +348,15 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   assert.equal(await w.command("mochi", "hush"), "hushed");
   assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1/speak"));
 
+  // camelRun moving the session (503) is tried once more; a full queue (429) is said to the bot.
+  camelRun.state.speakRefusals.push({ status: 503, code: "VOICE_SESSION_MOVING" });
+  assert.equal((await w.webhook(b, utterance("evt_6", "mochi again"))).status, 204);
+  await until(() => spoken().length === 4, 20_000);
+  assert.deepEqual(spoken().slice(2).map(call => call.body.text), ["You said again, Ana. See for more.", "You said again, Ana. See for more."]);
+  camelRun.state.speakRefusals.push({ status: 429, code: "VOICE_SPEECH_QUEUE_FULL" });
+  assert.equal((await w.webhook(b, utterance("evt_7", "mochi wait now"))).status, 204);
+  await w.eventually(async () => (await a.db.query("select count(*)::int as n from bot_events where bot = 'mochi' and kind = 'speech' and error like '%20 things queued%'")).rows[0].n === 1, 20_000);
+
   // What it said is billed once per event to its day; past the day's budget ($1 here) it leaves, and its logs say why.
   const ended = (id: string, costUsd: number) => ({ id, type: "voice.speech.ended", created: 1, data: { session: "vs_1", speechId: "sp_2", reason: "done", seconds: 3, costUsd, metadata: { botId: "mochi" } } });
   const spent = async () => Number((await a.db.query("select coalesce(sum(usd), 0) as usd from bot_ai_spend where bot = 'mochi'")).rows[0].usd);
@@ -361,17 +375,29 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   // A bot that only listens joins muted.
   assert.equal(await w.join("listener"), "listening");
   assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  assert.equal(await w.command("listener", "leave"), "left");
+
+  // camelRun decides how the bot is in the channel: a session that won't speak has it muted again, and say says so.
+  await w.release("mochi2", TALKER);
+  camelRun.state.muteSpeakers = true;
+  const before = w.voiceOps().length;
+  assert.equal(await w.join("mochi2", VOICE, "vsess-9"), "listening");
+  await until(() => w.voiceOps().length === before + 2, 10_000);
+  assert.deepEqual(w.voiceOps().slice(before).map(d => d.self_mute), [false, true]);
+  assert.deepEqual((await a.db.query("select bot, speak from voice_calls")).rows, [{ bot: "mochi2", speak: false }]);
+  camelRun.state.muteSpeakers = false;
 
   // In a preview nothing is spoken: the test channel shows the words it would say aloud.
   const { script, manifest } = await bundleBot({ "bot.ts": TALKER }, "bot.ts", { pool: w.v8 });
   const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en" };
+  const spokenBefore = spoken().length;
   const previewed = await a.dispatcher.preview({ bot: "mochi", store: "mochi--preview-0", script, manifest, event });
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
   assert.deepEqual(previewed.actions.map(action => action.type === "discord" ? action.note : `${action.type}: ${"message" in action ? action.message.content : ""}`), [
     `reply: **You said** hi, <@${USER.id}>. See https://example.com/more for more.`,
     "🔊 Said aloud in voice channel Lounge: “You said hi, someone. See for more.” (a preview changes nothing in Discord)",
   ]);
-  assert.equal(spoken().length, 2, "a preview speaks nothing");
+  assert.equal(spoken().length, spokenBefore, "a preview speaks nothing");
 });
 
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {

@@ -559,7 +559,7 @@ export class Dispatcher {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
           const talks = request.manifest.speak === true;
-          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}; camel posted that it is transcribing${talks ? " and may talk" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
+          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}; camel posted that it is transcribing${talks ? " and may speak" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
         },
         leave: async () => {

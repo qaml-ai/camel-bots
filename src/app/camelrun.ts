@@ -284,14 +284,18 @@ export class CamelRun {
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
   }
 
-  /** Speak `text` in the session's call (a session made with `speak: true`): camelRun queues it, or plays it now with `interrupt`. */
-  async speak(id: string, body: { text: string; voice?: string; instructions?: string; interrupt?: boolean }): Promise<{ speechId: string }> {
-    return (await this.call<{ speechId: string }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { body, signal: AbortSignal.timeout(15_000) }))!;
+  /**
+   * Speak `text` (1-4,000 characters) in the session's call (one made with `speak: true`): queued after what it is
+   * saying (20 at most), or at once with `interrupt`. 409 VOICE_SPEAK_DISABLED for a session that doesn't speak, 429
+   * VOICE_SPEECH_QUEUE_FULL, 503 while the session moves between camelRun's nodes.
+   */
+  async speak(id: string, body: { text: string; voice?: string; instructions?: string; interrupt?: boolean }): Promise<VoiceSpeech> {
+    return (await this.call<VoiceSpeech>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { body, signal: AbortSignal.timeout(15_000) }))!;
   }
 
-  /** Stop what the session is saying, and what it queued (nothing playing is fine). */
-  async stopSpeaking(id: string): Promise<void> {
-    await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true });
+  /** Stop what the session is saying, and what it queued: whether anything was (a session gone is nothing). */
+  async stopSpeaking(id: string): Promise<{ stopped: boolean }> {
+    return (await this.call<{ stopped: boolean }>("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true })) ?? { stopped: false };
   }
 
   /** End a session (one gone or ended already is fine). */
@@ -309,9 +313,17 @@ export interface VoiceSessionInput {
   metadata?: Record<string, unknown>;
   ignoreUserIds?: string[];
   notice?: string;
-  /** The session talks too (POST …/speak). */
+  /** The session talks too (POST …/speak); `voice` its default voice ("alloy" by default). */
   speak?: boolean;
+  voice?: string;
 }
 
 /** Its answer, the fields read here. */
-export interface VoiceSessionCreated { id: string; state: string; notice: { channelId: string; text: string } }
+export interface VoiceSessionCreated {
+  id: string; state: string; notice: { channelId: string; text: string };
+  /** How the bot should be in the channel (OP 4): unmuted when the session speaks. */
+  join?: { self_mute: boolean; self_deaf: boolean };
+}
+
+/** POST …/speak's answer, the fields read here. */
+export interface VoiceSpeech { speechId: string; state: string; position?: number; characters?: number }

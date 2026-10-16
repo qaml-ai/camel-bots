@@ -685,7 +685,7 @@ declare module "camel-bots" {
     /**
      * Voice channels (needs `listen: true`; `say` and `stop` need `speak: true` too). `join(channel)`: the bot joins
      * that voice channel (in one of its servers), muted unless it speaks; camel posts a notice in its chat that it is
-     * transcribing (and may talk), always: bots can't turn it off. Each thing someone says there comes as a `speech`
+     * transcribing (and may speak), always: bots can't turn it off. Each thing someone says there comes as a `speech`
      * event. One voice channel per server; joining another moves it. On camel's shared app one camel bot can be in
      * voice per server: join throws while another is. `leave(guild?)`: leaves (the event's server by default); `left`
      * false when it wasn't in voice there. camel also leaves by itself when nobody else is in the channel for a minute,
@@ -709,7 +709,7 @@ declare module "camel-bots" {
      * `say(text, { voice?, interrupt?, guild? })` speaks without writing (2,000 characters at most): something unasked
      * (a timer going off), other words than the written reply, or cutting itself off (`interrupt: true`; otherwise it
      * waits for what it is saying). It returns as soon as it is queued. `stop(guild?)` stops it, and what it queued.
-     * Talking is billed per second spoken to the AI budget.
+     * Talking is billed per second spoken to the AI budget (about $0.015 a minute).
      */
     voice: {
       join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
