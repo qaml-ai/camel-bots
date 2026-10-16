@@ -906,3 +906,31 @@ test("triage_problem: one problem in full, by key or issue number, with what it 
   const text = JSON.stringify([handler, theme, alarm, old]);
   for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `triage_problem leaked ${what}`);
 });
+
+test("the clients the dashboard's \"Use with your AI\" card offers register and get a code at their own callbacks", async () => {
+  // Each client's documented callback (checked 2026-10-16): ChatGPT's per-app one (and its older shared one), Claude's,
+  // Claude Code's loopback on a random port, Cursor's desktop loopback, web and app-scheme ones, and VS Code's loopback
+  // and web ones.
+  const callbacks = [
+    "https://chatgpt.com/connector/oauth/abc123", "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://claude.ai/api/mcp/auth_callback", "http://localhost:54321/callback",
+    "http://localhost:8787/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback",
+    "http://127.0.0.1:33418/", "https://vscode.dev/redirect",
+  ];
+  for (const callback of callbacks) {
+    const registered = await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      client_name: "A client", redirect_uris: [callback], token_endpoint_auth_method: "none",
+    }) });
+    assert.equal(registered.status, 201, callback);
+    const query = new URLSearchParams({
+      response_type: "code", client_id: (await registered.json()).client_id, redirect_uri: callback, scope: "ops", state: "s", resource: `${publicUrl}/ops/mcp`,
+      code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"), code_challenge_method: "S256",
+    });
+    assert.equal((await fetch(`${base}/oauth/authorize?${query}`, { headers: { cookie: miguel } })).status, 200, callback);
+    const allowed = await fetch(`${base}/oauth/authorize`, { method: "POST", redirect: "manual", headers: { cookie: miguel, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ ...Object.fromEntries(query), decision: "allow" }) });
+    assert.equal(allowed.status, 302, callback);
+    const [to, params] = allowed.headers.get("location")!.split("?");
+    assert.equal(to, callback);
+    assert.ok(new URLSearchParams(params).get("code"), callback);
+  }
+});
