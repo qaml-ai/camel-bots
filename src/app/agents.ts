@@ -6,7 +6,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
-import { BUILDER_BUCKET, botBucket, creditRefused, type EndUserCredits } from "./credits.ts";
+import { BUILDER_BUCKET, botBucket, botSubject, creditRefused, type EndUserCredits } from "./credits.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
@@ -441,9 +441,12 @@ export class BotAgents {
       await this.apply(bot, prepared);
       definition = prepared.find(entry => entry.name === name)?.id;
     }
-    const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner ?? `bot:${bot}`;
+    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    // Its bucket is set as it is made, not per message: runs camelRun starts itself (a queued run, a sub-agent's result,
+    // an answered card) spend from the agent's bucket, and `default` has no allowance.
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key), {
-      definition, subject: owner, context: { bot, agent: name, key }, name: `${bot}/${name}/${key}`.slice(0, 100),
+      definition, subject: botSubject(bot, owner), context: { bot, agent: name, key }, name: `${bot}/${name}/${key}`.slice(0, 100),
+      ...(this.options.credits?.covers(owner) ? { bucket: botBucket(bot) } : {}),
     });
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
@@ -600,9 +603,11 @@ export class BotAgents {
     }
     const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
     if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
-    const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner ?? `bot:${bot}`;
+    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's).
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview:${generation}:${code}:${key}`), {
-      definition: definition.id, subject: owner, context: { bot, agent: name, key, preview: generation, code }, name: `${bot}/preview/${name}/${key}`.slice(0, 100),
+      definition: definition.id, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code }, name: `${bot}/preview/${name}/${key}`.slice(0, 100),
+      ...(this.options.credits?.covers(owner) ? { bucket: BUILDER_BUCKET } : {}),
     });
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
