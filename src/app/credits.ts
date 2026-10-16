@@ -53,6 +53,19 @@ export const creditRefused = (error: unknown) => {
   return status === 402 && code === "END_USER_CREDIT";
 };
 
+/**
+ * Why camelRun refused a queued run as it came to start it, from its record's outcome.error (camelRun gives words only,
+ * no code, for a run refused there): `budget` for its end user's credit (402 END_USER_CREDIT's words) or the agent's own
+ * spend limit, `service` for the tenant's monthly cap, else null (a failure). A budget's refusal is the bot's day used
+ * up, not a fault: never "Something went wrong", never the platform's agent_turns alarm.
+ */
+export function refusedAtStart(error: unknown): "budget" | "service" | null {
+  if (typeof error !== "string") return null;
+  if (/^This end user\b/.test(error) || /^This agent has reached its spend limit\b/.test(error)) return "budget";
+  if (/^This tenant has reached its monthly spend limit\b/.test(error)) return "service";
+  return null;
+}
+
 /** Whether a run ended for its end user's credit (code end_user_credit; stopped spend_limit, limit end_user). */
 export const creditStopped = (result: { code?: unknown } | null | undefined) => result?.code === "end_user_credit";
 

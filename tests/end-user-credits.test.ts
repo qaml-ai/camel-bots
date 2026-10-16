@@ -7,8 +7,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { EndUserCredits, STAGED_DEFAULT_USD, bucketOfAgent, disableEndUserCredits } from "../src/app/credits.ts";
-import { BotAgents } from "../src/app/agents.ts";
+import { EndUserCredits, STAGED_DEFAULT_USD, bucketOfAgent, disableEndUserCredits, refusedAtStart } from "../src/app/credits.ts";
+import { BotAgents, dailyLimit } from "../src/app/agents.ts";
+import { turnEnd } from "../src/app/turns.ts";
+import { detect } from "../src/ops/watcher.ts";
 import { OwnerAllowlist } from "../src/app/staged.ts";
 import type { Versions } from "../src/app/versions.ts";
 import type { BotEvent, BotManifest } from "../src/types.ts";
@@ -359,4 +361,33 @@ test("the backfill's buckets, by agent key: camel-builder and workers the builde
     [{ id: "a", key: "something-else", name: "x" }, null],
   ];
   for (const [agent, bucket] of cases) assert.equal(bucketOfAgent(agent)?.bucket ?? null, bucket, JSON.stringify(agent));
+});
+
+test("a turn camelRun refused as it came to start it, for its budget, is a budget stop: the bot's day words, not 'Something went wrong', and not the agent_turns alarm's", async () => {
+  const record = (error: string) => ({ id: "t", state: "completed", status: "failed" as const, outcome: { error } });
+  const used = dailyLimit(1);
+  for (const words of [
+    "This end user is out of credit: 'default' has no free allowance, and their balance is $0.00",
+    "This end user has too little credit left for this call: $0.01 of 'bot:dice' left, and their balance is $0.00",
+    "This end user reached their daily credit limit of $5.00, and 'bot:dice' has $0.00 left",
+    "This agent has reached its spend limit of $1.00 ($1.00 spent since it was set); raise it with PATCH /v1/agents/x/configuration {\"spendLimit\": {\"usd\": …}}",
+  ]) {
+    assert.equal(refusedAtStart(words), "budget", words);
+    const end = turnEnd(record(words), 0.2, 1);
+    assert.deepEqual([end.phase, end.error], ["error", { code: "budget", message: used }]);
+  }
+  assert.equal(refusedAtStart("This tenant has reached its monthly spend limit of $1000.00 ($1000.00 spent this UTC month); ask the runtime operator to raise it"), "service");
+  assert.equal(turnEnd(record("This tenant has reached its monthly spend limit of $1.00 ($1.00 spent this UTC month)"), 0.2, 1).error?.code, "service");
+  // Anything else is still a failure, which the alarm counts.
+  assert.equal(refusedAtStart("The agent's host failed to start"), null);
+  assert.equal(turnEnd(record("The agent's host failed to start"), 0.2, 1).error?.code, "failed");
+
+  // The alarm counts only `failed`: a burst of budget stops opens nothing.
+  await db.query("delete from bot_agent_turns");
+  const budget = JSON.stringify({ phase: "error", text: "", error: { code: "budget", message: used } });
+  for (let i = 0; i < 6; i++) {
+    await db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, ended_at) values ($1, 'b${i}', 'helper', 'k', 'a', 'ended', 0.1, $2, now())`, [`tb${i}`, budget]);
+  }
+  assert.equal((await detect(db)).filter(finding => finding.check === "agent_turns").length, 0);
+  await db.query("delete from bot_agent_turns");
 });
