@@ -227,6 +227,8 @@
     voice: Object.freeze({
       join: channel => call("voice_join", { channel }),
       leave: guild => call("voice_leave", { guild: guild ?? null }),
+      say: (text, options = {}) => call("voice_say", { text, options: { voice: options?.voice, interrupt: options?.interrupt }, guild: options?.guild ?? null }),
+      stop: guild => call("voice_stop", { guild: guild ?? null }),
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({

@@ -115,6 +115,11 @@ export class CamelRun {
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
     /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
     history?: "none";
+    /**
+     * Speak the reply in a voice session (src/app/voice.ts) sentence by sentence as the agent writes it. Checked before
+     * the run: 404 (no such session), 409 VOICE_SPEAK_DISABLED or VOICE_SESSION_ENDED.
+     */
+    speak?: { session: string; voice?: string; interrupt?: boolean };
   }, signal?: AbortSignal) {
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
@@ -284,6 +289,20 @@ export class CamelRun {
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
   }
 
+  /**
+   * Speak `text` (1-4,000 characters) in the session's call (one made with `speak: true`): queued after what it is
+   * saying (20 at most), or at once with `interrupt`. 409 VOICE_SPEAK_DISABLED for a session that doesn't speak, 429
+   * VOICE_SPEECH_QUEUE_FULL, 503 while the session moves between camelRun's nodes.
+   */
+  async speak(id: string, body: { text: string; voice?: string; instructions?: string; interrupt?: boolean }): Promise<VoiceSpeech> {
+    return (await this.call<VoiceSpeech>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { body, signal: AbortSignal.timeout(15_000) }))!;
+  }
+
+  /** Stop what the session is saying, and what it queued: whether anything was (a session gone is nothing). */
+  async stopSpeaking(id: string): Promise<{ stopped: boolean }> {
+    return (await this.call<{ stopped: boolean }>("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true })) ?? { stopped: false };
+  }
+
   /** End a session (one gone or ended already is fine). */
   async endVoiceSession(id: string): Promise<void> {
     await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}`, { ok404: true });
@@ -299,7 +318,17 @@ export interface VoiceSessionInput {
   metadata?: Record<string, unknown>;
   ignoreUserIds?: string[];
   notice?: string;
+  /** The session talks too (POST …/speak); `voice` its default voice ("alloy" by default). */
+  speak?: boolean;
+  voice?: string;
 }
 
 /** Its answer, the fields read here. */
-export interface VoiceSessionCreated { id: string; state: string; notice: { channelId: string; text: string } }
+export interface VoiceSessionCreated {
+  id: string; state: string; notice: { channelId: string; text: string };
+  /** How the bot should be in the channel (OP 4): unmuted when the session speaks. */
+  join?: { self_mute: boolean; self_deaf: boolean };
+}
+
+/** POST …/speak's answer, the fields read here. */
+export interface VoiceSpeech { speechId: string; state: string; position?: number; characters?: number }

@@ -43,6 +43,8 @@ export async function fakeAgentRuntime() {
     refuseError: "refused",
     /** And this code (by default SPEND_LIMIT for a 402, RATE_LIMITED otherwise): END_USER_CREDIT, an end user's credit. */
     refuseCode: "",
+    /** Refuse a prompt's `speak` (its voice session) with this, before the run, as camelRun's pre-checks do. */
+    refuseSpeak: null as null | { status: number; code: string },
     /** What POST /v1/runs answers instead of "OK" (fields of the run: `status`, `error`, `text`...). */
     runReply: undefined as undefined | ((body: any) => Record<string, unknown>),
     /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
@@ -146,6 +148,7 @@ export async function fakeAgentRuntime() {
       return send(200, { aborted: true, cancelled: [] });
     }
     if (agent && req.method === "POST" && match![2] === "/prompt") {
+      if (body?.speak && state.refuseSpeak) return send(state.refuseSpeak.status, { error: "refused", code: state.refuseSpeak.code });
       if (state.refusePrompt) return send(state.refusePrompt, { error: state.refuseError, code: state.refuseCode || (state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED") });
       // What camelRun refuses of a prompt: text (but for audio it transcribes), its files' shapes and inline bytes.
       const refused = promptRefusal(body);
@@ -174,6 +177,8 @@ export async function fakeAgentRuntime() {
       const list = pending();
       return send(200, { cursor: String(list.at(-1)?.id ?? after), events: list });
     }
+    // A voice session's speech (src/app/voice.ts): taken, as camelRun's 202.
+    if (req.method === "POST" && /^\/v1\/voice\/sessions\/[^/]+\/speak$/.test(path)) return send(202, { speechId: `sp_${calls.length}` });
     send(404, { error: `fake camelRun has no ${req.method} ${path}` });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

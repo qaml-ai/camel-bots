@@ -33,6 +33,7 @@ import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
+import { mentionedIds, spokenText } from "./spoken.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -204,7 +205,7 @@ export interface NodeConfig {
    * camelRun's `voice.*` webhooks at /webhooks/camelrun, signed with `webhookSecret` (CAMELRUN_WEBHOOK_SECRET). Off
    * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
    */
-  voice?: { webhookSecret: string; joinTimeoutMs?: number };
+  voice?: { webhookSecret: string; joinTimeoutMs?: number; speakRetryMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
@@ -330,6 +331,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
     restOf: bot => restOf(bot), wallet: bot => ai.voiceWallet(bot), credits: Boolean(credits), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
+    ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
   }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
@@ -351,6 +353,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   turns = new Turns({
     db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(personas ? { personas } : {}), ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
+    // An agent's answer to something said in voice, said aloud there too (src/app/voice.ts).
+    ...(voice ? { speak: async (bot: string, guild: string, text: string) => voice.say(bot, guild, spokenText(text, await voice.names(bot, guild, mentionedIds(text))), {}) } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });
   // Events from outside (gateway messages, interactions, repeating schedules): written before their bots run, retried

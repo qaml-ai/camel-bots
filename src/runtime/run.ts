@@ -137,7 +137,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_leave"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_leave", "voice_say", "voice_stop"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -161,6 +161,8 @@ const sqlParams = (value: unknown) => {
   if (!Array.isArray(value)) throw new TypeError("params must be an array");
   return value.map(sqlValue);
 };
+/** What one ctx.voice.say speaks at most. */
+export const SAY_LIMITS = Object.freeze({ characters: 2_000 });
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
 const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
@@ -490,6 +492,20 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     voice_leave: async args => {
       if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
       return host.voice.leave(optional(args.guild, "guild", string) ?? null);
+    },
+    voice_say: async args => {
+      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      const options = optional(args.options, "options", record) ?? {};
+      const voice = optional(options.voice, "voice", string);
+      if (options.interrupt !== undefined && typeof options.interrupt !== "boolean") throw new TypeError("interrupt must be true or false");
+      const text = string(args.text, "text");
+      if (!text.trim()) throw new TypeError("ctx.voice.say takes the text to speak");
+      if (text.length > SAY_LIMITS.characters) throw new TypeError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
+      return host.voice.say(optional(args.guild, "guild", string) ?? null, text, { ...(voice ? { voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+    },
+    voice_stop: async args => {
+      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      return host.voice.stop(optional(args.guild, "guild", string) ?? null);
     },
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),

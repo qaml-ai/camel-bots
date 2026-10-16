@@ -683,18 +683,39 @@ declare module "camel-bots" {
       cancel(name: string): Promise<void>;
     };
     /**
-     * Listening in voice channels (needs `listen: true`). `join(channel)`: the bot joins that voice channel (in one of
-     * its servers) muted, camel posts a notice in its chat that it is transcribing (always: bots can't turn it off), and
-     * each thing someone says there comes as a `speech` event. One voice channel per server; joining another moves it.
-     * On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
-     * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
-     * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's
-     * AI budget runs out, or when someone disconnects it: the bot's logs say why. Speech is billed to the AI budget
-     * (about $0.0045 a minute of speech; silence is free). A bot's own `/join` and `/leave` commands call these.
+     * Voice channels (needs `listen: true`; `say` and `stop` need `speak: true` too). `join(channel)`: the bot joins
+     * that voice channel (in one of its servers), muted unless it speaks; camel posts a notice in its chat that it is
+     * transcribing (and may speak), always: bots can't turn it off. Each thing someone says there comes as a `speech`
+     * event. One voice channel per server; joining another moves it. On camel's shared app one camel bot can be in
+     * voice per server: join throws while another is. `leave(guild?)`: leaves (the event's server by default); `left`
+     * false when it wasn't in voice there. camel also leaves by itself when nobody else is in the channel for a minute,
+     * after 30 minutes without speech, after 4 hours, when the bot's AI budget runs out, or when someone disconnects
+     * it: the bot's logs say why. Hearing is billed to the AI budget (about $0.0045 a minute of speech; silence is
+     * free). A bot's own `/join` and `/leave` commands call these.
+     *
+     * Talking (`speak: true`): reply as usual. In a `speech` handler `ctx.reply(text)` is said aloud in the call and
+     * written in its chat (the manifest's `voiceReplies`: "both" by default, "speak" or "text"), and so is an agent's
+     * answer streamed as the reply. What is spoken is the words: markdown, links, code and custom emoji are left out,
+     * mentions are said as names, an embed is its title and description, and only its first sentences (about 400
+     * characters) are said; the rest is in the written message. Answer only what is meant for the bot (its name, a
+     * wake word): a bot that answers every line talks over everyone.
+     *
+     *     async speech(event, ctx) {
+     *       if (!/\bmochi\b/i.test(event.text)) return;
+     *       const { text } = await ctx.ai(`Answer in one or two spoken sentences: ${event.text}`);
+     *       await ctx.reply(text);
+     *     }
+     *
+     * `say(text, { voice?, interrupt?, guild? })` speaks without writing (2,000 characters at most): something unasked
+     * (a timer going off), other words than the written reply, or cutting itself off (`interrupt: true`; otherwise it
+     * waits for what it is saying). It returns as soon as it is queued. `stop(guild?)` stops it, and what it queued.
+     * Talking is billed per second spoken to the AI budget (about $0.015 a minute).
      */
     voice: {
       join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
       leave(guild?: Snowflake): Promise<{ left: boolean }>;
+      say(text: string, options?: { voice?: string; interrupt?: boolean; guild?: Snowflake }): Promise<{ speechId: string }>;
+      stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
     };
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
@@ -1012,6 +1033,13 @@ declare module "camel-bots" {
      * its servers are asked for Connect, and its owner sees that it listens when publishing it.
      */
     listen?: boolean;
+    /**
+     * With `listen: true`: it talks in the calls it joins too (ctx.voice.say), so it joins unmuted; its servers are
+     * asked for Speak, and its owner sees that it talks when publishing it.
+     */
+    speak?: boolean;
+    /** With `speak`: `ctx.reply` to a speech event is spoken and written ("both", the default), spoken only, or written only. */
+    voiceReplies?: "both" | "speak" | "text";
     /**
      * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
      * servers are asked for View Audit Log, and its owner sees that when publishing it.
