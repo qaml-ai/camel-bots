@@ -950,7 +950,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}`, { paused: true, avatarEmoji: "🧮" })).body.status, "paused");
   const paused = await node.dispatcher.dispatch({ kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: "tp" } });
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
+  await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, 'log', 'someone said hi', now())", [bot.id]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
+  // Its logs and events' rows go with it.
+  assert.deepEqual((await db.query("select (select count(*)::int from bot_logs where bot = $1) as logs, (select count(*)::int from bot_events where bot = $1) as events", [bot.id])).rows[0], { logs: 0, events: 0 });
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
   // Its draft volume (taken out of camel-builder, where it was open), live and preview databases went with it; the
   // owner's camel-builder stays.

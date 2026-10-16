@@ -14,8 +14,16 @@ import { ERROR_KIND_SQL, TEAM_SQL } from "./queries.ts";
  * - `healCandidates`: what an attempt would be made on now, and why not when not (`scripts/ops.ts heal --dry`).
  */
 
-/** How long captured payloads are kept. */
+/** How long captured payloads are kept: a failed event's, for a fix to reproduce it. */
 export const PAYLOAD_RETENTION_DAYS = 3;
+/**
+ * A successful message's (or edit's) payload, a sample holding what someone said that nothing failed on, is kept a day
+ * (docs/operations/data-handling.md). It stays in the sample, not stripped of its text: a message handler's replay
+ * without its content would check nothing, and a fix is attempted within hours of its failures (HEAL_RULES).
+ */
+export const MESSAGE_SAMPLE_RETENTION_HOURS = 24;
+/** The kinds whose payload is what someone wrote (message content). */
+export const MESSAGE_KINDS = ["message", "messageEdited"] as const;
 /** Successful events kept per bot, kind and name a UTC day: the regression check's sample. */
 export const SUCCESS_SAMPLE_PER_DAY = 2;
 
@@ -124,9 +132,10 @@ export function classifyFailure(reason: string | null | undefined, error: string
 /** `class:kind`, as candidates and the audit name an error kind. */
 export const kindKey = (found: FailureClass) => `${found.class}:${found.kind}`;
 
-/** Remove payloads past their retention. */
+/** Remove payloads past their retention (a successful message's sooner). */
 export async function prunePayloads(db: Db): Promise<void> {
-  await db.query(`delete from bot_event_payloads where at < now() - interval '${PAYLOAD_RETENTION_DAYS} days'`);
+  await db.query(`delete from bot_event_payloads where at < now() - interval '${PAYLOAD_RETENTION_DAYS} days'
+    or (ok and kind = any($1) and at < now() - interval '${MESSAGE_SAMPLE_RETENTION_HOURS} hours')`, [MESSAGE_KINDS]);
 }
 
 /** The thresholds an attempt waits for (the memo's section 3 and 4). */

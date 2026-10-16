@@ -7,6 +7,10 @@
  * heartbeat in `nodes` expires), another node's sweep runs it again. Every event carries its key as `delivery`, which the
  * owner records in the bot's database with the handler's writes (Dispatcher), so a retry of an event that committed
  * does nothing. Rows out of attempts or past `maxAgeMs` (inside an interaction token's 15 minutes) are given up on.
+ *
+ * Message content is kept no longer than delivery needs (docs/operations/data-handling.md): once its events ran, a row
+ * keeps only each event's bot and kind (`events` then names who it went to, nothing it said), its key for de-duplication
+ * for a day. A row given up on keeps its events for that day, to be looked into, and no longer.
  */
 import type pg from "pg";
 import type { BotEvent } from "../types.ts";
@@ -27,6 +31,9 @@ export interface InboxOptions {
   tickMs?: number;
   limits?: Partial<typeof INBOX_LIMITS>;
 }
+
+/** A done row's events: who each went to and what kind, never what it said (message content, options, attachments). */
+const STRIPPED_EVENTS = "(select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e)";
 
 interface Row { key: string; events: BotEvent[]; attempts: number; expired: boolean }
 
@@ -94,7 +101,7 @@ export class Inbox {
     }
   }
 
-  /** Forget done rows older than `ms`. */
+  /** Forget done rows (keys and given-up events) older than `ms`. */
   async prune(ms: number): Promise<void> {
     await this.#options.db.query("delete from event_inbox where done_at < now() - make_interval(secs => $1)", [ms / 1000]);
   }
@@ -119,7 +126,7 @@ export class Inbox {
     }
     try {
       if (retry === undefined) {
-        await db.query("update event_inbox set done_at = now(), node = null, session = null where key = $1", [key]);
+        await db.query(`update event_inbox set done_at = now(), node = null, session = null, events = ${STRIPPED_EVENTS} where key = $1`, [key]);
         return;
       }
       const delayMs = Math.min(this.#limits.maxBackoffMs, this.#limits.backoffMs * 2 ** (attempts - 1));

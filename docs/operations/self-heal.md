@@ -27,7 +27,8 @@ alarm's claim are left out; an attachment is kept as its id, name, type, size an
 URL (signed on Discord's CDN) or bytes; every string is scrubbed of tokens, emails and keys (`redactSecrets`, the same
 as the team's tools) and cut at 2,000 characters; past 32 KB as JSON only its kind, bot and time are kept.
 
-They are kept **3 days** (the watcher's hourly prune), and deleted with their bot. **Team only**: no owner's API reads
+They are kept **3 days** (the watcher's hourly prune), a successful message's or edit's (someone's text that nothing
+failed on) **24 hours**, and deleted with their bot (docs/operations/data-handling.md). **Team only**: no owner's API reads
 them, and the team's dashboard and ops MCP don't either; `heal --dry` shows only how many there are. Read one by hand
 when looking at a candidate:
 

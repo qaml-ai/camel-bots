@@ -1,0 +1,53 @@
+# Data handling: message content
+
+What camel-bots keeps of what people write in Discord, where, for how long, who can read it, and how it is deleted.
+This is the basis of our answer to Discord's Message Content intent review; keep it true when any of it changes.
+
+## Where message content comes in
+
+The shared camel app asks for `MESSAGE_CONTENT` while Discord allows it (`src/discord/api.ts`, `src/discord/apps.ts`).
+A message (`MESSAGE_CREATE`, and `MESSAGE_UPDATE` for bots that ask for `edits`) is matched against bots' channels,
+names and prefixes (`src/discord/messages.ts`). A message no bot takes is never written anywhere. Only bots whose
+released version has a `message` (or `messageEdited`) handler receive messages.
+
+## What is kept
+
+| Store | Message text? | Kept | Deleted with the bot |
+|---|---|---|---|
+| `event_inbox` (src/app/inbox.ts) | The full event while it is delivered (seconds; retries up to 14 minutes) | Once delivered, only the bots and kinds it went to, and its key for de-duplication, a day at most. An event given up on keeps its payload a day at most, to be looked into | n/a (no bot owns a row) |
+| `bot_event_payloads` (self-heal, [self-heal.md](self-heal.md)) | Yes: failed events, and the first 2 successful events a day per bot, kind and name. Tokens, emails and keys scrubbed; strings cut at 2,000 characters; attachment URLs dropped | Failed: 3 days, to reproduce and fix the failure. A successful message or edit: 24 hours. Other successful samples: 3 days | Yes |
+| `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
+| `bot_events` | No text field: kind, user id and name, channel, server, and a failure's error text (which can quote text) | No time limit (usage figures) | Yes |
+| `discord_sent`, `discord_gateway_events` | No: ids only | 30 days, 1 day | n/a |
+| `preview_runs` | What the owner typed into their own test panel, not Discord members' messages | Newest 300 a bot | Yes |
+| The bot's own database (SQLite, `ctx.sql`/`kv`; changesets in `bot_log`, snapshots in S3) | Only what the owner's code saves | As long as the bot exists: the owner's data, which the owner can export (`GET /api/bots/{id}/export`) | Yes |
+| camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
+| camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
+| CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
+
+Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
+versioned, so a deleted snapshot is recoverable for **30 days**. After those windows deleted data is gone.
+
+## Who can read it
+
+- **The bot's owner**: their own bot's logs and events (`/api/bots/{id}/logs`, `/live`, `/events`) and its database.
+  Their camel-builder's `logs` tool reads the latest 50 log lines and 20 events into the owner's builder conversation,
+  which goes to the builder's model.
+- **The team**: the ops dashboard, ops MCP and `scripts/ops.ts` show counts, never payloads, logs or inbox events; they
+  show `bot_events.error` with secrets scrubbed ([observability.md](observability.md), "What it never shows").
+  `bot_event_payloads` are read by hand, by an operator, only to diagnose a failure.
+- **Operators** (production AWS access): the database, through IAM only. RDS is not public; storage is encrypted at
+  rest (RDS, S3 AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
+- **Model providers**, only when a bot uses `ctx.ai` or agents: the bots' model (`BOT_MODEL`) through OpenRouter, which
+  camelRun asks to use only providers that don't store or train on prompts (`provider.data_collection: "deny"`), and
+  the fallback on Azure OpenAI with `store: false`.
+- **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
+
+## Deletion
+
+- Deleting a bot (web app or camel-builder) deletes its database (live and preview, S3 snapshots included), its
+  payloads, logs, events, agents, versions, schedules and preview data (`Bots.remove`, src/api/bots.ts).
+- When a member deletes a Discord message, bots that ask for `edits` get an ids-only event; whether the bot deletes its
+  own copy is up to its code.
+- Removing the app from a server does not delete what bots saved: that is the owner's data, deleted with the bot.
+- Account erasure on request is done by an operator by hand (camelRun: its tenant-deletion runbook).
