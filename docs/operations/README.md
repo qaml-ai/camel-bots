@@ -15,6 +15,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 |---|---|
 | [observability.md](observability.md) | Something looks wrong in production, or you want numbers: the ops CLI, the watcher's checks and what each finding means, alert emails and the daily digest, the `/ops` dashboard, the ops MCP connector, the read-only ops token, debugging recipes |
 | [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
+| [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
@@ -153,7 +154,9 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
-| `END_USER_CREDITS` | `on` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
+| `END_USER_CREDITS` | `off` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
+| `END_USER_CREDITS_OWNERS` | unset | With `END_USER_CREDITS=on`, only these owners (user ids, or `team`) first: a staged rollout ([staged-rollouts.md](staged-rollouts.md)) |
+| `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
 
@@ -183,7 +186,9 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 ### End-user credits (`END_USER_CREDITS`)
 
-On in production (`app_env`). With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
+Off in production: turned on 2026-10-15 (#256), it made every bot agent turn fail for two hours (qaml-ai/run#167), and
+was rolled back (#268). Turn it on again by [staged-rollouts.md](staged-rollouts.md)'s runbook: the team first
+(`END_USER_CREDITS_OWNERS = "team"`), then everyone. With `END_USER_CREDITS=on`, camelRun's end-user credits keep the two daily budgets
 above instead of this app (src/app/credits.ts): each person is an end user, each bot's AI spends from their bucket
 `bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its turns, workers,
 drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit before every
@@ -191,7 +196,9 @@ model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run a
 people see the same words as before. Every bucket not named has $0, so work sent without the right bucket is refused,
 not free. Each node sets the allowances as it starts, and fails to start if it can't.
 
-- **Turn it on**: `END_USER_CREDITS = "on"` in `app_env`, `infra/apply.sh`, roll. Every environment on the tenant needs
+- **Turn it on**: [staged-rollouts.md](staged-rollouts.md), "The rollout runbook": `END_USER_CREDITS = "on"` with
+  `END_USER_CREDITS_OWNERS = "team"` in `app_env`'s default ("To change one" above: PR, apply, roll); watch; then
+  without the owners. Every environment on the tenant needs
   it on (dev nodes too): the settings are the tenant's, and a node without it sends work with no bucket.
 - **Roll back**: `END_USER_CREDITS = "off"` (a node starting turns the tenant's metering off), apply, roll; later remove
   the line. Unset never touches the tenant's settings.

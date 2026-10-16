@@ -21,9 +21,14 @@ import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { Agents } from "@camelai/run";
+import { CamelRun } from "../src/app/camelrun.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
+import { BotAgents } from "../src/app/agents.ts";
+import { OwnerAllowlist } from "../src/app/staged.ts";
+import { turnEnd } from "../src/app/turns.ts";
+import type { Versions } from "../src/app/versions.ts";
 import { runSmoke } from "../src/ops/smoke.ts";
-import type { MessageEvent } from "../src/types.ts";
+import type { BotEvent, BotManifest, MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -190,6 +195,49 @@ test("a node with END_USER_CREDITS=on runs a bot's agent turn, its tool and ctx.
     const smoked = await runSmoke({ db: node.db, agents: node.agents, ai, bot: BOT, release: "contract-camel-bots-r1", node: "contract" });
     assert.equal(smoked?.state, "ok", JSON.stringify(smoked));
     assert.deepEqual((await (await fetch(`${node.url}/healthz/smoke?release=contract-camel-bots-r1`)).json()).state, "ok");
+  } catch (error) {
+    console.error(camelRun.logs.slice(-40).join("\n"));
+    throw error;
+  }
+});
+
+test("staged END_USER_CREDITS_OWNERS on camelRun's real server: a covered owner's turn and ctx.ai spend from their bot's bucket; everyone else's agents from `default`, unrefused, and their ctx.ai unmetered", { skip, timeout: 240_000 }, async () => {
+  const model = await fakeModel();
+  const camelRun = await camelRunServer(model.url, "http://127.0.0.1:9");
+  const { pool } = await testDatabase();
+  const db = pool();
+  after(async () => { await Promise.all([camelRun.close(), model.close()]); });
+  try {
+    await db.query("insert into users (id, name) values ('teamy', 'Teamy'), ('someone', 'Someone')");
+    await db.query("insert into app_bots (bot, owner) values ('team-bot', 'teamy'), ('user-bot', 'someone')");
+    const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: TOKEN }, builderDailyUsd: 50, botDailyUsd: 1, triageDailyUsd: 10, owners: new OwnerAllowlist(["teamy"]) });
+    await credits.configure();
+    const client = new CamelRun({ url: camelRun.url, apiKey: TOKEN });
+    const endUsers = new Agents({ url: camelRun.url, apiKey: TOKEN }).endUsers;
+    const manifest = { agents: { helper: { instructions: "Answer in one short sentence." } } } as unknown as BotManifest;
+    const agents = new BotAgents({
+      db, camelRun: { url: camelRun.url, apiKey: TOKEN }, versions: { released: async () => ({ manifest }) } as unknown as Versions, node: "staged", dailyUsd: 1, credits,
+    } as ConstructorParameters<typeof BotAgents>[0]);
+    const turnOf = async (bot: string) => {
+      const event = { kind: "schedule", bot, at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;
+      const { turn } = await agents.send({ bot, event, name: null, key: "staged", text: "hello", options: {} });
+      const { rows: [row] } = await db.query("select agent_id, budget_usd from bot_agent_turns where id = $1", [turn]);
+      for (let i = 0; i < 24; i++) {
+        const record = await client.request(row.agent_id, turn, 5, AbortSignal.timeout(20_000));
+        if (record.state !== "running") return { record, end: turnEnd(record, Number(row.budget_usd), 1) };
+      }
+      throw new Error(`turn ${turn} still running`);
+    };
+    for (const bot of ["team-bot", "user-bot"]) {
+      const { record, end } = await turnOf(bot);
+      assert.deepEqual([end.phase, record.outcome?.error ?? null], ["done", null], `${bot}: ${JSON.stringify(record)}`);
+    }
+    const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: TOKEN, dailyUsd: 1, credits });
+    await ai.run("team-bot", { prompt: "hi" });
+    await ai.run("user-bot", { prompt: "hi" });
+    const bucketsOf = async (owner: string) => [...new Set((await endUsers.ledger(owner, { limit: 50 })).entries.filter(entry => entry.kind === "usage").map(entry => entry.bucket))].sort();
+    assert.deepEqual(await bucketsOf("teamy"), ["bot:team-bot"], "the covered owner: their bot's bucket, as everyone's will be");
+    assert.deepEqual(await bucketsOf("someone"), ["default"], "everyone else: their agent from `default`; ctx.ai not metered");
   } catch (error) {
     console.error(camelRun.logs.slice(-40).join("\n"));
     throw error;

@@ -49,6 +49,10 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   camelrun_spend: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
+  /** Many owners' bots failing at once: ours, whatever each bot's own finding says. */
+  bots_failing_wide: "platform_fault",
+  /** ctx.ai calls failing on our side or camelRun's, across bots. */
+  ai_calls_failing: "platform_fault",
   app_status: "user_fault",
   app_gateway: "user_fault",
   app_loop: "user_fault",
@@ -106,6 +110,13 @@ export const THRESHOLDS = Object.freeze({
   gatewayMissingConfirmMin: 10,
   /** The inbox: `stale` events pending over 2 minutes (for `confirmMin`), any pending at `attempts` tries, any dropped in the last hour. */
   inbox: { stale: 20, confirmMin: 5, attempts: 5 },
+  /**
+   * Failing for everyone at once (ai_calls_failing, bots_failing_wide, and builder_turns made a
+   * platform_fault): in `windowMin`, at least `failures` failures, from at least `bots` bots (or people, for
+   * camel-builder) and `owners` owners, and at least `rate` of the tries. bots_failing_wide counts a bot failing at
+   * `botFailures` failures and over `rate` of its events.
+   */
+  platformWide: { windowMin: 15, failures: 5, bots: 3, owners: 2, rate: 0.5, botFailures: 2 },
   /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
   /**
@@ -253,7 +264,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -307,6 +318,60 @@ async function botFailures(db: Db): Promise<Finding[]> {
       detail: { bot: row.bot, failed: row.failed, host: row.host, events: row.n, example: row.example ? clip(row.example, 200) : null },
     };
   });
+}
+
+/**
+ * Many owners' bots failing at once (THRESHOLDS.platformWide): each at `botFailures` failures and over `rate` of its
+ * events, `bots` bots of `owners` owners. One broken bot is its owner's (bot_failures), and one or two at a time is
+ * the usual; several people's at once is a fault of ours (a runtime, storage or ctx.ai failure) that their per-bot
+ * user_fault findings would hide. Each bot's own finding stays as it is.
+ */
+async function botsFailingWide(db: Db): Promise<Finding[]> {
+  const { windowMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
+  const { rows } = await db.query(`
+    select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
+      (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
+    from bot_events e left join discord_bots d using (bot) left join app_bots b using (bot)
+    where e.at > now() - make_interval(mins => $1) group by 1, 2, 3
+    having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3
+    order by failed desc`, [windowMin, botFailures, rate]);
+  const people = new Set(rows.map(row => row.owner)).size;
+  if (rows.length < bots || people < owners) return [];
+  const failed = rows.reduce((sum, row) => sum + row.failed, 0);
+  return [{
+    key: "bots_failing_wide", check: "bots_failing_wide", severity: "critical",
+    summary: `${rows.length} bots of ${people} owners failing at once: ${failed} failed events in ${windowMin} min (top: @${rows[0].name ?? rows[0].bot})`,
+    detail: { bots: rows.length, owners: people, failed, top: rows.slice(0, 5).map(row => ({ bot: row.bot, failed: row.failed, events: row.n, example: row.example ? clip(row.example, 200) : null })) },
+  }];
+}
+
+/**
+ * ctx.ai failing across bots (THRESHOLDS.platformWide), from each node's minute counts (`ai_calls` events,
+ * src/app/ai.ts AiCallStats): calls refused by camelRun or failed there (not a budget used, a timeout of the handler's
+ * own, or images it would not take). The detail names the failures' kinds.
+ */
+async function aiCallsFailing(db: Db): Promise<Finding[]> {
+  const { windowMin, failures, bots, owners, rate } = THRESHOLDS.platformWide;
+  const { rows } = await db.query(`
+    select detail from ops_events where kind = 'ai_calls' and at > now() - make_interval(mins => $1)`, [windowMin]);
+  let ok = 0, failed = 0;
+  const failing = new Set<string>();
+  const kinds: Record<string, number> = {};
+  for (const { detail } of rows) {
+    ok += Number(detail?.ok ?? 0);
+    failed += Number(detail?.failed ?? 0);
+    for (const bot of detail?.bots ?? []) failing.add(String(bot));
+    for (const [kind, n] of Object.entries(detail?.kinds ?? {})) kinds[kind] = (kinds[kind] ?? 0) + Number(n);
+  }
+  if (failed < failures || failing.size < bots || failed < rate * (ok + failed)) return [];
+  const { rows: [people] } = await db.query(`
+    select count(distinct coalesce(b.owner, 'bot:' || x.bot))::int as owners from unnest($1::text[]) as x(bot) left join app_bots b using (bot)`, [[...failing]]);
+  if (people.owners < owners) return [];
+  return [{
+    key: "ai_calls_failing", check: "ai_calls_failing", severity: "critical",
+    summary: `ctx.ai failing: ${failed} of ${ok + failed} calls failed in ${windowMin} min, on ${failing.size} bots of ${people.owners} owners`,
+    detail: { failed, calls: ok + failed, bots: failing.size, owners: people.owners, kinds },
+  }];
 }
 
 /**
@@ -505,6 +570,7 @@ async function inbox(db: Db): Promise<Finding[]> {
 
 async function builder(db: Db): Promise<Finding[]> {
   const { windowMin, errors, users, turnErrors } = THRESHOLDS.builder;
+  const wide = THRESHOLDS.platformWide;
   const { rows } = await db.query(`
     select subject as tool, count(*)::int as n, count(distinct detail->>'owner')::int as users, (array_agg(detail->>'error' order by id desc))[1] as example,
       (array_agg(distinct detail->>'owner') filter (where detail->>'owner' is not null))[1:${MAX_PEOPLE}] as people
@@ -519,12 +585,26 @@ async function builder(db: Db): Promise<Finding[]> {
   findings.push(...await builderMistakes(db));
   // Today's failed turns (UTC), the provider's refusals told apart: those are its safety filter, not our failures.
   const { rows: turns } = await db.query(`
-    select e.subject, u.name, e.detail, e.at > now() - make_interval(mins => $1) as recent from ops_events e left join users u on u.id = e.subject
-    where e.kind = 'builder_turn_error' and e.at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc' order by e.id desc`, [windowMin]);
+    select e.subject, u.name, e.detail, e.at > now() - make_interval(mins => $1) as recent, e.at > now() - make_interval(mins => $2) as wide
+    from ops_events e left join users u on u.id = e.subject
+    where e.kind = 'builder_turn_error' and e.at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc' order by e.id desc`, [windowMin, wide.windowMin]);
   const failed = turns.filter(row => row.recent && !turnRefused(row.detail));
   if (failed.length >= turnErrors) {
     const people = new Set(failed.map(row => row.subject)).size;
     findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${failed.length} turns failed for ${people} people in ${windowMin} min`, detail: { failed: failed.length, users: people, people: [...new Set(failed.map(row => row.subject as string))].slice(0, MAX_PEOPLE), example: failed[0].detail?.error ?? null } });
+  }
+  // Failing for everyone (THRESHOLDS.platformWide): ours, and emailed. The tries are the messages people sent then.
+  const failedWide = failed.filter(row => row.wide);
+  const peopleWide = new Set(failedWide.map(row => row.subject)).size;
+  if (failedWide.length >= wide.failures && peopleWide >= wide.bots) {
+    const { rows: [sent] } = await db.query("select count(*)::int as n from ops_events where kind = 'builder_send' and at > now() - make_interval(mins => $1)", [wide.windowMin]);
+    if (failedWide.length >= wide.rate * Math.max(sent.n, failedWide.length)) {
+      findings.push({
+        key: "builder_turns:wide", check: "builder_turns", severity: "critical", class: "platform_fault",
+        summary: `camel-builder failing for everyone: ${failedWide.length} turns failed for ${peopleWide} people in ${wide.windowMin} min (${sent.n} messages sent)`,
+        detail: { failed: failedWide.length, users: peopleWide, people: [...new Set(failedWide.map(row => row.subject as string))].slice(0, MAX_PEOPLE), sent: sent.n, example: failedWide[0].detail?.error ?? null },
+      });
+    }
   }
   // One per person and day, and only once; a product_signal, so the digest lists it and counts the day's blocked turns.
   const day = new Date().toISOString().slice(0, 10);
@@ -869,6 +949,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
+    case "ai_calls_failing": case "bots_failing_wide": return "scripts/ops.ts errors --since 1h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }
@@ -1178,7 +1259,7 @@ export class OpsWatcher {
       if (camelRun && !this.stopping.signal.aborted) {
         const { credits } = this.options;
         await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), {
-          signal: this.stopping.signal, ...(credits ? { credit: (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal) } : {}),
+          signal: this.stopping.signal, ...(credits ? { credit: (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal), covers: (owner: string) => credits.covers(owner) } : {}),
         })
           .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
       }

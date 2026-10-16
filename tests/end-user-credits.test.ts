@@ -7,7 +7,11 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { EndUserCredits, disableEndUserCredits } from "../src/app/credits.ts";
+import { EndUserCredits, STAGED_DEFAULT_USD, disableEndUserCredits } from "../src/app/credits.ts";
+import { BotAgents } from "../src/app/agents.ts";
+import { OwnerAllowlist } from "../src/app/staged.ts";
+import type { Versions } from "../src/app/versions.ts";
+import type { BotEvent, BotManifest } from "../src/types.ts";
 import { Agents } from "@camelai/run";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
@@ -229,4 +233,60 @@ test("a node with END_USER_CREDITS=on: camel-builder's agent spends from the per
   const failed = await call("POST", "/ops/budget", { user: user.id, usd: 4, author: "test" }, ops);
   assert.equal(failed.status, 502);
   assert.equal(Number((await node.db.query("select ai_daily_usd from users where id = $1", [user.id])).rows[0].ai_daily_usd), 3);
+});
+
+test("staged (END_USER_CREDITS_OWNERS): the tenant's `default` bucket open for everyone else's agents, none for the covered owners", async () => {
+  const owners = OwnerAllowlist.parse("END_USER_CREDITS_OWNERS", "team, tess", ["teamy"]);
+  const credits = creditsOf({ owners });
+  assert.deepEqual([credits.covers("teamy"), credits.covers("tess"), credits.covers("someone"), credits.covers(null)], [true, true, false, false]);
+  assert.equal(credits.for("someone"), undefined);
+  await credits.configure();
+  assert.deepEqual(camelRun.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: STAGED_DEFAULT_USD * 1e6, "*": 0 });
+  assert.deepEqual([camelRun.endUser("teamy").allowances, camelRun.endUser("tess").allowances], [{ default: 0 }, { default: 0 }]);
+  // For everyone (the setting removed): `default` falls to "*", nothing, as before.
+  await creditsOf().configure();
+  assert.deepEqual(camelRun.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 });
+
+  assert.equal(OwnerAllowlist.parse("X_OWNERS", undefined).all, true);
+  assert.equal(OwnerAllowlist.parse("X_OWNERS", " , ").all, true);
+  assert.throws(() => OwnerAllowlist.parse("X_OWNERS", "ana; drop"), /X_OWNERS: "ana;" is not a user id/);
+  assert.throws(() => OwnerAllowlist.parse("X_OWNERS", "team", []), /names nobody/);
+});
+
+test("staged: ctx.ai and agent turns name a subject and bucket for covered owners only; everyone else's keep camel-bots' budgets", async () => {
+  await db.query("insert into users (id, name) values ('teamy', 'Teamy'), ('someone', 'Someone') on conflict do nothing");
+  await db.query("insert into app_bots (bot, owner) values ('team-bot', 'teamy'), ('user-bot', 'someone')");
+  camelRun.settings.runCostUsd = 0.1;
+  camelRun.credits.runMs = 0;
+  const credits = creditsOf({ owners: new OwnerAllowlist(["teamy"]) });
+  await credits.configure();
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10, credits });
+  await ai.run("team-bot", { prompt: "hi" });
+  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket, camelRun.runs.at(-1).spendLimit], ["teamy", "bot:team-bot", undefined]);
+  await ai.run("user-bot", { prompt: "hi" });
+  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket, camelRun.runs.at(-1).spendLimit], [undefined, undefined, { usd: 1 }]);
+  // A preview of someone not covered: their camel-builder budget, as with credits off.
+  await ai.run({ bot: "user-bot", preview: { owner: "someone", budget: async () => 5 } }, { prompt: "try" });
+  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket, camelRun.runs.at(-1).spendLimit], [undefined, undefined, { usd: 5 }]);
+
+  const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
+  const agents = new BotAgents({
+    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { released: async () => ({ manifest }) } as unknown as Versions,
+    node: "staged", dailyUsd: 1, credits,
+  } as ConstructorParameters<typeof BotAgents>[0]);
+  const event = { kind: "schedule", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;
+  const promptOf = async (bot: string) => {
+    const { turn } = await agents.send({ bot, event: { ...event, bot } as BotEvent, name: null, key: "k", text: "hello", options: {} });
+    const agent = [...camelRun.agents.values()].find(entry => entry.prompts.some(prompt => prompt.requestId === turn))!;
+    return agent.prompts.find(prompt => prompt.requestId === turn) as { bucket?: string; spendLimit?: { usd: number } };
+  };
+  assert.equal((await promptOf("team-bot")).bucket, "bot:team-bot");
+  const theirs = await promptOf("user-bot");
+  assert.equal(theirs.bucket, undefined);
+  assert.ok(theirs.spendLimit && theirs.spendLimit.usd > 0, "camel-bots' own limit");
+  // Their agent acts for them all the same (its subject), so camelRun meters it: from `default`, open while staged.
+  // Not staged, it would be refused there (the "*" allowance, nothing).
+  await creditsOf().configure();
+  await assert.rejects(quiet(() => promptOf("user-bot")), /spending limit/);
+  await db.query("delete from bot_agent_turns; delete from app_bots where bot in ('team-bot', 'user-bot')");
 });

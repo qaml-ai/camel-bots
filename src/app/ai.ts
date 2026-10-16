@@ -3,6 +3,7 @@ import { Agents } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
+import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCredit, creditRefused, creditStopped, type Credit, type EndUserCredits } from "./credits.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
@@ -138,6 +139,46 @@ export interface AiOptions {
   fetch?: typeof globalThis.fetch;
   /** END_USER_CREDITS=on (src/app/credits.ts): camelRun keeps the budgets, and every call names its end user and bucket. */
   credits?: EndUserCredits;
+  /** Counts ctx.ai's calls and failures for the watcher (ai_calls_failing). */
+  stats?: AiCallStats;
+}
+
+/**
+ * ctx.ai's calls on this node, counted for the watcher's ai_calls_failing (src/ops/watcher.ts): those that answered,
+ * and those camelRun refused or failed, by kind and bot. Not counted: calls stopped for a budget used, a deadline the
+ * handler left too short, or images camelRun would not take: the bot's, not ours. `flush` writes the counts so far as
+ * one `ai_calls` ops event (a node writes one a minute while calls run).
+ */
+export class AiCallStats {
+  private ok = 0;
+  private failed = 0;
+  private bots = new Set<string>();
+  private kinds: Record<string, number> = {};
+  /** The most bots one event names. */
+  static readonly MAX_BOTS = 50;
+
+  answered() { this.ok++; }
+  failure(bot: string, kind: string) {
+    this.failed++;
+    if (this.bots.size < AiCallStats.MAX_BOTS) this.bots.add(bot);
+    this.kinds[kind] = (this.kinds[kind] ?? 0) + 1;
+  }
+
+  /** The counts since the last flush, and zero again; null when there were none. */
+  take(): { ok: number; failed: number; bots: string[]; kinds: Record<string, number> } | null {
+    if (!this.ok && !this.failed) return null;
+    const taken = { ok: this.ok, failed: this.failed, bots: [...this.bots], kinds: this.kinds };
+    this.ok = 0;
+    this.failed = 0;
+    this.bots = new Set();
+    this.kinds = {};
+    return taken;
+  }
+
+  async flush(db: pg.Pool, node: string | null = null): Promise<void> {
+    const taken = this.take();
+    if (taken) await opsEvent(db, "ai_calls", null, taken, node);
+  }
 }
 
 /** JSON mode: any object. */
@@ -218,7 +259,10 @@ export class CamelRunAi implements Ai {
   private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
     const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
-    const credit = this.options.credits ? preview ? { subject: preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, bot) : undefined;
+    // Staged (END_USER_CREDITS_OWNERS): only a covered owner's calls name their credit; the rest keep our budgets.
+    const { credits } = this.options;
+    const named = !credits ? undefined : preview ? { subject: preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, bot);
+    const credit = named && credits!.covers(named.subject) ? named : undefined;
     // A preview with nobody to pay for it (no owner), as its budget says without credits.
     if (credit && !credit.subject) throw new HostError("AI is not available in previews here");
     if (preview) {
@@ -335,6 +379,23 @@ export class CamelRunAi implements Ai {
    * they need words with them (camelRun takes an input of files alone only for audio, its transcript then the text).
    */
   async run(payer: AiPayer, request: AiRequest, options: AiCallOptions = {}): Promise<{ text: string; json?: unknown }> {
+    const { stats } = this.options;
+    if (!stats) return this.call(payer, request, options);
+    const bot = typeof payer === "string" ? payer : payer.bot;
+    let failure: string | undefined;
+    try {
+      const answer = await this.call(payer, request, options, kind => { failure = kind; });
+      stats.answered();
+      return answer;
+    } catch (error) {
+      // Only the failures `call` named count: a budget used or the bot's own request is no failure of the service.
+      if (failure) stats.failure(bot, failure);
+      throw error;
+    }
+  }
+
+  /** ctx.ai's call; `failed` hears a failure of ours or camelRun's, by kind, before it is thrown (AiCallStats). */
+  private async call(payer: AiPayer, request: AiRequest, options: AiCallOptions, failed: (kind: string) => void = () => undefined): Promise<{ text: string; json?: unknown }> {
     /** What is left before the call's deadline, in ms. */
     const remaining = () => options.deadline === undefined ? Infinity : options.deadline - Date.now();
     const files = aiFiles(request.images ?? []);
@@ -412,13 +473,20 @@ export class CamelRunAi implements Ai {
     if ("refused" in result) {
       const { status, message } = result.refused;
       // No answer in time (its deadline, or camelRun's past maxSeconds): the bot is told so, with time left to answer.
-      if (result.refused.name === "TimeoutError" || /aborted due to timeout/i.test(message) || remaining() <= 100) throw new HostError(AI_TOO_SLOW);
+      if (result.refused.name === "TimeoutError" || /aborted due to timeout/i.test(message) || remaining() <= 100) {
+        failed("timeout");
+        throw new HostError(AI_TOO_SLOW);
+      }
       // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused the run.
       if (creditRefused(result.refused)) throw new HostError(wallet.used);
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
-      if (status === 402) throw new HostError(SERVICE_LIMIT);
+      if (status === 402) {
+        failed("service");
+        throw new HostError(SERVICE_LIMIT);
+      }
       // camelRun's own words for images it won't take: too large, of a type it can't read, a URL it can't fetch.
       if (files.length && (status === 400 || status === 413 || status === 415)) throw new HostError(`The AI request was refused: ${maskModel(message, model)}`);
+      failed(`refused_${status ?? "network"}`);
       throw new HostError("The AI request failed; try again");
     }
     const { run } = result;
@@ -431,11 +499,13 @@ export class CamelRunAi implements Ai {
       // that; stopped short of it, the tenant's monthly cap stopped it.
       const daily = spent >= left * 0.99;
       console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost: spent, left }));
+      if (!daily) failed("service");
       throw new HostError(daily ? wallet.used : SERVICE_LIMIT);
     }
     if (run.error) {
       // Its words name the model (model_key_missing, a provider's error): the bot is told them without it.
       console.error(JSON.stringify({ type: "ai_run_failed", bot, code: run.error.code, error: run.error.message }));
+      failed(`run_${run.error.code}`);
       throw new HostError(`The AI run failed: ${maskModel(run.error.message || run.error.code, model)}`);
     }
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };

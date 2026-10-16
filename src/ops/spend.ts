@@ -84,9 +84,10 @@ export interface CaptureOptions {
   /**
    * With end-user credits (src/app/credits.ts): what a person's camel-builder spent today as camelRun counts it
    * (creditBuilderSpent), read instead of their agent's limit, which they have none of. camelRun answers for today only,
-   * so a day that is over closes on its last reading.
+   * so a day that is over closes on its last reading. `covers`: whose (END_USER_CREDITS_OWNERS); everyone's without it.
    */
   credit?: (owner: string, signal?: AbortSignal) => Promise<number>;
+  covers?: (owner: string) => boolean;
 }
 
 /**
@@ -130,14 +131,15 @@ export async function captureBuilderSpend(db: Db, read: (agent: string, signal?:
   for (const [index, row] of [...over, ...active].entries()) {
     if (options.signal?.aborted) break;
     if (index) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? SPEND_LIMITS.delayMs));
-    if (options.credit && row.closing) {
+    const credit = options.credit && (options.covers?.(row.owner) ?? true) ? options.credit : undefined;
+    if (credit && row.closing) {
       await closeUnread(row);
       done.closed++;
       continue;
     }
     let spent: number | null;
     try {
-      spent = options.credit ? await options.credit(row.owner, options.signal) : await read(row.agent, options.signal);
+      spent = credit ? await credit(row.owner, options.signal) : await read(row.agent, options.signal);
     } catch (error) {
       done.failed++;
       const status = (error as { status?: number }).status ?? 0;

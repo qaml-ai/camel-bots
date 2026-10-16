@@ -10,7 +10,9 @@ import { mailFromEnv } from "../api/mail.ts";
 import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
+import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { createNode } from "./node.ts";
+import { OwnerAllowlist } from "./staged.ts";
 
 const env = process.env;
 const required = (name: string) => {
@@ -97,6 +99,9 @@ const builderPrompt = promptMode(env.BUILDER_PROMPT);
 // `off` turns the tenant's metering off (the rollback); unset leaves budgets to camel-bots and the tenant alone.
 const endUserCredits = env.END_USER_CREDITS === "on" || env.END_USER_CREDITS === "off" ? env.END_USER_CREDITS : undefined;
 if (env.END_USER_CREDITS && !endUserCredits) throw new Error(`END_USER_CREDITS is "on", "off" or unset, not ${JSON.stringify(env.END_USER_CREDITS)}`);
+const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS;
+// END_USER_CREDITS_OWNERS: with `on`, only these owners (user ids, or `team`) first: a staged rollout (src/app/staged.ts).
+const endUserCreditsOwners = OwnerAllowlist.parse("END_USER_CREDITS_OWNERS", env.END_USER_CREDITS_OWNERS, opsTeam);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -112,7 +117,7 @@ const node = await createNode({
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}), ...(endUserCredits ? { endUserCredits } : {}) },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}), ...(endUserCredits ? { endUserCredits } : {}), ...(endUserCreditsOwners.all ? {} : { endUserCreditsOwners }) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
@@ -130,7 +135,7 @@ const node = await createNode({
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
-    ...(env.OPS_MCP_USERS ? { mcpUsers: env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
+    ...(env.OPS_MCP_USERS ? { mcpUsers: opsTeam } : {}),
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },

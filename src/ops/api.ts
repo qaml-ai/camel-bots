@@ -175,7 +175,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: ownUsd ?? config.aiDailyUsd ?? null,
       bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
     };
-    return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
+    const credits = config.credits?.for(person.id);
+    return credits ? { ...base, ...await creditsOf(credits, person.id, base.bots) } : base;
   }
 
   /**

@@ -104,9 +104,10 @@ export interface WorkersConfig {
   prompt?: PromptMode;
   /**
    * With end-user credits (src/app/credits.ts): the bucket of its owner's credit a worker spends from, camel-builder's.
-   * Its runs started by camel-builder spend from their parent's anyway; this covers any other.
+   * Its runs started by camel-builder spend from their parent's anyway; this covers any other. By owner: none for an
+   * owner the credits don't cover (END_USER_CREDITS_OWNERS).
    */
-  bucket?: string;
+  bucket?: (owner: string) => string | undefined;
 }
 
 const CALL_MS = 5_000;
@@ -147,7 +148,8 @@ export class BotWorkers {
     const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
       definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker",
     });
-    if (this.config.bucket) await this.config.call("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: this.config.bucket }, CALL_MS, "set the worker's credit bucket");
+    const bucket = this.config.bucket?.(owner);
+    if (bucket) await this.config.call("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket }, CALL_MS, "set the worker's credit bucket");
     await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
     return session.id;
   }
