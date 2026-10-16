@@ -120,6 +120,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   // The answer's run shows at once, as the agent working; then what it writes, as it streams.
   const runs = async () => (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ seq: number; actor: string; code: string; request: any; outcome: any; actions: any[]; costUsd: number }>;
   const answer = async () => (await runs()).find(run => run.request?.kind === "agent")!;
+  // The run is made before the turn starts, and names its turn once camelRun took the prompt: the prompt can arrive first.
+  await until(async () => (await answer())?.request?.turn === prompt.requestId, 5_000);
   assert.deepEqual([(await answer()).request.agent, (await answer()).request.key, (await answer()).request.turn, (await answer()).outcome, (await answer()).actor], ["helper", PREVIEW_CHANNEL, prompt.requestId, null, "builder"]);
   await camelRun.say(agent.id, prompt.requestId, "Looking order A-1 up…");
   await until(async () => /^Looking order A-1 up/.test((await answer()).actions?.[0]?.message?.content ?? ""), 5_000);
