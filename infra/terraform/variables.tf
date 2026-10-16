@@ -124,15 +124,14 @@ variable "app_env" {
   description = "Non-secret settings for the nodes. Database, storage, URLs and shards are set in ecs.tf."
   type        = map(string)
   default = {
-    CAMELRUN_URL            = "https://run.camelai.com"
-    AI_DAILY_USD            = "1"
-    BOT_MODEL               = "openrouter/deepseek/deepseek-v4.1-flash"
-    BOT_MODEL_FALLBACK      = "azure/gpt-6-luna"
-    BUILDER_MODEL           = "openrouter/deepseek/deepseek-v4.1-flash"
-    BUILDER_THINKING        = "high"
-    END_USER_CREDITS        = "on"
-    END_USER_CREDITS_OWNERS = "team"
-    SMOKE_BOT               = "b994232c8b6635fdf"
+    CAMELRUN_URL       = "https://run.camelai.com"
+    AI_DAILY_USD       = "1"
+    BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash"
+    BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
+    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash"
+    BUILDER_THINKING   = "high"
+    END_USER_CREDITS   = "on"
+    SMOKE_BOT          = "b994232c8b6635fdf"
   }
 }
 
