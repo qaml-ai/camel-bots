@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { kpis, takeaway, tokensLine } from "@/lib/ops";
 import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
 import { cn } from "@/lib/utils";
+import { ConnectCard } from "./connect-card";
 import { GROWTH_VIEW, GrowthTab, type GrowthView } from "./growth-tab";
 import { HealthTab } from "./health-tab";
 import { NotAllowed } from "./not-allowed";
@@ -23,7 +24,8 @@ import { USAGE_VIEW, UsageTab, type UsageView } from "./usage-tab";
  * (GET /api/ops/:tool), for the team only (OPS_MCP_USERS). Not in the app's navigation: its address, or the account
  * menu for the team. Outside users are everyone but the team's accounts. Five tabs, each in the address (`?tab=`) so
  * it can be linked: Growth (the default), Usage, Support, Health and Triage (the alert-triage agent's issues). A tab
- * reads its tools when it opens; the header's accounts, bots and health are read for every tab.
+ * reads its tools when it opens; the header's accounts, bots and health are read for every tab. Under every tab, how to
+ * add /ops/mcp to the team's AI clients (ConnectCard).
  */
 
 export const OPS_TABS = [
@@ -171,6 +173,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
           <TriageTab view={triageView} setView={setTriageView} onPerson={showPerson} />
         </TabsContent>
       </Tabs>
+      <ConnectCard />
     </main>
   );
 }
