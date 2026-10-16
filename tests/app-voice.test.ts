@@ -179,7 +179,10 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   assert.equal(await w.join("listener"), "listening");
   assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
   // The command ran on node B, which holds no gateway: its join went to node A (/internal/voice).
-  assert.deepEqual((await a.db.query("select node from bot_events where bot = 'listener' and kind = 'command' order by id")).rows.map(row => row.node), ["node-b"]);
+  // (Its row is recorded just after the reply goes out.)
+  const ranOn = async () => (await a.db.query("select node from bot_events where bot = 'listener' and kind = 'command' order by id")).rows.map(row => row.node);
+  await eventually(async () => (await ranOn()).length === 1);
+  assert.deepEqual(await ranOn(), ["node-b"]);
   const created = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
   assert.equal(created.length, 1);
   assert.deepEqual(created[0]!.body.discord, { guildId: GUILD, channelId: VOICE, userId: APP_USER, sessionId: "vsess-1", endpoint: "c-ams12-1a2b.discord.media:443", token: "vtoken-vsess-1" });

@@ -77,16 +77,22 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
 
-## Listening in voice, in full
+## Listening in voice
 
+A bot can join a voice channel and hear what people say, as text: `listen: true` with a `speech` handler (both or
+neither; its servers are asked for Connect). It doesn't speak or play sound.
+
+- `ctx.voice.join(channelId)` joins a voice channel in its servers, muted; camel posts in the channel's chat that it
+  is transcribing (always; code can't change it). `ctx.voice.leave(guild?)` leaves. Write `/join` (a `channel`
+  option) and `/leave` commands, as below. Joining another channel in the same server moves the bot.
 - `ctx.voice.join(channel)` throws when the id isn't a voice channel in the bot's servers, when another camel bot is in
   voice there (on the camel app one per server), and where listening is off: catch it and say why in the reply.
-  Joining another channel in the same server moves the bot.
 - `speech` events: `event.text`, `event.user` (`name` "" when Discord didn't say), `event.seconds`, `event.language`,
   `event.channel` (the voice channel). Other bots' speech never arrives. Answer what is meant for the bot (its name,
   a wake word), not every line; keep a running transcript in `ctx.sql` when it summarizes or takes notes.
 - A text-to-speech bot in the call can read `ctx.reply`'s messages aloud; many skip other bots' messages until their
   settings allow it: tell the person.
+- Previews: kind `speech` with `content` (what was said; `as`: who). Nothing joins voice from the test channel.
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
   up, or someone disconnecting it; the bot's logs say which. About $0.0045 a minute of speech; silence is free.
 
