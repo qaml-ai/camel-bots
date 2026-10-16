@@ -49,10 +49,10 @@ const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
 if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
 /** The full prompt, with or without its web line. */
 export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
-/** BUILDER_WEB as a switch: off (the default) unless `on`; an error for anything else. */
+/** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
-  if (value === "on") return true;
-  if (!value || value === "off") return false;
+  if (!value || value === "on") return true;
+  if (value === "off") return false;
   throw new Error(`BUILDER_WEB is on or off: not "${value}"`);
 }
 
@@ -112,7 +112,7 @@ export interface BuilderConfig {
   credits?: EndUserCredits;
   /**
    * BUILDER_WEB: camelRun's web_search and web_fetch (through its outbound guard: public https only), for outside APIs
-   * and facts. Off unless true.
+   * and facts. On unless false.
    */
   web?: boolean;
 }
@@ -537,7 +537,7 @@ export class Builder {
   }
 
   private async upsertDefinition(): Promise<{ id: string; revision: number }> {
-    const web = this.config.web === true;
+    const web = this.config.web !== false;
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",

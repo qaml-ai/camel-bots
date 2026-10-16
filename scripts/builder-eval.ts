@@ -54,7 +54,7 @@ if (env.BUILDER_PROMPT && !guides.promptMode) throw new Error("BUILDER_PROMPT se
 if (env.BUILDER_DELEGATE && !builderModule.builderDelegate) throw new Error("BUILDER_DELEGATE set, but this checkout has no builderDelegate");
 const PROMPT = guides.promptMode ? guides.promptMode(env.BUILDER_PROMPT) : null;
 const DELEGATE = builderModule.builderDelegate ? builderModule.builderDelegate(env.BUILDER_DELEGATE) : null;
-// BUILDER_WEB (off by default, where the checkout has it): camelRun's web_search and web_fetch for camel-builder.
+// BUILDER_WEB (on by default, where the checkout has it): camelRun's web_search and web_fetch for camel-builder.
 if (env.BUILDER_WEB && !builderModule.builderWeb) throw new Error("BUILDER_WEB set, but this checkout has no builderWeb");
 const WEB = builderModule.builderWeb ? builderModule.builderWeb(env.BUILDER_WEB) : null;
 const OUT = required("OUT");

@@ -161,8 +161,8 @@ test("the system prompt fits a definition's 32,000 characters: the SDK's types a
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` gives them in full/);
 });
 
-test("BUILDER_WEB: web_search and web_fetch, and the prompt's line on them, only when on", () => {
-  assert.equal(builderWeb(undefined), false);
+test("BUILDER_WEB: web_search and web_fetch, and the prompt's line on them, unless off", () => {
+  assert.equal(builderWeb(undefined), true);
   assert.equal(builderWeb("on"), true);
   assert.equal(builderWeb("off"), false);
   assert.throws(() => builderWeb("no"), /BUILDER_WEB is on or off/);
@@ -173,10 +173,10 @@ test("BUILDER_WEB: web_search and web_fetch, and the prompt's line on them, only
   assert.equal(builderInstructions(false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 1);
 });
 
-test("the definition has web_search and web_fetch with BUILDER_WEB=on; by default, neither, nor their line", async () => {
+test("the definition has web_search and web_fetch by default; BUILDER_WEB=off leaves them and their line out", async () => {
   camelRun.bodies.length = 0;
-  await builder({ web: true }).definitionId();
   await builder().definitionId();
+  await builder({ web: false }).definitionId();
   const [on, off] = camelRun.bodies;
   assert.deepEqual([on.builtins, off.builtins], [["ask_user", "web_search", "web_fetch"], ["ask_user"]]);
   assert.equal(on.systemPrompt, BUILDER_INSTRUCTIONS);

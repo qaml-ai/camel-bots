@@ -97,7 +97,7 @@ export interface NodeConfig {
     builderThinking?: BuilderThinking;
     /** What camel-builder and its workers are told (BUILDER_PROMPT): `full` by default. */
     builderPrompt?: PromptMode;
-    /** camel-builder's web_search and web_fetch (BUILDER_WEB): off unless true. */
+    /** camel-builder's web_search and web_fetch (BUILDER_WEB): on unless false. */
     builderWeb?: boolean;
     /**
      * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
@@ -468,7 +468,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       outbound,
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
-      ...(config.camelRun.builderWeb ? { web: true } : {}),
+      ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       ...(credits ? { credits } : {}),

@@ -85,7 +85,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const agentId = (await api("POST", "/api/builder/session")).body.agentId as string;
   const agent = camelRun.agent(agentId)!;
   // Not camelRun's generate_image: its own tool draws.
-  assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user"]);
+  assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user", "web_search", "web_fetch"]);
 
   const tools = `${publicUrl}/builder/mcp`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
