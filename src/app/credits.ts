@@ -63,6 +63,11 @@ export interface CreditsOptions {
   triageDailyUsd: number;
   /** END_USER_CREDITS_OWNERS: whose bots, builders and previews name their credit; everyone's by default. */
   owners?: OwnerAllowlist;
+  /**
+   * Owners a staged rollout gave no `default` (the team's): with credits for everyone, configure gives them the
+   * safety net again, so their agents' runs that name no bucket are bounded rather than refused.
+   */
+  formerlyCovered?: readonly string[];
 }
 
 export class EndUserCredits {
@@ -85,13 +90,15 @@ export class EndUserCredits {
 
   /**
    * The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. While staged, the
-   * `default` bucket's STAGED_DEFAULT_USD, which covered owners have none of (configure).
+   * `default` bucket's STAGED_DEFAULT_USD, which covered owners have none of (configure). For everyone, `default` keeps
+   * a safety net of the builder's day: a run camelRun starts that names no bucket (a card answered, a helper reporting
+   * back, a turn that began before its agent was given one) spends from it, bounded, instead of being refused.
    */
   allowances(): Record<string, number> {
     const { builderDailyUsd, botDailyUsd, triageDailyUsd } = this.options;
     return {
       [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd),
-      ...(this.owners.all ? {} : { [DEFAULT_BUCKET]: microUsd(STAGED_DEFAULT_USD) }), "*": 0,
+      [DEFAULT_BUCKET]: microUsd(this.owners.all ? builderDailyUsd : STAGED_DEFAULT_USD), "*": 0,
     };
   }
 
@@ -107,6 +114,12 @@ export class EndUserCredits {
     // Staged: the covered owners' agents spend nothing from `default`, as everyone's will.
     for (const owner of this.owners.owners ?? []) {
       await this.endUsers.update(owner, { allowances: { [DEFAULT_BUCKET]: 0 } });
+    }
+    // For everyone: the owners a staged rollout gave no `default` get the safety net back.
+    if (this.owners.all) {
+      for (const owner of this.options.formerlyCovered ?? []) {
+        await this.endUsers.update(owner, { allowances: { [DEFAULT_BUCKET]: microUsd(this.options.builderDailyUsd) } });
+      }
     }
     console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, owners: this.owners.describe() }));
   }

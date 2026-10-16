@@ -42,7 +42,7 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 }]);
+  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: 50_000_000, "*": 0 }]);
   assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
@@ -173,7 +173,7 @@ test("a node with END_USER_CREDITS=on: camel-builder's agent spends from the per
     await Promise.all([discord.stop(), fake.close()]);
   });
   // Configured as it started.
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: 10_000_000, "*": 0 });
 
   const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
   const cookie = (await fetch(`${node.url}/auth/discord/callback?code=eve:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
@@ -243,9 +243,11 @@ test("staged (END_USER_CREDITS_OWNERS): the tenant's `default` bucket open for e
   await credits.configure();
   assert.deepEqual(camelRun.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: STAGED_DEFAULT_USD * 1e6, "*": 0 });
   assert.deepEqual([camelRun.endUser("teamy").allowances, camelRun.endUser("tess").allowances], [{ default: 0 }, { default: 0 }]);
-  // For everyone (the setting removed): `default` falls to "*", nothing, as before.
-  await creditsOf().configure();
-  assert.deepEqual(camelRun.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 });
+  // For everyone (the setting removed): `default` keeps a safety net of the builder's day, and the owners the staged
+  // rollout gave none get it back, so a run that names no bucket is bounded rather than refused.
+  await creditsOf({ formerlyCovered: ["teamy", "tess"] }).configure();
+  assert.deepEqual(camelRun.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, default: 10_000_000, "*": 0 });
+  assert.deepEqual([camelRun.endUser("teamy").allowances, camelRun.endUser("tess").allowances], [{ default: 10_000_000 }, { default: 10_000_000 }]);
 
   assert.equal(OwnerAllowlist.parse("X_OWNERS", undefined).all, true);
   assert.equal(OwnerAllowlist.parse("X_OWNERS", " , ").all, true);
@@ -285,8 +287,8 @@ test("staged: ctx.ai and agent turns name a subject and bucket for covered owner
   assert.equal(theirs.bucket, undefined);
   assert.ok(theirs.spendLimit && theirs.spendLimit.usd > 0, "camel-bots' own limit");
   // Their agent acts for them all the same (its subject), so camelRun meters it: from `default`, open while staged.
-  // Not staged, it would be refused there (the "*" allowance, nothing).
+  // For everyone too: `default` keeps a safety net, so an agent whose run names no bucket is not refused.
   await creditsOf().configure();
-  await assert.rejects(quiet(() => promptOf("user-bot")), /spending limit/);
+  await promptOf("user-bot");
   await db.query("delete from bot_agent_turns; delete from app_bots where bot in ('team-bot', 'user-bot')");
 });

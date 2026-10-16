@@ -298,7 +298,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   const credits = config.camelRun.endUserCredits === "on"
-    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, ...(config.camelRun.endUserCreditsOwners ? { owners: config.camelRun.endUserCreditsOwners } : {}) })
+    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, formerlyCovered: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.camelRun.endUserCreditsOwners ? { owners: config.camelRun.endUserCreditsOwners } : {}) })
     : undefined;
   if (credits) await startCredits(credits, config.web?.publicUrl);
   else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
