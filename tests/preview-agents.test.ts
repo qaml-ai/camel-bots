@@ -519,6 +519,16 @@ test("who and where: others in the server, the other channel, replies to the bot
   // #213: a select given in fields, and a button's customId without its modal, say where each goes.
   assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!", mode: "on" } }), /mode was given in fields, but Mode is a select: give it as Mode \(selected\.mode\)/);
   assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "give", fields: {} }), /\/give has no form: run it with kind command\. Commands with a form \(customId their name\): apply, settings/);
+  // #276: a kind its fields contradict runs as they mean (and says so); a form asked for with nothing, that it was empty.
+  const meant = await tool("preview", { bot: "people", kind: "interaction", command: "apply", customId: "", fields: { why: "since" } });
+  assert.deepEqual(meant.actions[0].message, { content: `form {"why":"since"}`, ephemeral: true });
+  assert.equal(meant.ranAs, undefined);
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", command: "apply" }), /\/apply opens a form/);
+  const ran = await tool("preview", { bot: "people", kind: "interaction", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });
+  assert.equal(ran.ranAs, "kind command, as its fields say (not interaction)");
+  assert.match(await tool("preview", { bot: "people", kind: "command", customId: "apply" }), /The form needs Why \(fields\.why\): it was submitted empty/);
+  assert.match(await tool("preview", { bot: "people", kind: "interaction" }), /customId: the button's or select's customId/);
+  assert.match(await tool("preview", { bot: "people", kind: "command" }), /command: the command's name/);
 
   // Role, mentionable and channel options by name, mention or id: the bot gets ids, and resolved names them.
   const gave = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });

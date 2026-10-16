@@ -1341,7 +1341,7 @@ export class Builder {
     else {
       if (!this.config.outbound) throw new Error("Saving files from links isn't available here: ask the person to attach it");
       const response = await this.config.outbound.fetchBytes(`builder:${actor.owner}`, url, { maxBytes: PICTURE_LIMITS.fileBytes });
-      if (response.status < 200 || response.status >= 300) throw new Error(`${new URL(url).host} answered ${response.status}${response.status === 403 || response.status === 404 ? ": the link may have expired (Discord's do after about a day); ask the person to send the file again" : ""}`);
+      if (response.status < 200 || response.status >= 300) throw new Error(downloadRefused(new URL(url).host, response.status));
       const fromPath = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
       file = { name: fromPath || "file", contentType: (response.headers["content-type"] ?? "").split(";")[0]!.trim(), data: new Uint8Array(response.body) };
     }
@@ -2192,7 +2192,7 @@ export class Builder {
           checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
           modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
-          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug), which is how to check a restriction" })),
+          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner)" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
@@ -2217,6 +2217,8 @@ export class Builder {
           return {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
+            // #276: a kind its fields contradicted (an interaction named by command alone…) ran as they meant.
+            ...(run.request && run.request.kind !== event.kind ? { ranAs: `kind ${run.request.kind}, as its fields say (not ${event.kind})` } : {}),
             ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
             // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
             ...(run.requires && !event.as ? { permissions: `/${event.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
@@ -2372,7 +2374,7 @@ export class Builder {
         },
       }),
       save_file: tool({
-        description: `Save a file from a link into your workspace (/workspace/${PICTURE_LIMITS.saved}/) as the bytes it is: a picture or file the person sent in a bot's test channel (its link in preview_transcript, …/preview-files/…), a Discord attachment's link (cdn.discordapp.com), or another public https link; ${sizeText(PICTURE_LIMITS.fileBytes)} at most. Returns its path, type and size; for a picture, whether it fits a look (\`look\`: pass the path to set_bot_profile or set_app_pictures) and, when you can't see pictures, what it shows (\`shows\`). Never download files with js_exec's fetch: it reads them as text, which breaks pictures.`,
+        description: `Save a file from a link into your workspace (/workspace/${PICTURE_LIMITS.saved}/) as the bytes it is: a picture or file the person sent in a bot's test channel (its link in preview_transcript, …/preview-files/…), a Discord attachment's link (cdn.discordapp.com), or another public https link (search results' and image searches' links are usually refused: ask for an upload instead); ${sizeText(PICTURE_LIMITS.fileBytes)} at most. Returns its path, type and size; for a picture, whether it fits a look (\`look\`: pass the path to set_bot_profile or set_app_pictures) and, when you can't see pictures, what it shows (\`shows\`). Never download files with js_exec's fetch: it reads them as text, which breaks pictures.`,
         input: schema.Object({
           url: schema.String({ description: "The file's link", maxLength: 2_000 }),
           name: schema.Optional(schema.String({ description: "A name for it (default: the link's)", maxLength: 100 })),
@@ -2778,6 +2780,19 @@ function parsed<T extends z.ZodType>(shape: T, value: unknown): z.infer<T> {
   const issue = result.error.issues[0];
   const path = issue.path.map(part => ARGUMENT_NAMES[String(part)] ?? String(part)).join(".");
   throw new Error(`${path ? `${path}: ` : ""}${issue.message.replace(/\b(avatarEmoji|appId)\b/g, name => ARGUMENT_NAMES[name])}`);
+}
+
+/**
+ * save_file's error for a link whose host wouldn't give the file (#288): a Discord attachment's link expires (after
+ * about a day); another site refusing our server is no expiry, and the same link won't work again.
+ */
+export function downloadRefused(host: string, status: number): string {
+  if (/(^|\.)(discordapp\.(com|net)|discord\.com)$/.test(host) && (status === 403 || status === 404)) {
+    return `${host} answered HTTP ${status}: the link has expired (Discord's do after about a day); ask the person to send the file again`;
+  }
+  const upload = "ask the person to upload the file in the chat instead of a link";
+  if (status >= 500 || status === 429) return `${host} couldn't give the file now (HTTP ${status}): try once more later, or ${upload}`;
+  return `${host} refused the download (HTTP ${status}): that site doesn't give the file to our server, so trying it again won't help; ${upload}`;
 }
 
 /** The tools, each one's errors recorded for operations (ops_events builder_tool_error: the tool, the person, the error). */
