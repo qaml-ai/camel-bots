@@ -10,7 +10,8 @@ import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
-import { RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
+import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
@@ -444,7 +445,12 @@ export class Dispatcher {
     const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
     const previewLogs: EventOutcome["logs"] = [];
+    // What earlier runs of its test data made of the test server (#225), and where this run's changes go.
+    const generation = request.preview?.generation;
+    const kept = new PreviewServer(this.options.db);
+    const server = generation !== undefined ? { state: await kept.read(bot, generation, PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
     const discord = new RecordingDiscordHost(event, {
+      ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,

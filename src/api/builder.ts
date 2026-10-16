@@ -2144,7 +2144,7 @@ export class Builder {
           checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
           modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
-          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person" })),
+          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them as on Discord (outcome reason refused, the bot not run: expected, not a bug)" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),

@@ -247,6 +247,13 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     mockRuns.ran(id, schedule.name);
     return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: `⏰ Daily roll: 🎲 **${1 + Math.floor(Math.random() * 20)}**` } }]));
   }
+  // Every mock bot hears joins, reactions and edits, and says what it saw.
+  if (asked.kind === "member") {
+    return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: asked.action === "leave" ? `**${speaker}** left the server.` : `👋 Welcome to the server, **${speaker}**!` } }]));
+  }
+  if (asked.kind === "reaction") return finish(runPreview(entry, () => (asked.action === "remove" ? [] : [{ type: "reply", message: { content: `${speaker} reacted ${asked.emoji}` } }])));
+  if (asked.kind === "messageEdited") return finish(runPreview(entry, () => [{ type: "reply", message: { content: `✏️ ${speaker} edited a message to “${asked.content}”` } }]));
+  if (asked.kind === "messageDeleted") return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: "🗑️ A message was deleted." } }]));
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
@@ -425,7 +432,7 @@ export const mockApi: Api = {
     const handlers: CheckResult["handlers"] = entry.kind === "welcome" || entry.kind === "general" ? ["message", "command"] : ["command", "interaction"];
     // A bot with /rules has the form its rules' button opens.
     const modals = entry.commands.includes("rules") ? { modals: clone(MODALS) } : {};
-    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals }, handlers };
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals, members: true, reactions: true, edits: true }, handlers };
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),

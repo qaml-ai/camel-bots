@@ -15,6 +15,8 @@ export interface PreviewEntry {
   /** For a bot reply: what it answered ("used /roll", "clicked “Roll again”"). */
   trigger?: string;
   reactions?: string[];
+  /** The reactions people put on it here (the person's, Alex's or Sam's): the bot's reaction events. */
+  theirs?: string[];
   pending?: boolean;
   outcome?: EventOutcome;
   /** For a failed event: what it was, in words ("/roll"). */
@@ -46,6 +48,9 @@ export interface PreviewEntry {
 
 /** The test channel's own channels (src/api/bots.ts PREVIEW_CHANNELS): what the bot sends there shows as its own. */
 export const PREVIEW_CHANNELS = { try: "100000000000000001", general: "100000000000000002" } as const;
+/** Its people and roles besides you (src/api/bots.ts PREVIEW_PEOPLE, src/app/preview.ts PREVIEW_ROLES). */
+export const PREVIEW_PEOPLE = { alex: "200000000000000101", sam: "200000000000000102" } as const;
+export const PREVIEW_ROLES = { moderator: "100000000000000011", member: "100000000000000012" } as const;
 
 /** A run of the page's own, until the server has it. */
 export interface LocalRun {
@@ -121,6 +126,21 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     return { trigger: request.auto ? `⏰ The ${what} went off` : `ran the ⏰ ${what}`, failedOn: `the ${what}` };
   }
   return { trigger: undefined, failedOn: "your message" };
+}
+
+/**
+ * What mentions in the test channel name (#239): its people (you, Alex, Sam), its channels and roles, and the threads,
+ * channels and roles the bot made (by the names its runs gave them), by id.
+ */
+export function previewNames(runs: readonly PreviewRun[], me?: { id: string; name: string }): Map<string, string> {
+  const names = new Map<string, string>([
+    ...(me ? [[me.id, me.name] as const] : []), [PREVIEW_PEOPLE.alex, "Alex"], [PREVIEW_PEOPLE.sam, "Sam"],
+    [PREVIEW_CHANNELS.try, "#try"], [PREVIEW_CHANNELS.general, "#general"], [PREVIEW_ROLES.moderator, "@Moderator"], [PREVIEW_ROLES.member, "@Member"],
+  ]);
+  for (const run of runs) {
+    for (const action of run.actions ?? []) if (action.type === "discord" && action.id && action.name) names.set(action.id, action.name);
+  }
+  return names;
 }
 
 export function previewEntries(runs: readonly PreviewRun[], locals: readonly LocalRun[], words: EntryWords): PreviewEntry[] {
@@ -219,6 +239,11 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
         ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content || layoutWords(replied?.message.layout)).slice(0, 80) } } : {}),
       });
     }
+    // Someone's reaction lands on the message it names (a remove takes it off), as on Discord.
+    if (request.kind === "reaction" && request.messageId && request.emoji) {
+      const target = byMessage.get(request.messageId);
+      if (target) target.theirs = request.action === "remove" ? (target.theirs ?? []).filter((emoji) => emoji !== request.emoji) : [...new Set([...(target.theirs ?? []), request.emoji])];
+    }
     // Someone's edit or delete happens to the message it names, as on Discord.
     if ((request.kind === "messageEdited" || request.kind === "messageDeleted") && request.messageId) {
       const target = byMessage.get(request.messageId);
@@ -254,7 +279,8 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
         request.kind === "agent" ? `The ${request.agent} agent's turn ended without a reply.`
         : request.kind === "schedule" ? `${described(request, out, words).failedOn.replace(/^the/, "The")} ran without posting anything.`
         : request.kind !== "message" ? "The bot finished without replying."
-        : request.mentionsBot === false ? `No reply. On Discord the bot only notices a message that addresses it, like “${words.address}”.`
+        // In its channels the bot gets every message (#222): the note says only that this one didn't address it.
+        : request.mentionsBot === false ? `No reply. This message didn't address the bot (like “${words.address}”); in its channels on Discord it still gets it.`
         : "No reply.";
       push({ id: `${run.seq}-none`, at: run.at, author: "system", message: { content }, outcome: run.outcome });
     }

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { LayoutComponent, LayoutMedia, OutgoingMessage } from "@/api";
-import { Markdown } from "@/components/markdown";
+import { DiscordMarkdown } from "./discord-text";
 import { cn } from "@/lib/utils";
 import { ButtonView, ComponentsView, FilesView, type ComponentClick } from "./message-parts";
 import { accent, attachedFile, galleryColumns, mediaSource, textLines } from "./layout";
@@ -30,7 +30,7 @@ function TextView({ content }: { content: string }) {
   return (
     <div className="text-[15px] leading-[1.375rem] break-words text-dc-text [&_strong]:font-semibold">
       {textLines(content).map((line, index) => {
-        const text = <Markdown text={line.text} />;
+        const text = <DiscordMarkdown text={line.text} />;
         if (line.kind === "h1") return <div key={index} className="mt-1 text-2xl leading-8 font-bold">{text}</div>;
         if (line.kind === "h2") return <div key={index} className="mt-1 text-xl leading-7 font-bold">{text}</div>;
         if (line.kind === "h3") return <div key={index} className="mt-1 text-base font-bold">{text}</div>;

@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
 import type { FormAnswers } from "./form-dialog";
-import { previewEntries, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
+import { previewEntries, previewNames, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
 
 export type { PreviewEntry } from "./preview-entries";
 
@@ -17,6 +17,8 @@ interface Store {
   rev: number;
   locals: LocalRun[];
   entries: PreviewEntry[];
+  /** What mentions name: the test server's people, channels and roles, and what the bot made (previewNames). */
+  names: Map<string, string>;
   words: EntryWords;
   listeners: Set<() => void>;
   /** Stops following, when the last page lets go. */
@@ -26,12 +28,13 @@ interface Store {
 const stores = new Map<string, Store>();
 function store(botId: string, words: EntryWords) {
   let found = stores.get(botId);
-  if (!found) stores.set(botId, (found = { runs: new Map(), rev: 0, locals: [], entries: [], words, listeners: new Set() }));
+  if (!found) stores.set(botId, (found = { runs: new Map(), rev: 0, locals: [], entries: [], names: previewNames([]), words, listeners: new Set() }));
   return found;
 }
 
 function changed(target: Store) {
   target.entries = previewEntries([...target.runs.values()], target.locals, target.words);
+  target.names = previewNames([...target.runs.values()]);
   for (const listener of target.listeners) listener();
 }
 
@@ -87,6 +90,7 @@ export function usePreview(botId: string, words: EntryWords) {
     [botId, target],
   );
   const entries = useSyncExternalStore(subscribe, () => target.entries);
+  const names = useSyncExternalStore(subscribe, () => target.names);
 
   const run = useCallback(
     async (request: PreviewRequest, label?: string, files?: readonly PreviewFile[]) => {
@@ -108,6 +112,7 @@ export function usePreview(botId: string, words: EntryWords) {
 
   return {
     entries,
+    names,
     /** A message, with files uploaded for it (a voice message is one file and no text), maybe a reply, said by whom and where. */
     sendText: (content: string, files: readonly PreviewFile[] = [], extra: PreviewPlace & { replyTo?: string } = {}) =>
       run({ kind: "message", content, ...(files.length ? { attachments: files.map((file) => file.id) } : {}), ...extra }, undefined, files),
@@ -127,6 +132,13 @@ export function usePreview(botId: string, words: EntryWords) {
     click: (customId: string, label: string, values?: string[], messageId?: string, place: PreviewPlace = {}) =>
       run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}), ...place }, label),
     fire: (schedule: string) => run({ kind: "schedule", schedule }),
+    /** Someone (you, or as Alex or Sam) joins or leaves the server. */
+    member: (action: "join" | "leave", place: PreviewPlace = {}) => run({ kind: "member", action, ...(place.as ? { as: place.as } : {}) }),
+    /** A reaction put on (or taken off) a message shown here, by whoever is picked. */
+    react: (messageId: string, emoji: string, action: "add" | "remove", place: PreviewPlace = {}) => run({ kind: "reaction", messageId, emoji, action, ...place }),
+    /** A message of someone's here, edited or deleted by them: as whoever said it, where they said it. */
+    edit: (messageId: string, content: string, place: PreviewPlace = {}) => run({ kind: "messageEdited", messageId, content, ...place }),
+    remove: (messageId: string, place: PreviewPlace = {}) => run({ kind: "messageDeleted", messageId, ...place }),
     async reset() {
       try {
         await api.resetPreview(botId);

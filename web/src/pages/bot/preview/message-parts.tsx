@@ -1,6 +1,7 @@
 import { Download, ExternalLink, Mic, Paperclip } from "lucide-react";
 import type { MessageButton, MessagePicker, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
+import { DiscordMarkdown } from "./discord-text";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
@@ -22,13 +23,13 @@ export function EmbedView({ embed, files }: { embed: Embed; files?: readonly Fil
               {embed.url ? <a href={embed.url} target="_blank" rel="noreferrer" className="text-[#00a8fc] hover:underline">{embed.title}</a> : <Markdown text={embed.title} />}
             </div>
           ) : null}
-          {embed.description ? <div className="text-dc-text/90 [&_strong]:font-semibold"><Markdown text={embed.description} /></div> : null}
+          {embed.description ? <div className="text-dc-text/90 [&_strong]:font-semibold"><DiscordMarkdown text={embed.description} /></div> : null}
           {embed.fields?.length ? (
             <div className="grid grid-cols-3 gap-2">
               {embed.fields.map((field, index) => (
                 <div key={index} className={cn(field.inline ? "col-span-1" : "col-span-3")}>
                   <div className="text-xs font-semibold text-dc-text">{field.name}</div>
-                  <div className="text-dc-text/90"><Markdown text={field.value} /></div>
+                  <div className="text-dc-text/90"><DiscordMarkdown text={field.value} /></div>
                 </div>
               ))}
             </div>
