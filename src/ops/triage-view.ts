@@ -43,7 +43,7 @@ export async function appsOf(db: Db, bots: string[]): Promise<string[]> {
 
 /** Which of the errors tool's sources a check's findings are about (src/ops/watcher.ts CHECK_CLASS). */
 export const ERROR_SOURCES: Readonly<Record<string, readonly string[]>> = {
-  bot_failures: ["handler"], app_loop: ["handler"],
+  bot_failures: ["handler"], app_loop: ["handler"], bots_failing_wide: ["handler"],
   builder_tool: ["builder_tool"], builder_mistakes: ["builder_tool"], builder_turns: ["builder_turn"], builder_refusals: ["builder_turn"],
   http_5xx: ["http_5xx"], gateway: ["gateway"], gateway_missing: ["gateway"],
   app_gateway: ["app_gateway"], app_status: ["app_gateway"],

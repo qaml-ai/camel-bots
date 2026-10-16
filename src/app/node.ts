@@ -17,7 +17,8 @@ import { recordUnheard } from "../discord/reach.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
-import { CamelRunAi } from "./ai.ts";
+import { AiCallStats, CamelRunAi } from "./ai.ts";
+import type { OwnerAllowlist } from "./staged.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
@@ -110,6 +111,8 @@ export interface NodeConfig {
      * it was on (the rollback). Unset: camel-bots keeps the budgets itself, and the tenant's settings are left alone.
      */
     endUserCredits?: "on" | "off";
+    /** END_USER_CREDITS_OWNERS (src/app/staged.ts): with `on`, only these owners' budgets go to camelRun; everyone's without it. */
+    endUserCreditsOwners?: OwnerAllowlist;
   };
   /**
    * The web app's API (/api, /auth, /builder/mcp, and /mcp with its OAuth server; src/api): sign-in with Discord, bots, the builder. Off without it.
@@ -285,11 +288,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   const credits = config.camelRun.endUserCredits === "on"
-    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD })
+    ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, ...(config.camelRun.endUserCreditsOwners ? { owners: config.camelRun.endUserCreditsOwners } : {}) })
     : undefined;
   if (credits) await startCredits(credits, config.web?.publicUrl);
   else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const aiStats = new AiCallStats();
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
@@ -708,6 +712,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
+  // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing.
+  const flushAiStats = () => void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
+  const aiStatsTimer = setInterval(flushAiStats, 60_000);
+  aiStatsTimer.unref();
   let filesSweptAt = 0;
   const previewAlarms = setInterval(() => {
     void fireAlarms?.().catch(error => console.error(JSON.stringify({ type: "preview_alarms_failed", error: (error as Error).message })));
@@ -729,6 +737,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     accepting = false;
     clearInterval(prune);
     clearInterval(previewAlarms);
+    clearInterval(aiStatsTimer);
+    flushAiStats();
     scheduler.stop();
     serverProfiles?.stop();
     inbox.stop();

@@ -16,7 +16,9 @@ export type OpsEventKind =
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
   | "create_flow_step"
   // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
-  | "smoke_ok" | "smoke_failed";
+  | "smoke_ok" | "smoke_failed"
+  // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
+  | "ai_calls";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

@@ -20,7 +20,7 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 - docs/operations/: [README.md](docs/operations/README.md) (the operations index: access, alerts, deploys,
   settings, secrets, models, budgets, log queries), [observability.md](docs/operations/observability.md) (the ops CLI, the watcher, alerts),
   [triage-agent.md](docs/operations/triage-agent.md) (the alert-triage agent's runbook),
-  [deploy-safety.md](docs/operations/deploy-safety.md), [manual-secrets.md](docs/operations/manual-secrets.md),
+  [deploy-safety.md](docs/operations/deploy-safety.md), [staged-rollouts.md](docs/operations/staged-rollouts.md) (risky flags team first, the post-deploy smoke test), [manual-secrets.md](docs/operations/manual-secrets.md),
   [owner-notices.md](docs/operations/owner-notices.md), [moderation-breaker.md](docs/operations/moderation-breaker.md),
   [byob-token-resets.md](docs/operations/byob-token-resets.md).
 - [infra/terraform/README.md](infra/terraform/README.md): production's infrastructure.

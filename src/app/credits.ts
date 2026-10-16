@@ -13,13 +13,25 @@
  *
  * Unset, none of this runs and the tenant's settings are left alone (other environments share the tenant). Set to
  * `off`, a node that starts turns the tenant's metering off if it was on: the rollback.
+ *
+ * Staged (END_USER_CREDITS_OWNERS, src/app/staged.ts; docs/operations/staged-rollouts.md): `on` for those owners only.
+ * camel-bots names a subject and bucket only for their bots, builders and previews (`covers`), and keeps everyone
+ * else's budgets itself, as with credits off. camelRun meters by tenant, though, and every agent acts for its owner
+ * (its subject), so everyone's agents are still metered: an agent no bucket was set for spends from `default`, which
+ * the tenant gives STAGED_DEFAULT_USD a day while staged (camel-bots' own limits are what bound them), and each covered
+ * owner none, as everyone once it is on for all. Their agents' runs see exactly what everyone's will.
  */
 import type pg from "pg";
 import { Agents, type EndUser, type EndUsers } from "@camelai/run";
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
+import { OwnerAllowlist } from "./staged.ts";
 
 export const BUILDER_BUCKET = "builder";
+/** The bucket of an agent no bucket was set for (camelRun's default). */
+export const DEFAULT_BUCKET = "default";
+/** While staged, everyone's allowance in DEFAULT_BUCKET a day: the agents of owners not covered spend from it. */
+export const STAGED_DEFAULT_USD = 1_000;
 export const botBucket = (bot: string) => `bot:${bot}`;
 
 export const microUsd = (usd: number) => Math.round(usd * 1e6);
@@ -49,6 +61,8 @@ export interface CreditsOptions {
   botDailyUsd: number;
   /** The triage agent's (TRIAGE_DAILY_USD). */
   triageDailyUsd: number;
+  /** END_USER_CREDITS_OWNERS: whose bots, builders and previews name their credit; everyone's by default. */
+  owners?: OwnerAllowlist;
 }
 
 export class EndUserCredits {
@@ -61,10 +75,24 @@ export class EndUserCredits {
     this.endUsers = new Agents(options.camelRun).endUsers;
   }
 
-  /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
+  get owners(): OwnerAllowlist { return this.options.owners ?? OwnerAllowlist.everyone; }
+
+  /** Whether camelRun keeps this owner's budgets: everyone's, unless staged (END_USER_CREDITS_OWNERS). */
+  covers(owner: string | null | undefined): boolean { return this.owners.covers(owner); }
+
+  /** These credits when they cover `owner`, else undefined: for code that did `credits ? … : …`. */
+  for(owner: string | null | undefined): EndUserCredits | undefined { return this.covers(owner) ? this : undefined; }
+
+  /**
+   * The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. While staged, the
+   * `default` bucket's STAGED_DEFAULT_USD, which covered owners have none of (configure).
+   */
   allowances(): Record<string, number> {
     const { builderDailyUsd, botDailyUsd, triageDailyUsd } = this.options;
-    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), "*": 0 };
+    return {
+      [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd),
+      ...(this.owners.all ? {} : { [DEFAULT_BUCKET]: microUsd(STAGED_DEFAULT_USD) }), "*": 0,
+    };
   }
 
   /**
@@ -76,7 +104,11 @@ export class EndUserCredits {
     await this.endUsers.configure({ enabled: true, allowances: this.allowances() });
     const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
     for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length }));
+    // Staged: the covered owners' agents spend nothing from `default`, as everyone's will.
+    for (const owner of this.owners.owners ?? []) {
+      await this.endUsers.update(owner, { allowances: { [DEFAULT_BUCKET]: 0 } });
+    }
+    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, owners: this.owners.describe() }));
   }
 
   /** A person's own daily AI allowance for each of their bots (`scripts/ops.ts budget`); null: everyone's again. */

@@ -390,6 +390,14 @@ export class BotAgents {
     return id;
   }
 
+  /** The end-user credits that keep a bot's budget: its owner's, when they cover them (END_USER_CREDITS_OWNERS). */
+  private async creditsOf(bot: string): Promise<EndUserCredits | undefined> {
+    const { credits, db } = this.options;
+    if (!credits || credits.owners.all) return credits;
+    const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    return credits.for(owner);
+  }
+
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
   private async agentFor(bot: string, name: string, key: string, manifest: BotManifest): Promise<string> {
     const { db } = this.options;
@@ -428,7 +436,8 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     // With end-user credits camelRun keeps the day: the turn is refused at its start, or stopped, at the line.
-    const { dailyUsd, left } = this.options.credits
+    const credits = await this.creditsOf(bot);
+    const { dailyUsd, left } = credits
       ? { dailyUsd: await botDailyUsd(db, bot, this.options.dailyUsd), left: Infinity }
       : await this.today(bot);
     if (left <= 0) throw new HostError(dailyLimit(dailyUsd));
@@ -440,7 +449,7 @@ export class BotAgents {
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      ...(this.options.credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}),
+      ...(credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
@@ -499,7 +508,8 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = pickAgent(request.manifest, request.name);
     // With end-user credits camelRun keeps the owner's camel-builder day (bucket "builder").
-    const left = this.options.credits ? Infinity : await request.budget();
+    const credits = this.options.credits?.for(preview.owner);
+    const left = credits ? Infinity : await request.budget();
     if (left <= 0) throw new HostError(previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd));
     const share = (this.options.previewDailyUsd ?? this.options.dailyUsd) * TURN_LIMITS.defaultBudgetShare;
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity, left);
@@ -514,7 +524,7 @@ export class BotAgents {
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        ...(this.options.credits ? { credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) } } : {}),
+        ...(credits ? { credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) } } : {}),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);

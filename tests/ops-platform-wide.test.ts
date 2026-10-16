@@ -1,0 +1,99 @@
+// Failing for everyone (src/ops/watcher.ts THRESHOLDS.platformWide; docs/operations/observability.md): ctx.ai and
+// camel-builder turns failing across bots and owners, and many owners' bots failing at once, are platform faults,
+// critical, emailed as they open, as bots' agent turns are (agent_turns, after the 2026-10-15 incident). Also ctx.ai's
+// counts (AiCallStats).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { AiCallStats, CamelRunAi } from "../src/app/ai.ts";
+import { classOf, detect, type Finding } from "../src/ops/watcher.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const { pool } = await testDatabase();
+const db = pool();
+const camelRun = await fakeCamelRun();
+after(() => camelRun.close());
+
+const OWNERS = ["400000000000000001", "400000000000000002", "400000000000000003"];
+await db.query("insert into users (id, name) select id, 'u' || id from unnest($1::text[]) as id", [OWNERS]);
+// Three bots of three owners, and a fourth of the first owner.
+const BOTS = ["bw000000000000001", "bw000000000000002", "bw000000000000003", "bw000000000000004"];
+await db.query("insert into app_bots (bot, owner) select * from unnest($1::text[], $2::text[])", [BOTS, [...OWNERS, OWNERS[0]]]);
+
+const find = async (check: string): Promise<Finding[]> => (await detect(db)).filter(finding => finding.check === check);
+
+test("ctx.ai failing across bots, from each node's minute counts; a few failures in many calls aren't", async () => {
+  const minute = (ok: number, failed: number, bots: string[], kinds: Record<string, number>) =>
+    db.query("insert into ops_events (kind, node, detail) values ('ai_calls', 'n1', $1)", [JSON.stringify({ ok, failed, bots, kinds })]);
+  await minute(1, 3, BOTS.slice(0, 2), { refused_500: 3 });
+  await minute(0, 3, BOTS.slice(1, 3), { run_model_error: 3 });
+  const [found] = await find("ai_calls_failing");
+  assert.deepEqual([found?.severity, found && classOf(found)], ["critical", "platform_fault"]);
+  assert.equal(found.summary, "ctx.ai failing: 6 of 7 calls failed in 15 min, on 3 bots of 3 owners");
+  assert.deepEqual(found.detail?.kinds, { refused_500: 3, run_model_error: 3 });
+  await minute(20, 0, [], {});
+  assert.equal((await find("ai_calls_failing")).length, 0, "6 of 27");
+  await db.query("delete from ops_events where kind = 'ai_calls'");
+});
+
+test("ctx.ai's counts: answers and failures of ours counted; a budget used or the bot's own request isn't a failure", async () => {
+  const stats = new AiCallStats();
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, stats });
+  camelRun.settings.runCostUsd = 0;
+  await ai.run(BOTS[0], { prompt: "hi" });
+  camelRun.down("POST", /^\/v1\/runs$/, 500);
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(ai.run(BOTS[1], { prompt: "hi" }), /The AI request failed/);
+    camelRun.heal();
+    // The bot's own mistake: never sent.
+    await assert.rejects(ai.run(BOTS[1], { prompt: "", images: [{ url: "https://x.example/a.png" }] }), /images\[0\]/);
+    // Its day used.
+    await db.query("insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, 5)", [BOTS[2]]);
+    await assert.rejects(ai.run(BOTS[2], { prompt: "hi" }), /used today's AI budget/);
+  } finally { console.error = errors; }
+  const taken = stats.take();
+  assert.deepEqual(taken, { ok: 1, failed: 1, bots: [BOTS[1]], kinds: { refused_500: 1 } });
+  assert.equal(stats.take(), null, "zero again");
+  stats.failure(BOTS[0], "timeout");
+  await stats.flush(db, "n1");
+  const { rows } = await db.query("select detail from ops_events where kind = 'ai_calls'");
+  assert.deepEqual(rows.map(row => row.detail), [{ ok: 0, failed: 1, bots: [BOTS[0]], kinds: { timeout: 1 } }]);
+  await db.query("delete from ops_events where kind = 'ai_calls'");
+});
+
+test("many owners' bots failing at once: critical and ours, whatever each bot's own (user_fault) finding says", async () => {
+  const events = (bot: string, failed: number, ok: number) => db.query(`
+    insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node)
+    select $1, 1, 'message', i > $2::int, case when i > $2::int then null else 'code' end, case when i > $2::int then null else 'The AI request failed; try again' end, 5, 'n1'
+    from generate_series(1, $2::int + $3::int) as i`, [bot, failed, ok]);
+  // Two failing events each (below bot_failures' 5): only the wide check sees them.
+  for (const bot of BOTS.slice(0, 3)) await events(bot, 2, 1);
+  const [wide] = await find("bots_failing_wide");
+  assert.deepEqual([wide?.severity, wide && classOf(wide)], ["critical", "platform_fault"]);
+  assert.match(wide.summary, /^3 bots of 3 owners failing at once: 6 failed events in 15 min/);
+  assert.equal((await find("bot_failures")).length, 0);
+  await db.query("delete from bot_events");
+  // One person's two broken bots and a third bot fine: theirs, not ours.
+  await events(BOTS[0], 6, 0);
+  await events(BOTS[3], 6, 0);
+  await events(BOTS[1], 0, 6);
+  assert.equal((await find("bots_failing_wide")).length, 0);
+  assert.equal((await find("bot_failures")).length, 2);
+  await db.query("delete from bot_events");
+});
+
+test("camel-builder failing for everyone: a critical platform fault beside the usual product signal", async () => {
+  const fail = (owner: string) => db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', $1, $2)", [owner, JSON.stringify({ ts: String(Math.random()), error: "camelRun said no" })]);
+  for (const owner of OWNERS) await fail(owner);
+  await fail(OWNERS[0]);
+  await fail(OWNERS[1]);
+  for (const owner of [...OWNERS, OWNERS[0]]) await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [owner]);
+  const found = await find("builder_turns");
+  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["builder_turns", "warn", "product_signal"], ["builder_turns:wide", "critical", "platform_fault"]]);
+  // Most messages answered: the product signal alone.
+  for (let i = 0; i < 8; i++) await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [OWNERS[2]]);
+  assert.deepEqual((await find("builder_turns")).map(finding => finding.key), ["builder_turns"]);
+  await db.query("delete from ops_events where kind in ('builder_turn_error', 'builder_send')");
+});
