@@ -263,8 +263,14 @@ export class Turns {
     let cursor: string | null = null;
     let record: RequestRecord | undefined;
     let checked = Date.now();
+    const overdue = new Date(row.created_at).getTime() + TURN_LIMITS.overdueMs;
     try {
       while (!signal.aborted) {
+        if (Date.now() > overdue) {
+          console.error(JSON.stringify({ type: "agent_turn_gone", bot: row.bot, turn: row.id, reason: "overdue" }));
+          await this.ended(row, { phase: "error", text: folded.text, error: { code: "failed", message: "The agent took too long to answer" } }, 0, stream, { reason: "overdue" });
+          return;
+        }
         if (!stream) {
           record = await camelRun.request(row.agent_id, row.id, 25, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
           if (record.state !== "running") break;

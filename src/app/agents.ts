@@ -27,6 +27,11 @@ export const TURN_LIMITS = Object.freeze({
   defaultBudgetShare: 0.25,
   /** How long a node holds a turn it watches before another may take it. */
   leaseMs: 60_000,
+  /**
+   * A turn still running this long after it started (the longest maxSeconds, 1,800, and 10 minutes more) ends failed:
+   * camelRun lost it, or can't be asked, and it would hold one of its bot's (or preview's) turns forever.
+   */
+  overdueMs: 40 * 60_000,
 });
 
 /** How often a bot's sends try again to move its agents onto the bots' model after camelRun refused it (followModel). */
