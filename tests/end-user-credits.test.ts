@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { EndUserCredits, STAGED_DEFAULT_USD, disableEndUserCredits } from "../src/app/credits.ts";
+import { EndUserCredits, STAGED_DEFAULT_USD, bucketOfAgent, disableEndUserCredits } from "../src/app/credits.ts";
 import { BotAgents } from "../src/app/agents.ts";
 import { OwnerAllowlist } from "../src/app/staged.ts";
 import type { Versions } from "../src/app/versions.ts";
@@ -291,4 +291,72 @@ test("staged: ctx.ai and agent turns name a subject and bucket for covered owner
   await creditsOf().configure();
   await promptOf("user-bot");
   await db.query("delete from bot_agent_turns; delete from app_bots where bot in ('team-bot', 'user-bot')");
+});
+
+test("every agent's bucket is set as it is made: a run camelRun starts itself (naming no bucket) spends from the bot's, a preview's from the builder's", async () => {
+  await db.query("insert into users (id, name) values ('maker', 'Maker'), ('someone-else', 'Someone else') on conflict do nothing");
+  await db.query("insert into app_bots (bot, owner) values ('made-bot', 'maker')");
+  camelRun.settings.runCostUsd = 0.1;
+  const credits = creditsOf();
+  await credits.configure();
+  const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
+  const agents = new BotAgents({
+    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { released: async () => ({ manifest }) } as unknown as Versions,
+    node: "made", dailyUsd: 1, credits,
+  } as ConstructorParameters<typeof BotAgents>[0]);
+  const event = { kind: "schedule", bot: "made-bot", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;
+  const { turn } = await agents.send({ bot: "made-bot", event, name: null, key: "made", text: "hello", options: {} });
+  const agent = [...camelRun.agents.values()].find(entry => entry.prompts.some(prompt => prompt.requestId === turn))!;
+  // Made with it: no PATCH needed, nothing per message.
+  assert.equal(agent.bucket, "bot:made-bot");
+  assert.equal(agent.body.bucket, "bot:made-bot");
+  // A run camelRun starts (an answered card, a sub-agent's result) names no bucket: the agent's is what it spends from.
+  const spentBefore = camelRun.endUser("maker").spent["bot:made-bot"] ?? 0;
+  const response = await fetch(`${camelRun.url}/v1/agents/${agent.id}/prompt`, {
+    method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ text: "card answered", requestId: "r-card" }),
+  });
+  assert.equal(response.status, 202);
+  camelRun.endUser("maker").spent["bot:made-bot"] = spentBefore + 1_000_000;
+  // Its day used up: refused for its own bucket, never `default`'s.
+  const refused = await fetch(`${camelRun.url}/v1/agents/${agent.id}/prompt`, {
+    method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ text: "again", requestId: "r-card-2" }),
+  });
+  assert.equal(refused.status, 402);
+  assert.equal((await refused.json()).bucket, "bot:made-bot");
+
+  // A preview's agent: the owner's camel-builder day.
+  const previewAgentFor = (agents as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(agents);
+  const previewId = await previewAgentFor("made-bot", "Made", { generation: 1, code: "draft" }, "helper", "k", manifest);
+  const preview = [...camelRun.agents.values()].find(entry => entry.id === previewId)!;
+  assert.deepEqual([preview.body.subject, preview.bucket], ["maker", "builder"]);
+
+  // Staged, an owner not covered: no bucket (camel-bots keeps their budgets).
+  await db.query("insert into app_bots (bot, owner) values ('unstaged-bot', 'someone-else')");
+  const staged = new BotAgents({
+    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { released: async () => ({ manifest }) } as unknown as Versions,
+    node: "made", dailyUsd: 1, credits: creditsOf({ owners: new OwnerAllowlist(["maker"]) }),
+  } as ConstructorParameters<typeof BotAgents>[0]);
+  const other = await staged.send({ bot: "unstaged-bot", event: { ...event, bot: "unstaged-bot" } as BotEvent, name: null, key: "made", text: "hello", options: {} });
+  const otherAgent = [...camelRun.agents.values()].find(entry => entry.prompts.some(prompt => prompt.requestId === other.turn))!;
+  assert.equal(otherAgent.bucket, undefined);
+  await creditsOf().configure();
+  await db.query("delete from bot_agent_turns; delete from app_bots where bot in ('made-bot', 'unstaged-bot')");
+});
+
+test("the backfill's buckets, by agent key: camel-builder and workers the builder's, bots' agents their bot's, previews the builder's, triage its own; others untouched", () => {
+  const hash = "0123456789abcdef0123456789abcdef";
+  const cases: Array<[Parameters<typeof bucketOfAgent>[0], string | null]> = [
+    [{ id: "a", key: "camel-builder-300000000000000001", name: "camel-builder" }, "builder"],
+    [{ id: "a", key: "camel-builder-1a2b3c4d-300000000000000001", name: "camel-builder" }, "builder"],
+    [{ id: "a", key: "bot-worker-dice", name: "bot-worker" }, "builder"],
+    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k" }, "bot:dice"],
+    [{ id: "a", key: `cb-my-dice-bot-${hash}`, name: "my-dice-bot/helper/k" }, "bot:my-dice-bot"],
+    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/preview/helper/k" }, "builder"],
+    [{ id: "a", key: "camel-triage", name: "camel-triage" }, "triage"],
+    [{ id: "a", key: "camel-triage-staging-example", name: "camel-triage" }, "triage"],
+    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k", parentAgentId: "p" }, null],
+    [{ id: "a", key: null, name: "scratch" }, null],
+    [{ id: "a", key: "something-else", name: "x" }, null],
+  ];
+  for (const [agent, bucket] of cases) assert.equal(bucketOfAgent(agent)?.bucket ?? null, bucket, JSON.stringify(agent));
 });
