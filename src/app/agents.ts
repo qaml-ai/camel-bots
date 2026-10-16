@@ -347,8 +347,11 @@ export class BotAgents {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
-    /** Also speak its answer in the bot's call when it ends (Turns' `speak`). */
-    speak?: boolean;
+    /**
+     * Its answer is said aloud in the bot's voice call: by camelRun as the agent writes it (`session`), or, when that
+     * session refuses it, by Turns once it ends (the row's `speak`).
+     */
+    speak?: { session: string };
     /** With end-user credits: the bucket the turn spends from, and what to say when camelRun refuses it for that credit. */
     credit?: { bucket: string; used: string };
   }): Promise<string> {
@@ -367,7 +370,7 @@ export class BotAgents {
         values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
           target ? JSON.stringify({ target, messages: [] }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
-          preview ? JSON.stringify(preview) : null, turn.speak === true]);
+          preview ? JSON.stringify(preview) : null, false]);
       return false;
     });
     if (busy) throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
@@ -375,12 +378,24 @@ export class BotAgents {
     // Pictures alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
     // them. A stopgap until it takes image-only prompts.
     const text = turn.text.trim() || !files.length ? turn.text : files.length === 1 ? "(sent a picture)" : `(sent ${files.length} pictures)`;
+    // Its images are the message's files: camelRun keeps them in the agent's workspace, and its history refers to them.
+    const prompt = {
+      text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id }, ...(turn.credit ? { bucket: turn.credit.bucket } : {}),
+      ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}), ...(files.length ? { files } : {}),
+    };
     try {
-      // Its images are the message's files: camelRun keeps them in the agent's workspace, and its history refers to them.
-      await this.camelRun.prompt(agentId, {
-        text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id }, ...(turn.credit ? { bucket: turn.credit.bucket } : {}),
-        ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}), ...(files.length ? { files } : {}),
-      });
+      if (!turn.speak) await this.camelRun.prompt(agentId, prompt);
+      else {
+        // Spoken by camelRun as it is written. A session that won't (it ended, or doesn't speak; a camelRun without it)
+        // is refused before the run starts: the turn goes on unspoken there, and its answer is said once it ends.
+        await this.camelRun.prompt(agentId, { ...prompt, speak: { session: turn.speak.session } }).catch(async error => {
+          const { status, code } = error as CamelRunError;
+          if (!(status === 409 && (code === "VOICE_SPEAK_DISABLED" || code === "VOICE_SESSION_ENDED") || status === 404 || status === 400)) throw error;
+          console.error(JSON.stringify({ type: "agent_speak_refused", bot, turn: id, status, code: code ?? null }));
+          await db.query("update bot_agent_turns set speak = true where id = $1", [id]);
+          await this.camelRun.prompt(agentId, prompt);
+        });
+      }
     } catch (error) {
       await db.query("delete from bot_agent_turns where id = $1", [id]);
       const status = (error as CamelRunError).status;
@@ -395,6 +410,12 @@ export class BotAgents {
     }
     this.options.onStarted?.(id);
     return id;
+  }
+
+  /** The bot's live voice call in `guild` that speaks: its camelRun session. */
+  private async voiceSession(bot: string, guild: Snowflake): Promise<{ session: string } | null> {
+    const { rows } = await this.options.db.query("select session from voice_calls where bot = $1 and guild = $2 and state = 'live' and speak and session is not null", [bot, guild]);
+    return rows[0] ? { session: rows[0].session } : null;
   }
 
   /** The end-user credits that keep a bot's budget: its owner's, when they cover them (END_USER_CREDITS_OWNERS). */
@@ -455,7 +476,8 @@ export class BotAgents {
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
     // Something said in voice, answered as the bot's reply (streamed): said aloud too, as its replies are (voiceReplies).
-    const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel;
+    const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel
+      ? await this.voiceSession(bot, event.guild) : null;
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
       ...(credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}), ...(speak ? { speak } : {}),

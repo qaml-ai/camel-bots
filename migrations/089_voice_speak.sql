@@ -5,8 +5,8 @@
 
 alter table voice_calls add column speak boolean not null default false;
 
--- bot_agent_turns.speak: an agent's answer to a speech event, to be spoken in the bot's call too when it ends (a bot
--- with `speak`, its `voiceReplies` not `text`, the answer streamed as its reply).
+-- bot_agent_turns.speak: an agent's answer to a speech event that camelRun couldn't speak as it was written (the
+-- session refused the prompt's `speak`), to be said in the bot's call once it ends.
 alter table bot_agent_turns add column speak boolean not null default false;
 
 create table voice_speech_costs (

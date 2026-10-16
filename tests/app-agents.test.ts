@@ -250,12 +250,24 @@ test("an agent answering something said in voice: its streamed answer is written
     return { reply: answer, costUsd: 0.001 };
   };
   const event = { kind: "speech" as const, bot: "voicey", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "voicey what time is it", seconds: 2, language: "en" };
+  // camelRun speaks the answer as the agent writes it (the prompt names the call's session); camel-bots says nothing more.
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/prompt"));
   const speak = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions/vs_t/speak");
+  assert.deepEqual(prompts().map(call => call.body.speak), [{ session: "vs_t" }]);
+  for (let i = 0; i < 400 && !(await a.db.query("select 1 from bot_agent_turns where bot = 'voicey' and state = 'delivered'")).rows.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /\*\*Sure\.\*\*/);
+  assert.equal(speak().length, 0);
+
+  // A session that refuses (it ended between the event and the prompt): the turn runs unspoken there, and its
+  // answer, cleaned to words, is said once it ends.
+  camelRun.state.refuseSpeak = { status: 409, code: "VOICE_SESSION_ENDED" };
+  const again = await a.dispatcher.dispatch({ ...event, at: Date.now(), text: "voicey and now?" });
+  assert.ok(again.ran && again.outcome.ok, JSON.stringify(again));
+  assert.deepEqual(prompts().slice(1).map(call => call.body.speak ?? null), [{ session: "vs_t" }, null]);
   await until(() => speak().length === 1, 20_000);
   assert.deepEqual(speak()[0]!.body, { text: "Sure. It is noon in Lima. Anything else?" });
-  assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /\*\*Sure\.\*\*/);
 });
 
 test("a voice message: camelRun transcribes it, its transcript leads the turn's text, and its cost counts on the bot's day", { skip, timeout: 120_000 }, async () => {

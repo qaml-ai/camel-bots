@@ -115,6 +115,11 @@ export class CamelRun {
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
     /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
     history?: "none";
+    /**
+     * Speak the reply in a voice session (src/app/voice.ts) sentence by sentence as the agent writes it. Checked before
+     * the run: 404 (no such session), 409 VOICE_SPEAK_DISABLED or VOICE_SESSION_ENDED.
+     */
+    speak?: { session: string; voice?: string; interrupt?: boolean };
   }, signal?: AbortSignal) {
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
