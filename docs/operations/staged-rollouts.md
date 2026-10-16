@@ -14,14 +14,12 @@ in minutes, or before it merges:
 4. **The camelRun job** in CI runs a node with `END_USER_CREDITS=on` against camelRun's real server, staged too
    (docs/ci.md).
 
-### The smoke bot (once, an operator)
+### The smoke bot
 
-The smoke needs a released team bot with an agent. In camel-builder, with a team account (one on `OPS_MCP_USERS`): "A
-bot named camel-smoke with one agent, smoke, whose instructions are: answer in one word. No commands, no message
-handler." Publish it; it needs no server. Copy its id (`b…`, its page or `scripts/ops.ts bot camel-smoke`), set
-`SMOKE_BOT = "<its id>"` in `app_env` (prod.tfvars), `infra/apply.sh`, then roll (`infra/ecs-deploy.sh <running
-tag>`): the roll's own smoke is the first run. Its cost comes out of the bot's day (`AI_DAILY_USD`); a run is far below
-a cent. Being the team's, it runs covered by any staged flag set to `team`.
+Production's is pippy (`SMOKE_BOT = "b994232c8b6635fdf"` in `app_env`, #272), a team bot with an agent; its first smoke
+passed on image 92f4a422b9ea. Its cost comes out of its day (`AI_DAILY_USD`; a run is far below a cent). Being the
+team's, it runs covered by any staged flag set to `team`. To replace it: a released team bot (owner on `OPS_MCP_USERS`)
+with an agent, its id in `SMOKE_BOT`, `infra/apply.sh`, then roll: the roll's own smoke is the first run.
 
 ## Staged flags
 

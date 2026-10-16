@@ -15,7 +15,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 |---|---|
 | [observability.md](observability.md) | Something looks wrong in production, or you want numbers: the ops CLI, the watcher's checks and what each finding means, alert emails and the daily digest, the `/ops` dashboard, the ops MCP connector, the read-only ops token, debugging recipes |
 | [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
-| [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), making the smoke bot, what catches a broken rollout |
+| [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
@@ -156,7 +156,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `END_USER_CREDITS` | `off` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
 | `END_USER_CREDITS_OWNERS` | unset | With `END_USER_CREDITS=on`, only these owners (user ids, or `team`) first: a staged rollout ([staged-rollouts.md](staged-rollouts.md)) |
-| `SMOKE_BOT` | (the team's smoke bot) | The bot the post-deploy smoke runs on ("Deploys" above; to make it: [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
+| `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
 
