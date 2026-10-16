@@ -138,8 +138,8 @@ export async function fakeAgentRuntime() {
     }
     match = /^\/v1\/agents\/([^/]+)(\/.*)?$/.exec(path);
     const agent = match && [...agents.values()].find(entry => entry.id === match![1] && !entry.deleted);
-    if (match && !agent) return send(404, { error: "No such agent" });
-    if (agent && req.method === "DELETE" && !match![2]) { agent.deleted = true; return send(200, { deleted: true }); }
+    if (match && !agent) return send(404, { error: "Unknown agent", code: "NOT_FOUND" });
+    if (agent && req.method === "DELETE" && !match![2]) { agent.deleted = true; wake(); return send(200, { deleted: true }); }
     if (agent && req.method === "POST" && match![2] === "/abort") {
       for (const turn of turns) if (turn.agent === agent && requests.get(turn.requestId)?.state === "running") turn.aborted = true;
       wake();
@@ -159,7 +159,9 @@ export async function fakeAgentRuntime() {
     }
     const request = agent && match![2]?.startsWith("/requests/") ? match![2].slice("/requests/".length) : null;
     if (agent && request && req.method === "GET") {
-      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => requests.get(request)?.state !== "running");
+      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => requests.get(request)?.state !== "running" || agent.deleted);
+      // Deleted while asked: camelRun no longer knows it.
+      if (agent.deleted) return send(404, { error: "Unknown agent", code: "NOT_FOUND" });
       const record = requests.get(request);
       if (!record) return send(404, { error: "No such request" });
       return send(200, { id: request, method: "prompt", ...record });
@@ -167,7 +169,8 @@ export async function fakeAgentRuntime() {
     if (agent && match![2] === "/events" && req.method === "GET") {
       const after = Number(req.headers["last-event-id"] ?? 0);
       const pending = () => (events.get(agent.id) ?? []).filter(event => event.id > after);
-      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => pending().length > 0);
+      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => pending().length > 0 || agent.deleted);
+      if (agent.deleted) return send(404, { error: "Unknown agent", code: "NOT_FOUND" });
       const list = pending();
       return send(200, { cursor: String(list.at(-1)?.id ?? after), events: list });
     }

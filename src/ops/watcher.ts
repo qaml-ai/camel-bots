@@ -761,7 +761,9 @@ export async function reach(db: Db): Promise<Finding[]> {
 
 /**
  * Bots added to channels their app can't view (its gateway sent them obfuscated, src/discord/visibility.ts): they hear
- * nothing there while their slash commands work. Someone has to allow View Channel there for the app's role.
+ * nothing there while their slash commands work. Someone has to allow View Channel there for the app's role. As the
+ * owner notice has them (owner-notices.ts `hiddenProblems`): a paused bot hears nothing anyway, and an app that isn't
+ * ready has its own finding and notice.
  */
 export async function hiddenChannels(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
@@ -769,6 +771,9 @@ export async function hiddenChannels(db: Db): Promise<Finding[]> {
     from discord_hidden_channels h
       join discord_bots d on coalesce(d.app, '') = h.app
       join discord_bindings g on g.bot = d.bot and g.guild = h.guild and h.channel = any(g.channels)
+      left join app_bots b on b.bot = d.bot
+      left join discord_apps a on a.application_id = d.app
+    where not coalesce(b.paused, false) and (d.app is null or a.status = 'ready')
     group by 1, 2, 3`);
   return rows.map(row => ({
     key: `hidden_channels:${row.bot}`, check: "hidden_channels", severity: "warn" as const,

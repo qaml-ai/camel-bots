@@ -78,6 +78,47 @@ test("syncing an app's commands overwrites them only when they differ", async ()
   assert.deepEqual(app.commands, []);
 });
 
+test("commands Discord keeps in another shape than sent are overwritten once, not at every check, until either side changes", async () => {
+  const app = fakes.add();
+  const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
+  const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
+  const settled = new Map();
+  // As Discord might: it keeps an attachment option's file group as the extensions in it.
+  const handler = rest.handler;
+  rest.handler = async req => {
+    const answer = await handler(req);
+    if (req.method === "PUT" && req.path === `/applications/${app.id}/commands`) {
+      for (const option of app.commands.flatMap(c => c.options ?? [])) if (option.file_types) option.file_types = [".png", ".jpg"];
+      return { body: app.commands };
+    }
+    return answer;
+  };
+  const logged: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => { logged.push(line); };
+  try {
+    const photo = { commands: [{ name: "photo", description: "Post a photo", options: [{ name: "file", description: "The photo", type: "attachment" as const, fileTypes: ["image"] }] }] };
+    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: true, entryPoint: null });
+    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: false, entryPoint: null });
+    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: false, entryPoint: null });
+    assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
+    const reshaped = logged.map(line => JSON.parse(line)).filter(entry => entry.type === "app_commands_reshaped");
+    assert.equal(reshaped.length, 1);
+    assert.match(reshaped[0].sent, /"image"/);
+    assert.match(reshaped[0].kept, /\.png/);
+    // The bot wanting something else is sent at once.
+    await syncAppCommands(appRest, app.id, profile, { commands: [...photo.commands, { name: "hello", description: "Hi" }] }, settled);
+    assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 2);
+    // So is someone else changing them on Discord.
+    app.commands = app.commands.filter(c => c.name !== "hello");
+    await syncAppCommands(appRest, app.id, profile, { commands: [...photo.commands, { name: "hello", description: "Hi" }] }, settled);
+    assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 3);
+  } finally {
+    console.log = log;
+    rest.handler = handler;
+  }
+});
+
 /**
  * Discord's documented rules for a bulk overwrite of global chat-input commands (Application Commands: "Registering a
  * Command", the limits and the name regex), as a dry run: every problem it would refuse the whole overwrite for.

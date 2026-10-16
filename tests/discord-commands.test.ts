@@ -96,6 +96,25 @@ test("the 8000-character total is enforced across subcommands, options and choic
   assert.throws(() => botCommand({ id: "a", name: "a" }, big), (e: unknown) => e instanceof ManifestError && /8000/.test(e.message));
 });
 
+test("check (the manifest's schema) refuses commands past Discord's 8000 characters, which publishing would; with groups and choices counted", () => {
+  const big: BotManifest = {
+    commands: Array.from({ length: 25 }, (_, i) => ({
+      name: `c${i}`,
+      description: "d".repeat(100),
+      options: Array.from({ length: 3 }, (_, j) => ({ name: `o${j}`, description: "x".repeat(100), type: "string" as const })),
+    })),
+  };
+  assert.match(BotManifestSchema.safeParse(big).error!.issues.map((i) => i.message).join(), /add up to about \d+ characters.*Discord takes 8000 at most/);
+  // Choices count, names and values.
+  const choices = (n: number): BotManifest => ({ commands: [{ name: "pick", description: "Pick", options: [{ name: "what", description: "What", type: "string", choices: Array.from({ length: 25 }, (_, k) => ({ name: `${"n".repeat(90)}${k}`, value: `${"v".repeat(90)}${k}` })) }] }, ...Array.from({ length: n }, (_, i) => ({ name: `g${i}`, description: "d".repeat(100), group: "more", options: [{ name: "o", description: "x".repeat(100), type: "string" as const }] }))] });
+  assert.equal(BotManifestSchema.safeParse(choices(0)).success, true);
+  assert.equal(BotManifestSchema.safeParse(choices(25)).success, false);
+  // Whatever passes the check registers, under a bot name and description as long as they get.
+  const fits: BotManifest = { commands: big.commands!.slice(0, 18) };
+  assert.equal(BotManifestSchema.safeParse(fits).success, true);
+  assert.doesNotThrow(() => botCommand({ id: "a", name: "a".repeat(32), description: "b".repeat(100) }, fits));
+});
+
 test("registration creates, then is a no-op, then patches, then deletes", async () => {
   const d = new MemoryBotDirectory();
   await d.upsertBot({ id: "mochi1", name: "mochi", description: "Mochi the cat" });

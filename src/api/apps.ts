@@ -47,7 +47,8 @@ export function appHealth(app: Pick<AppRecord, "applicationId" | "name" | "statu
   const commands = app.status === "ready" && app.commandsProblem
     ? {
         commandsProblem: app.commandsProblem.detail,
-        ...(app.commandsProblem.kind === "endpoint" ? { commandsFixUrl: `https://discord.com/developers/applications/${app.applicationId}/information` } : {}),
+        ...(app.commandsProblem.kind === "endpoint" ? { commandsFixUrl: `https://discord.com/developers/applications/${app.applicationId}/information` }
+          : app.commandsProblem.kind === "code_grant" ? { commandsFixUrl: `https://discord.com/developers/applications/${app.applicationId}/bot` } : {}),
       }
     : {};
   return { ...messagesHealth(app, now), ...commands };

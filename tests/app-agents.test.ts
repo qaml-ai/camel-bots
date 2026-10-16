@@ -734,6 +734,36 @@ test("another node takes a turn whose node died, finishes its stream, and the ha
   assert.equal((await b.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
 });
 
+test("a turn whose agent is deleted under it ends failed (agent_gone) and is delivered once, not watched again lease after lease", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+  const gate = new Promise<void>(() => {});
+  camelRun.state.script = async turn => { await turn.say("Thinking"); await gate; return { reply: "never", costUsd: 0 }; };
+  const logged: string[] = [];
+  const error = console.error;
+  console.error = (line: unknown) => { logged.push(String(line)); };
+  try {
+    await a.dispatcher.dispatch(env.message("status?"));
+    await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
+    // Deleted on camelRun while it runs (what agent.reset or a reset of the test data does).
+    const agent = [...camelRun.agents.values()][0]!;
+    const deleted = await fetch(`${camelRun.url}/v1/agents/${agent.id}`, { method: "DELETE", headers: { authorization: "Bearer camelrun-key" } });
+    assert.equal(deleted.status, 200);
+    const [row] = await env.delivered(1);
+    assert.equal(row.outcome.phase, "error");
+    assert.deepEqual(row.outcome.error, { code: "failed", message: "The agent answering this was deleted" });
+    // Its lease running out takes nothing over again.
+    await a.db.query("update bot_agent_turns set lease_until = now() - interval '1 second'");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal((await a.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
+    assert.equal(logged.filter(line => line.includes("turn_watch_failed")).length, 0);
+    assert.equal(logged.filter(line => line.includes('"agent_turn_gone"') && line.includes('"agent_gone"')).length, 1);
+  } finally {
+    console.error = error;
+  }
+});
+
 test("a bot's own model is ignored; a changed release reaches its live agents; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);

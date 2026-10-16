@@ -189,6 +189,15 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [{ id: PLAYGROUND, name: "playground" }] }]);
   // Not a channel of that server; a server its app isn't in (with the link that adds it there); a bot on the camel app.
   assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channel: "200000000000000099" })).value), /not a text channel of that server/);
+  // Several channels: in one call, or in calls at once (camel-builder's parallel calls), neither undoing the other.
+  const both = await call("add_channel", { bot: tally, guild: GUILD, channels: [GENERAL, PLAYGROUND] });
+  assert.equal(both.error, false, String(both.value));
+  assert.deepEqual(both.value.channels.map((binding: { channelId: string }) => binding.channelId).sort(), [GENERAL, PLAYGROUND]);
+  assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channels: [GENERAL, "200000000000000099"] })).value), /not a text channel of that server/);
+  await node.db.query("delete from discord_bindings where bot = $1", [tally]);
+  const parallel = await Promise.all([call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL }), call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND })]);
+  assert.ok(parallel.every(result => !result.error), JSON.stringify(parallel.map(result => result.value)));
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, true], [PLAYGROUND, true]]);
   own.guilds = [];
   const handler = discord.handler;
   discord.handler = req => req.path === "/guilds/100000000000000077/channels" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);

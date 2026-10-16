@@ -149,10 +149,11 @@ export interface AppRecord {
 
 /**
  * Why an app's slash commands and buttons don't reach its bot: its Interactions Endpoint URL isn't camel's (`endpoint`:
- * Discord sends them elsewhere), or Discord didn't take the bot's commands (`registration`). `detail` says it in words.
+ * Discord sends them elsewhere), Discord didn't take the bot's commands (`registration`), or its invite link can't add
+ * it to a server (`code_grant`: Requires OAuth2 Code Grant is on). `detail` says it in words.
  */
 export interface CommandsProblem {
-  kind: "endpoint" | "registration";
+  kind: "endpoint" | "registration" | "code_grant";
   detail: string;
 }
 

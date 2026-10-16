@@ -124,6 +124,40 @@ export function commandLayoutProblems(commands: ReadonlyArray<{ name?: unknown; 
   return problems;
 }
 
+/**
+ * What the bot's own command adds to its commands' characters on the shared app at most (its name, 32, and its
+ * description, 100): a check without the bot (`commandSizeProblems`) counts these as used, so a bot that checks clean
+ * registers under any name, and on its own app (each command there is its own, and smaller).
+ */
+const BOT_COMMAND_CHARACTERS = 32 + Limits.commandDescription;
+
+/**
+ * Discord's 8000 characters for one command (names, descriptions and choices' names and values, options and
+ * subcommands included), as the commands make the shared app's one command of the bot (`botCommand`): a problem when
+ * they don't fit, whatever the bot is called. Lenient about shapes: other checks report those.
+ */
+export function commandSizeProblems(commands: ReadonlyArray<unknown>): string[] {
+  const length = (value: unknown) => typeof value === "string" ? value.length : typeof value === "number" ? String(value).length : 0;
+  const list = (value: unknown): Array<Record<string, unknown>> => Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") : [];
+  let total = BOT_COMMAND_CHARACTERS;
+  const groups = new Map<string, string[]>();
+  for (const command of list(commands)) {
+    total += length(command.name) + length(command.description);
+    for (const option of list(command.options)) {
+      total += length(option.name) + length(option.description);
+      for (const choice of list(option.choices)) total += length(choice.name) + length(choice.value);
+    }
+    if (typeof command.group === "string") groups.set(command.group, [...groups.get(command.group) ?? [], typeof command.name === "string" ? command.name : ""]);
+  }
+  // A group's own name and description (its commands' names: groupDescription).
+  for (const [group, names] of groups) total += group.length + Math.min(`${group}: ${names.join(", ")}`.length, Limits.commandDescription);
+  if (total <= Limits.commandTotal) return [];
+  return [
+    `the commands' names, descriptions, options and choices add up to about ${total} characters with the bot's own command, and Discord takes ${Limits.commandTotal} at most: ` +
+    `shorten descriptions (options' too) and choices, or drop some commands or choices`,
+  ];
+}
+
 /** Every problem with a manifest for Discord (empty when it is fine). The release flow can show these to the builder. */
 export function manifestProblems(manifest: BotManifest): string[] {
   const problems: string[] = [];
@@ -344,19 +378,56 @@ export interface AppCommandDef extends CommandDef {
  * (`PRIMARY_ENTRY_POINT`), which Discord makes when Activities are switched on in the portal and refuses to drop in a
  * bulk overwrite (50240), isn't the bot's: it goes back in the overwrite as Discord gave it, and is never compared,
  * changed or removed. `entryPoint`: its name, or null when the app has none.
+ *
+ * Discord can keep a command in a shape other than the one sent (it fills in or rewrites a field), so what it answers
+ * an overwrite with may never compare equal to what the bot wants. Each such overwrite is remembered in `settled` (what
+ * was sent, and what Discord kept of it), and Discord holding exactly that while the bot still wants the same counts as
+ * matching: without it every check (each app's, every 5 minutes) sent the overwrite again, and each one gave the
+ * commands a new version, which Discord's apps answer with "This command is outdated" until they reload.
  */
-export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null): Promise<{ changed: boolean; entryPoint: string | null }> {
+export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null, settled: Map<Snowflake, SettledCommands> = SETTLED): Promise<{ changed: boolean; entryPoint: string | null }> {
   const desired = manifest ? appCommands(profile, manifest) : [];
   const path = `/applications/${applicationId}/commands`;
   const all = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
   const kept = all.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT);
   const existing = all.filter((command) => command.type !== CommandType.PRIMARY_ENTRY_POINT);
   const entryPoint = kept[0]?.name ?? null;
-  const key = (defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }>) =>
-    JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
-  if (key(existing) === key(desired)) return { changed: false, entryPoint };
-  await rest.put(path, { body: [...desired, ...kept] });
+  const want = commandsKey(desired);
+  const have = commandsKey(existing);
+  if (have === want) {
+    settled.delete(applicationId);
+    return { changed: false, entryPoint };
+  }
+  const before = settled.get(applicationId);
+  if (before && before.sent === want && before.kept === have) return { changed: false, entryPoint };
+  const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: [...desired, ...kept] });
+  const stored = Array.isArray(answer) ? answer.filter((command) => command.type !== CommandType.PRIMARY_ENTRY_POINT) : null;
+  const storedKey = stored && commandsKey(stored);
+  if (stored && storedKey !== want) {
+    settled.set(applicationId, { sent: want, kept: storedKey! });
+    // What Discord changed, so canonical() can learn it: the first command whose shapes differ, both ways.
+    const sent = new Set(desired.map((def) => canonical(def)));
+    const got = new Set(stored.map((def) => canonical(def)));
+    console.log(JSON.stringify({
+      type: "app_commands_reshaped", app: applicationId, bot: profile.id,
+      sent: [...sent].find((def) => !got.has(def))?.slice(0, 1000) ?? null, kept: [...got].find((def) => !sent.has(def))?.slice(0, 1000) ?? null,
+    }));
+  } else settled.delete(applicationId);
   return { changed: true, entryPoint };
+}
+
+/** An overwrite whose commands Discord kept in another shape (`syncAppCommands`): the keys of what was sent and what it kept. */
+export interface SettledCommands {
+  sent: string;
+  kept: string;
+}
+
+/** This process's settled overwrites, by app. Lost on a restart, which costs each such app one overwrite more. */
+const SETTLED = new Map<Snowflake, SettledCommands>();
+
+/** A set of commands, compared in any order. */
+function commandsKey(defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }>): string {
+  return JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
 }
 
 /**
