@@ -48,7 +48,7 @@ import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
-import { opsEvent, routeOf } from "../ops/events.ts";
+import { clip as clipError, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsReadTokens } from "../ops/read-tokens.ts";
@@ -248,6 +248,8 @@ export interface BotsNode {
   readonly builderDm?: BuilderDm;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
   readonly serverProfiles?: ServerProfiles;
+  /** END_USER_CREDITS=on: settled once camelRun's end-user credits are configured (in the background: startCredits). */
+  readonly creditsConfigured?: Promise<void>;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -300,8 +302,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const credits = config.camelRun.endUserCredits === "on"
     ? new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, formerlyCovered: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.camelRun.endUserCreditsOwners ? { owners: config.camelRun.endUserCreditsOwners } : {}) })
     : undefined;
-  if (credits) await startCredits(credits, config.web?.publicUrl);
-  else if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
+  const creditsSetup = credits ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
+  if (config.camelRun.endUserCredits === "off") await disableEndUserCredits(new Agents(camelRunConfig).endUsers);
   const aiStats = new AiCallStats();
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(credits ? { credits } : {}), ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
@@ -765,6 +767,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
   const stopTaking = () => {
+    creditsSetup?.stop();
     snapshotGc.stop();
     watcher.stop();
     profiler?.stop();
@@ -780,7 +783,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -829,27 +832,43 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
 }
 
+/** The longest wait between tries at configuring end-user credits while camelRun refuses (startCredits). */
+export const CREDITS_RETRY_MAX_MS = 5 * 60_000;
+
 /**
- * END_USER_CREDITS=on, as a node starts: camelRun's end-user credits configured (credits.configure), tried 3 times, or
- * the node does not start, since with the flag on nothing else keeps the budgets. Then this environment's triage agent,
- * if there is one, spends from its own bucket (its allowance is its cap); a failure there is logged.
+ * END_USER_CREDITS=on, as a node starts: camelRun's end-user credits configured (credits.configure), then this
+ * environment's triage agent, if there is one, set to spend from its own bucket (its allowance is its cap). In the
+ * background: the node serves meanwhile, since every node writes the same settings (the tenant's are most likely
+ * already in place), and a node that could not start while camelRun is down would only add an outage of its own. Tried
+ * again with backoff (1 s doubling, at most CREDITS_RETRY_MAX_MS) until it is done; each failure is logged and recorded
+ * (ops event end_user_credits_unconfigured, the watcher's `end_user_credits` alarm) until a success clears it.
  */
-async function startCredits(credits: EndUserCredits, publicUrl: string | undefined): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await credits.configure();
-      break;
-    } catch (error) {
-      console.error(JSON.stringify({ type: "end_user_credits_configure_failed", attempt, status: (error as { status?: number }).status ?? null, error: (error as Error).message }));
-      if (attempt >= 3) throw new Error(`END_USER_CREDITS=on, but camelRun's end-user credits could not be configured: ${(error as Error).message}`);
-      await new Promise(resolve => setTimeout(resolve, 1_000 * attempt));
+export function startCredits(credits: EndUserCredits, publicUrl: string | undefined, db: pg.Pool, node: string, retryMs = 1_000): { stop(): void; done: Promise<void> } {
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  let wake: (() => void) | undefined;
+  const wait = (ms: number) => new Promise<void>(resolve => { wake = resolve; timer = setTimeout(resolve, ms); timer.unref(); });
+  const done = (async () => {
+    for (let attempt = 1; !stopped; attempt++) {
+      try {
+        await credits.configure();
+        if (attempt > 1) await opsEvent(db, "end_user_credits_configured", null, { attempts: attempt }, node);
+        break;
+      } catch (error) {
+        const status = (error as { status?: number }).status ?? null;
+        const delay = Math.min(CREDITS_RETRY_MAX_MS, retryMs * 2 ** Math.min(attempt - 1, 20));
+        console.error(JSON.stringify({ type: "end_user_credits_configure_failed", attempt, status, retryInMs: delay, error: (error as Error).message }));
+        await opsEvent(db, "end_user_credits_unconfigured", null, { attempt, status, error: clipError(error) }, node);
+        await wait(delay);
+      }
     }
-  }
-  if (!publicUrl) return;
-  try {
-    const agent = await credits.camelRun.agentId(triageKey(publicUrl), AbortSignal.timeout(15_000));
-    if (agent) await credits.camelRun.configure(agent, { bucket: TRIAGE_BUCKET }, AbortSignal.timeout(15_000));
-  } catch (error) {
-    console.error(JSON.stringify({ type: "triage_bucket_failed", error: (error as Error).message }));
-  }
+    if (stopped || !publicUrl) return;
+    try {
+      const agent = await credits.camelRun.agentId(triageKey(publicUrl), AbortSignal.timeout(15_000));
+      if (agent) await credits.camelRun.configure(agent, { bucket: TRIAGE_BUCKET }, AbortSignal.timeout(15_000));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "triage_bucket_failed", error: (error as Error).message }));
+    }
+  })();
+  return { stop() { stopped = true; clearTimeout(timer); wake?.(); }, done };
 }

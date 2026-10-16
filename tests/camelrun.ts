@@ -69,7 +69,7 @@ export interface FakeAgent {
   aborts?: number;
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
-  /** Its end-user credit bucket, as PATCH /v1/agents/:id/configuration set it. */
+  /** Its end-user credit bucket, as its create (or an upsert) or PATCH /v1/agents/:id/configuration set it. */
   bucket?: string;
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
   spendLimit?: { usd: number; spent: number };
@@ -446,6 +446,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         ];
         if (fixed.length) refuse(409, "conflict", `An existing agent's ${fixed.join(", ")} cannot change; delete it (DELETE /v1/agents/${known.id}) or use another idempotency key`);
         known.body = body;
+        // An upsert's bucket is the agent's from now on, as a PATCH's (camelRun reconfigures it when it differs).
+        if (body.bucket !== undefined) known.bucket = body.bucket;
         return [201, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null }];
       }
       const generation = generations.get(key) ?? 0;
@@ -455,7 +457,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
-      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}) };
+      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}), ...(body.bucket ? { bucket: body.bucket } : {}) };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }

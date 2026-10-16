@@ -37,6 +37,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   gateway_missing: "platform_fault",
   smoke: "platform_fault",
   agent_turns: "platform_fault",
+  /** END_USER_CREDITS=on, and a node can't configure camelRun's end-user credits (it serves, and keeps trying). */
+  end_user_credits: "platform_fault",
   inbox_backlog: "platform_fault",
   inbox_retries: "platform_fault",
   inbox_dropped: "platform_fault",
@@ -264,7 +266,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -283,6 +285,24 @@ async function smoke(db: Db): Promise<Finding[]> {
       detail: { release: row.release, bot: row.bot, agent: row.detail?.agent ?? null, ai: row.detail?.ai ?? null },
     };
   });
+}
+
+/**
+ * Nodes that could not configure camelRun's end-user credits as they started (src/app/node.ts startCredits): each
+ * serves and keeps trying, so this is open while a node's latest try (in the last hour) failed with no success since.
+ */
+async function endUserCredits(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select distinct on (node) node, kind, detail, at from ops_events
+    where kind in ('end_user_credits_unconfigured', 'end_user_credits_configured') and at > now() - interval '1 hour' and node is not null
+    order by node, id desc`);
+  const failing = rows.filter(row => row.kind === "end_user_credits_unconfigured");
+  if (!failing.length) return [];
+  return [{
+    key: "end_user_credits:unconfigured", check: "end_user_credits", severity: "critical",
+    summary: `END_USER_CREDITS=on, but ${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
+    detail: { nodes: failing.map(row => row.node), attempts: failing.map(row => row.detail?.attempt ?? null) },
+  }];
 }
 
 /** Agent turns (bots' and previews') failing before they ran, across bots: camelRun refusing to run them. */
@@ -949,7 +969,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
-    case "ai_calls_failing": case "bots_failing_wide": return "scripts/ops.ts errors --since 1h";
+    case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }

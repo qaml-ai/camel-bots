@@ -11,7 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, replyLine, type BotDirectory, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
-import { creditStopped } from "./credits.ts";
+import { creditStopped, refusedAtStart } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
@@ -79,7 +79,13 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
   const failed = (code: "budget" | "service" | "failed" | "stopped", message: string) => ({ phase: "error" as const, text, error: { code, message }, costUsd });
-  if (record.outcome?.error) return failed("failed", "The agent could not run this turn");
+  if (record.outcome?.error) {
+    // Refused as camelRun came to start it (queued behind another turn): the day's budget, or the monthly cap.
+    const refused = refusedAtStart(record.outcome.error);
+    if (refused === "budget") return failed("budget", used);
+    if (refused === "service") return failed("service", SERVICE_LIMIT);
+    return failed("failed", "The agent could not run this turn");
+  }
   const code = result?.code ?? undefined;
   const stopped = result?.stopped ?? record.stopped;
   if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
