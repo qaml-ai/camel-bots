@@ -2,7 +2,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { DiscordBotHost, HostError, SendLimiter, createLimiter } from "../src/discord/host.ts";
 import { checkFiles } from "../src/discord/files.ts";
 import { notAddedChannel } from "../src/discord/manage.ts";
 import { DiscordApiError, DiscordRest } from "../src/discord/rest.ts";
@@ -266,6 +266,33 @@ test("per-event and per-bot caps", async () => {
   await host(messageEvent(), { limiter }).send(BOUND, "after the window");
 });
 
+test("the default event cap allows 200 actions and refuses the next before Discord", async () => {
+  const h = host(messageEvent(), { limiter: new SendLimiter({ limit: 1000 }) });
+  for (let i = 0; i < 200; i++) await h.send(BOUND, `${i}`);
+  assert.equal(fake.requests.length, 200);
+  await assert.rejects(h.send(BOUND, "over the cap"), refused(/at most 200 Discord actions per event/));
+  assert.equal(fake.requests.length, 200);
+});
+
+test("default rates remain bounded, isolated by bot, and recover at the window boundary", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  const actions = new SendLimiter();
+  const creates = createLimiter();
+  for (let i = 0; i < 200; i++) actions.take("mochi1");
+  assert.throws(() => actions.take("mochi1"), refused(/200 Discord actions per 10 s/));
+  actions.take("rex1");
+  for (let i = 0; i < 100; i++) creates.take("mochi1");
+  await assert.rejects(creates.wait("mochi1", 0), refused(/100 threads, channels and roles per 20 s/));
+  creates.take("rex1");
+  t.mock.timers.tick(9_999);
+  assert.throws(() => actions.take("mochi1"), refused(/slow down/));
+  t.mock.timers.tick(1);
+  actions.take("mochi1");
+  await assert.rejects(creates.wait("mochi1", 0), refused(/slow down/));
+  t.mock.timers.tick(10_000);
+  await creates.wait("mochi1", 0);
+});
+
 test("Discord errors reach the bot as errors (no silent drops)", async () => {
   fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
   await assert.rejects(host(messageEvent()).send(BOUND, "x"), /Missing Permissions/);
@@ -387,3 +414,4 @@ test("finalize reports an interaction's webhook Discord never knew", async () =>
   assert.equal(reported.length, 1);
   assert.equal(reported[0]!.call, "finalize");
 });
+

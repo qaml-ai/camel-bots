@@ -525,9 +525,9 @@ declare module "camel-bots" {
        * server at most (deleted ones don't count; Discord holds 50 in a category); the same create in a retried event
        * returns the first one's channel. It is the bot's own, as a channel it is added to: every message there (and in its
        * threads) reaches its message handler, a ticket's included.
-       * Creates (threads, channels, roles) go 10 per 20 s per bot: past that one waits for room while the event has time
-       * (about 20 in a 30 s handler, 20 Discord actions per event at most); for a bigger setup, make the rest from an
-       * alarm (`ctx.schedule.at("setup", 1000, { left })`).
+       * Creates (threads, channels, roles) go 100 per 20 s per bot: past that one waits for room while the event has time.
+       * All Discord actions: 200 per event and 200 per 10 s per bot. Discord's own rate limits and the event deadline
+       * still apply; roles also count toward the moderation rate. For a bigger setup, make the rest from an alarm (`ctx.schedule.at("setup", 1000, { left })`).
        *
        * A ticket system (`channels: true` and `roles: true`):
        * ```ts
@@ -994,3 +994,4 @@ declare var console: {
   warn(...values: unknown[]): void;
   error(...values: unknown[]): void;
 };
+

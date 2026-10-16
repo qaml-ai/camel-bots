@@ -348,6 +348,12 @@ test("history: oldest first, from the bot's channels, threads and what it made; 
   await assert.rejects(h.fetchMessages(BOUND, { before: "1", after: "2" }), refused(/Discord id/));
 });
 
+test("default budgets allow a 25-channel setup in one event without a platform throttle", async () => {
+  const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event: messageEvent(), capabilities: both });
+  for (let i = 0; i < 25; i++) await h.createChannel({ name: `setup-${i}` });
+  assert.equal(fake.find("POST", `/guilds/${GUILD}/channels`).length, 25);
+});
+
 test("rates: creates per minute per bot, live channels per server (less those deleted in Discord since), and Discord's refusals said plainly", async () => {
   const creates = new SendLimiter({ limit: 2, windowMs: 60_000, what: "threads and channels" });
   await host(messageEvent(), { creates }).createThread(BOUND, { name: "a" });
@@ -395,3 +401,4 @@ test("rates: creates per minute per bot, live channels per server (less those de
   await assert.rejects(host().editThread(thread, { locked: true }), refused(/doesn't exist any more/));
   assert.equal(await directory.createdChannel("ticket1", thread), null);
 });
+
