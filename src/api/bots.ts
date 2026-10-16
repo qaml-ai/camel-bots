@@ -941,7 +941,7 @@ export class Bots {
    * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
-  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun> {
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -958,7 +958,7 @@ export class Bots {
     // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
     const refuse = (spec: Parameters<typeof missingPermissions>[0], command: string) => {
       const missing = person ? missingPermissions(spec, { permissions: "0" }) : [];
-      if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server. That's the command's permission working as it should; the bot didn't run. Use it as the server's owner (yourself, not as ${person!.name}) to run it`);
+      if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server. Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run. To run the handler, preview it without as (you are the server's owner)`);
     };
     // Who and where, as the run records it, when not the owner in the test channel.
     const where = { ...(person ? { as: person.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
@@ -966,6 +966,8 @@ export class Bots {
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;
     let request: PreviewRunRequest;
+    // A command's `requires`, as Discord names them: what Alex and Sam (no permissions) lack, and the run says (#227).
+    let restricted: string[] = [];
     if (input.kind === "message") {
       const typed = input.content ?? "";
       const messageId = id();
@@ -996,6 +998,7 @@ export class Bots {
         const spec = bundled.manifest.commands?.find(entry => entry.name === command);
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
+        restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
         if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
         const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
         const typed = pickers.find(option => option.name in values);
@@ -1151,7 +1154,8 @@ export class Bots {
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
-      return await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
+      const run = await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
+      return restricted.length ? { ...run, requires: restricted } : run;
     } catch (error) {
       // Discord refusing someone a command is what the run shows, not an error of the request's.
       if (error instanceof ApiError && error.code === "refused") return await runs.finish(bot, seq, { ok: false, reason: "refused", error: error.message, wallMs: 0, logs: [] }, []);

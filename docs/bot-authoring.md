@@ -60,10 +60,10 @@ in the bot's channel (`createThread`; one asked for in a thread is made in its c
 
 ## Moderation, roles, reactions and members
 
-Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout) and
-`roles: true` (Manage Roles): tell the person to grant these and put the bot's role above the roles and members it
-manages (Server Settings > Roles). What acts on members checks who used it (`requires`, or their roles by
-`fetchMember`); never open it to everyone, even as a workaround.
+Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout,
+nicknames) and `roles: true` (Manage Roles): what servers must grant is `save`'s `servers`. The bot's role must be above
+roles it gives or takes and members it acts on; a channel's permissions need no role order. What acts on members checks
+who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals (a missing permission, a role above
   the bot's) throw: catch them, tell the user.

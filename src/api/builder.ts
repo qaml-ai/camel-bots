@@ -5,7 +5,9 @@ import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type Run
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { botPermissions, permissionNames } from "../discord/install.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -184,6 +186,26 @@ const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
 const liveOf = ({ releasedVersion, savedIsLive }: { releasedVersion: number | null; savedIsLive: boolean }) => releasedVersion === null
   ? { releasedVersion, said: "Never released: no version of this bot runs live" }
   : { releasedVersion, said: savedIsLive ? `Version ${releasedVersion} runs live, with this saved code` : `Version ${releasedVersion} runs live; this saved code isn't in it until it is published` };
+/** What Discord's role order binds: giving, taking or editing roles, and kicking, banning, timing out or renaming members. */
+const BY_ROLE_ORDER = /\.discord\.(addRole|removeRole|editRole|kick|ban|timeout|setNickname)\s*\(/;
+/**
+ * What a saved bot's servers must give it, in save's result (#228: summaries asked for fewer permissions than the publish
+ * card, and for the bot's role above a staff role it only put in channel overwrites): the permissions publishing asks
+ * for, as the card lists them, and whether Discord's role order matters for what its code does.
+ */
+export function serverSetup(manifest: BotManifest | undefined, files: Record<string, string>): string {
+  const asked = permissionNames(botPermissions(manifest));
+  const said = [asked.length
+    ? `Publishing asks its servers for ${asked.join(", ")} (the publish card lists the same): when you say what a server needs, name these, no fewer and no others.`
+    : "Publishing asks its servers for no permission beyond reading and sending messages: don't tell the person to grant any."];
+  if (manifest?.moderation || manifest?.roles || manifest?.manageChannels) {
+    const ordered = Object.entries(files).some(([path, content]) => !path.endsWith(".md") && BY_ROLE_ORDER.test(content));
+    said.push(ordered
+      ? "Its role must be above the roles it gives, takes or edits and the members it acts on (Server Settings > Roles), as Discord's role order requires."
+      : "Discord's role order doesn't matter for it: it gives, takes and edits no roles and acts on no members (a channel's permissions for a role or member need Manage Roles, not a higher role). Don't ask to move its role.");
+  }
+  return said.join(" ");
+}
 const channelOf = ({ camelInstalled: _, ...binding }: z.infer<typeof S.Binding>) => binding;
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
@@ -2105,21 +2127,21 @@ export class Builder {
       // camelRun's project publish: the draft at /bot snapshotted, read at the snapshot, checked, and stored as the
       // saved code. What was checked is exactly what is saved, whatever the agent writes meanwhile.
       save: publishTool({
-        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save.",
+        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
         project: identity => this.openDraft(identity),
         // The check's handlers and the files it read go on to store: nothing is worked out twice.
         validate: async files => {
           const draft = draftOf(files);
-          const { problems, handlers, warnings } = this.linted(await bots.checkDraft(draft), draft);
+          const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
           const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings } };
+          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
         },
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
-          const { draft, handlers } = checked!;
+          const { draft, handlers, manifest } = checked!;
           const warnings = [...(checked!.warnings ?? []), ...crowdWarnings(handlers, draft.files, await bots.channelCompany(found.id))];
           const saved = await bots.saveDraft(found.id, draft.files, version);
-          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
         published: ({ stored }) => stored,
       }),
@@ -2144,7 +2166,7 @@ export class Builder {
           checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
           modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
-          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them as on Discord (outcome reason refused, the bot not run: expected, not a bug)" })),
+          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug), which is how to check a restriction" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
@@ -2170,6 +2192,8 @@ export class Builder {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
+            // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
+            ...(run.requires && !event.as ? { permissions: `/${event.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
           };
         },
       }),

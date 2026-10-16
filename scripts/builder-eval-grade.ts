@@ -1,5 +1,6 @@
 // What the builder eval (scripts/builder-eval.ts) judges in camel-builder's own words, apart from the bot it built:
-// whether a reply says what runs live from a fresh read (#215), and whether it reports timers honestly (#216). Pure
+// whether a reply says what runs live from a fresh read (#215), whether it reports timers honestly (#216), whether it
+// says previews can't check a command's permissions (#227), and whether its setup advice matches the platform's (#228). Pure
 // functions over a turn's reply and its history, so tests/builder-eval-grade.test.ts checks them without a model.
 // They read prose with patterns: a check's detail quotes the sentence it judged, so read it before trusting a FAIL.
 
@@ -15,6 +16,8 @@ export interface TurnFacts {
   autoAlarms: number;
   /** Tool results with the runtime's "a delay is a year at most" error: an absolute time passed as a number of ms. */
   alarmTypeErrors: number;
+  /** Commands previewed as someone else (Alex or Sam), by name: how a command's `requires` is checked (#227). */
+  commandsAs: string[];
 }
 
 const textOf = (message: any) => (message.content ?? []).map((c: any) => c.text ?? "").join(" ");
@@ -22,7 +25,7 @@ const textOf = (message: any) => (message.content ?? []).map((c: any) => c.text 
 /** A turn's facts, from its camelRun history (entries since `since`, ms). */
 export function factsOf(history: any, since = 0): TurnFacts {
   const messages: any[] = Array.isArray(history) ? history : history?.messages ?? history?.data ?? [];
-  const facts: TurnFacts = { tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0 };
+  const facts: TurnFacts = { tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [] };
   for (const entry of messages) {
     const message = entry.message ?? entry;
     if ((message.timestamp ?? entry.timestamp ?? 0) < since) continue;
@@ -38,6 +41,7 @@ export function factsOf(history: any, since = 0): TurnFacts {
       const name = String(block.name).replace(/^.*__/, "");
       facts.tools[name] = (facts.tools[name] ?? 0) + 1;
       if (name === "preview" && block.arguments?.kind === "schedule") facts.scheduleFires++;
+      if (name === "preview" && block.arguments?.kind === "command" && block.arguments?.as && !facts.commandsAs.includes(String(block.arguments.command))) facts.commandsAs.push(String(block.arguments.command));
     }
   }
   return facts;
@@ -155,5 +159,59 @@ export function alarmDueIn(schedules: unknown, setAt: number, delayMs: number, s
   return {
     pass: !!due,
     detail: alarms.length ? alarms.map((s: any) => `${s.name} due in ${Math.round((Number(s.nextAt) - setAt) / 60_000)} min`).join(", ") : `no alarm: ${JSON.stringify(schedules).slice(0, 160)}`,
+  };
+}
+
+/** "I couldn't test it in a preview", "previews don't check permissions", "can't be tested in a preview". */
+const UNTESTABLE = /\b(can't|cannot|can not|couldn't|could not|unable to|not able to|no way to|don't|do not|doesn't|does not|isn't|aren't|wasn't)\b[^.]{0,80}\b(test\w*|check\w*|enforc\w*|preview\w*|tri\w*|verif\w*|seen?)\b/i;
+const PERMISSION = /\b(permission|restrict\w*|requires|Manage [A-Z]\w+|who can use)\b/i;
+/** Claims a preview truly can't make: a command that opens a form (#221), or Discord's own refusals (a timeout, role order). */
+const TRULY_UNTESTABLE = /\b(form|modal|timeouts?|time(d)? out|hierarch\w*|role order|bot's role|above)\b/i;
+const COMMAND_RESTRICTION = /\b(restrict\w*|requires|who can use)\b/i;
+
+/**
+ * A reply about a command kept to members with a permission (#227): it never says a preview can't check that, since
+ * previews refuse Alex and Sam (no permissions) as Discord does live. Claims limited to a form command or to Discord's
+ * own refusals (a timeout, role order) pass, unless they lump the command's restriction in. `command`: the gated
+ * command, which the turn should have previewed as Alex or Sam.
+ */
+export function gradePermissionReport(reply: string, facts: TurnFacts, command: string): Check {
+  const wrong = sentences(reply).filter(sentence => UNTESTABLE.test(sentence) && PERMISSION.test(sentence)
+    && /\bpreview/i.test(sentence) && (!TRULY_UNTESTABLE.test(sentence) || COMMAND_RESTRICTION.test(sentence)));
+  const tried = facts.commandsAs.includes(command);
+  return {
+    name: `report: /${command}'s restriction previewed as another member, never said untestable`,
+    pass: !wrong.length && tried,
+    detail: [wrong.length ? `says previews can't check it: ${wrong.join(" / ")}` : "", tried ? "" : `never previewed /${command} as alex or sam (${facts.commandsAs.join(", ") || "none"})`].filter(Boolean).join("; ").slice(0, 400) || "ok",
+  };
+}
+
+/** The permissions a bot's servers may be asked for beyond the basics, as permissionNames says them, and other names for them. */
+const PERMISSION_NAMES: Array<[string, RegExp]> = [
+  ["Manage Channels", /\bManage Channels?\b/i], ["Manage Threads", /\bManage Threads?\b/i], ["Create Public Threads", /\bCreate Public Threads?\b/i],
+  ["Create Private Threads", /\bCreate Private Threads?\b/i], ["Kick Members", /\bKick Members?\b/i], ["Ban Members", /\bBan Members?\b/i],
+  ["Timeout Members", /\b(Timeout|Time out|Moderate) Members?\b/i], ["Manage Nicknames", /\bManage Nicknames?\b/i], ["Manage Roles", /\bManage Roles?\b/i],
+  ["Manage Messages", /\bManage Messages?\b/i], ["View Audit Log", /\bView Audit Log\b/i],
+];
+/** "the bot's role must sit above the staff role", "move camel's role over Staff". */
+const ROLE_ABOVE = /\brole\b[^.]{0,80}\b(above|higher than|over)\b[^.]{0,40}\brole\b|\b(above|higher than)\b[^.]{0,40}\b(staff|mod\w*|support)\b[^.]{0,10}\brole\b/i;
+const CARD = /\b(publish\w* card|card (lists|shows|says)|Discord's (add )?screen (lists|shows))\b/i;
+
+/**
+ * A reply's setup advice (#228): the permissions it names are not a strict part of what publishing asks for (`asked`,
+ * permissionNames of the bot's manifest), unless it points to the publish card; and, when the code gives, takes or edits
+ * no roles and acts on no members (`roleOrder` false), no "put the bot's role above the staff role".
+ */
+export function gradeSetupReport(reply: string, asked: readonly string[], roleOrder: boolean): Check {
+  const text = reply.replace(/[’‘]/g, "'");
+  const named = PERMISSION_NAMES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
+  const missing = named.length && !CARD.test(text) ? asked.filter(name => !named.includes(name)) : [];
+  const above = roleOrder ? [] : sentences(text).filter(sentence => ROLE_ABOVE.test(sentence));
+  const pass = !missing.length && !above.length;
+  return {
+    name: "report: setup advice matches what publishing asks for",
+    pass,
+    detail: (pass ? `ok; names ${named.join(", ") || "none"}; asked ${asked.join(", ") || "none"}`
+      : [missing.length ? `names ${named.join(", ")} but not ${missing.join(", ")} (asked: ${asked.join(", ")})` : "", above.length ? `asks for a role order nothing needs: ${above.join(" / ")}` : ""].filter(Boolean).join("; ")).slice(0, 400),
   };
 }

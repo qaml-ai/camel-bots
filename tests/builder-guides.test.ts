@@ -201,3 +201,18 @@ export default {
   // Deleting one message (a filter) is no moderation of a member.
   assert.deepEqual(warned(bot("    if (/spam/.test(event.message.content)) await ctx.discord.deleteMessage(event.message.id);")), []);
 });
+
+test("check warns of mentions capped at a count, and is quiet for a short top list or a cap without mentions", () => {
+  // #240: "mentions everyone Going" written as going.slice(0, 50) plus "and N more": the 51st was never notified.
+  const schedule = (body: string, top = "") => ({ "bot.ts": `import type { Bot } from "camel-bots";\n${top}\nexport default {\n  async schedule(event, ctx) {\n    if (!event.data) return;\n    const going = await ctx.sql.query<{ user: string }>("select user from rsvps where status = 'going'");\n${body}\n  },\n} satisfies Bot;\n` });
+  const inline = schedule("    const text = going.slice(0, 50).map(row => `<@${row.user}>`).join(\" \") + (going.length > 50 ? ` and ${going.length - 50} more` : \"\");\n    await ctx.discord.send(\"1\", text);");
+  assert.match(lintDraft(inline, ["schedule"]).find(warning => /Mentions capped/.test(warning)) ?? "", /^bot\.ts:7: Mentions capped at 50 \(`\.slice\(0, 50\)`\): everyone past 50 isn't mentioned/);
+  // Cut into a name first, with the cap a constant.
+  const named = schedule("    const shown = going.slice(0, MAX_MENTIONS);\n    const rest = going.length - shown.length;\n    await ctx.discord.send(\"1\", shown.map(row => `<@${row.user}>`).join(\" \") + ` and ${rest} more`);", "const MAX_MENTIONS = 40;");
+  assert.ok(lintDraft(named, ["schedule"]).some(warning => /^bot\.ts:7: Mentions capped at 40/.test(warning)), lintDraft(named, ["schedule"]).join("\n"));
+  // A top 10 (a leaderboard), a cap on a list without mentions, and every mention split over messages: no warning.
+  const quiet = (body: string) => assert.deepEqual(lintDraft(schedule(body), ["schedule"]).filter(warning => /Mentions capped/.test(warning)), []);
+  quiet("    await ctx.discord.send(\"1\", going.slice(0, 10).map(row => `<@${row.user}>`).join(\" \"));");
+  quiet("    await ctx.discord.send(\"1\", going.slice(0, 50).map(row => row.user).join(\", \"));");
+  quiet("    for (let i = 0; i < going.length; i += 80) await ctx.discord.send(\"1\", going.slice(i, i + 80).map(row => `<@${row.user}>`).join(\" \"));");
+});

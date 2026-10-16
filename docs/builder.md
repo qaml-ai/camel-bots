@@ -119,7 +119,9 @@ export default {
 
 - Up to 100 commands: 25 at the top, the rest in groups (`group: "mod"`: `/<bot> mod ban`; 25 a group).
 - An `attachment` option's `fileTypes` limits the picker by extension only: check `contentType`.
-- `requires: ["manageMessages"]` keeps a command to members with those permissions.
+- `requires: ["manageMessages"]` keeps a command to members with those permissions (`preview` `as: "alex"` checks it).
+- Keep their words: "everyone" is all (split long lists over messages, never cap them); a refusal names the wrong
+  input (the month, not the day); a message matching several rules lists every one.
 - Each event runs alone in a fresh sandbox: keep state in `ctx.sql` or `ctx.kv`, not memory. A handler gets 2 s of CPU
   and 30 s in all; `ctx.ai` throws 5 s before the end: catch it and reply.
 
