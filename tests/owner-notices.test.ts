@@ -557,8 +557,8 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
   if (process.env.NOTICE_TEXT) console.log(news);
   const lines = news!.split("\n");
   assert.deepEqual(lines.slice(2, -1), [
-    `- @${old.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`,
-    `- @${lonely.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line and call request_install (its card adds it in one click).`,
+    `- @${old.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`,
+    `- @${lonely.name}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`,
   ]);
   assert.equal(await appNews(db, USERS.ana.id, publicUrl), null);
   assert.match((await appNews(db, USERS.bo.id, publicUrl))!, new RegExp(`- @${outside.name}: live, but its app, ${own.appName}, isn't in Camel HQ, the server of its channels, so it answers nobody there\\. Tell them in one line, with its page, where Add to server adds the app in one click: ${publicUrl}/bots/${outside.bot}`));
