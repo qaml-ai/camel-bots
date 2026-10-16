@@ -1,5 +1,5 @@
 import type pg from "pg";
-import type { GuildRole, Snowflake } from "../types.ts";
+import type { ChannelInfo, GuildRole, Snowflake } from "../types.ts";
 
 /**
  * What a bot made of the test server in its earlier previews (#225), kept per test data generation in
@@ -12,8 +12,11 @@ import type { GuildRole, Snowflake } from "../types.ts";
 /** Rows kept per bot and generation: a bot that makes a role each run stops being remembered past this. */
 export const PREVIEW_SERVER_LIMIT = 500;
 
-/** A channel or thread the bot made: what notes call it (`#tickets`, `thread “Ticket 1”`), and whether it's a channel. */
-export interface MadeChannel { id: Snowflake; label: string; channel: boolean }
+/**
+ * A channel or thread the bot made: what notes call it (`#tickets`, `thread “Ticket 1”`), whether it's a channel, and
+ * what kind (getChannel's type; kept since 2026-10-16, a text channel or a thread before).
+ */
+export interface MadeChannel { id: Snowflake; label: string; channel: boolean; type?: ChannelInfo["type"] }
 
 export interface PreviewServerState {
   roles: GuildRole[];
@@ -47,7 +50,7 @@ export class PreviewServer {
       const [user, role] = String(row.id).split(":");
       if (user && role && there.has(role)) (members[user] ??= []).push(role);
     }
-    const channels = rows.filter(row => row.kind === "channel").map(row => ({ id: row.id, label: String(row.value.label), channel: row.value.channel === true }));
+    const channels = rows.filter(row => row.kind === "channel").map(row => ({ id: row.id, label: String(row.value.label), channel: row.value.channel === true, ...(row.value.type ? { type: row.value.type } : {}) }));
     return { roles, channels, members };
   }
 
@@ -61,7 +64,7 @@ export class PreviewServer {
     return {
       role: ({ id, ...role }) => put("role", id, role),
       roleGone: id => gone("role", id),
-      channel: ({ id, label, channel }) => put("channel", id, { label, channel }),
+      channel: ({ id, label, channel, type }) => put("channel", id, { label, channel, ...(type ? { type } : {}) }),
       channelGone: id => gone("channel", id),
       member: (user, role, has) => has ? put("member", `${user}:${role}`, {}) : gone("member", `${user}:${role}`),
     };

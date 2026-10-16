@@ -301,3 +301,38 @@ test("a preview's host starts from what earlier runs made (#225) and records wha
   assert.deepEqual((await third.fetchMember(event.guild!, "200000000000000101")).roles, [PREVIEW_ROLES[0]!.id], "a deleted role is no one's");
   assert.deepEqual([state.roles, state.channels.map(c => c.label)], [[], ["thread “Ticket 1”"]]);
 });
+
+test("getChannel: the test server's channels as they are (voice ones too), the ones made here, and no invented ones", async () => {
+  const LOUNGE = "100000000000000003";
+  const voiceLabels = { ...labels, [LOUNGE]: "voice channel Lounge" };
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true }, labels: voiceLabels });
+  assert.deepEqual(await host.getChannel(LOUNGE), {
+    id: LOUNGE, guild: "100000000000000000", name: "Lounge", type: "voice", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [],
+  });
+  assert.equal((await host.getChannel(GENERAL)).name, "general");
+  const stage = await host.createChannel({ name: "Stage", type: "stage" });
+  const thread = await host.createThread(TRY, { name: "ticket-1" });
+  assert.deepEqual([await host.getChannel(stage.id), await host.getChannel(thread.id)].map(({ name, type }) => ({ name, type })), [
+    { name: "Stage", type: "stage" }, { name: "ticket-1", type: "thread" },
+  ]);
+  // An id that is no channel here (a person's, or made up) is refused as live refuses it.
+  await assert.rejects(host.getChannel("200000000000000101"), refused(/that channel doesn't exist/));
+  await assert.rejects(host.getChannel("100000000000000999"), refused(/that channel doesn't exist/));
+  // A real channel the live bot is added to: a stand-in, with a warning.
+  const warnings: string[] = [];
+  const live = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, live: async channel => channel === "200000000000000202", warn: message => { warnings.push(message); } });
+  assert.equal((await live.getChannel("200000000000000202")).type, "text");
+  assert.match(warnings[0]!, /a real channel the live bot is added to/);
+  await assert.rejects(live.getChannel("200000000000000203"), refused(/that channel doesn't exist/));
+});
+
+test("getChannel: a channel made in an earlier run keeps its kind", async () => {
+  const writes: unknown[] = [];
+  const sink: PreviewServerWrites = { role: async () => {}, roleGone: async () => {}, channel: async channel => { writes.push(channel); }, channelGone: async () => {}, member: async () => {} };
+  const first = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, server: { state: { roles: [], channels: [], members: {} }, writes: sink } });
+  const made = await first.createChannel({ name: "Hangout", type: "voice" });
+  assert.deepEqual(writes, [{ id: made.id, label: "Hangout", channel: true, type: "voice" }]);
+  const state: PreviewServerState = { roles: [], channels: writes as PreviewServerState["channels"], members: {} };
+  const later = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, server: { state, writes: sink } });
+  assert.deepEqual((({ name, type }) => ({ name, type }))(await later.getChannel(made.id)), { name: "Hangout", type: "voice" });
+});

@@ -94,6 +94,8 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly sent: ((messageId: Snowflake) => Promise<boolean>) | null;
   /** The channels and roles the bot made: in this event, or an earlier run of its test data (`server`). */
   private readonly made = new Set<Snowflake>();
+  /** What kind of channel each one it made is (a text channel when not said), for getChannel. */
+  private readonly types = new Map<Snowflake, ChannelInfo["type"]>();
   /** The roles it made, for listRoles. */
   private readonly roles: GuildRole[] = [];
   /** The roles it gave people (by person), for fetchMember and listMembers. */
@@ -123,6 +125,7 @@ export class RecordingDiscordHost implements DiscordHost {
     for (const channel of state?.channels ?? []) {
       this.labels.set(channel.id, channel.label);
       if (channel.channel) this.made.add(channel.id);
+      this.types.set(channel.id, channel.type ?? (channel.channel ? "text" : "thread"));
     }
     for (const role of state?.roles ?? []) {
       this.labels.set(role.id, `role ${role.name}`);
@@ -324,6 +327,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const opts = checkThreadOptions(options);
     const id = fakeId();
     this.labels.set(id, `thread “${opts.name}”`);
+    this.types.set(id, "thread");
     this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.peopleIn(opts.members)}`, { id, channel: parent, name: this.place(id) });
     await this.remember(writes => writes.channel({ id, label: this.place(id), channel: false }));
     return { id };
@@ -339,7 +343,8 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Made a ${opts.private ? "private" : "public"} ${what} ${label}${this.peopleIn(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id, name: label });
     this.labels.set(id, label);
     this.made.add(id);
-    await this.remember(writes => writes.channel({ id, label, channel: true }));
+    this.types.set(id, opts.type);
+    await this.remember(writes => writes.channel({ id, label, channel: true, type: opts.type }));
     return { id };
   }
 
@@ -421,13 +426,35 @@ export class RecordingDiscordHost implements DiscordHost {
     return where;
   }
 
-  /** The test channel's settings (or a channel made here): a text channel, nothing set. */
+  /** What kind of channel a test server's id is (its text and voice channels, and the ones made here), or null: none. */
+  private channelType(id: Snowflake): ChannelInfo["type"] | null {
+    const made = this.types.get(id);
+    if (made) return made;
+    const label = this.labels.get(id);
+    return label?.startsWith("#") ? "text" : label?.startsWith("voice channel ") ? "voice" : null;
+  }
+
+  /**
+   * A test server's channel (#try, #general, the voice channels Lounge and Games, or one made here) with nothing set.
+   * Any other id is no channel here: refused as live refuses one the bot can't see, but a real channel the live bot is
+   * added to, which the preview can't read, comes back as a stand-in text channel with a warning.
+   */
   async getChannel(channel: Snowflake): Promise<ChannelInfo> {
     requireCapability(this.manifest, ["channels", "manageChannels"], "getChannel");
     const id = snowflake(channel, "channel");
-    const label = this.labels.get(id);
+    const label = this.labels.get(id) ?? "";
+    let type = this.channelType(id);
+    if (!type) {
+      if (!this.live || !(await this.live(id).catch(() => false))) {
+        throw new HostError(`that channel doesn't exist: ${id} isn't a channel of the test server (#try, #general, voice channels Lounge and Games, or one the bot made)`);
+      }
+      this.warn(`getChannel(${id}): a real channel the live bot is added to; a preview can't read it, so this is a stand-in text channel`);
+      type = "text";
+    }
+    const name = label.startsWith("#") ? label.slice(1) : label.startsWith("voice channel ") ? label.slice("voice channel ".length)
+      : label.startsWith("thread “") ? label.slice("thread “".length, -1) : label || "channel";
     return {
-      id, guild: this.event.guild ?? "100000000000000000", name: label?.startsWith("#") ? label.slice(1) : "channel", type: "text", topic: null, category: null,
+      id, guild: this.event.guild ?? "100000000000000000", name, type, topic: null, category: null,
       slowmode: 0, nsfw: false, position: 0, overwrites: [],
     };
   }
@@ -467,7 +494,9 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(`Copied ${this.place(where)} as #${name}, with its settings and permissions (not its messages)${this.why(opts)}`, { id, channel: where, name: `#${name}` });
     this.labels.set(id, `#${name}`);
     this.made.add(id);
-    await this.remember(writes => writes.channel({ id, label: `#${name}`, channel: true }));
+    const type = this.channelType(where) ?? "text";
+    this.types.set(id, type);
+    await this.remember(writes => writes.channel({ id, label: `#${name}`, channel: true, type }));
     return { id };
   }
 
