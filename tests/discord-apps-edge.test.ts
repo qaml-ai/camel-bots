@@ -119,6 +119,38 @@ test("commands Discord keeps in another shape than sent are overwritten once, no
   }
 });
 
+test("Discord dropping emoji variation selectors and answering file types in any order isn't a change", async () => {
+  const app = fakes.add();
+  const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
+  const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
+  // As Discord does: "🖍️" kept as "🖍", and an attachment's file types in another order at every answer.
+  const handler = rest.handler;
+  let turn = 0;
+  rest.handler = async req => {
+    const answer = await handler(req);
+    if (req.path !== `/applications/${app.id}/commands`) return answer;
+    for (const command of app.commands) {
+      command.description = command.description.replaceAll("\uFE0F", "");
+      for (const option of command.options ?? []) {
+        for (const choice of option.choices ?? []) choice.name = choice.name.replaceAll("\uFE0F", "");
+        if (option.file_types) option.file_types = [...option.file_types.slice(++turn % option.file_types.length), ...option.file_types.slice(0, turn % option.file_types.length)];
+      }
+    }
+    return { body: app.commands };
+  };
+  try {
+    const manifest = { commands: [
+      { name: "draw", description: "🖍️ Draw", options: [{ name: "style", description: "Look", type: "string" as const, choices: [{ name: "🖥️ Screen", value: "screen" }] }] },
+      { name: "load", description: "Load a schematic", options: [{ name: "file", description: "The file", type: "attachment" as const, fileTypes: [".lite", ".litematic", ".schematic"] }] },
+    ] };
+    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest, new Map()), { changed: true, entryPoint: null });
+    for (let check = 0; check < 3; check++) assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest, new Map()), { changed: false, entryPoint: null });
+    assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
+  } finally {
+    rest.handler = handler;
+  }
+});
+
 /**
  * Discord's documented rules for a bulk overwrite of global chat-input commands (Application Commands: "Registering a
  * Command", the limits and the name regex), as a dry run: every problem it would refuse the whole overwrite for.

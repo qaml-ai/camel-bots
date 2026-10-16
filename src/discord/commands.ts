@@ -492,22 +492,32 @@ export function readTopLevel(name: string | undefined, options: Array<{ name: st
   return { name, options: values };
 }
 
-/** The fields that matter for a diff, in a stable shape, so Discord's defaults and extra fields don't look like changes. */
+/**
+ * Text as Discord keeps it: without emoji variation selectors (U+FE0F), which it drops from names and descriptions
+ * ("🖍️" comes back "🖍").
+ */
+const unvaried = <T,>(text: T): T => (typeof text === "string" ? text.replaceAll("\uFE0F", "") as T : text);
+
+/**
+ * The fields that matter for a diff, in a stable shape, so Discord's defaults, extra fields and rewrites don't look
+ * like changes: emoji variation selectors dropped, and an attachment's file types as a set (Discord answers them in an
+ * order of its own, not the same each time). Without these, an app's commands were overwritten at every check.
+ */
 export function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[]; default_member_permissions?: string | null }): string {
   const options = (os: RawCommandOptionDef[] | undefined): unknown =>
     os?.length
       ? os.map((o) => ({
           type: o.type,
           name: o.name,
-          description: o.description,
+          description: unvaried(o.description),
           required: o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP ? undefined : !!o.required,
-          choices: o.choices?.length ? o.choices.map((c) => ({ name: c.name, value: c.value })) : undefined,
+          choices: o.choices?.length ? o.choices.map((c) => ({ name: unvaried(c.name), value: unvaried(c.value) })) : undefined,
           autocomplete: o.autocomplete || undefined,
-          file_types: o.file_types?.length ? o.file_types : undefined,
+          file_types: o.file_types?.length ? [...o.file_types].sort() : undefined,
           options: options(o.options),
         }))
       : undefined;
-  return JSON.stringify({ name: def.name, description: def.description, options: options(def.options), permissions: def.default_member_permissions ?? null });
+  return JSON.stringify({ name: def.name, description: unvaried(def.description), options: options(def.options), permissions: def.default_member_permissions ?? null });
 }
 
 export interface SyncResult {
