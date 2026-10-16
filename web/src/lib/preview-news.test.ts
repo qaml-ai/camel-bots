@@ -45,3 +45,20 @@ it("takes the files a message attached off its end, as the server names them to 
   // The person's own words that look like a block, but aren't one, stay.
   expect(splitPreviewNews("<attached>\nnot json\n</attached>")).toMatchObject({ text: "<attached>\nnot json\n</attached>", files: [] });
 });
+
+it("hides the blocks for camel-builder alone (problems with the person's bots, saved code not live), in the server's order", () => {
+  // As src/api/builder.ts `lead` puts them: the team's, then app news, then the test channel's, then what isn't live.
+  const team = teamMessageBlock({ id: "tm_c3", text: "Hello from the team.", report: null });
+  const apps = "<app-news>\ncamel bots found these problems with the person's bots. …\n- @nugget: published, but in no channel, so it answers nobody. …\n</app-news>";
+  const unpublished = "<unpublished>\nSaved code not live yet …:\n- @nugget (b994232c8b6635fdf): version 3 is live; the saved code has changes since.\nIf the person asks to publish …\n</unpublished>";
+  expect(splitPreviewNews(`${team}\n\n${apps}\n\n<preview-news>\nnews\n</preview-news>\n\n${unpublished}\n\n@pip Build a ticket bot`)).toEqual({
+    team: [{ id: "tm_c3", text: "Hello from the team.", report: null }],
+    news: "news",
+    text: "@pip Build a ticket bot",
+    files: [],
+  });
+  expect(splitPreviewNews(`${apps}\n\n${unpublished}\n\n@pip Build a ticket bot`)).toEqual({ team: [], news: null, text: "@pip Build a ticket bot", files: [] });
+  expect(splitPreviewNews(`${unpublished}\n\npublish it`).text).toBe("publish it");
+  // Only at the front: the same words later in a message are the person's.
+  expect(splitPreviewNews(`hi\n\n${apps}`).text).toBe(`hi\n\n${apps}`);
+});
