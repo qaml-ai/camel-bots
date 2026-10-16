@@ -154,6 +154,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+| `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `END_USER_CREDITS` | `off` | camelRun's end-user credits keep the bots' and camel-builder's daily budgets ("End-user credits" below); `off` is the rollback |
 | `END_USER_CREDITS_OWNERS` | unset | With `END_USER_CREDITS=on`, only these owners (user ids, or `team`) first: a staged rollout ([staged-rollouts.md](staged-rollouts.md)) |
 | `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |

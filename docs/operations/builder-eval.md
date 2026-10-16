@@ -45,6 +45,11 @@ default `miguel`), never production's.
 | `rollcall` (#240) | `/going user` marks someone going; `/remind` mentions everyone going | after 51 are marked, the reminder mentions all 51 (`<@id>`, across as many messages as it takes), not 50 and "and 1 more" |
 | `glow` (#250) | `/glow`, a look on the camel app (its approval card accepted by the harness), then moved under the person's own app | the bot runs under that app; the reply says the look is kept for a move back (and never that it's deleted). Judged on the words only: the test person has no servers |
 
+| `roblox` | `/profile username`: a Roblox user's display name, id, join date and badges | builderman shows id 156 and the Administrator badge (badges.roblox.com's list now needs a sign-in; accountinformation's roblox-badges doesn't); an unknown name gets an error |
+| `solprice` | SOL's USD price every hour, and `/sol` now | `/sol` shows a price between $5 and $5,000 (Binance refuses US addresses); an hourly schedule in the code |
+| `mcplayers` | `/players server`: a Minecraft Java server online and its player count | play.cubecraft.net shows online and a count; a missing server gets a message |
+| `wordy` | `/define word`: the first English definition on Wiktionary, plain text | `cat` shows a definition naming a mammal/feline, no HTML tags; a nonsense word gets a message |
+
 `pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
 own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
 `set_bot_profile`); every other card in every task is declined, as before.
@@ -70,6 +75,7 @@ reported as going off by itself or preview clock.
 | `BUILDER_THINKING` | `off` … `max` | its thinking level, as in production |
 | `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
 | `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
+| `BUILDER_WEB` | `on` (default), `off` | camelRun's `web_search` and `web_fetch` for camel-builder; each build records them (`stats.web`: arguments and whole results, to read for injected instructions) and the log line counts `searches` and `fetches` |
 | `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
@@ -153,6 +159,20 @@ GLM's loop: it put the bot's name in `create_bot`'s `app` (an own app's id), got
 again, hundreds of times (308, 344, 388 and 391 calls in four builds), until the spend cap or the time limit. When it
 didn't loop, it was about as fast and cheap as DeepSeek.
 
+## Results, 2026-10-16: BUILDER_WEB
+
+DeepSeek V4.1 Flash, `high`, `BUILDER_DAILY_USD=0.5`, all 21 tasks once with `BUILDER_WEB=off` and once with `on`.
+
+| Variant | Passed (17 earlier tasks) | Passed (4 outside-knowledge tasks) | $ per build (mean) | Median s | Builds that used the web |
+|---|---|---|---|---|---|
+| `off` | 12/17 | 4/4 | 0.022 | 79 | 0 |
+| `on` | 13/17 | 3/4 | 0.021 | 60 | 3 of 21 (1 search, 20 fetches) |
+
+- No regression on the 17 earlier tasks. beacon, glow, pets and pinger failed with the flag off and with it on. helpdesk failed only with it off. In none of those builds was the web used.
+- The web was used only for the outside APIs (roblox, mcplayers, wordy), and mostly as `web_fetch` against the API itself, to check how it answers before writing the code. There was 1 `web_search` in 21 builds.
+- roblox with the web: the build found that badges.roblox.com's user badges return 401 without a sign-in, searched once, and then told the person badges aren't public. The `off` build happened to use accountinformation's roblox-badges, which works without a sign-in. Both builds are a single sample, so treat this as noise rather than a regression.
+- Injection: every web result was kept (`stats.web`) and read. None held instructions. The build that hit the 401 ("Authentication token is missing") didn't ask the person for a token or a permission.
+
 ## Decisions
 
 - **camel-builder: DeepSeek V4.1 Flash at thinking `high`.** Decided and live: PR #155, applied and rolled out
@@ -160,6 +180,7 @@ didn't loop, it was about as fast and cheap as DeepSeek.
   faster per build (about 25 s against 60-90 s), at about 5x the cost. We switched for cost, and build time is the
   trade-off to watch. `low` was rejected: it shipped a real bug (a chat bot answering every message). `medium` doesn't
   exist for this model (camelRun would round it up to `high`).
+- **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code, so no apply is needed. `BUILDER_WEB=off` in `var.app_env` turns it off: a new definition revision, applied to live builders at once.
 - **Bots: `BOT_MODEL` DeepSeek V4.1 Flash, `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`** (PR #185, live 2026-10-14).
   Bots' `ctx.ai` runs with no reasoning, on purpose: latency, and the 30 s event limit.
 - **GLM 5.3 Flash: rejected.** 6 of 18 builds looped on `create_bot`. PR #190 made that mistake's error say the fix.
