@@ -44,6 +44,17 @@ export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
+/** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
+const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
+if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
+/** The full prompt, with or without its web line. */
+export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+/** BUILDER_WEB as a switch: off (the default) unless `on`; an error for anything else. */
+export function builderWeb(value: string | undefined): boolean {
+  if (value === "on") return true;
+  if (!value || value === "off") return false;
+  throw new Error(`BUILDER_WEB is on or off: not "${value}"`);
+}
 
 /** The thinking levels BUILDER_THINKING takes: camelRun's (a model's catalog entry says which of them it has). */
 export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -99,6 +110,11 @@ export interface BuilderConfig {
    * line. Then their agent has no spend limit of its own, and `admit` only reads the day.
    */
   credits?: EndUserCredits;
+  /**
+   * BUILDER_WEB: camelRun's web_search and web_fetch (through its outbound guard: public https only), for outside APIs
+   * and facts. Off unless true.
+   */
+  web?: boolean;
 }
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
@@ -521,15 +537,17 @@ export class Builder {
   }
 
   private async upsertDefinition(): Promise<{ id: string; revision: number }> {
+    const web = this.config.web === true;
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS,
+      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
       // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
-      builtins: ["ask_user"],
+      // web_search and web_fetch look up outside APIs and facts; they only read, and what they read is data.
+      builtins: web ? ["ask_user", "web_search", "web_fetch"] : ["ask_user"],
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },

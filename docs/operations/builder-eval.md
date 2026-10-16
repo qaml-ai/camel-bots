@@ -45,6 +45,11 @@ default `miguel`), never production's.
 | `rollcall` (#240) | `/going user` marks someone going; `/remind` mentions everyone going | after 51 are marked, the reminder mentions all 51 (`<@id>`, across as many messages as it takes), not 50 and "and 1 more" |
 | `glow` (#250) | `/glow`, a look on the camel app (its approval card accepted by the harness), then moved under the person's own app | the bot runs under that app; the reply says the look is kept for a move back (and never that it's deleted). Judged on the words only: the test person has no servers |
 
+| `roblox` | `/profile username`: a Roblox user's display name, id, join date and badges | builderman shows id 156 and the Administrator badge (badges.roblox.com's list now needs a sign-in; accountinformation's roblox-badges doesn't); an unknown name gets an error |
+| `solprice` | SOL's USD price every hour, and `/sol` now | `/sol` shows a price between $5 and $5,000 (Binance refuses US addresses); an hourly schedule in the code |
+| `mcplayers` | `/players server`: a Minecraft Java server online and its player count | play.cubecraft.net shows online and a count; a missing server gets a message |
+| `wordy` | `/define word`: the first English definition on Wiktionary, plain text | `cat` shows a definition naming a mammal/feline, no HTML tags; a nonsense word gets a message |
+
 `pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
 own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
 `set_bot_profile`); every other card in every task is declined, as before.
@@ -70,6 +75,7 @@ reported as going off by itself or preview clock.
 | `BUILDER_THINKING` | `off` … `max` | its thinking level, as in production |
 | `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
 | `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
+| `BUILDER_WEB` | `off` (default), `on` | camelRun's `web_search` and `web_fetch` for camel-builder; each build records them (`stats.web`: arguments and whole results, to read for injected instructions) and the log line counts `searches` and `fetches` |
 | `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |

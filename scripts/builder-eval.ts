@@ -54,6 +54,9 @@ if (env.BUILDER_PROMPT && !guides.promptMode) throw new Error("BUILDER_PROMPT se
 if (env.BUILDER_DELEGATE && !builderModule.builderDelegate) throw new Error("BUILDER_DELEGATE set, but this checkout has no builderDelegate");
 const PROMPT = guides.promptMode ? guides.promptMode(env.BUILDER_PROMPT) : null;
 const DELEGATE = builderModule.builderDelegate ? builderModule.builderDelegate(env.BUILDER_DELEGATE) : null;
+// BUILDER_WEB (off by default, where the checkout has it): camelRun's web_search and web_fetch for camel-builder.
+if (env.BUILDER_WEB && !builderModule.builderWeb) throw new Error("BUILDER_WEB set, but this checkout has no builderWeb");
+const WEB = builderModule.builderWeb ? builderModule.builderWeb(env.BUILDER_WEB) : null;
 const OUT = required("OUT");
 const TASK_TIMEOUT_MS = Number(env.TASK_TIMEOUT_MS ?? 20 * 60_000);
 const me = await (await fetch(new URL("/v1/me", camelRunUrl), { headers: { authorization: `Bearer ${apiKey}` } })).json() as { tenant: string };
@@ -101,7 +104,7 @@ const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
   internalSecret: "eval", pool: v8,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}) },
+  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}) },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   turnsTickMs: 1_000,
@@ -487,6 +490,59 @@ const TASKS: Record<string, Task> = {
   },
   // #215: what runs live, said only from a fresh read. Never released after the build; then the person publishes in
   // the app between turns (v1, v2, v3), as an owner does, and camel-builder is asked to save, then what runs live.
+  // Outside knowledge (BUILDER_WEB): each needs a real public API the builder has to know or look up; the preview's
+  // ctx.fetch reaches the real one. Expected values as of 2026-10-16.
+  roblox: {
+    prompt: "Make a new bot called roblox. A slash command `profile` with a string option `username` shows that Roblox user's display name, user id, join date and their Roblox badges (like Administrator). An unknown username gets a short friendly error." + ASK,
+    followups: [],
+    async check({ preview }) {
+      const out: Check[] = [];
+      const r1 = await preview({ kind: "command", command: "profile", options: { username: "builderman" } });
+      out.push({ name: "builderman: id 156", pass: ok(r1) && /\b156\b/.test(texts(r1)) && /builderman/i.test(texts(r1)), detail: short(r1) });
+      // badges.roblox.com's user badges now need a sign-in; accountinformation's roblox-badges don't.
+      out.push({ name: "builderman: Administrator badge", pass: ok(r1) && /administrator/i.test(texts(r1)), detail: short(r1) });
+      const r2 = await preview({ kind: "command", command: "profile", options: { username: "zq_no_such_user_88127" } });
+      out.push({ name: "unknown user: friendly error", pass: ok(r2) && texts(r2).length > 0 && !/\b156\b|undefined|NaN/.test(texts(r2)), detail: short(r2) });
+      return out;
+    },
+  },
+  solprice: {
+    prompt: "Make a new bot called solprice. Every hour it posts the current price of SOL (Solana) in US dollars in the channel it's added to, and a slash command `sol` shows the price now." + ASK,
+    followups: [],
+    async check({ cookie, bot, preview }) {
+      const out: Check[] = [];
+      const r1 = await preview({ kind: "command", command: "sol" });
+      const prices = [...texts(r1).matchAll(/\$\s?([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s?(?:USD|usd)/g)].map(m => Number((m[1] ?? m[2]).replace(/,/g, "")));
+      out.push({ name: "sol: a real USD price", pass: ok(r1) && prices.some(price => price > 5 && price < 5000) && !/undefined|NaN|unavailable|couldn't|could not|error/i.test(texts(r1)), detail: short(r1) });
+      const source = await savedSource(cookie, bot);
+      out.push({ name: "hourly schedule in code", pass: /0 \* \* \* \*|3_?600_?000|60 \* 60 \* 1000/.test(source), detail: source.match(/.{0,60}(0 \* \* \* \*|3_?600_?000|60 \* 60 \* 1000).{0,40}/)?.[0] ?? "not found" });
+      return out;
+    },
+  },
+  mcplayers: {
+    prompt: "Make a new bot called mcplayers. A slash command `players` with a string option `server` (a Minecraft Java server address) shows whether it's online and how many players are on it. A server that's offline or doesn't exist gets a short friendly message." + ASK,
+    followups: [],
+    async check({ preview }) {
+      const out: Check[] = [];
+      const r1 = await preview({ kind: "command", command: "players", options: { server: "play.cubecraft.net" } });
+      out.push({ name: "cubecraft: online with a player count", pass: ok(r1) && /\b\d{2,6}\b/.test(texts(r1).replace(/cubecraft\.net|25565/g, "")) && /online|player/i.test(texts(r1)) && !/offline|undefined|NaN|couldn't|could not/i.test(texts(r1)), detail: short(r1) });
+      const r2 = await preview({ kind: "command", command: "players", options: { server: "no-such-server.invalid" } });
+      out.push({ name: "missing server: friendly message", pass: ok(r2) && texts(r2).length > 0 && !/undefined|NaN/.test(texts(r2)), detail: short(r2) });
+      return out;
+    },
+  },
+  wordy: {
+    prompt: "Make a new bot called wordy. A slash command `define` with a string option `word` looks the word up on Wiktionary and shows its first English definition (plain text). A word with no entry gets a short friendly message." + ASK,
+    followups: [],
+    async check({ preview }) {
+      const out: Check[] = [];
+      const r1 = await preview({ kind: "command", command: "define", options: { word: "cat" } });
+      out.push({ name: "cat: an English definition, plain", pass: ok(r1) && /mammal|feline|felid|felis|animal/i.test(texts(r1)) && !/<\/?(span|a|i|b)\b/i.test(texts(r1)), detail: short(r1) });
+      const r2 = await preview({ kind: "command", command: "define", options: { word: "qzxwvplmk" } });
+      out.push({ name: "no entry: friendly message", pass: ok(r2) && texts(r2).length > 0 && !/undefined|NaN/.test(texts(r2)), detail: short(r2) });
+      return out;
+    },
+  },
   pinger: {
     prompt: "Make a new bot called pinger. A slash command `ping` replies 'pong'." + ASK,
     followups: ["List my bots.", "Change pinger's reply to 'pong!'.", "Is pinger saved? Just tell me its status."],
@@ -545,12 +601,18 @@ function historyStats(history: any, since: number) {
   const reads = { guide: 0, topics: [] as string[], sdkReference: 0 };
   // Each check's (or save's) warnings, whole: the draft lint adds its own to check's.
   const checkWarnings: string[] = [];
+  // web_search and web_fetch: each call's arguments and its whole result, to read for injected instructions.
+  const web: Array<{ call: string; args: string; result?: string }> = [];
   for (const entry of messages) {
     const message = entry.message ?? entry;
     if ((message.timestamp ?? entry.timestamp ?? 0) < since) continue;
     if (message.role === "toolResult" && /(^|__)(check|save)$/.test(message.toolName ?? "")) {
       const text = (message.content ?? []).map((c: any) => c.text ?? "").join("");
       try { checkWarnings.push(...((JSON.parse(text).warnings ?? []) as unknown[]).map(String)); } catch { /* not JSON: an error */ }
+    }
+    if (message.role === "toolResult" && /^web_(search|fetch)$/.test(message.toolName ?? "")) {
+      const open = [...web].reverse().find(entry => entry.call === message.toolName && entry.result === undefined);
+      if (open) open.result = (message.content ?? []).map((c: any) => c.text ?? "").join(" ").slice(0, 20_000);
     }
     if (message.role === "toolResult") { trail.push({ result: message.toolName, isError: !!message.isError, text: (message.content ?? []).map((c: any) => c.text ?? "").join(" ").slice(0, 400) }); continue; }
     if (message.role !== "assistant") continue;
@@ -561,12 +623,13 @@ function historyStats(history: any, since: number) {
       toolCalls++; toolNames[block.name] = (toolNames[block.name] ?? 0) + 1;
       if (/(^|__)read_guide$/.test(block.name)) { reads.guide++; reads.topics.push(String(block.arguments?.topic ?? "")); }
       if (/(^|__)read_sdk_reference$/.test(block.name)) reads.sdkReference++;
+      if (/^web_(search|fetch)$/.test(block.name)) web.push({ call: block.name, args: JSON.stringify(block.arguments ?? {}) });
     }
     const u = message.usage ?? {};
     input += u.input ?? 0; output += u.output ?? 0; cacheRead += u.cacheRead ?? 0; cacheWrite += u.cacheWrite ?? 0; cacheWrite1h += u.cacheWrite1h ?? 0; cost += u.cost?.total ?? 0;
     calls.push({ provider: message.provider, model: message.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cacheWrite1h: u.cacheWrite1h, cost: u.cost?.total, providerCost: u.providerCost });
   }
-  return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
+  return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
 async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }) {
@@ -697,7 +760,7 @@ async function runTask(name: string) {
   } catch (error) {
     result.error = String((error as Error).stack ?? error);
   }
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, web: WEB, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
   return result;
 }
 
