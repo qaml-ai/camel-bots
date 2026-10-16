@@ -47,10 +47,10 @@ export const MANAGE_LIMITS = Object.freeze({
   /** Channels a bot has made and not deleted, per server (a ticket bot's open tickets; Discord's own cap is 500). */
   liveChannels: 200,
   /**
-   * Threads, channels and roles a bot makes per `createsWindowMs` (30 a minute), on top of its Discord actions' rate. A
-   * create past it waits for room while the event has time (a server's setup of 20 channels in one handler), else throws.
+   * Threads, channels and roles a bot makes per `createsWindowMs` (100 per 20 s), on top of its Discord actions' rate. A
+   * create past it waits for room while the event has time (a server's setup in one handler), else throws.
    */
-  createsPerWindow: 10,
+  createsPerWindow: 100,
   createsWindowMs: 20_000,
   fetch: { default: 50, max: 100 },
   /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
@@ -521,3 +521,4 @@ export function fetchedMessage(raw: RawMessage & { timestamp?: string; edited_ti
 
 /** Discord's channel names: lowercase, without spaces (as it makes them): to match a channel's name to the one asked for. */
 export const channelName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, "-");
+

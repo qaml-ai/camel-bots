@@ -38,7 +38,7 @@ export class SendLimiter {
   readonly #more: string;
 
   /** `more`: what the refusal adds (how to go on). */
-  constructor({ limit = 20, windowMs = 10_000, what = "Discord actions", more = "" } = {}) {
+  constructor({ limit = 200, windowMs = 10_000, what = "Discord actions", more = "" } = {}) {
     this.#limit = limit;
     this.#windowMs = windowMs;
     this.#what = what;
@@ -201,7 +201,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#limiter = options.limiter;
     this.#event = options.event;
     this.#bot = options.event.bot;
-    this.#maxActions = options.maxActionsPerEvent ?? 20;
+    this.#maxActions = options.maxActionsPerEvent ?? 200;
     this.#threads = options.threads ?? null;
     this.#capabilities = options.capabilities ?? {};
     this.#modals = options.modals && new Set(options.modals);
@@ -1452,3 +1452,4 @@ export class DiscordBotHost implements DiscordHost {
     else await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, body: { content: "Something went wrong running this command.", allowed_mentions: { parse: [] } } }));
   }
 }
+

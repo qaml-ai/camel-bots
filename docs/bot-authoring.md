@@ -51,8 +51,11 @@ in the bot's channel (`createThread`; one asked for in a thread is made in its c
 `fetchMessages` reads only the bot's channels.
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
-- 200 live channels per server (50 per category), 10 creates per 20 s (more: from `ctx.schedule.at`). A retried create
-  returns the same: store its id.
+- 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
+  further cap of 100 per 20 s per bot. Discord's own rate limits still apply; creates wait only while the event has
+  time left. For larger setups, continue from `ctx.schedule.at`. A retried create returns the same: store its id.
+- 200 live channels the bot made per server (50 per category). This resource cap is separate from the action rates.
+  Role creates also count toward the moderation rate below.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
 
 ## Moderation, roles, reactions and members
@@ -72,3 +75,4 @@ manages (Server Settings > Roles). What acts on members checks who used it (`req
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews make and change nothing in Discord (the test channel says what they would do); `listRoles` gives sample
   roles, `fetchMessages` the test channel.
+
