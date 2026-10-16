@@ -391,7 +391,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (!accepting && (path === "/internal/events" || path === "/internal/preview")) return new Response("draining", { status: 503 });
     if (path === "/internal/events") return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
     if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
-    if (path === "/internal/preview-query") return json(await dispatcher.previewQuery({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
+    if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
