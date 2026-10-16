@@ -91,9 +91,13 @@ Speak), so it can be a voice assistant. It plays no music or sound files.
 - `speech` events: `event.text`, `event.user` (`name` "" when Discord didn't say), `event.seconds`, `event.language`,
   `event.channel` (the voice channel). Other bots' speech never arrives. Answer what is meant for the bot (its name,
   a wake word), not every line; keep a running transcript in `ctx.sql` when it summarizes or takes notes.
-- `ctx.voice.say(text, { interrupt? })` speaks after what it is saying (now with `interrupt: true`); `ctx.voice.stop()`
-  stops. It returns once queued. Say short, spoken sentences (no markdown, links or lists); `ctx.reply` the same text
-  for people reading the chat. Answer only what is meant for the bot, or it talks over everyone.
+- With `speak: true`, reply as usual: `ctx.reply` to a speech event is said aloud and written in the voice chat
+  (`voiceReplies`: `"both"` by default, `"speak"` or `"text"`), and so is an agent's answer streamed as the reply.
+  Only the words are said (no markdown, links or code; mentions as names; an embed's title and description), and only
+  the first sentences, about 400 characters: write short spoken answers. Answer only what names the bot (its name, a
+  wake word), or it talks over everyone.
+- `ctx.voice.say(text, { interrupt? })` speaks without writing: something unasked, or cutting itself off
+  (`interrupt: true`); `ctx.voice.stop()` stops it.
 - A text-to-speech bot in the call can read `ctx.reply`'s messages aloud; many skip other bots' messages until their
   settings allow it: tell the person.
 - Previews: kind `speech` with `content` (what was said; `as`: who). Nothing joins voice from the test channel, and
@@ -120,8 +124,7 @@ export default {
   async speech(event, ctx) {
     if (!/\bmochi\b/i.test(event.text)) return;
     const { text } = await ctx.ai({ system: "Answer in one or two short spoken sentences, no markdown.", prompt: `${event.user.name || "Someone"}: ${event.text}` });
-    await ctx.voice.say(text);
-    await ctx.reply(text);
+    await ctx.reply(text); // said aloud in the call, and written in its chat
   },
 } satisfies Bot;
 ```

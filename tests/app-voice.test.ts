@@ -301,10 +301,10 @@ export default {
   },
   async speech(event, ctx) {
     if (!event.text.startsWith("mochi")) return;
-    const answer = "you said " + event.text.slice(6);
-    try { await ctx.voice.say(answer, { interrupt: event.text.includes("now"), voice: "verse" }); }
-    catch (error) { return ctx.reply("no: " + error.message); }
-    await ctx.reply(answer);
+    const asked = event.text.slice(6);
+    // Cut itself off with say; otherwise reply as usual, which is spoken too.
+    if (asked.includes("now")) return ctx.voice.say("stopping " + asked, { interrupt: true, voice: "verse" });
+    await ctx.reply("**You said** " + asked + ", <@" + event.user.id + ">. See https://example.com/more for more.");
   },
 };`;
 
@@ -330,13 +330,14 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   assert.equal((await w.webhook(b, utterance("evt_1", "mochi what time is it"))).status, 204);
   assert.equal((await w.webhook(b, utterance("evt_2", "hello everyone"))).status, 204);
   assert.equal((await w.webhook(b, utterance("evt_3", "mochi stop now"))).status, 204);
+  // The reply is written as it is and spoken as words: no markdown or link, the mention as the person's name.
   await until(() => spoken().length === 2, 20_000);
-  assert.deepEqual(spoken().map(call => [call.path, call.body]), [
-    ["/v1/voice/sessions/vs_1/speak", { text: "you said what time is it", voice: "verse" }],
-    ["/v1/voice/sessions/vs_1/speak", { text: "you said stop now", voice: "verse", interrupt: true }],
+  assert.deepEqual(spoken().map(call => [call.path, call.body]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))), [
+    ["/v1/voice/sessions/vs_1/speak", { text: "stopping stop now", voice: "verse", interrupt: true }],
+    ["/v1/voice/sessions/vs_1/speak", { text: "You said what time is it, Ana. See for more." }],
   ]);
-  await until(() => rest.find("POST", `/channels/${VOICE}/messages`).length === 3, 20_000);
-  assert.deepEqual(rest.find("POST", `/channels/${VOICE}/messages`).slice(1).map(request => request.body.content), ["you said what time is it", "you said stop now"]);
+  await until(() => rest.find("POST", `/channels/${VOICE}/messages`).length === 2, 20_000);
+  assert.equal(rest.find("POST", `/channels/${VOICE}/messages`)[1]!.body.content, `**You said** what time is it, <@${USER.id}>. See https://example.com/more for more.`);
 
   // /hush stops it talking.
   assert.equal(await w.command("mochi", "hush"), "hushed");
@@ -363,12 +364,12 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // In a preview nothing is spoken: the test channel shows the words it would say aloud.
   const { script, manifest } = await bundleBot({ "bot.ts": TALKER }, "bot.ts", { pool: w.v8 });
-  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi now", seconds: 1, language: "en" };
+  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en" };
   const previewed = await a.dispatcher.preview({ bot: "mochi", store: "mochi--preview-0", script, manifest, event });
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
   assert.deepEqual(previewed.actions.map(action => action.type === "discord" ? action.note : `${action.type}: ${"message" in action ? action.message.content : ""}`), [
-    "🔊 Said aloud in voice channel Lounge (voice verse), cutting off what it was saying: “you said hi now” (a preview changes nothing in Discord)",
-    "reply: you said hi now",
+    `reply: **You said** hi, <@${USER.id}>. See https://example.com/more for more.`,
+    "🔊 Said aloud in voice channel Lounge: “You said hi, someone. See for more.” (a preview changes nothing in Discord)",
   ]);
   assert.equal(spoken().length, 2, "a preview speaks nothing");
 });

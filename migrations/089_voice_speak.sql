@@ -5,6 +5,10 @@
 
 alter table voice_calls add column speak boolean not null default false;
 
+-- bot_agent_turns.speak: an agent's answer to a speech event, to be spoken in the bot's call too when it ends (a bot
+-- with `speak`, its `voiceReplies` not `text`, the answer streamed as its reply).
+alter table bot_agent_turns add column speak boolean not null default false;
+
 create table voice_speech_costs (
   event_id text primary key,
   bot text not null,

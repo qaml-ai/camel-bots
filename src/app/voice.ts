@@ -203,6 +203,30 @@ export class VoiceCalls {
     return { stopped: true };
   }
 
+  /**
+   * What a spoken reply calls the people, channels and roles it mentions: their names in `guild` as the bot's app sees
+   * them (a name Discord doesn't give is left out, and spoken as "someone", "a channel", "a role").
+   */
+  async names(bot: string, guild: Snowflake | null, ids: { users: Snowflake[]; channels: Snowflake[]; roles: Snowflake[] }): Promise<Map<Snowflake, string>> {
+    const names = new Map<Snowflake, string>();
+    if (!guild || !ids.users.length && !ids.channels.length && !ids.roles.length) return names;
+    const rest = await this.#options.restOf(bot);
+    await Promise.all([
+      ...ids.users.slice(0, 10).map(async user => {
+        const member = await rest.get<RawMember & { user: RawUser }>(`/guilds/${guild}/members/${user}`).catch(() => null);
+        if (member?.user?.id === user) names.set(user, person(member.user, member, guild).name);
+      }),
+      ...ids.channels.slice(0, 10).map(async channel => {
+        const raw = await rest.get<{ name?: string; guild_id?: string }>(`/channels/${channel}`).catch(() => null);
+        if (raw?.name && raw.guild_id === guild) names.set(channel, raw.name);
+      }),
+      ...(ids.roles.length ? [rest.get<Array<{ id: string; name: string }>>(`/guilds/${guild}/roles`).then(roles => {
+        for (const role of roles) if (ids.roles.includes(role.id)) names.set(role.id, role.name);
+      }, () => {})] : []),
+    ]);
+    return names;
+  }
+
   /** The bot's live call in `guild`, or its only one. */
   async #botCall(bot: string, guild: Snowflake | null): Promise<Call> {
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");

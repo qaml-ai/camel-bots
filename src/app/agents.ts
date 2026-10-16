@@ -347,6 +347,8 @@ export class BotAgents {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
+    /** Also speak its answer in the bot's call when it ends (Turns' `speak`). */
+    speak?: boolean;
     /** With end-user credits: the bucket the turn spends from, and what to say when camelRun refuses it for that credit. */
     credit?: { bucket: string; used: string };
   }): Promise<string> {
@@ -361,11 +363,11 @@ export class BotAgents {
       const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running' and (preview is null) = $2", [bot, !preview]);
       if (rows[0].n >= limit) return true;
       await sql.query(`
-        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview)
-        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17)`,
+        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak)
+        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
           target ? JSON.stringify({ target, messages: [] }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
-          preview ? JSON.stringify(preview) : null]);
+          preview ? JSON.stringify(preview) : null, turn.speak === true]);
       return false;
     });
     if (busy) throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
@@ -452,9 +454,11 @@ export class BotAgents {
     await this.followModel(bot, manifest);
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
+    // Something said in voice, answered as the bot's reply (streamed): said aloud too, as its replies are (voiceReplies).
+    const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel;
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      ...(credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}),
+      ...(credits ? { credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) } } : {}), ...(speak ? { speak } : {}),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };

@@ -798,6 +798,11 @@ export interface BotManifest {
    */
   speak?: boolean;
   /**
+   * With `speak`: how `ctx.reply` answers a speech event (and an agent's streamed answer to one): spoken in the call and
+   * written in its chat (`both`, the default), spoken only (`speak`), or written only (`text`).
+   */
+  voiceReplies?: "both" | "speak" | "text";
+  /**
    * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers
    * are asked for View Audit Log, and the owner sees that when publishing and adding it.
    */

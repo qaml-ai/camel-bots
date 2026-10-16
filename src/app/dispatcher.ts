@@ -8,6 +8,7 @@ import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirector
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
+import { speakingReplies } from "./spoken.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
@@ -64,6 +65,7 @@ export interface DispatcherOptions {
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
+    names(bot: string, guild: string | null, ids: { users: string[]; channels: string[]; roles: string[] }): Promise<Map<string, string>>;
   };
 }
 
@@ -339,6 +341,14 @@ export class Dispatcher {
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
+    // A bot that talks answers what was said aloud too: its replies to a speech event are spoken (its `voiceReplies`).
+    if (event.kind === "speech" && host.voice && version.manifest.speak === true) {
+      const voice = host.voice, calls = this.options.voice!;
+      host.discord = speakingReplies(discord, {
+        mode: version.manifest.voiceReplies ?? "both", say: text => voice.say(null, text, {}), names: ids => calls.names(event.bot, event.guild, ids),
+        warn: message => { hostLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
+      });
+    }
     await database.beginEvent();
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
@@ -572,6 +582,15 @@ export class Dispatcher {
       } } : {}),
       log: () => {},
     };
+    // As live: a talking bot's replies to a speech event are said aloud too, which the test channel shows.
+    if (event.kind === "speech" && host.voice && request.manifest.speak === true) {
+      const voice = host.voice;
+      host.discord = speakingReplies(discord, {
+        mode: request.manifest.voiceReplies ?? "both", say: text => voice.say(null, text, {}),
+        names: async ids => new Map([...ids.users, ...ids.channels, ...ids.roles].flatMap(id => (labels as Record<string, string>)[id] ? [[id, (labels as Record<string, string>)[id]!.replace(/^#/, "")] as [string, string]] : [])),
+        warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
+      });
+    }
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
     await database.beginEvent();
     let outcome: EventOutcome;

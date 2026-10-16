@@ -174,6 +174,8 @@ export async function fakeAgentRuntime() {
       const list = pending();
       return send(200, { cursor: String(list.at(-1)?.id ?? after), events: list });
     }
+    // A voice session's speech (src/app/voice.ts): taken, as camelRun's 202.
+    if (req.method === "POST" && /^\/v1\/voice\/sessions\/[^/]+\/speak$/.test(path)) return send(202, { speechId: `sp_${calls.length}` });
     send(404, { error: `fake camelRun has no ${req.method} ${path}` });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

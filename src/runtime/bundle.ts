@@ -83,6 +83,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   boosts: z.boolean().optional(),
   listen: z.boolean().optional(),
   speak: z.boolean().optional(),
+  voiceReplies: z.enum(["both", "speak", "text"]).optional(),
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
@@ -178,6 +179,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
     paired.push(hearsEdits ? `the ${handlers.includes("messageEdited") ? "messageEdited" : "messageDeleted"} handler needs \`edits: true\` in the manifest` : "manifest.edits: true needs a messageEdited or messageDeleted handler");
   }
   // Talking is in a call it listens in.
+  if (manifest.data.voiceReplies !== undefined && manifest.data.speak !== true) paired.push("manifest.voiceReplies needs `speak: true` (replies are spoken only by a bot that talks)");
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined to listen)");
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));
   return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };

@@ -693,18 +693,23 @@ declare module "camel-bots" {
      * it: the bot's logs say why. Hearing is billed to the AI budget (about $0.0045 a minute of speech; silence is
      * free). A bot's own `/join` and `/leave` commands call these.
      *
-     * `say(text, { voice?, interrupt?, guild? })` speaks in the call (2,000 characters at most), after what it is
-     * saying already, or at once with `interrupt: true`; it returns as soon as it is queued, not when it is heard.
-     * Billed per second spoken to the AI budget. `stop(guild?)` stops it, and what it queued. A voice assistant: a
-     * `speech` handler that answers what is meant for it (its name, a wake word), with `say` (heard) and `ctx.reply`
-     * (written in the voice channel's chat):
+     * Talking (`speak: true`): reply as usual. In a `speech` handler `ctx.reply(text)` is said aloud in the call and
+     * written in its chat (the manifest's `voiceReplies`: "both" by default, "speak" or "text"), and so is an agent's
+     * answer streamed as the reply. What is spoken is the words: markdown, links, code and custom emoji are left out,
+     * mentions are said as names, an embed is its title and description, and only its first sentences (about 400
+     * characters) are said; the rest is in the written message. Answer only what is meant for the bot (its name, a
+     * wake word): a bot that answers every line talks over everyone.
      *
      *     async speech(event, ctx) {
      *       if (!/\bmochi\b/i.test(event.text)) return;
      *       const { text } = await ctx.ai(`Answer in one or two spoken sentences: ${event.text}`);
-     *       await ctx.voice.say(text);
      *       await ctx.reply(text);
      *     }
+     *
+     * `say(text, { voice?, interrupt?, guild? })` speaks without writing (2,000 characters at most): something unasked
+     * (a timer going off), other words than the written reply, or cutting itself off (`interrupt: true`; otherwise it
+     * waits for what it is saying). It returns as soon as it is queued. `stop(guild?)` stops it, and what it queued.
+     * Talking is billed per second spoken to the AI budget.
      */
     voice: {
       join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
@@ -1033,6 +1038,8 @@ declare module "camel-bots" {
      * asked for Speak, and its owner sees that it talks when publishing it.
      */
     speak?: boolean;
+    /** With `speak`: `ctx.reply` to a speech event is spoken and written ("both", the default), spoken only, or written only. */
+    voiceReplies?: "both" | "speak" | "text";
     /**
      * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
      * servers are asked for View Audit Log, and its owner sees that when publishing it.

@@ -46,6 +46,8 @@ export interface TurnsOptions {
    * finishing its run: `costUsd` is what the turn cost.
    */
   previewDeliver?: (event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>;
+  /** Speak an answer in the bot's call in `guild` (src/app/voice.ts): an agent's answer to a speech event (`speak`). */
+  speak?: (bot: string, guild: string, text: string) => Promise<unknown>;
 }
 
 /** How a turn ended, as its row keeps it and its agent event says it. */
@@ -55,7 +57,7 @@ interface TurnRow {
   id: string; bot: string; name: string; key: string; agent_id: string; state: string;
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
-  outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null;
+  outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null; speak?: boolean;
 }
 
 /** The server of the channel a turn streams into: the event's, or (another channel of the bot's) Discord's answer. */
@@ -348,6 +350,11 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
+    // An answer to something said in voice, also said aloud there once written (a failure only logged: it was written).
+    if (row.speak && !row.preview && row.guild && end.phase === "done" && end.text && this.options.speak) {
+      await this.options.speak(row.bot, row.guild, end.text)
+        .catch(error => console.error(JSON.stringify({ type: "agent_turn_unspoken", bot: row.bot, turn: row.id, error: (error as Error).message })));
+    }
     console.log(JSON.stringify({
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
       ...logged,
