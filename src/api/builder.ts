@@ -600,10 +600,12 @@ export class Builder {
     // With end-user credits, the setup says so: an agent set up before they were on is set up again.
     const setup = JSON.stringify([definition.id, definition.revision, owner, ...(this.creditsFor(owner) ? [BUILDER_BUCKET] : [])]);
     if (rows[0]?.setup === setup) return rows[0].agent;
-    const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
-    // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, which
-    // camelRun limits: no spend limit of its own.
-    if (this.creditsFor(owner)) {
+    // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
+    // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
+    // agent's bucket, and `default` has no allowance. camelRun limits that bucket: no spend limit of its own.
+    const credited = !!this.creditsFor(owner);
+    const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner, ...(credited ? { bucket: BUILDER_BUCKET } : {}) });
+    if (credited) {
       await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: BUILDER_BUCKET, spendLimit: null }, INPUTS_CALL_MS, "set the agent's credit bucket");
     }
     await this.forOwner(owner, async sql => {

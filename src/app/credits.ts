@@ -11,6 +11,10 @@
  * AI_DAILY_USD ($1), the triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong
  * bucket is refused rather than free. Nobody has a paid balance yet.
  *
+ * Each agent's bucket is set as it is made (and on its update), never only per message: camelRun starts runs of its own
+ * (a queued run, a sub-agent's or worker's result, an answered card), which spend from the agent's bucket.
+ * scripts/credits-backfill-buckets.ts sets it on agents made before.
+ *
  * Unset, none of this runs and the tenant's settings are left alone (other environments share the tenant). Set to
  * `off`, a node that starts turns the tenant's metering off if it was on: the rollback.
  *
@@ -162,6 +166,29 @@ export function exhausted(user: EndUser, bucket: string): boolean {
 export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
   const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);
   return { subject: botSubject(bot, rows[0]?.owner), bucket: botBucket(bot) };
+}
+
+/** One of the tenant's agents as GET /v1/agents lists it (the fields read here). */
+export interface ListedAgent { id: string; key: string | null; name?: string | null; parentAgentId?: string }
+
+/**
+ * The bucket camel-bots gives an agent it made, from its key and name (scripts/credits-backfill-buckets.ts): camel-builder
+ * (`camel-builder-…`) and its workers (`bot-worker-…`) "builder"; a bot's agent (`cb-<bot>-<32 hex>`) its bot's, but a
+ * preview's (named `<bot>/preview/…`) "builder"; the triage agent (`camel-triage…`) its own. Null for anything else,
+ * and for a sub-agent, which spends from its parent's run's bucket. Every environment's (they share the tenant): the
+ * bucket is the same in each.
+ */
+export function bucketOfAgent(agent: ListedAgent): { kind: "builder" | "worker" | "bot" | "preview" | "triage"; bucket: string } | null {
+  const { key, name } = agent;
+  if (!key || agent.parentAgentId) return null;
+  if (key.startsWith("camel-builder-")) return { kind: "builder", bucket: BUILDER_BUCKET };
+  if (key.startsWith("bot-worker-")) return { kind: "worker", bucket: BUILDER_BUCKET };
+  if (key === "camel-triage" || key.startsWith("camel-triage-")) return { kind: "triage", bucket: TRIAGE_BUCKET };
+  const bot = /^cb-(.+)-[0-9a-f]{32}$/.exec(key)?.[1];
+  if (!bot) return null;
+  // Previews' agents are named `<bot>/preview/<agent>/<key>`, bots' own `<bot>/<agent>/<key>` (src/app/agents.ts).
+  if (name?.startsWith(`${bot}/preview/`)) return { kind: "preview", bucket: BUILDER_BUCKET };
+  return { kind: "bot", bucket: botBucket(bot) };
 }
 
 /**
