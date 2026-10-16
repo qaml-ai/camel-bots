@@ -569,11 +569,17 @@ test("a select that opens a form: choosing opens it, the choices carried to its 
 test("a form the released version no longer has is gone; another bot's form never routes here; a command opens a form by name", async () => {
   assert.deepEqual((await post(component("f:mochi1:retired:x"))).body, { type: 4, data: { content: FORM_GONE, flags: 64 } });
   assert.equal((await post(component("f:away1:apply:x"))).body.data.content, NOT_AVAILABLE, "a bot not in the server");
-  const opened = await post(command("mochi", "apply"));
+  const apply = command("mochi", "apply");
+  const opened = await post(apply);
   assert.equal(opened.body.type, 9);
   assert.equal(opened.body.data.custom_id, "m:mochi1:apply");
   assert.equal(opened.body.data.title, "Apply");
   assert.equal(dispatched.length, 0);
+  // No event records a form going out, so a line does: which one, and how fast.
+  const forms = reported.filter((line) => line.type === "interaction_form");
+  assert.equal(forms.length, 1);
+  assert.deepEqual([forms[0]!.app, forms[0]!.interaction, forms[0]!.form, typeof forms[0]!.ackMs], [APP, apply.id, "m:mochi1:apply", "number"]);
+  assert.equal(JSON.stringify(forms[0]).includes(apply.token), false, "never the token");
 });
 
 test("member, role and channel selects: their ids as values, and resolved names them", async () => {

@@ -37,7 +37,7 @@ export interface InteractionsOptions {
   camel?: (interaction: RawInteraction) => Promise<Response | null>;
   maxBodyBytes?: number;
   onError?: (error: unknown) => void;
-  /** Where a line for the team goes (an interaction that came late, or an ack that was slow); default: stdout as JSON. */
+  /** Where a line for the team goes (an interaction that came late, an ack that was slow, or a form sent); default: stdout as JSON. */
   report?: (line: Record<string, unknown>) => void;
 }
 
@@ -150,7 +150,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
 
   return async (request: Request, target: Target): Promise<Response> => {
     const received = Date.now();
-    const seen: { interaction?: RawInteraction } = {};
+    const seen: { interaction?: RawInteraction; form?: string } = {};
     const response = await answer(request, target, seen);
     const interaction = seen.interaction;
     if (interaction && interaction.type !== InteractionType.PING && isSnowflake(interaction.id)) {
@@ -159,11 +159,13 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
       if (ageMs >= LATE_INTERACTION_MS || ackMs >= SLOW_ACK_MS) {
         report({ type: "interaction_late", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, ageMs, ackMs, status: response.status });
       }
+      // A form opens without running the bot, so it leaves no event: this line is the only trace that it was sent.
+      if (seen.form) report({ type: "interaction_form", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, form: seen.form, ageMs, ackMs });
     }
     return response;
   };
 
-  async function answer(request: Request, target: Target, seen: { interaction?: RawInteraction }): Promise<Response> {
+  async function answer(request: Request, target: Target, seen: { interaction?: RawInteraction; form?: string }): Promise<Response> {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > maxBody) return new Response("too large", { status: 413 });
@@ -204,7 +206,10 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
       return deferral(interaction);
     }
     if (!outcome.ok) return ephemeral(outcome.message);
-    if ("modal" in outcome) return json(outcome.modal);
+    if ("modal" in outcome) {
+      seen.form = outcome.modal.data.custom_id;
+      return json(outcome.modal);
+    }
     dispatch(outcome.event);
     return deferral(interaction, outcome.event.interaction.ephemeral);
   }
