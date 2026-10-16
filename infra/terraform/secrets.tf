@@ -90,7 +90,7 @@ variable "inject_github_app" {
 variable "inject_camelrun_webhook_secret" {
   description = "Give the tasks CAMELRUN_WEBHOOK_SECRET (camelRun's voice.* webhooks). Only once camel-bots/CAMELRUN_WEBHOOK_SECRET has a value (infra/apply.sh refuses). Listening also needs VOICE=on in app_env (docs/operations/README.md). Then roll the services."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "session_secret_version" {
