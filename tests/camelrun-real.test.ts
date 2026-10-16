@@ -184,12 +184,24 @@ test("a node with END_USER_CREDITS=on runs a bot's agent turn, its tool and ctx.
     const ai = new CamelRunAi({ db: node.db, url: camelRun.url, apiKey: TOKEN, dailyUsd: 1, credits });
     assert.match((await ai.run(BOT, { prompt: "say hi" })).text, /shipped/);
 
-    // Both were charged to ana's bucket for the bot, nothing to the "default" bucket (whose allowance is $0).
+    // A run camelRun starts itself (an answered card, a sub-agent's result, a queued run) names no bucket: its agent's,
+    // set as camel-bots made it, is what it spends from, never `default`.
+    const { rows: [made] } = await node.db.query("select agent_id from bot_agents where bot = $1 limit 1", [BOT]);
+    const client = new CamelRun({ url: camelRun.url, apiKey: TOKEN });
+    await client.prompt(made.agent_id, { text: "and order A-1002?", requestId: "camelrun-started" });
+    let started;
+    for (let i = 0; i < 24; i++) {
+      started = await client.request(made.agent_id, "camelrun-started", 5, AbortSignal.timeout(20_000));
+      if (started.state !== "running") break;
+    }
+    assert.equal(started?.outcome?.error ?? null, null, JSON.stringify(started));
+
+    // All were charged to ana's bucket for the bot, nothing to the "default" bucket.
     const ledger = await endUsers.ledger("ana", { limit: 50 });
     const buckets = new Set(ledger.entries.filter(entry => entry.kind === "usage").map(entry => entry.bucket));
     assert.deepEqual([...buckets], [`bot:${BOT}`], JSON.stringify(ledger.entries));
     const usage = ledger.entries.filter(entry => entry.kind === "usage").map(entry => entry.metadata?.kind);
-    assert.ok(usage.length >= 3, `the turn's two responses and ctx.ai's: ${JSON.stringify(usage)}`);
+    assert.ok(usage.length >= 4, `the turn's two responses, the started run's and ctx.ai's: ${JSON.stringify(usage)}`);
 
     // The post-deploy smoke, as a deploy waits for it: a real agent turn of the bot and its ctx.ai, at /healthz/smoke.
     const smoked = await runSmoke({ db: node.db, agents: node.agents, ai, bot: BOT, release: "contract-camel-bots-r1", node: "contract" });
