@@ -27,7 +27,7 @@ export default {
   async message(event: any, ctx: any) { await ctx.reply("seen " + event.message.id); },
 };`;
 
-test("a rolling deploy of gateway nodes and nodes loses no message, runs each once, and delays none past a few seconds", { skip, timeout: 180_000 }, async () => {
+test("a rolling deploy of gateway nodes and nodes loses no message, runs each once, and delays none past a few seconds", { skip, timeout: 240_000 }, async () => {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
   gateway.heartbeatInterval = 3_600_000;
@@ -106,8 +106,9 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
 
   const db = fresh[0]!.db;
   const keyOf = (id: string) => `shared:MESSAGE_CREATE:${id}`;
-  // Every message reached the inbox once, and ran.
-  for (let i = 0; i < 400; i++) {
+  // Every message reached the inbox once, and ran: one sent to the bot's old owner while it drained waits for the
+  // drain to release the bot, then runs on the new owner at its next retry (the inbox backs off up to 15 s).
+  for (let i = 0; i < 1_800; i++) {
     const { rows: [row] } = await db.query<{ n: number }>("select count(*)::int as n from event_inbox where key = any($1::text[]) and done_at is not null", [[...sent.keys()].map(keyOf)]);
     if (row!.n === sent.size) break;
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -116,7 +117,8 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
     "select key, created_at, done_at, dropped from event_inbox where key = any($1::text[])", [[...sent.keys()].map(keyOf)]);
   assert.ok(sent.size > 100, `messages kept coming through the deploy (${sent.size})`);
   assert.equal(rows.length, sent.size, "every message reached the inbox: none lost");
-  assert.deepEqual(rows.filter(row => !row.done_at || row.dropped).map(row => row.key), [], "and every one ran");
+  const unrun = rows.filter(row => !row.done_at || row.dropped);
+  assert.deepEqual(unrun.map(row => [row.key, row.dropped]), [], `and every one ran (${unrun.length} of ${rows.length} not)`);
   const late = rows.map(row => row.created_at.getTime() - sent.get(row.key.slice("shared:MESSAGE_CREATE:".length))!);
   assert.ok(Math.max(...late) < LATE_MS, `none received later than ${LATE_MS} ms (the latest ${Math.max(...late)} ms)`);
   const replied = new Set(rest.find("POST", `/channels/${CHANNEL}/messages`).map(request => String(request.body.content).slice("seen ".length)));
