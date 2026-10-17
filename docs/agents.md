@@ -328,7 +328,7 @@ live bot's in everything:
 - **Release** (and rollback): for each of the version's agents, `upsertDefinition("cb-<bot>-<name>", …)`; a new revision
   is applied to the bot's live agents of that name (`apply: "all"`: between their turns, history kept). An agent name
   the version no longer declares loses its definition and agents (with their histories) once the release is applied:
-  camelRun allows a tenant few definitions (200; issue #311). At that limit a release with a new agent is refused
+  camelRun limits a tenant's definitions (200 until qaml-ai/run#187, 5,000 for ours since; issue #311). At that limit a release with a new agent is refused
   with `agent_limit` (503), said to the owner and camel-builder as ours, and the watcher's `agent_definitions` opens;
   `scripts/ops.ts definitions --apply` deletes what nothing uses. Definition
   keys carry the environment for non-production public URLs, as the builder's do, so environments sharing a tenant

@@ -7,7 +7,7 @@ import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
-import { opsEvent } from "../ops/events.ts";
+import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
@@ -64,7 +64,9 @@ export class DefinitionLimitError extends AgentRefusedError {
     this.name = "DefinitionLimitError";
   }
 }
-const DEFINITION_LIMIT = /at most \d+ definitions/;
+/** camelRun's refusal at the limit: 409 DEFINITIONS_LIMIT, or (before qaml-ai/run#187) a 400 in these words. */
+const DEFINITION_LIMIT = /at most (\d+) definitions/;
+const definitionLimit = (error: unknown) => (error as { code?: string }).code === "DEFINITIONS_LIMIT" || DEFINITION_LIMIT.test((error as Error).message);
 
 /** Where a turn's answer streams in Discord (src/app/stream.ts). */
 export interface StreamTarget {
@@ -258,9 +260,10 @@ export class BotAgents {
   /** What a refused upsert of a definition is thrown as: the tenant's limit as DefinitionLimitError, else camelRun's words. */
   private async refused(error: unknown, bot: string, name: string, preview?: string): Promise<AgentRefusedError> {
     const message = (error as Error).message;
-    if (DEFINITION_LIMIT.test(message)) {
-      console.error(JSON.stringify({ type: "agent_definition_limit", bot, name, ...(preview ? { preview } : {}), error: message }));
-      await opsEvent(this.options.db, "agent_definition_limit", bot, { name, error: message.slice(0, 300) }, this.options.node).catch(() => undefined);
+    if (definitionLimit(error)) {
+      const limit = Number(DEFINITION_LIMIT.exec(message)?.[1]) || null;
+      console.error(JSON.stringify({ type: "agent_definition_limit", bot, name, ...(preview ? { preview } : {}), limit, error: message }));
+      await opsEvent(this.options.db, "agent_definition_limit", bot, { name, limit, error: message.slice(0, 300) }, this.options.node).catch(() => undefined);
       return new DefinitionLimitError();
     }
     // The bots' model is never named to the bot or camel-builder.
@@ -524,6 +527,7 @@ export class BotAgents {
       await db.query("delete from bot_agent_turns where id = $1", [id]);
       const status = (error as CamelRunError).status;
       console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
+      if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
       if (creditRefused(error)) throw new HostError(turn.credit.used);
       if (status === 402) throw new HostError(SERVICE_LIMIT);
