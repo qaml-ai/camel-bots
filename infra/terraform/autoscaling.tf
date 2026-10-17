@@ -1,5 +1,5 @@
 # The nodes service scales on CPU, between node_count and node_max_count tasks; the gateway service stays at
-# gateway_count (0 or 1: its shards aren't leased yet). A task scaled in drains as in a deploy (SIGTERM, then its bots
+# gateway_count (each of its tasks sized to hold every connection alone). A task scaled in drains as in a deploy (SIGTERM, then its bots
 # are released to the other nodes). An apply sets desired_count back to node_count, and autoscaling scales out again
 # from there.
 

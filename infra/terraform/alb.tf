@@ -139,15 +139,17 @@ resource "aws_lb_target_group" "main" {
   protocol    = "HTTP"
   port        = local.app_port
   vpc_id      = aws_vpc.main.id
-  # SIGTERM comes once this ends; then the node drains (finishes events, snapshots and releases its bots).
-  deregistration_delay = 15
+  # SIGTERM comes once this ends; then the node drains (finishes events, snapshots and releases its bots). Requests
+  # through the ALB are short (an interaction is answered within 3 s), and the drain still serves what arrives until it
+  # closes its server, so 5 s is enough. Each second here is a second of every deploy.
+  deregistration_delay = 5
 
   health_check {
-    # 200 while accepting work; 503 once draining.
+    # 200 while accepting work; 503 once draining. Every 5 s, so a new task is in service about 10 s after it listens.
     path                = "/healthz"
     matcher             = "200"
-    interval            = 10
-    timeout             = 5
+    interval            = 5
+    timeout             = 3
     healthy_threshold   = 2
     unhealthy_threshold = 3
   }

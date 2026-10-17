@@ -10,7 +10,7 @@
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
 #      uploads the changed prod.tfvars.
 # Usage: infra/apply.sh                                 plan and apply main's configuration as it is
-#        infra/apply.sh node_count=2 gateway_count=1    change settings (README.md, "Scaling up")
+#        infra/apply.sh node_count=2 gateway_count=2    change settings (README.md, "Scaling up")
 # Needs AWS credentials for 904534089871 and CLOUDFLARE_API_TOKEN (DNS edit on camelai.com).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

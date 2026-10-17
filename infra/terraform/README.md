@@ -32,7 +32,7 @@ Always through `infra/apply.sh`, never a bare `tofu apply`:
 
 ```sh
 infra/apply.sh                                # plan main's configuration and apply it
-infra/apply.sh node_count=2 gateway_count=1   # change a production setting, then plan and apply
+infra/apply.sh node_count=2 gateway_count=2   # change a production setting, then plan and apply
 ```
 
 The script:
@@ -70,8 +70,8 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
                 │ target group (ip) :8080, GET /healthz
                 ▼
    ECS Fargate, cluster camel-bots  (ARM64, 1 vCPU / 2 GB, 50 GiB disk; private subnets)
-     service camel-bots          node_count tasks,    DISCORD_SHARDS=none
-     service camel-bots-gateway  gateway_count (0|1), DISCORD_SHARDS=all
+     service camel-bots          node_count..node_max_count tasks, DISCORD_SHARDS=none
+     service camel-bots-gateway  gateway_count tasks (2 vCPU / 4 GB), DISCORD_SHARDS=leased (gateway_shards)
      SG task: 8080 from the ALB and from itself (node-to-node forwarding)
      ├── RDS Postgres 16 camel-bots  (Multi-AZ; 5432 from the task SG)
      ├── S3 camel-bots-snapshots-904534089871/snapshots/*  (through the S3 gateway endpoint)
@@ -84,15 +84,15 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   it. S3 traffic (snapshots, and the ECR image layers, which are stored in S3) goes through a free gateway endpoint
   and never touches the NAT. Interface endpoints for ECR, CloudWatch Logs and Secrets Manager would each cost about
   $15 a month across two AZs, which is more than the NAT data they would save at this size.
-- **Two services.** Gateway shards are assigned statically for now (`DISCORD_SHARDS`). Two nodes holding the same
-  shard would both handle every gateway event, and one ECS service cannot give its tasks different settings. So one
-  service holds no shards, and a second service, with at most one task, holds them all. Both register in the same
-  target group and are full nodes: any of them owns bots, answers interactions and serves the web app. The gateway
-  service deploys start-before-stop like the nodes: while old and new run, both sessions receive every event, and
-  each message is written to the inbox in Postgres (`event_inbox`; docs/operations/deploy-safety.md) before its bots
-  run, so it runs once. The old task drains by handing its session off resumably (`discord_gateway_sessions`), and a
-  gateway task starting with no live predecessor (a restart or a crash replacement) resumes a session saved in the
-  last 2 minutes, so Discord replays what it sent in between. Once shards are leased (PLAN.md), merge the two services into one.
+- **Two services.** The gateway service's tasks hold the Discord gateway connections, and the nodes service's hold
+  none. Both register in the same target group and are full nodes: any of them owns bots, answers interactions and
+  serves the web app. With `gateway_shards = "leased"` (the default), each gateway task runs its share of the shared
+  app's shards and of the own apps' connections, by lease in Postgres. A task that drains hands its share to the
+  others resumably, so Discord replays what was sent in between. A dead task's share is taken over once its heartbeat
+  expires, in 30 s (docs/operations/gateway-leases.md). Each gateway task is sized to carry every connection alone,
+  for when the other drains or dies. While old and new tasks overlap in a deploy, a connection may be open on both:
+  every message is still written to the inbox in Postgres (`event_inbox`; docs/operations/deploy-safety.md) before
+  its bots run, so it runs once. `gateway_shards = "all"` (at most one task, which runs everything) is the rollback.
 - **Task definition** (`ecs.tf`). This copies camelRun's: ARM64, `initProcessEnabled` (an init as PID 1 forwards
   signals and reaps v8-exec processes), no `user`, and Fargate's default capabilities. The entrypoint, agent-launcher,
   starts as root, runs the node as uid 1000 and each v8-exec as a uid of its own under its seccomp filter, and those
@@ -263,13 +263,25 @@ deleted from production on 2026-10-09.)
    a gateway here with an application another deployment also serves a gateway for: both would answer every event.
 3. Make sure a real image is in `image_tag` (the first apply used `bootstrap`, which does not exist). Run the deploy
    workflow, or `infra/ecs-deploy.sh`, then `infra/apply.sh image_tag=<that tag>`.
-4. `infra/apply.sh node_count=1 gateway_count=1` (two tasks; ECS spreads each service across both AZs), then
-   `infra/ecs-deploy.sh <tag>` to roll the new revision and wait for health.
+4. `infra/apply.sh node_count=2 gateway_count=2` (two of each, so losing a task or an AZ leaves one of each serving;
+   ECS spreads each service across both AZs), then `infra/ecs-deploy.sh <tag>` to roll the new revision and wait for
+   health. `gateway_count` above 1 needs `gateway_shards = "leased"` (the default) and an image that has it (#330).
 
 The nodes service then scales on CPU (autoscaling.tf): it keeps about `node_cpu_target` (60%) average CPU, between
 `node_count` tasks and `node_max_count` (10). An apply sets it back to `node_count`, and it scales out again from there.
-The gateway service doesn't scale: it is `gateway_task_cpu` / `gateway_task_memory` (2 vCPU / 4 GB), larger than a
-node (`task_cpu` / `task_memory`, 1 vCPU / 2 GB), since it also holds every shard and own app's connection.
+The gateway service doesn't scale: it stays at `gateway_count`, each task `gateway_task_cpu` / `gateway_task_memory`
+(2 vCPU / 4 GB), larger than a node (`task_cpu` / `task_memory`, 1 vCPU / 2 GB), so one can hold every shard and own
+app's connection while the other is replaced. The shared app's REST limit (50 a second) is shared by what each task
+sends (#337): every task publishes its rate every 5 s and may use what the others leave, less a fifth, never less than
+an even split among the tasks sending. Tasks sending nothing (quiet gateway tasks) take none, so adding tasks doesn't
+starve the busy ones, and the total stays under what Discord allows.
+
+**Deploys.** Both services roll at once, start-before-stop. For each: the new tasks start (~30 s, the image pull),
+pass two health checks 5 s apart, then the old ones are deregistered (5 s), drain (0.4-12 s measured) and stop
+(~25 s for Fargate to tear the task down). The circuit breaker rolls back a revision whose tasks never become healthy.
+
+**Rolling back the gateway to one task:** `infra/apply.sh gateway_shards=all gateway_count=1`, then redeploy the
+running tag (`infra/ecs-deploy.sh <tag>`), so the revision with `DISCORD_SHARDS=all` rolls out.
 
 To scale down: `infra/apply.sh node_count=0 gateway_count=0`. Each node drains on SIGTERM: it snapshots and releases
 its bots.
@@ -501,8 +513,10 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task <id> --co
 | CloudWatch alarms and logs, S3, ECR | ~$5 |
 | **At 0 tasks** | **~$151** |
 | Fargate ARM64 1 vCPU / 2 GB + 29 GiB extra disk, Container Insights, per node task | ~$33 |
-| The gateway task at 2 vCPU / 4 GB | ~$60 |
-| **At 1 node and the gateway** | **~$244** |
+| Per gateway task at 2 vCPU / 4 GB | ~$60 |
+| **At 1 node and 1 gateway** | **~$244** |
+| **At 2 nodes and 2 gateways** (the least without a single task to lose) | **~$337** |
+| Each node autoscaling adds while busy, per month it runs | ~$33 |
 
 ## Remote state
 

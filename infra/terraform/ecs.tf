@@ -1,14 +1,19 @@
-# The nodes, as Fargate tasks behind the ALB (alb.tf), in two services that differ only in DISCORD_SHARDS:
+# The nodes, as Fargate tasks behind the ALB (alb.tf), in two services that differ in DISCORD_SHARDS and size:
 #
-# - `camel-bots` (node_count tasks): DISCORD_SHARDS=none. Interactions, the web app, bots, internal forwarding.
-# - `camel-bots-gateway` (gateway_count, 0 or 1 task): the same node holding every Discord gateway shard
-#   (DISCORD_SHARDS=all). Shards are assigned statically for now, and two nodes holding the same shard would both
-#   handle every gateway event's bots twice but for the claims below; once shards are leased (PLAN.md), this collapses
-#   into the one service. Its deploys start the new task before stopping the old one, as the nodes' do: while both run,
-#   both sessions receive every event, and a message is claimed in Postgres before its bots run
-#   (event_inbox), so it runs once. The old task then drains, handing its session off resumably
-#   (discord_gateway_sessions); a gateway task that starts with no live predecessor (a stop-first restart, a crash
-#   replacement) resumes a session saved in the last 2 minutes, so nothing sent in between is lost.
+# - `camel-bots` (node_count tasks, autoscaled: autoscaling.tf): DISCORD_SHARDS=none. Interactions, the web app, bots,
+#   internal forwarding.
+# - `camel-bots-gateway` (gateway_count tasks): nodes that also hold the Discord gateway connections. With
+#   DISCORD_SHARDS=leased (gateway_shards), each task runs its share of the shared app's shards and of the own apps'
+#   connections, by lease in Postgres; a task that drains hands its share to the others resumably, and a dead task's
+#   is taken over once its heartbeat expires (docs/operations/gateway-leases.md). With "all", one task runs everything.
+#   While old and new tasks overlap in a deploy, a connection may be open on both: every event is still run once (its
+#   inbox key, event_inbox).
+#
+# Each service spreads its tasks over both AZs (the private subnets; availability_zone_rebalancing moves them back after
+# an AZ recovers). Deploys start the new tasks before stopping the old ones (100% / 200%), and the circuit breaker rolls
+# back a revision whose tasks don't become healthy. A replaced task is deregistered (deregistration_delay, alb.tf),
+# then SIGTERMed: it drains (finishes events, hands its connections and bots off), and SIGKILL follows only after
+# stopTimeout.
 #
 # Both register in the same target group and are full nodes: any of them may own any bot. Terraform registers the
 # first task definition revisions (image_tag); deploys register later ones and roll the services, so the services
@@ -22,7 +27,7 @@ locals {
 
   services = {
     nodes   = { name = var.name, family = var.name, shards = "none", count = var.node_count, cpu = var.task_cpu, memory = var.task_memory }
-    gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = "all", count = var.gateway_count, cpu = var.gateway_task_cpu, memory = var.gateway_task_memory }
+    gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = var.gateway_shards, count = var.gateway_count, cpu = var.gateway_task_cpu, memory = var.gateway_task_memory }
   }
 
   app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, {
@@ -204,7 +209,8 @@ resource "aws_ecs_task_definition" "app" {
     environment = [for name, value in merge(local.app_environment, { DISCORD_SHARDS = each.value.shards }) :
     { name = name, value = value }]
     secrets = [for name in sort(keys(local.task_secrets)) : { name = name, valueFrom = local.task_secrets[name] }]
-    # SIGTERM starts the node's drain (finish events, snapshot and release bots); SIGKILL follows after this.
+    # SIGTERM starts the node's drain (finish events, snapshot and release bots); SIGKILL follows after this. A ceiling,
+    # not a wait: drains take 0.4-12 s (measured 2026-10-17), and a handler may run 120 s (EVENT_LIMITS.max.wallMs).
     stopTimeout = 120
     # As camelRun's: an init as PID 1 forwards signals and reaps v8-exec processes. The entrypoint (agent-launcher)
     # starts as root and needs Fargate's default SETUID, SETGID, CHOWN and KILL capabilities to run the node and each
@@ -234,7 +240,7 @@ resource "aws_ecs_service" "app" {
   enable_execute_command = true
   propagate_tags         = "SERVICE"
 
-  # Start-before-stop for both, the gateway included (see the top of this file).
+  # Start-before-stop for both, the gateway included, rolled back by the circuit breaker (see the top of this file).
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
   health_check_grace_period_seconds  = 60
