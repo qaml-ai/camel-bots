@@ -155,4 +155,17 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.ok(second.asked);
   assert.deepEqual((await call("request_install", { bot: "dice", guild: GUILD }, { key: "call-2", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
   assert.match(String((await call("request_install", { bot: "dice", guild: "nope" }, { key: "call-3" })).value), /guild: a server's id/);
+
+  // Every channel: the card says so; Discord's screen still picks a channel, but the bot hears all of the server's.
+  const everywhere = await call("request_install", { bot: "dice", guild: GUILD, allChannels: true }, { key: "call-4" });
+  assert.equal(everywhere.asked?.message, "Add @dice to every channel of a server: pick the server (and any channel: it reads all of them)");
+  const [, allRequest] = new RegExp(`request=([A-Za-z0-9_-]{32})$`).exec(everywhere.asked!.url) ?? [];
+  const allInput = camelRun.ask(identity.agent, { kind: "url", message: everywhere.asked!.message, detail: { url: everywhere.asked!.url, origin: publicUrl }, audience: [USERS.ana.id] });
+  const allState = new URL(await go(`/bots/${bot}/add?request=${allRequest}`, ana)).searchParams.get("state")!;
+  assert.equal(await go(`/auth/install/callback?code=install-2&state=${encodeURIComponent(allState)}&guild_id=${GUILD}`, ana), `/bots/${bot}?added=1&guildId=${GUILD}&allChannels=1`);
+  assert.equal(allInput.state, "answered");
+  assert.deepEqual((await call("request_install", { bot: "dice", guild: GUILD, allChannels: true }, { key: "call-4", answer: { action: "accept" } })).value, {
+    done: true, bot: { id: bot, name: "dice" }, guild: { id: GUILD, name: "Test server" }, allChannels: true,
+  });
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [], allChannels: true }]);
 });

@@ -33,6 +33,11 @@ export interface GuildBot {
   bot: BotProfile;
   /** Channels whose every message this bot sees. */
   channels: Snowflake[];
+  /**
+   * It hears every channel of the guild (and their threads) that its app can view, ones made later too (`bind` with
+   * ALL_CHANNELS): `channels` is empty then.
+   */
+  all?: true;
   /** Its released manifest (null: none): whether it hears reactions and members. */
   manifest: BotManifest | null;
   /**
@@ -42,6 +47,19 @@ export interface GuildBot {
    */
   handlers?: HandlerName[];
 }
+
+/** What `bind` takes for a bot that hears every channel of a guild its app can view (GuildBot.all). */
+export const ALL_CHANNELS = "all";
+
+/** A bot's place in one guild: its channels, or every channel (`all`, with no channels). */
+export interface Binding {
+  channels: Snowflake[];
+  all: boolean;
+}
+
+/** Whether a bot with `binding` hears a message in `channel` (or a thread of `parent`): one of its channels, or every channel. */
+export const hears = (binding: { channels: Snowflake[]; all?: boolean } | null, channel: Snowflake, parent: Snowflake | null = null) =>
+  !!binding && (!!binding.all || binding.channels.includes(channel) || (parent !== null && binding.channels.includes(parent)));
 
 /** A bring-your-own app's bot, with the handlers of the version it runs as `GuildBot` has them: what its gateway routes by. */
 export interface AppBot extends BotProfile {
@@ -78,14 +96,22 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   bot(id: string): Promise<BotProfile | null>;
   /** The shared app's bots bound in a guild (bots under their own app are not among them). */
   guildBots(guild: Snowflake): Promise<GuildBot[]>;
-  /** A bot's channels in a guild (empty when it isn't bound there), whichever app it runs under. */
+  /** A bot's channels in a guild (empty when it isn't bound there, or hears all of them), whichever app it runs under. */
   channels(bot: string, guild: Snowflake): Promise<Snowflake[]>;
+  /** A bot's binding in a guild (null: it isn't bound there), whichever app it runs under. */
+  binding(bot: string, guild: Snowflake): Promise<Binding | null>;
   botGuilds(bot: string): Promise<Snowflake[]>;
+  /** The guilds where a bot hears every channel (ALL_CHANNELS). */
+  allChannelGuilds(bot: string): Promise<Snowflake[]>;
+  /** Whether `channel` is one of the bot's channels by name (a guild's every channel, ALL_CHANNELS, isn't asked here: see `allChannelGuilds`). */
   isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
   /** The manifest of the bot's released version, or null when it has none. */
   manifest(bot: string): Promise<BotManifest | null>;
-  /** Bind a bot to a guild and channels there (replacing its channels in that guild). Throws `BindingConflict`. */
-  bind(bot: string, guild: Snowflake, channels: Snowflake[]): Promise<void>;
+  /**
+   * Bind a bot to a guild and channels there (replacing its channels in that guild), or to every channel there
+   * (ALL_CHANNELS, which replaces them too). Throws `BindingConflict`.
+   */
+  bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS): Promise<void>;
   unbind(bot: string, guild: Snowflake): Promise<void>;
   /** Which bot sent a message (the shared app has one Discord user, so this is the only way to tell). */
   recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
@@ -236,8 +262,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #manifests = new Map<string, BotManifest>();
   /** The handlers of the versions bots run, where known: Postgres reads them from bot_versions; tests set them here. */
   readonly #handlers = new Map<string, HandlerName[]>();
-  /** guild → bot → channels */
-  readonly #bindings = new Map<Snowflake, Map<string, Snowflake[]>>();
+  /** guild → bot → its channels there, or ALL_CHANNELS */
+  readonly #bindings = new Map<Snowflake, Map<string, Snowflake[] | typeof ALL_CHANNELS>>();
   readonly #sent = new Map<string, string>();
   readonly #dm = new Map<Snowflake, string>();
   readonly installed = new Map<Snowflake, string>();
@@ -307,7 +333,16 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
-    return [...(this.#bindings.get(guild)?.get(bot) ?? [])];
+    return (await this.binding(bot, guild))?.channels ?? [];
+  }
+
+  async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
+    const bound = this.#bindings.get(guild)?.get(bot);
+    return bound === undefined ? null : bound === ALL_CHANNELS ? { channels: [], all: true } : { channels: [...bound], all: false };
+  }
+
+  async allChannelGuilds(bot: string): Promise<Snowflake[]> {
+    return [...this.#bindings].filter(([, bots]) => bots.get(bot) === ALL_CHANNELS).map(([guild]) => guild);
   }
 
   async removeBot(bot: string): Promise<Snowflake[]> {
@@ -336,7 +371,10 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels], manifest: this.#manifests.get(id) ?? null, ...this.#handlersOf(id) }));
+    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({
+      bot: this.#bots.get(id)!, channels: channels === ALL_CHANNELS ? [] : [...channels], ...(channels === ALL_CHANNELS ? { all: true as const } : {}),
+      manifest: this.#manifests.get(id) ?? null, ...this.#handlersOf(id),
+    }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
@@ -344,7 +382,10 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async isBoundChannel(bot: string, channel: Snowflake): Promise<boolean> {
-    for (const bots of this.#bindings.values()) if (bots.get(bot)?.includes(channel)) return true;
+    for (const bots of this.#bindings.values()) {
+      const bound = bots.get(bot);
+      if (bound !== undefined && bound !== ALL_CHANNELS && bound.includes(channel)) return true;
+    }
     return false;
   }
 
@@ -352,13 +393,13 @@ export class MemoryBotDirectory implements BotDirectory {
     return this.#manifests.get(bot) ?? null;
   }
 
-  async bind(bot: string, guild: Snowflake, channels: Snowflake[]): Promise<void> {
+  async bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS): Promise<void> {
     const profile = this.#bots.get(bot);
     if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
-    const bots = this.#bindings.get(guild) ?? new Map<string, Snowflake[]>();
+    const bots = this.#bindings.get(guild) ?? new Map<string, Snowflake[] | typeof ALL_CHANNELS>();
     if (profile.app) validateProfile(profile);
     else checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!).filter((b) => !b.app), profile);
-    bots.set(bot, validateChannels(channels));
+    bots.set(bot, channels === ALL_CHANNELS ? ALL_CHANNELS : validateChannels(channels));
     this.#bindings.set(guild, bots);
   }
 

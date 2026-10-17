@@ -513,7 +513,8 @@ export class Dispatcher {
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),
-      live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
+      // A bot that hears every channel of a server may use any of its channels: one of them, as far as the preview knows.
+      live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.allChannelGuilds(bot)).length > 0 || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
       sent: messageId => previewSent(this.options.db, bot, messageId),
     });

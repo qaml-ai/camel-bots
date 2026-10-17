@@ -342,10 +342,11 @@ export class Help {
         select count(*) filter (where u.usage in ('used', 'quiet'))::int as used, count(*) filter (where u.usage = 'failed')::int as failed
         from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.bot = $1 and e.at > now() - interval '24 hours'`, [id]),
     ]);
-    const servers = new Map<string, { name: string; channels: string[] }>();
+    const servers = new Map<string, { name: string; channels: string[]; allChannels?: true }>();
     for (const binding of view.bindings) {
       const server = servers.get(binding.guildId) ?? { name: String(binding.guildName ?? binding.guildId), channels: [] as string[] };
-      server.channels.push(String(binding.channelName ?? binding.channelId));
+      if (binding.allChannels) server.allChannels = true;
+      else server.channels.push(String(binding.channelName ?? binding.channelId));
       servers.set(binding.guildId, server);
     }
     return {

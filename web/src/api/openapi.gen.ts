@@ -672,7 +672,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put the bot in a channel */
+        /** Put the bot in a channel, or in every channel of a server (allChannels) */
         post: operations["postApiBotsBy_idBindings"];
         delete?: never;
         options?: never;
@@ -690,7 +690,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take the bot out of a channel */
+        /** Take the bot out of a channel; channelId "all": out of a server where it hears every channel */
         delete: operations["deleteApiBotsBy_idBindingsBy_guildIdBy_channelId"];
         options?: never;
         head?: never;
@@ -1052,8 +1052,14 @@ export interface components {
         Binding: {
             guildId: string;
             guildName: string | null;
-            channelId: string;
+            /** @description Null where it hears every channel of the server (allChannels) */
+            channelId: string | null;
             channelName: string | null;
+            /**
+             * @description It hears every channel (and thread) of the server its app can view, channels made later too: one binding for the server, without a channel
+             * @enum {boolean}
+             */
+            allChannels?: true;
             /** @description Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead */
             camelInstalled: boolean;
         };
@@ -1473,6 +1479,13 @@ export interface components {
         CreateBinding: {
             guildId: string;
             channelId: string;
+        } | {
+            guildId: string;
+            /**
+             * @description Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget
+             * @enum {boolean}
+             */
+            allChannels: true;
         };
         BotEvent: {
             id: string;

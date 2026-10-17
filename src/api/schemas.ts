@@ -80,7 +80,9 @@ export const Guild = z.object({
 export const Channel = z.object({ id: snowflake, name: z.string(), category: z.string().nullable().describe("Its category's name") }).meta({ id: "Channel" });
 
 export const Binding = z.object({
-  guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable(),
+  guildId: snowflake, guildName: z.string().nullable(),
+  channelId: snowflake.nullable().describe("Null where it hears every channel of the server (allChannels)"), channelName: z.string().nullable(),
+  allChannels: z.literal(true).optional().describe("It hears every channel (and thread) of the server its app can view, channels made later too: one binding for the server, without a channel"),
   camelInstalled: z.boolean().describe("Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"),
 }).meta({ id: "Binding" });
 
@@ -278,7 +280,13 @@ export const Version = z.object({
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
 
 export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
-export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake }).meta({ id: "CreateBinding" });
+export const CreateBinding = z.union([
+  z.object({ guildId: snowflake, channelId: snowflake }),
+  z.object({
+    guildId: snowflake,
+    allChannels: z.literal(true).describe("Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget"),
+  }),
+]).meta({ id: "CreateBinding" });
 
 export const BotEventRow = z.object({
   id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),

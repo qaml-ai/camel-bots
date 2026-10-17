@@ -537,3 +537,33 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
   await page.getByRole("button", { name: "Authorize" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /nimbus is live in #dice-tower/ })).toBeVisible();
 });
+
+test("All channels: picked in Add to a channel after a warning of what it reads and costs, then one row for the server", async ({ page }) => {
+  const shots = process.env.ALL_CHANNELS_SHOTS;
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add mochi to another channel" });
+  await dialog.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Cozy Corner/ }).click();
+  await dialog.getByRole("combobox", { name: "Channel" }).click();
+  await expect(page.getByRole("option", { name: /All channels/ })).toBeVisible();
+  if (shots) await page.waitForTimeout(400).then(() => page.screenshot({ path: `${shots}/1-picker.png` }));
+  await page.getByRole("option", { name: /All channels/ }).click();
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(dialog.getByRole("note")).toContainText("mochi reads every message in every channel camel bots can view in Cozy Corner, channels made later too.");
+  await expect(dialog.getByRole("note")).toContainText("counts toward its daily AI budget");
+  if (shots) await dialog.screenshot({ path: `${shots}/2-warning.png` });
+  await dialog.getByRole("button", { name: "Add mochi to all channels" }).click();
+  const done = page.getByRole("dialog");
+  await expect(done.getByRole("heading", { name: /mochi is live in all channels/ })).toBeVisible();
+  await expect(done).toContainText("Of Cozy Corner, new ones too.");
+  if (shots) await done.screenshot({ path: `${shots}/3-done.png` });
+  await done.getByRole("button", { name: "Back to builder" }).click();
+  const row = page.getByRole("list", { name: "Its channels" }).getByRole("listitem").filter({ hasText: "All channels" });
+  await expect(row).toContainText("Cozy Corner: every channel it can view, new ones too");
+  if (shots) await page.getByRole("tabpanel").screenshot({ path: `${shots}/4-channels.png` });
+  // In that server now, every channel is taken; removing All channels takes it out of the server.
+  await row.getByRole("button", { name: "Remove from Cozy Corner" }).click();
+  await expect(row).toHaveCount(0);
+});

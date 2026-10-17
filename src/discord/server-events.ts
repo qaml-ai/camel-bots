@@ -117,7 +117,8 @@ export async function routeAudit(directory: BotDirectory, raw: RawAuditLogEntry)
 
 /** A bring-your-own app's bot's manifest, when it is added to `guild`. */
 async function appBotIn(directory: BotDirectory, bot: BotProfile, guild: Snowflake): Promise<BotManifest | null> {
-  if (!(await directory.channels(bot.id, guild)).length) return null;
+  const binding = await directory.binding(bot.id, guild);
+  if (!binding || (!binding.all && !binding.channels.length)) return null;
   return directory.manifest(bot.id);
 }
 

@@ -1,8 +1,10 @@
 /**
  * MESSAGE_CREATE → the `MessageEvent`s of the bots that should see it. All bots share one Discord user, so a guild
  * message reaches:
- * - every bot bound to its channel (a thread counts as its parent channel, see threads.ts), and the bot that made the
- *   channel (createChannel, createThread: a ticket's), as its own, when no bot is bound there;
+ * - every bot bound to its channel (a thread counts as its parent channel, see threads.ts), every bot that hears all
+ *   the server's channels (ALL_CHANNELS: whichever channel or thread the app was sent it from, so never one it can't
+ *   view, and voice channels' text chat too), and the bot that made the channel (createChannel, createThread: a
+ *   ticket's), as its own, when no bot is bound there;
  * - a bot it addresses: its prefix or its name at the start (`m!roll`, `mochi, roll a die`, `Mochi roll`, also after an
  *   @mention), or a reply to a message that bot sent;
  * - for a bare @mention of the shared app user (no bot named, no reply), one bot (`mentionedBot`).
@@ -19,7 +21,7 @@
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { person, snowflakeTime, type RawMessage } from "./api.ts";
-import type { BotDirectory, BotProfile, GuildBot } from "./directory.ts";
+import { hears, type BotDirectory, type BotProfile, type GuildBot } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -137,11 +139,11 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   // A message in a thread is in its parent channel too; only look the parent up when a binding could depend on it.
   const direct = bots.some((b) => b.channels.includes(message.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(message.channel_id) : null;
-  const bound = (channels: Snowflake[]) => channels.includes(message.channel_id) || (parent !== null && channels.includes(parent));
+  const bound = (guildBot: GuildBot) => hears(guildBot, message.channel_id, parent);
   // A channel (or thread) a bot made is its own as a bound one is: a ticket's messages reach the bot that made it.
-  const made = bots.some((b) => bound(b.channels)) ? new Map<Snowflake, string>() : await directory.madeBy(parent ? [message.channel_id, parent] : [message.channel_id]);
+  const made = bots.some(bound) ? new Map<Snowflake, string>() : await directory.madeBy(parent ? [message.channel_id, parent] : [message.channel_id]);
   const maker = made.get(message.channel_id) ?? (parent !== null ? made.get(parent) : undefined) ?? null;
-  const where = (guildBot: GuildBot) => bound(guildBot.channels) || guildBot.bot.id === maker;
+  const where = (guildBot: GuildBot) => bound(guildBot) || guildBot.bot.id === maker;
   // The bots it names or replies to; failing those, a mention's bot. A reply pings the app too: it stays the reply's.
   const addressed = new Set(bots.filter(({ bot }) => repliedBot === bot.id || addresses(bot, message.content)).map(({ bot }) => bot.id));
   const channels = parent ? [message.channel_id, parent] : [message.channel_id];
@@ -158,7 +160,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 
 /**
  * MESSAGE_CREATE on a bring-your-own app's gateway → its one bot's event. The app has its own Discord user, so the bot
- * sees every message in its bound channels and the channels it made (and their threads), messages that @mention it, reply to it or address it
+ * sees every message in its bound channels (or, ALL_CHANNELS, every channel the app can view, which are the ones Discord
+ * sends it) and the channels it made (and their threads), messages that @mention it, reply to it or address it
  * by prefix or by name (its handle, or `appName`, the app's on Discord, followed by a comma, a colon or nothing:
  * `addressesOwnBot`), and every DM to it. `rest` is the app's, for looking a thread's parent up.
  */
@@ -188,11 +191,12 @@ export async function routeAppMessage(
   const replied = message.referenced_message?.author?.id === appUserId;
   const addressed = mentioned || replied || addressesOwnBot(bot, message.content, appName);
   if (addressed) return [event(true)];
-  const channels = await directory.channels(bot.id, message.guild_id);
-  if (!channels.length) return [];
-  if (channels.includes(message.channel_id)) return [event(false)];
+  const binding = await directory.binding(bot.id, message.guild_id);
+  if (!binding) return [];
+  if (hears(binding, message.channel_id)) return [event(false)];
+  if (!binding.channels.length) return [];
   const parent = threads ? await threads.parentOf(message.channel_id, rest ?? null) : null;
-  if (parent && channels.includes(parent)) return [event(false)];
+  if (hears(binding, message.channel_id, parent)) return [event(false)];
   // A channel (or a thread in one) it made is its own, as a bound one is.
   const made = await directory.madeBy(parent ? [message.channel_id, parent] : [message.channel_id]);
   return made.get(message.channel_id) === bot.id || (parent !== null && made.get(parent) === bot.id) ? [event(false)] : [];

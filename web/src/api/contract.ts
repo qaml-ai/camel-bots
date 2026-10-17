@@ -111,7 +111,9 @@ export interface Api {
   serverProfile(id: string): Promise<ServerProfile>;
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
+  /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
+  /** Out of a channel, or (`channelId` "all") out of the server where it hears every channel. */
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 
   /** Newest first; `hideIgnored` leaves out what the bot ignored (an older server ignores it and returns everything). */

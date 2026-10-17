@@ -8,18 +8,23 @@ import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
 import { ChannelPicker, GuildPicker } from "./pickers";
 import { Success } from "./success";
 
 /**
- * What Discord's install screen sent back: the channel the bot was added to; or the server the app was added to (and
- * why the bot isn't in a channel there yet, when that failed); or why nothing happened.
+ * What Discord's install screen sent back: the channel the bot was added to (ALL_CHANNELS: every channel of that
+ * server); or the server the app was added to (and why the bot isn't in a channel there yet, when that failed); or why
+ * nothing happened.
  */
 export type Returned = { added: { guildId: string; channelId: string } } | { guildId: string; error?: string } | { error: string } | null;
 
-/** Pick a server, pick a channel, confirm: releases the newest version and binds it in one go. */
+/**
+ * Pick a server, pick a channel (or All channels: every one the app can view there, new ones too, after a warning of
+ * what that reads and costs), confirm: releases the newest version and binds it in one go.
+ */
 export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }: {
   bot: Bot;
   open: boolean;
@@ -30,7 +35,14 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   const shared = useGuilds(open);
   const [picked, setGuild] = useState<Guild | null>(null);
   const [channel, setChannel] = useState<Channel | null>(null);
-  const [done, setDone] = useState<{ guild: Guild; channel: Channel } | null>(null);
+  // All channels picked (with no channel).
+  const [all, setAll] = useState(false);
+  const pick = (next: Channel | null, every = false) => {
+    setChannel(next);
+    setAll(every);
+  };
+  // Where it was added: a channel, or (null) every channel.
+  const [done, setDone] = useState<{ guild: Guild; channel: Channel | null } | null>(null);
   // Under its own Discord app, "installed" means that app's bot is in the server, as Discord says now; while a picked
   // server waits for it, ask again every few seconds.
   const own = useApp(open && bot.app ? bot.app.id : null);
@@ -61,24 +73,30 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   useEffect(() => {
     if (!open) {
       setDone(null);
-      setChannel(null);
+      pick(null);
     }
   }, [open]);
   // Back from Discord's screen with the bot in a channel: say so, as a confirm here would.
   const added = returned && "added" in returned ? returned.added : null;
   useEffect(() => {
     if (!open || !added || done) return;
-    const binding = bot.bindings.find((entry) => entry.channelId === added.channelId);
+    const every = added.channelId === ALL_CHANNELS;
+    const binding = bot.bindings.find((entry) => (every ? entry.guildId === added.guildId && entry.allChannels : entry.channelId === added.channelId));
     if (!binding) return;
-    rememberPlace(added);
+    if (binding.channelId) rememberPlace({ guildId: added.guildId, channelId: binding.channelId });
     setDone({
       guild: { id: binding.guildId, name: binding.guildName ?? "your server", iconUrl: null, canManage: true, botInstalled: true },
-      channel: { id: binding.channelId, name: binding.channelName ?? "your channel", category: null },
+      channel: binding.channelId ? { id: binding.channelId, name: binding.channelName ?? "your channel", category: null } : null,
     });
   }, [open, added, done, bot.bindings]);
+  // It hears every channel of that server already: every channel there is taken.
+  const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels);
+  const taken = new Set([
+    ...bot.bindings.flatMap((binding) => (binding.channelId ? [binding.channelId] : [])),
+    ...(allHere ? (channels.data ?? []).map((entry) => entry.id) : []),
+  ]);
   // A channel to start with, once the server's channels are in: one named after the bot, the last one used, or #general.
-  const taken = new Set(bot.bindings.map((binding) => binding.channelId));
-  const suggested = channels.data && !channel ? suggestChannel(channels.data, bot.name, taken, last) : null;
+  const suggested = channels.data && !channel && !all ? suggestChannel(channels.data, bot.name, taken, last) : null;
   useEffect(() => {
     if (suggested) setChannel(suggested);
   }, [suggested]);
@@ -90,16 +108,16 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     onError: (error) => toast.error(errorText(error)),
   });
   const confirm = useMutation({
-    mutationFn: async ({ guild, channel }: { guild: Guild; channel: Channel }) => {
+    mutationFn: async ({ guild, channel }: { guild: Guild; channel: Channel | null }) => {
       // Release the draft when nothing is released yet, or when it isn't in Discord and the draft moved on; adding a
       // channel to a live bot changes nothing else.
       if (bot.releasedVersion === null || (!bot.bindings.length && pending !== 0)) await api.release(bot.id);
-      return api.bind(bot.id, guild.id, channel.id);
+      return api.bind(bot.id, guild.id, channel ? channel.id : ALL_CHANNELS);
     },
     onSuccess: (next, picked) => {
       storeBot(client, next);
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
-      rememberPlace({ guildId: picked.guild.id, channelId: picked.channel.id });
+      if (picked.channel) rememberPlace({ guildId: picked.guild.id, channelId: picked.channel.id });
       setDone(picked);
     },
     onError: (error) => {
@@ -109,7 +127,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     },
   });
 
-  const ready = guild?.botInstalled && channel;
+  const ready = guild?.botInstalled && (channel || (all && !allHere));
   const problem = returned && "error" in returned ? returned.error : undefined;
 
   return (
@@ -142,7 +160,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="pick-server" className="text-sm font-medium">Server</label>
-                <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); setChannel(null); }} />
+                <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); pick(null); }} />
               </div>
               {guild && !guild.botInstalled ? (
                 <div className="rounded-xl border bg-muted/50 p-4 text-sm">
@@ -171,10 +189,24 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                       onRetry={() => void channels.refetch()}
                     />
                   ) : (
-                    <ChannelPicker channels={channels.data ?? []} loading={channels.isPending} value={channel} taken={taken} onChange={setChannel} />
+                    <ChannelPicker
+                      channels={channels.data ?? []}
+                      loading={channels.isPending}
+                      value={channel}
+                      taken={taken}
+                      onChange={(next) => pick(next)}
+                      all={all}
+                      allTaken={allHere}
+                      onAll={() => pick(null, true)}
+                    />
                   )}
+                  {all ? (
+                    <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
+                      {allChannelsWarning(bot.name, appName, guild.name)} It takes the place of the channels it's in there.
+                    </p>
+                  ) : null}
                   <p className="text-xs text-muted-foreground">
-                    {bot.name} reads messages there and answers its commands. Private channels {appName} can't view aren't listed: to add it to one, open
+                    {all ? `Private channels ${appName} can't view stay unheard: to let it hear one, open` : `${bot.name} reads messages there and answers its commands. Private channels ${appName} can't view aren't listed: to add it to one, open`}{" "}
                     the channel's settings in Discord, then Permissions, and allow View Channel for {appName}.
                   </p>
                 </div>
@@ -183,11 +215,11 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
             <Button
               size="lg"
               disabled={!ready || confirm.isPending}
-              onClick={() => ready && confirm.mutate({ guild, channel })}
+              onClick={() => ready && confirm.mutate({ guild, channel: all ? null : channel })}
               className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
             >
               {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
-              {channel ? `Add ${bot.name} to #${channel.name}` : `Add ${bot.name}`}
+              {all ? `Add ${bot.name} to all channels` : channel ? `Add ${bot.name} to #${channel.name}` : `Add ${bot.name}`}
             </Button>
           </>
         )}

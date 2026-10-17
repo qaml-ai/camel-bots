@@ -151,8 +151,9 @@ interface RawChannel {
 const KEEP_APP = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.READ_MESSAGE_HISTORY;
 
 /**
- * Where a channel stands for a bot: one of its bound channels, a channel it made, or a thread (one it made, or one under
- * a bound channel or a channel it made).
+ * Where a channel stands for a bot: one of its bound channels (or any channel of a server where it hears every channel,
+ * ALL_CHANNELS), a channel it made, or a thread (one it made, or one under a bound channel or a channel it made, or any
+ * thread of such a server).
  */
 type Place = { kind: "bound" } | { kind: "made"; made: CreatedChannel } | { kind: "thread"; parent: Snowflake; made: CreatedChannel | null };
 
@@ -319,9 +320,13 @@ export class DiscordBotHost implements DiscordHost {
     const made = await this.#made(channel);
     if (made) return made.kind === "thread" && made.parent ? { kind: "thread", parent: made.parent, made } : { kind: "made", made };
     const parent = await this.#parentOf(channel);
-    if (!parent) return null;
-    if ((await this.#directory.isBoundChannel(this.#bot, parent)) || (await this.#made(parent))?.kind === "channel") return { kind: "thread", parent, made: null };
-    return null;
+    if (parent && ((await this.#directory.isBoundChannel(this.#bot, parent)) || (await this.#made(parent))?.kind === "channel")) return { kind: "thread", parent, made: null };
+    // A server where it hears every channel: each of its channels and threads is the bot's.
+    const all = await this.#directory.allChannelGuilds(this.#bot);
+    if (!all.length) return null;
+    const guild = channel === this.#event.channel ? this.#event.guild : (await this.#rest.get<RawChannel>(`/channels/${channel}`).catch(() => null))?.guild_id;
+    if (!guild || !all.includes(guild)) return null;
+    return parent ? { kind: "thread", parent, made: null } : { kind: "bound" };
   }
 
   #message(message: OutgoingMessage | string, allowEphemeral: boolean) {

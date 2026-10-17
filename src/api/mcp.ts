@@ -102,7 +102,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     status: bot.status, publishedVersion: bot.releasedVersion,
     unpublishedChanges: bot.releasedVersion === null ? true : bot.draftChanged,
     app: bot.app ? `its own Discord app, ${bot.app.name}` : "the shared camel app",
-    installedIn: bot.bindings.map(binding => ({ server: binding.guildName ?? binding.guildId, channel: binding.channelName ? `#${binding.channelName}` : binding.channelId })),
+    installedIn: bot.bindings.map(binding => ({ server: binding.guildName ?? binding.guildId, channel: binding.allChannels ? "every channel" : binding.channelName ? `#${binding.channelName}` : binding.channelId })),
     page: `${origin}/bots/${bot.id}`,
   });
 
@@ -137,7 +137,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = typeof detail.arguments?.bot === "string" ? (await bots.list(owner.id)).find(entry => entry.id === detail.arguments.bot) : undefined;
       const named = bot ? `@${bot.name}` : "a bot";
       if (tool === "publish_bot") return { kind: "approval", action: "publish", bot: bot?.name ?? null, message: `camel-builder asks to publish ${named}. If the person wants it live, call publish_bot.` };
-      const verb = ({ rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel" } as Record<string, string>)[tool] ?? tool;
+      const verb = ({ rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel", add_all_channels: "add to every channel of a server" } as Record<string, string>)[tool] ?? tool;
       return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}. That is confirmed on the bot's page: ${bot ? `${origin}/bots/${bot.id}` : origin}.` };
     }
     if (input.kind === "question") {

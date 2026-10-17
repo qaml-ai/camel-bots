@@ -26,6 +26,7 @@ const VERBS: Record<string, readonly string[]> = {
   rollback_bot: ["roll", "back", "rollback", "revert"],
   delete_bot: ["delete", "remove", "destroy"],
   uninstall: ["remove", "uninstall"],
+  add_all_channels: ["add", "every", "all", "channels"],
   enable_server_members: ["enable", "turn", "server", "members"],
   remove_app: ["remove", "delete", "app"],
   set_bot_profile: ["change", "set", "update", "apply", "look"],

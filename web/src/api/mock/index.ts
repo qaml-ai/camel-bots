@@ -1,5 +1,6 @@
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { wasIgnored } from "@/lib/activity";
+import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
@@ -602,19 +603,26 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     const guild = GUILDS.find((candidate) => candidate.id === guildId);
+    if (guild && channelId === ALL_CHANNELS) {
+      // Every channel, in place of its channels there.
+      entry.bot.bindings = [...entry.bot.bindings.filter((binding) => binding.guildId !== guildId), { guildId, guildName: guild.name, channelId: null, channelName: "a channel", allChannels: true }];
+      entry.bot.status = statusOf(entry);
+      touch(entry);
+      return botView(state, entry.bot);
+    }
     const channel = CHANNELS[guildId]?.find((candidate) => candidate.id === channelId);
     if (!guild || !channel) throw new ApiError(404, "not_found", "That channel isn't there anymore.");
-    if (!entry.bot.bindings.some((binding) => binding.channelId === channelId)) {
+    if (!entry.bot.bindings.some((binding) => binding.channelId === channelId || (binding.guildId === guildId && binding.allChannels))) {
       entry.bot.bindings.push({ guildId, guildName: guild.name, channelId, channelName: channel.name });
     }
     entry.bot.status = statusOf(entry);
     touch(entry);
     return botView(state, entry.bot);
   },
-  async unbind(id, _guildId, channelId) {
+  async unbind(id, guildId, channelId) {
     await latency();
     const entry = find(id);
-    entry.bot.bindings = entry.bot.bindings.filter((binding) => binding.channelId !== channelId);
+    entry.bot.bindings = entry.bot.bindings.filter((binding) => (channelId === ALL_CHANNELS ? !(binding.guildId === guildId && binding.allChannels) : binding.channelId !== channelId));
     touch(entry);
   },
 

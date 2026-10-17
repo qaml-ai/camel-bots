@@ -499,6 +499,9 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
   const lonely = await released("ana", 90);
   const placed = await released("ana", 90);
   await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [GUILD, placed.bot, [CHANNEL]]);
+  // In every channel of a server (no channels named): placed too.
+  const everywhere = await released("ana", 90);
+  await db.query("insert into discord_bindings (guild, bot, all_channels) values ($1, $2, true)", [GUILD, everywhere.bot]);
   const fresh = await released("ana", 20);
   const old = await released("ana", 20 * 24 * 60);
   const paused = await released("ana", 90);

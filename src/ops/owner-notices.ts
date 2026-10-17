@@ -517,13 +517,13 @@ export interface PlacementProblem {
 export async function placementProblems(db: Db, options: { owner?: string; withinDays?: number } = {}): Promise<PlacementProblem[]> {
   const { rows } = await db.query(`
     select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at,
-      exists (select 1 from discord_bindings g where g.bot = d.bot and cardinality(g.channels) > 0) as placed,
+      exists (select 1 from discord_bindings g where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels)) as placed,
       d.app is not null and not exists (
         select 1 from discord_bindings g join app_guilds ag on ag.app = d.app and ag.guild = g.guild and ag.installed
-        where g.bot = d.bot and cardinality(g.channels) > 0) as app_out,
+        where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels)) as app_out,
       array(select coalesce(nullif(ag.name, ''), g2.name, g.guild) from discord_bindings g
         left join app_guilds ag on ag.app = d.app and ag.guild = g.guild left join discord_guilds g2 on g2.guild = g.guild
-        where g.bot = d.bot and cardinality(g.channels) > 0 order by g.guild) as servers
+        where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels) order by g.guild) as servers
     from discord_bots d join app_bots b on b.bot = d.bot join bot_releases r on r.bot = d.bot
       left join discord_apps a on a.application_id = d.app
     where not b.paused and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))

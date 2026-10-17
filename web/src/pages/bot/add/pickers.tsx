@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, Hash, Lock } from "lucide-react";
+import { Check, ChevronsUpDown, Hash, Layers, Lock } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Channel, Guild } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -108,7 +108,14 @@ export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guil
   );
 }
 
-export function ChannelPicker({ channels, loading, value, taken, onChange }: { channels: Channel[]; loading: boolean; value: Channel | null; taken: Set<string>; onChange: (channel: Channel) => void }) {
+/**
+ * A server's channels to pick one of, and first (with `onAll`) All channels: every channel the app can view there, new
+ * ones too (`all`: picked; `allTaken`: it hears every channel there already).
+ */
+export function ChannelPicker({ channels, loading, value, taken, onChange, all = false, allTaken = false, onAll }: {
+  channels: Channel[]; loading: boolean; value: Channel | null; taken: Set<string>; onChange: (channel: Channel) => void;
+  all?: boolean; allTaken?: boolean; onAll?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   if (loading) return <Skeleton className="h-11 w-full rounded-lg" />;
   const groups = new Map<string, Channel[]>();
@@ -120,7 +127,9 @@ export function ChannelPicker({ channels, loading, value, taken, onChange }: { c
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button id="pick-channel" variant="outline" role="combobox" aria-expanded={open} className="h-11 w-full justify-between px-3 font-normal">
-          {value ? (
+          {all ? (
+            <span className="flex items-center gap-1.5"><Layers className="size-4 text-muted-foreground" />All channels</span>
+          ) : value ? (
             <span className="flex items-center gap-1.5"><Hash className="size-4 text-muted-foreground" />{value.name}</span>
           ) : (
             <span className="text-muted-foreground">Choose a channel</span>
@@ -133,6 +142,23 @@ export function ChannelPicker({ channels, loading, value, taken, onChange }: { c
           <CommandInput placeholder="Search channels" />
           <CommandList>
             <CommandEmpty>No channels match.</CommandEmpty>
+            {onAll ? (
+              <CommandGroup heading="Every channel">
+                <CommandItem
+                  value="All channels every"
+                  disabled={allTaken}
+                  onSelect={() => {
+                    onAll();
+                    setOpen(false);
+                  }}
+                >
+                  <Layers className="text-muted-foreground" />
+                  <span className="flex-1">All channels</span>
+                  {allTaken ? <span className="text-xs text-muted-foreground">Already here</span> : <span className="text-xs text-muted-foreground">New ones too</span>}
+                  {all ? <Check className="size-4" /> : null}
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
             {[...groups].map(([group, items]) => (
               <CommandGroup key={group} heading={group}>
                 {items.map((channel) => (

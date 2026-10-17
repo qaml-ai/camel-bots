@@ -112,7 +112,7 @@ export async function bot(db: Db, id: string) {
     where d.bot = $1`, [id]);
   if (!row) return null;
   const [bindings, events, counts, versions, appEvents] = await Promise.all([
-    db.query(`select g.guild, coalesce(dg.name, g.guild) as guild_name, g.channels,
+    db.query(`select g.guild, coalesce(dg.name, g.guild) as guild_name, g.channels, g.all_channels,
         (select coalesce(json_agg(coalesce(c.name, ch)), '[]') from unnest(g.channels) ch left join bot_channels c on c.channel = ch) as channel_names
       from discord_bindings g left join discord_guilds dg using (guild) where g.bot = $1`, [id]),
     db.query("select id, version, kind, name, ok, reason, error, wall_ms, cpu_ms, node, at from bot_events where bot = $1 order by id desc limit 25", [id]),
@@ -132,7 +132,7 @@ export async function bot(db: Db, id: string) {
       gateway: row.gateway_state as string | null, gatewayDetail: row.gateway_detail as string | null, gatewaySince: iso(row.gateway_since),
       recentGateway: appEvents.rows.map(event => ({ ...(event.detail as object), at: iso(event.at) })),
     } : null,
-    bindings: bindings.rows.map(binding => ({ guild: binding.guild as string, guildName: binding.guild_name as string, channels: binding.channel_names as string[] })),
+    bindings: bindings.rows.map(binding => ({ guild: binding.guild as string, guildName: binding.guild_name as string, channels: binding.channel_names as string[], ...(binding.all_channels ? { allChannels: true } : {}) })),
     last24h: { used: counts.rows[0].used as number, quiet: counts.rows[0].quiet as number, failed: counts.rows[0].failed as number, heard: counts.rows[0].heard as number },
     lastEventAt: iso(lastEvent?.at),
     events: events.rows.map(event => ({

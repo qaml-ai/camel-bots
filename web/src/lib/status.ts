@@ -1,4 +1,5 @@
 import type { Bot } from "@/api/types";
+import { placeText } from "./binding";
 
 /** Shown only when it means something: green when live, yellow when the bot needs you. */
 export type StatusDot = "green" | "yellow";
@@ -28,9 +29,9 @@ export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersi
   const unreached = bot.app && appServers ? bot.bindings.filter((binding) => !appServers.includes(binding.guildId)) : [];
   if (unreached.length) {
     const [first, ...rest] = unreached;
-    return { text: `Not answering in #${first.channelName}${rest.length ? ` +${rest.length}` : ""}`, dot: "yellow", changes };
+    return { text: `Not answering in ${placeText(first)}${rest.length ? ` +${rest.length}` : ""}`, dot: "yellow", changes };
   }
   const [first, ...rest] = bot.bindings;
-  const text = first ? `Live in #${first.channelName}${rest.length ? ` +${rest.length}` : ""}` : "Live";
+  const text = first ? `Live in ${placeText(first)}${rest.length ? ` +${rest.length}` : ""}` : "Live";
   return { text, dot: "green", changes };
 }
