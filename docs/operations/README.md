@@ -185,7 +185,7 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
 | A node's Postgres connections | 10, `DATABASE_POOL_SIZE` | Per process. All nodes together must stay under the RDS instance's `max_connections` (about 190 on db.t4g.small) |
 | A node's V8 processes at once | 64, `AGENT_V8_MAX` (`AGENT_V8_PRESPAWN` started ahead: 2) | Each may map up to 512 MB; more wait their turn. On a 2 GB task, lower it before memory runs out |
-| Discord REST with the shared app's token | 50 a second for the token (Discord's global limit), shared equally by the live nodes (counted from `nodes` every 30 s; at least 1 a second each) | src/discord/rest.ts `globalShare`. Interaction responses don't count. Own apps' tokens keep 50 a second per node |
+| Discord REST with the shared app's token | 50 a second for the token (Discord's global limit), shared by the live nodes by what they send: each publishes its rate every 5 s (`app_nodes.rest_per_second`) and may use what the others leave less a fifth, never less than an even split among the nodes sending; nodes sending nothing (quiet gateway tasks) take none | src/discord/rest.ts `globalAllowance`. Interaction responses don't count. Own apps' tokens keep 50 a second per node |
 
 ### End-user credits
 

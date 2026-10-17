@@ -21,10 +21,11 @@ export interface RestOptions {
   /** Discord's global limit is 50 requests per second per bot token. */
   globalPerSecond?: number;
   /**
-   * How many processes send with this token at once (1 by default): each takes an equal share of globalPerSecond (at
-   * least 1 a second), since Discord counts the token's requests from all of them together.
+   * How many of globalPerSecond this process may send a second now (all of it by default; at least 1), since Discord
+   * counts the token's requests from every process together (globalAllowance below, for processes that publish their
+   * rates to each other).
    */
-  globalShare?: () => number;
+  globalAllowance?: () => number;
   userAgent?: string;
   /** Called when Discord answers 401 to a request made with the bot token: the token no longer works. */
   onUnauthorized?: () => void;
@@ -150,7 +151,9 @@ export class DiscordRest {
   readonly #maxQueue: number;
   readonly #maxRetries: number;
   readonly #globalPerSecond: number;
-  readonly #globalShare: (() => number) | undefined;
+  readonly #globalAllowance: (() => number) | undefined;
+  /** Requests counted against the global limit since this client was made, for a rate to publish. */
+  #globalSent = 0;
   readonly #userAgent: string;
   readonly #onUnauthorized: (() => void) | undefined;
   #pending = 0;
@@ -171,15 +174,20 @@ export class DiscordRest {
     this.#maxQueue = options.maxQueue ?? 1000;
     this.#maxRetries = options.maxRetries ?? 3;
     this.#globalPerSecond = options.globalPerSecond ?? 50;
-    this.#globalShare = options.globalShare;
+    this.#globalAllowance = options.globalAllowance;
     this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
     this.#onUnauthorized = options.onUnauthorized;
   }
 
-  /** This process's share of the token's global limit, a second. */
+  /** This process's part of the token's global limit, a second. */
   get globalPerSecond(): number {
-    const share = this.#globalShare?.() ?? 1;
-    return Math.max(1, Math.floor(this.#globalPerSecond / (Number.isFinite(share) && share > 1 ? share : 1)));
+    const allowance = this.#globalAllowance?.() ?? this.#globalPerSecond;
+    return Number.isFinite(allowance) ? Math.max(1, Math.min(this.#globalPerSecond, Math.floor(allowance))) : this.#globalPerSecond;
+  }
+
+  /** Requests counted against the global limit so far (a counter: its change over time is this process's rate). */
+  get globalSent(): number {
+    return this.#globalSent;
   }
 
   /** Requests queued or in flight. */
@@ -243,6 +251,7 @@ export class DiscordRest {
       while (this.#globalWindow.length && this.#globalWindow[0]! <= now - 1000) this.#globalWindow.shift();
       if (this.#globalWindow.length < this.globalPerSecond) {
         this.#globalWindow.push(now);
+        this.#globalSent++;
         return;
       }
       await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route, true);
@@ -357,4 +366,19 @@ function retryAfter(headers: Headers, body: unknown): number {
   if (typeof fromBody === "number" && Number.isFinite(fromBody)) return Math.max(0, fromBody * 1000);
   const fromHeader = Number(headers.get("retry-after"));
   return Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader * 1000 : 1000;
+}
+
+/**
+ * One process's allowance of a token's global limit (`limit` a second), from the rates the other processes sending with
+ * it last published (`others`, a second each). Whatever the others leave, less a fifth of the limit for them to grow
+ * into before they publish again, so a busy process isn't throttled while the rest are idle; and never less than an
+ * even split among the processes sending now (itself and each other above `idle` a second), so when all are busy each
+ * gets its part (the headroom kept even then, while there are others at all). Processes that send nothing (a gateway
+ * node whose bots are quiet) take none.
+ */
+export function globalAllowance(limit: number, others: number[], { headroom = 0.2, idle = 0.5 } = {}): number {
+  const used = others.reduce((sum, rate) => sum + Math.max(0, rate), 0);
+  if (!others.length) return limit;
+  const senders = 1 + others.filter((rate) => rate > idle).length;
+  return Math.max(Math.min(limit / senders, limit * (1 - headroom)), limit * (1 - headroom) - used);
 }

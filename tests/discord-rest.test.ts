@@ -1,6 +1,6 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { DiscordApiError, DiscordRest, QueueFullError, RateLimitedError, routeOf } from "../src/discord/rest.ts";
+import { DiscordApiError, DiscordRest, QueueFullError, RateLimitedError, globalAllowance, routeOf } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const fake = await new FakeRest().start();
@@ -114,19 +114,30 @@ test("the proactive global limit spaces bursts to N per second", async () => {
   assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited for the window");
 });
 
-test("the global limit is shared: with N processes on the token, each takes 1/N of it (at least 1 a second)", async () => {
-  let processes = 2;
-  const client = rest({ globalPerSecond: 10, globalShare: () => processes });
+test("the global limit is shared: a process sends what its allowance says now (at least 1, at most the limit)", async () => {
+  let allowance = 5;
+  const client = rest({ globalPerSecond: 10, globalAllowance: () => allowance });
   assert.equal(client.globalPerSecond, 5);
   const t0 = Date.now();
   await Promise.all(Array.from({ length: 7 }, (_, i) => client.get(`/channels/${2000000000000100 + i}`)));
-  assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited: this process's share is 5 a second");
-  processes = 4;
-  assert.equal(client.globalPerSecond, 2, "follows the count as it changes");
-  processes = 50;
+  assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited: this process's allowance is 5 a second");
+  assert.equal(client.globalSent, 7, "each counted, for the rate it publishes");
+  allowance = 2.7;
+  assert.equal(client.globalPerSecond, 2, "follows the allowance as it changes");
+  allowance = 0;
   assert.equal(client.globalPerSecond, 1);
-  processes = Number.NaN;
-  assert.equal(client.globalPerSecond, 10, "a count that isn't one leaves it whole");
+  allowance = 80;
+  assert.equal(client.globalPerSecond, 10, "never past the limit");
+  allowance = Number.NaN;
+  assert.equal(client.globalPerSecond, 10, "an allowance that isn't a number leaves it whole");
+});
+
+test("globalAllowance: borrow what the others leave, less headroom; an even split among senders when all are busy", () => {
+  assert.equal(globalAllowance(50, []), 50, "alone: all of it");
+  assert.equal(globalAllowance(50, [0, 0, 0]), 40, "idle peers (gateways with quiet bots) take nothing; a fifth kept for them to grow into");
+  assert.equal(globalAllowance(50, [5, 0.2]), 34.8, "what a busy peer uses is left to it");
+  assert.equal(globalAllowance(50, [30, 20]), 50 / 3, "near the limit: an even split among the three sending");
+  assert.equal(globalAllowance(50, [60]), 25, "peers over their part still leave this one its half");
 });
 
 test("gives up after maxRetries 429s", async () => {
