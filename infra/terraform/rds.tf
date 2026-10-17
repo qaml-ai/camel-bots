@@ -65,16 +65,17 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids = [aws_security_group.database.id]
   publicly_accessible    = false
 
-  backup_retention_period         = 14
-  backup_window                   = "09:30-10:00"
-  maintenance_window              = "sun:10:30-sun:11:00"
-  auto_minor_version_upgrade      = true
-  copy_tags_to_snapshot           = true
-  deletion_protection             = true
-  skip_final_snapshot             = false
-  final_snapshot_identifier       = "${var.name}-final"
-  performance_insights_enabled    = false
-  enabled_cloudwatch_logs_exports = ["postgresql"]
+  backup_retention_period               = 14
+  backup_window                         = "09:30-10:00"
+  maintenance_window                    = "sun:10:30-sun:11:00"
+  auto_minor_version_upgrade            = true
+  copy_tags_to_snapshot                 = true
+  deletion_protection                   = true
+  skip_final_snapshot                   = false
+  final_snapshot_identifier             = "${var.name}-final"
+  performance_insights_enabled          = true
+  performance_insights_retention_period = 7
+  enabled_cloudwatch_logs_exports       = ["postgresql"]
 
   depends_on = [aws_cloudwatch_log_group.database]
 
