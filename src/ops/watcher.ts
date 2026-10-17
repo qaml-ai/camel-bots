@@ -182,6 +182,8 @@ export interface AppReach {
   guilds: number;
   userInstalls: number | null;
   userAuthorizations: number | null;
+  /** Whether Discord verified the app (its bot user's VERIFIED_BOT flag); null when it didn't say. */
+  verified?: boolean | null;
 }
 
 /**
@@ -226,7 +228,7 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
     if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
       try {
         const read = await reads.appReach();
-        await save("guild_count", { count: read.guilds, userInstalls: read.userInstalls, userAuthorizations: read.userAuthorizations, at: now.toISOString() });
+        await save("guild_count", { count: read.guilds, userInstalls: read.userInstalls, userAuthorizations: read.userAuthorizations, verified: read.verified ?? null, at: now.toISOString() });
       }
       catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
     }
@@ -891,11 +893,14 @@ export async function camelRunBusy(db: Db, now = new Date()): Promise<Finding[]>
   }];
 }
 
-/** The shared app's server count at THRESHOLDS.guilds.warn or more: time to request verification (unverified apps stop at the cap). */
+/**
+ * The shared app's server count at THRESHOLDS.guilds.warn or more: time to request verification (unverified apps stop
+ * at the cap). Nothing once Discord has verified it: the cap is gone.
+ */
 export async function guilds(db: Db): Promise<Finding[]> {
-  const read = await external<{ count: number; at: string }>(db, "guild_count");
+  const read = await external<{ count: number; verified?: boolean | null; at: string }>(db, "guild_count");
   const { warn, critical, cap } = THRESHOLDS.guilds;
-  if (!read || read.count < warn) return [];
+  if (!read || read.verified === true || read.count < warn) return [];
   return [{
     key: "guilds:shared", check: "guild_count", severity: read.count >= critical ? "critical" : "warn", ...(read.count >= critical ? { class: "platform_fault" as const } : {}),
     summary: `The camel app is in ${read.count} servers: request Discord verification (unverified apps can't join more than ${cap})`,
@@ -1095,7 +1100,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   const turnCounts = { failed: 0, blocked: 0 };
   for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
   const t = totals.rows[0];
-  const [spend, servers, reached] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count"), Q.reachableUsers(db)]);
+  const [spend, servers, reached] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number; verified?: boolean | null }>(db, "guild_count"), Q.reachableUsers(db)]);
   const { funnel } = signups;
 
   const sections: string[] = [];
@@ -1152,7 +1157,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     "",
     `Users: ${t.users} in all, ${t.active} seen, ${funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
     `Bot events: ${t.events}, ${t.failed} failed${pct(t.failed, t.events)}. Of the rest, used: ${t.used} (a command or button, or a message, reaction, join or schedule a bot did something for), ${t.quiet} of them quietly (saved data, called an outside service or used AI without posting); AI working: ${t.ai} (agents' turns and tool calls); only heard: ${t.heard}; not tracked yet: ${t.untracked} (from before what bots did was recorded).`,
-    `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap${pct(spend.spentUsd, spend.capUsd)}` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}; users it reaches: up to ${reached.users} of the ${THRESHOLDS.reach.review} review line.`,
+    `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap${pct(spend.spentUsd, spend.capUsd)}` : "not read"}. camel app servers: ${servers ? (servers.verified === true ? `${servers.count} (verified)` : `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)`) : "not read"}; users it reaches: up to ${reached.users} of the ${THRESHOLDS.reach.review} review line.`,
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
     `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${turnCounts.failed}; blocked by the provider's safety filter: ${turnCounts.blocked}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
     "",

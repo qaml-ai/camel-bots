@@ -707,8 +707,8 @@ test("camelRun's busy agents: the day's peak opens a finding at 80% and at 95% o
 });
 
 test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
-  let reads = 0, count = 74;
-  const external = { appReach: async () => { reads++; return { guilds: count, userInstalls: 7, userAuthorizations: 40 }; } };
+  let reads = 0, count = 74, verified = false;
+  const external = { appReach: async () => { reads++; return { guilds: count, userInstalls: 7, userAuthorizations: 40, verified }; } };
   const day = new Date("2026-10-10T12:00:00Z");
   await refreshExternal(db, external, day);
   assert.deepEqual(await guilds(db), []);
@@ -724,6 +724,15 @@ test("the camel app's server count is read once a day, and found at 75 (critical
   assert.match(found.summary, /80 servers: request Discord verification/);
   count = 96;
   await refreshExternal(db, external, new Date("2026-10-12T12:00:00Z"));
+  assert.equal((await guilds(db))[0].severity, "critical");
+  // Verified (its bot user's VERIFIED_BOT flag), the cap is gone: nothing, however many servers.
+  verified = true;
+  count = 121;
+  await refreshExternal(db, external, new Date("2026-10-13T12:00:00Z"));
+  assert.deepEqual(await guilds(db), []);
+  verified = false;
+  count = 96;
+  await refreshExternal(db, external, new Date("2026-10-14T12:00:00Z"));
   assert.equal((await guilds(db))[0].severity, "critical");
   const health = await (await ops("health")).json() as any;
   assert.equal(health.guilds.count, 96);
