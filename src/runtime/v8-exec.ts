@@ -31,7 +31,7 @@ export class V8Exec {
   private readonly waiting: (() => void)[] = [];
 
   constructor(options: { binary?: string; jitless?: boolean; seccomp?: boolean; max?: number; prespawn?: number; maxDataMb?: number } = {}) {
-    const defaults = options.binary === undefined || options.jitless === undefined || options.seccomp === undefined ? v8Settings(process.env) : undefined;
+    const defaults = options.binary === undefined || options.jitless === undefined || options.seccomp === undefined || options.max === undefined ? v8Settings(process.env) : undefined;
     this.binary = options.binary ?? defaults!.binary;
     const jitless = options.jitless ?? defaults!.jitless;
     const seccomp = options.seccomp ?? defaults!.seccomp;
@@ -41,7 +41,7 @@ export class V8Exec {
       // RLIMIT_DATA, behind the heap (128 MB) and ArrayBuffer (128 MB) limits: Linux counts what is mapped writable.
       "--max-data-mb", String(options.maxDataMb ?? 512),
     ];
-    this.max = options.max ?? 64;
+    this.max = options.max ?? defaults!.max;
     this.prespawn = options.prespawn ?? 0;
     if (!Number.isInteger(this.max) || this.max < 1 || !Number.isInteger(this.prespawn) || this.prespawn < 0) throw new Error("Invalid v8-exec process limits");
     this.refill();

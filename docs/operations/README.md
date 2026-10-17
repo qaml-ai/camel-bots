@@ -182,6 +182,8 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | A person's camel-builder a UTC day | $50, `BUILDER_DAILY_USD`; and at most 120 messages in 10 minutes | Its previews and drawings count too. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
 | camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
 | triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
+| A node's Postgres connections | 10, `DATABASE_POOL_SIZE` | Per process. All nodes together must stay under the RDS instance's `max_connections` (about 190 on db.t4g.small) |
+| A node's V8 processes at once | 64, `AGENT_V8_MAX` (`AGENT_V8_PRESPAWN` started ahead: 2) | Each may map up to 512 MB; more wait their turn. On a 2 GB task, lower it before memory runs out |
 
 ### End-user credits
 
