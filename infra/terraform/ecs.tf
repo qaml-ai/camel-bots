@@ -36,7 +36,10 @@ locals {
     TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
-  })
+    },
+    # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
+    var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
+  )
 }
 
 resource "aws_cloudwatch_log_group" "app" {
