@@ -260,6 +260,11 @@ deleted from production on 2026-10-09.)
 4. `infra/apply.sh node_count=1 gateway_count=1` (two tasks; ECS spreads each service across both AZs), then
    `infra/ecs-deploy.sh <tag>` to roll the new revision and wait for health.
 
+The nodes service then scales on CPU (autoscaling.tf): it keeps about `node_cpu_target` (60%) average CPU, between
+`node_count` tasks and `node_max_count` (10). An apply sets it back to `node_count`, and it scales out again from there.
+The gateway service doesn't scale: it is `gateway_task_cpu` / `gateway_task_memory` (2 vCPU / 4 GB), larger than a
+node (`task_cpu` / `task_memory`, 1 vCPU / 2 GB), since it also holds every shard and own app's connection.
+
 To scale down: `infra/apply.sh node_count=0 gateway_count=0`. Each node drains on SIGTERM: it snapshots and releases
 its bots.
 
@@ -313,6 +318,8 @@ subscription from its first email. They notify when they fire and again when the
 - `camel-bots-database-cpu`: above 80% for 15 minutes.
 - `camel-bots-database-cpu-credits`: the burstable instance is running out of credits.
 - `camel-bots-database-storage`: under 5 GB free.
+- `camel-bots-database-memory`: under 256 MB freeable for 15 minutes (about to swap: a larger `database_instance_class`).
+- `camel-bots-database-swap`: over 256 MB of swap in use for 15 minutes.
 
 ## Issue reports' email
 
@@ -472,8 +479,9 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task <id> --co
 | KMS key (app tokens), requests | ~$1 |
 | CloudWatch alarms and logs, S3, ECR | ~$5 |
 | **At 0 tasks** | **~$129** |
-| Fargate ARM64 1 vCPU / 2 GB + 29 GiB extra disk, Container Insights, per task | ~$33 |
-| **At 2 tasks** | **~$193** |
+| Fargate ARM64 1 vCPU / 2 GB + 29 GiB extra disk, Container Insights, per node task | ~$33 |
+| The gateway task at 2 vCPU / 4 GB | ~$60 |
+| **At 1 node and the gateway** | **~$222** |
 
 ## Remote state
 

@@ -156,3 +156,37 @@ resource "aws_cloudwatch_metric_alarm" "database_storage" {
   alarm_actions       = local.alarm_topics
   ok_actions          = local.alarm_topics
 }
+
+# Postgres keeps its working set in memory: as the data outgrows the instance, it swaps and every query slows.
+resource "aws_cloudwatch_metric_alarm" "database_memory" {
+  alarm_name          = "${var.name}-database-memory"
+  alarm_description   = "The camel-bots Postgres has under 256 MB of freeable memory for 15 minutes; move to a larger class"
+  namespace           = "AWS/RDS"
+  metric_name         = "FreeableMemory"
+  dimensions          = { DBInstanceIdentifier = aws_db_instance.main.identifier }
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = 256 * 1024 * 1024
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_topics
+  ok_actions          = local.alarm_topics
+}
+
+# Swap in use: the working set no longer fits, whatever the freeable memory says.
+resource "aws_cloudwatch_metric_alarm" "database_swap" {
+  alarm_name          = "${var.name}-database-swap"
+  alarm_description   = "The camel-bots Postgres has over 256 MB of swap in use for 15 minutes; move to a larger class"
+  namespace           = "AWS/RDS"
+  metric_name         = "SwapUsage"
+  dimensions          = { DBInstanceIdentifier = aws_db_instance.main.identifier }
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = 256 * 1024 * 1024
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_topics
+  ok_actions          = local.alarm_topics
+}

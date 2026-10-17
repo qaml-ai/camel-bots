@@ -114,6 +114,29 @@ variable "task_memory" {
   default = 2048
 }
 
+variable "gateway_task_cpu" {
+  description = "The gateway task's CPU units: it holds every shared-app shard and every own app's gateway connection besides its bots."
+  type        = number
+  default     = 2048
+}
+
+variable "gateway_task_memory" {
+  type    = number
+  default = 4096
+}
+
+variable "node_max_count" {
+  description = "The most tasks the nodes service scales out to on CPU (autoscaling.tf); node_count is the least."
+  type        = number
+  default     = 10
+}
+
+variable "node_cpu_target" {
+  description = "The nodes service's average CPU (percent) that autoscaling keeps it at."
+  type        = number
+  default     = 60
+}
+
 variable "ephemeral_storage_gib" {
   description = "Each task's disk (21 to 200 GiB): the SQLite files of the bots it owns, under /data."
   type        = number

@@ -21,8 +21,8 @@ locals {
   image          = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
 
   services = {
-    nodes   = { name = var.name, family = var.name, shards = "none", count = var.node_count }
-    gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = "all", count = var.gateway_count }
+    nodes   = { name = var.name, family = var.name, shards = "none", count = var.node_count, cpu = var.task_cpu, memory = var.task_memory }
+    gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = "all", count = var.gateway_count, cpu = var.gateway_task_cpu, memory = var.gateway_task_memory }
   }
 
   app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, {
@@ -178,8 +178,8 @@ resource "aws_ecs_task_definition" "app" {
   family                   = each.value.family
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
-  cpu                      = var.task_cpu
-  memory                   = var.task_memory
+  cpu                      = each.value.cpu
+  memory                   = each.value.memory
   execution_role_arn       = aws_iam_role.task_execution.arn
   task_role_arn            = aws_iam_role.task.arn
 
