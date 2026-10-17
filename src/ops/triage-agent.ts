@@ -14,8 +14,8 @@ export const TRIAGE_MODEL = "anthropic/claude-sonnet-5-5";
 /** What the agent may spend a UTC day; the node sets its camelRun spend limit afresh each day (Triage.resetSpend). */
 export const TRIAGE_DAILY_USD = 10;
 /**
- * Its bucket of camelRun's end-user credits (src/app/credits.ts), whose allowance is TRIAGE_DAILY_USD: with
- * END_USER_CREDITS=on any bucket not given one has none. Nodes with it on set it on the agent too as they start.
+ * Its bucket of camelRun's end-user credits (src/app/credits.ts), whose allowance is TRIAGE_DAILY_USD: any bucket not
+ * given one has none. Nodes set it on the agent too as they start.
  */
 export const TRIAGE_BUCKET = "triage";
 /** One run's own budget, on the runs the tick starts (a schedule's run has none of its own: its limits are TRIAGE_RUN_LIMITS). */

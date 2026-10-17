@@ -89,12 +89,12 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   const code = result?.code ?? undefined;
   const stopped = result?.stopped ?? record.stopped;
   if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
-  // With end-user credits (src/app/credits.ts): the day's budget, the bot's or the owner's camel-builder's, ran out.
+  // camelRun's end-user credit (src/app/credits.ts): the day's budget, the bot's or the owner's camel-builder's, ran out.
   if (creditStopped(result)) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", used);
   if (stopped === "spend_limit" || code === "spend_limit") {
-    // camelRun says the same for either limit: the turn's own (its budget, or what was left of the day) stops it once
-    // spent; stopped short of it, the tenant's monthly cap did.
-    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", used);
+    // camelRun says the same for either limit: the turn's own (its maxUsd, or a share of the day's) stops it once spent;
+    // stopped short of it, the tenant's monthly cap did.
+    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", `This turn used its own budget ($${budgetUsd}) before answering`);
     return failed("service", SERVICE_LIMIT);
   }
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");

@@ -335,7 +335,7 @@ test("scheduler: an alarm set on this node wakes it, to fire within its second; 
   } finally { restarted.stop(); }
 });
 
-test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily spend cap per bot", async () => {
+test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming its end user and bucket (camelRun's end-user credits)", async () => {
   // camelRun's /v1/runs as the SDK uses it: a create that waits, and, for a run still going, a get that waits more.
   const runs: Array<{ body: any; key: string | undefined; auth: string | undefined }> = [];
   const finished = (id: string, output: unknown) => ({ id, status: "completed", text: "{\"mood\":\"good\"}", output, error: null, usage: { costUsd: 0.35 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null });
@@ -355,22 +355,21 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     await migrate(db);
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
+    // A bot nobody owns is its own end user; camelRun holds its day (no spend limit of the run's own).
     assert.deepEqual(runs[0].body, {
-      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, retentionSeconds: 60, systemPrompt: "Be brief",
+      input: "how are you?", codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, systemPrompt: "Be brief",
       output: { schema: { type: "object", additionalProperties: true } }, wait: true,
     });
     assert.equal(runs[0].auth, "Bearer k");
     assert.ok(runs[0].key);
-    // The second run gets what is left of the day's budget, and one still running when its create answers is waited for.
+    // A conversation is one input, and a run still running when its create answers is waited for.
     await ai.run("b", { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "again" }] });
-    assert.equal(runs[1].body.spendLimit.usd, 0.65);
     assert.equal(runs[1].body.input, "User: hi\n\nAssistant: hello\n\nUser: again");
     assert.deepEqual(await ai.run("b", { prompt: "slow" }), { text: "{\"mood\":\"good\"}" });
-    assert.equal(runs[2].body.spendLimit.usd, 0.3);
-    // Over the cap now: the next is refused before any run.
-    await assert.rejects(ai.run("b", { prompt: "more" }), /used today's AI budget/);
-    assert.equal(runs.length, 3);
-    // Another bot has its own.
+    // Each cost recorded for the dashboard (bot_ai_spend), which refuses nothing: camelRun keeps the day.
+    assert.ok(Math.abs(Number((await db.query("select usd from bot_ai_spend where bot = 'b'")).rows[0].usd) - 1.05) < 1e-9);
+    await ai.run("b", { prompt: "more" });
+    assert.equal(runs.at(-1)!.body.spendLimit, undefined);
     await ai.run("c", { prompt: "hi" });
     // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
     await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
@@ -378,36 +377,30 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
     await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
     assert.equal(runs.at(-1)!.body.model, "bots/the-model");
-    // A bot whose owner we gave their own budget (users.ai_daily_usd) has that a day, and is told it once it's used.
+    // An owned bot's end user is its owner, its bucket its own.
     await db.query("insert into users (id, name, ai_daily_usd) values ('xan', 'Xan', 2)");
     await db.query("insert into app_bots (bot, owner) values ('d', 'xan')");
     await ai.run("d", { prompt: "hi" });
-    assert.equal(runs.at(-1)!.body.spendLimit.usd, 2);
-    await db.query("update bot_ai_spend set usd = 2 where bot = 'd'");
-    await assert.rejects(ai.run("d", { prompt: "more" }), /used today's AI budget \(\$2\)/);
+    assert.deepEqual([runs.at(-1)!.body.subject, runs.at(-1)!.body.bucket], ["xan", "bot:d"]);
 
-    // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
+    // A preview's come out of its owner's camel-builder bucket, never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
     const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 10 });
     const heard: number[] = [];
-    let builderLeft = 0.5;
-    const preview = { bot: "c", preview: { owner: "ana", budget: async () => builderLeft }, spent: (usd: number) => heard.push(usd) };
+    const preview = { bot: "c", preview: { owner: "ana" }, spent: (usd: number) => heard.push(usd) };
     const botSpend = async () => Number((await db.query("select usd from bot_ai_spend where bot = 'c'")).rows[0].usd);
     const before = await botSpend();
     await previews.run(preview, { prompt: "try it" });
-    assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.5);
+    assert.deepEqual([runs.at(-1)!.body.subject, runs.at(-1)!.body.bucket, runs.at(-1)!.body.spendLimit], ["ana", "builder", undefined]);
     assert.deepEqual(heard, [0.35]);
     assert.equal(await previewSpent(db, "ana"), 0.35);
     assert.equal(await botSpend(), before);
-    // What is left is the builder's left less the previews' own: 0.5 - 0.35.
-    await previews.run(preview, { prompt: "again" });
-    assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.15);
-    builderLeft = 0.6;
-    await assert.rejects(previews.run(preview, { prompt: "more" }), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
+    // A preview nobody owns has nobody to pay for it.
+    await assert.rejects(previews.run({ bot: "c", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
   } finally { server.close(); }
 });
 
-test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (the tenant's monthly cap)", async () => {
+test("ai: a stop or refusal says which: the bot's daily budget (camelRun's end-user credit), or camelRun's own (the tenant's monthly cap)", async () => {
   // Each create answers the next scripted response: a run stopped at a spend limit having spent `cost`, or a 402.
   const replies: Array<{ status: number; body: unknown }> = [];
   const stopped = (cost: number) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code: "spend_limit", message: "The run reached its spend limit" }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
@@ -424,11 +417,14 @@ test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (t
     const db = pool();
     await migrate(db);
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
-    // Stopped having spent its whole budget: the bot's daily one.
+    // Cut at the line by the end user's credit, or refused for it (402 END_USER_CREDIT): the bot's daily budget.
+    const cut = stopped(0.4);
+    replies.push({ ...cut, body: { ...cut.body as object, error: { code: "end_user_credit", message: "This end user has used today's allowance" } } });
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /^HostError: This bot has used today's AI budget \(\$1\); it resets at midnight UTC$/);
+    replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:d", code: "END_USER_CREDIT" } });
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget \(\$1\)/);
+    // A spend limit (a run has none of its own): the service's.
     replies.push(stopped(1));
-    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget/);
-    // Stopped well short of it: the service's.
-    replies.push(stopped(0.01));
     await assert.rejects(ai.run("s", { prompt: "hi" }), (e: Error) => /AI service's spending limit/.test(e.message) && !/today/.test(e.message));
     // Refused outright (402: the tenant at its cap): the service's.
     replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit of $1000.00" } } });
@@ -546,7 +542,7 @@ test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credi
   // Each create answers the next scripted reply, and records the model it was asked for.
   const replies: Array<{ status: number; body: unknown }> = [];
   const models: Array<string | undefined> = [];
-  const limits: number[] = [];
+  const limits: unknown[] = [];
   const done = (cost: number) => ({ status: 200, body: { id: "run_x", status: "completed", text: "ok", output: null, error: null, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
   const failed = (message: string, cost: number) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code: "model_error", message }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
   const server = await serve(async (req, res) => {
@@ -554,7 +550,7 @@ test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credi
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
     models.push(body.model);
-    limits.push(body.spendLimit.usd);
+    limits.push(body.spendLimit);
     const reply = replies.shift()!;
     res.writeHead(reply.status, { "content-type": "application/json" });
     res.end(JSON.stringify(reply.body));
@@ -570,11 +566,12 @@ test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credi
     const url = `http://127.0.0.1:${server.port}`;
     const ai = new CamelRunAi({ db, url, apiKey: "k", dailyUsd: 1, model: "azure/luna", fallbackModel: "anthropic/sonnet" });
 
-    // A run that failed for credit: billed what it used, and the fallback gets what is left, once.
+    // A run that failed for the provider's credit: billed what it used, and the fallback takes it, once (camelRun holds
+    // the end user's credit for both: no limit of the run's own).
     replies.push(failed("402 Insufficient credit on the deployment", 0.1), done(0.2));
     assert.deepEqual(await ai.run("a", { prompt: "hi" }), { text: "ok" });
     assert.deepEqual(models, ["azure/luna", "anthropic/sonnet"]);
-    assert.deepEqual(limits, [1, 0.9]);
+    assert.deepEqual(limits, [undefined, undefined]);
     assert.ok(Math.abs(await spend("a") - 0.3) < 1e-9);
     assert.equal(logged.filter(line => line.type === "ai_model_fallback").length, 1);
     // Rate limited (429) and a provider's 500 as camelRun words a run's; a 5xx from camelRun itself.
@@ -635,7 +632,7 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     const url = "https://cdn.discordapp.com/attachments/1/2/voice-message.ogg?ex=1";
     assert.deepEqual(await ai.transcribe("b", { url, seconds: 65 }, { language: "en", prompt: "Acme" }), { text: "Hello from camelRun.", language: "en", seconds: 65 });
-    assert.deepEqual(calls[0], { path: "/v1/transcriptions", body: { url, context: { bot: "b" }, language: "en", prompt: "Acme" } });
+    assert.deepEqual(calls[0], { path: "/v1/transcriptions", body: { url, context: { bot: "b" }, subject: "bot:b", bucket: "bot:b", language: "en", prompt: "Acme" } });
     assert.equal(await spent("b"), 0.004875);
 
     // ctx.ai with audio: transcribed first, its transcript ahead of the prompt, both costs on the day.
@@ -651,13 +648,9 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
     replies.push({ status: 502, body: { error: "provider down", code: "TRANSCRIPTION_FAILED" } });
     await assert.rejects(ai.transcribe("b", { url }), /The transcription failed; try again/);
 
-    // The budget: audio it can't pay for is refused before camelRun is asked, and a used-up day refuses any.
-    const before = calls.length;
-    await db.query("update bot_ai_spend set usd = 0.999 where bot = 'b'");
-    await assert.rejects(ai.transcribe("b", { url, seconds: 1_800 }), /costs about \$0\.1350, more than the \$0\.0010 left of today's AI budget/);
-    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
-    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget/);
-    assert.equal(calls.length, before);
+    // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
+    replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
+    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget \(\$1\)/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -685,7 +678,7 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     const url = "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1";
     const image = await ai.image("b", { prompt: "a camel", size: "1536x1024", quality: "low", images: [{ url }, { data: new Uint8Array([1, 2, 3]), contentType: "image/png" }] });
     assert.deepEqual(image, { data: new Uint8Array(png), contentType: "image/png", width: 1536, height: 1024 });
-    assert.deepEqual(calls[0], { path: "/v1/images", authorization: "Bearer k", body: { prompt: "a camel", context: { bot: "b" }, size: "1536x1024", quality: "low", images: [{ url }, { data: "AQID" }] } });
+    assert.deepEqual(calls[0], { path: "/v1/images", authorization: "Bearer k", body: { prompt: "a camel", context: { bot: "b" }, subject: "bot:b", bucket: "bot:b", size: "1536x1024", quality: "low", images: [{ url }, { data: "AQID" }] } });
     assert.equal(await spent("b"), 0.01037);
 
     replies.push({ status: 400, body: { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED", stage: "input", categories: ["violence"] } });
@@ -701,15 +694,9 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     await assert.rejects(ai.image("b", { prompt: "x" }), /Making the image failed; try again/);
     assert.equal(await spent("b"), 0.01037);
 
-    // The budget: checked against the most the image can cost before camelRun is asked.
-    const before = calls.length;
-    await db.query("update bot_ai_spend set usd = 0.96 where bot = 'b'");
-    await assert.rejects(ai.image("b", { prompt: "x", quality: "high" }), /costs up to \$0\.0527, more than the \$0\.0400 left of today's AI budget/);
-    assert.equal(calls.length, before);
-    await ai.image("b", { prompt: "x" });
-    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
-    await assert.rejects(ai.image("b", { prompt: "x", quality: "low" }), /used today's AI budget/);
-    assert.equal(calls.length, before + 1);
+    // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
+    replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /used today's AI budget \(\$1\)/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -750,14 +737,13 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
         { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
         { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
       ],
-      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, retentionSeconds: 60, wait: true,
+      codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, wait: true,
     } });
-    // Their tokens are the run's: its cost on the day, and the next run's limit what is left.
+    // Their tokens are the run's: its cost on the day.
     assert.equal(await spent("b"), 0.004);
     // Audio says what to do with them, without a prompt.
     await ai.run("b", { audio: [{ url: "https://cdn.discordapp.com/attachments/1/4/voice-message.ogg", name: "voice-message.ogg" }], images: [png] });
     assert.deepEqual(calls[2].body.input, [{ type: "text", text: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]" }, { type: "file", url, name: "image.png", contentType: "image/png" }]);
-    assert.equal(calls[2].body.spendLimit.usd, 0.995625);
     // A type's parameters and case dropped; none, or octet-stream (a preview's file from a camelRun volume may say
     // so), is the name's; a pasted image's name made apart from one already taken too.
     await ai.run("b", { prompt: "x", images: [
@@ -796,10 +782,10 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     // Without images, a refusal is a failure as before.
     replies.push({ status: 400, body: { error: "input is invalid", code: "INVALID_REQUEST" } });
     await assert.rejects(ai.run("b", { prompt: "x" }), /^HostError: The AI request failed; try again$/);
-    // A used-up day refuses images as any request.
-    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
+    // A used-up day (camelRun's end-user credit refusing it) refuses images as any request.
+    replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
     await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /used today's AI budget/);
-    assert.equal(calls.length, asked + 2);
+    assert.equal(calls.length, asked + 3);
   } finally { console.error = errors; server.close(); }
 });
 

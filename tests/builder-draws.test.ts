@@ -1,6 +1,6 @@
 // camel-builder draws a bot's picture or banner (draw_picture: a JPEG from camelRun's POST /v1/images, into its own
 // workspace) and sets it: on the camel app with set_bot_profile, under the bot's own Discord app with set_app_pictures,
-// each behind the person's approval. A drawing costs the person's day (charged beside the agent's spend limit, as it is
+// each behind the person's approval. A drawing costs the person's day (camelRun's "builder" bucket, recorded as it is
 // drawn), at most DRAW_LIMITS.perTurn in one turn. A file over a look's 700 KB is refused in words the person can act on.
 // A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
@@ -8,8 +8,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, DRAW_LIMITS } from "../src/api/builder.ts";
-import { imageEstimate } from "../src/app/ai.ts";
+import { DRAW_LIMITS } from "../src/api/builder.ts";
 import { CamelRun, agentFilePath } from "../src/app/camelrun.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -83,7 +82,6 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const appId = (await api("POST", "/api/apps", { token: own.token })).body.id as string;
   const pebble = (await api("POST", "/api/bots", { appId, description: "Own app" })).body.id as string;
   const agentId = (await api("POST", "/api/builder/session")).body.agentId as string;
-  const agent = camelRun.agent(agentId)!;
   // Not camelRun's generate_image: its own tool draws.
   assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user", "web_search", "web_fetch"]);
 
@@ -105,25 +103,25 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   };
   const ok = { approvedBy: { via: "api", from: USERS.ana.id } };
 
-  // Today's limit, as the day's first message sets it (Builder.admit): $5, of which the turn has spent $0.25 so far.
-  await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = agent, spend_usd = 5, spend_before = 0 where owner = $1", [USERS.ana.id]);
-  agent.spendLimit = { usd: 5, spent: 0.25 };
+  // Today's day, as camelRun's end-user credits count it (the person's "builder" bucket): $5, of which the turn has
+  // spent $0.25 so far.
   const micro = (usd: number) => Math.round(usd * 1e6) / 1e6;
-  /** What drawings and previews charged today (builder_preview_spend). */
+  const bucket = () => camelRun.endUser(USERS.ana.id);
+  bucket().spent.builder = 250_000;
+  /** What drawings and previews charged today (builder_preview_spend, the dashboard's record of them). */
   const owed = async () => micro(Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [USERS.ana.id])).rows[0]?.usd ?? 0));
-  /** The day's whole spend: earlier limits', the agent's counter, and what was charged beside it. */
-  const day = async () => micro(Number((await db.query("select spend_before from builder_agents where owner = $1", [USERS.ana.id])).rows[0].spend_before) + agent.spendLimit!.spent + await owed());
+  /** The day's whole spend: camelRun's count of the bucket. */
+  const day = async () => micro((bucket().spent.builder ?? 0) / 1e6);
 
   // A picture: camelRun draws a JPEG (asked for as one), written into the agent's workspace, at the path it answers.
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
-  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, context: { builder: "user", agent: agentId } });
+  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId } });
   assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{12}-picture\.jpg$/);
   assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perTurn]);
   const file = camelRun.workspace(agentId).volume.files.get(drawn.path.slice("/workspace".length))!;
   assert.deepEqual([...file.content.subarray(0, 3)], [0xff, 0xd8, 0xff]);
-  // Its cost is the person's day's, charged as it was drawn, beside the agent's limit (which a drawing never changes);
-  // the budget counts it as camel-builder's, not the previews'.
-  assert.deepEqual(agent.spendLimit, { usd: 5, spent: 0.25 });
+  // Its cost is the person's day's (camelRun charged the bucket), and recorded as it was drawn; the budget counts it as
+  // camel-builder's, not the previews'.
   assert.equal(await owed(), 0.0132);
   assert.equal(await day(), 0.2632);
   assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0 });
@@ -204,29 +202,6 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.match(String((await call("draw_picture", { prompt: "After the card", kind: "picture" }, { run: "resume_after-a-card" })).value), /^Error: That's 4 pictures in this turn/);
   assert.equal(camelRun.images.length, asked);
 
-  // Drawings charged while the person's next message is admitted (which reads the counter and sets the limit again):
-  // none is lost, nor the day's $1.00 before them. The day's whole spend is what it was, and what was drawn.
-  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
-  await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
-  agent.spendLimit = { usd: 5, spent: 1 };
-  await newTurn();
-  camelRun.delay((method, path) => /^\/v1\/agents\/[^/]+(\/configuration)?$/.test(path) ? 25 : 0);
-  asked = camelRun.images.length;
-  const send = () => api("POST", CHAT_PATH, { action: "send", text: "three options please", clientId: `client-${randomBytes(6).toString("hex")}` });
-  const [admitted, ...drawings] = await Promise.all([
-    new Promise(resolve => setTimeout(resolve, 10)).then(send),
-    ...Array.from({ length: 3 }, (_, n) => call("draw_picture", { prompt: `Choice ${n + 1}`, kind: "picture" }, { at: n % 2 ? other.url : base })),
-  ]);
-  camelRun.delay(() => 0);
-  assert.equal(admitted.status, 200, JSON.stringify(admitted.body));
-  const drawnNow = camelRun.images.length - asked;
-  assert.ok(drawnNow >= 1 && drawings.filter(answer => typeof answer.value?.path === "string").length === drawnNow, JSON.stringify(drawings));
-  assert.equal(await day(), micro(1 + drawnNow * 0.0132));
-  // The next message sets the limit again from what is left, drawings included, counting on from the $1.00.
-  assert.equal((await send()).status, 200);
-  assert.equal(Number((await db.query("select spend_before from builder_agents where owner = $1", [USERS.ana.id])).rows[0].spend_before), 1);
-  assert.deepEqual(agent.spendLimit, { usd: micro(4 - drawnNow * 0.0132), spent: 0 });
-  assert.equal(await day(), micro(1 + drawnNow * 0.0132));
 
   // The same call again (camelRun's retry after a dropped connection): what it drew, never drawn or charged twice.
   await newTurn();
@@ -246,13 +221,12 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const held = call("draw_picture", { prompt: "Held", kind: "picture" }, { key: "held-save" });
   await saving.arrived;
   assert.equal((await db.query("select result->>'saving' as saving from builder_calls where key = $1", [`${agentId}:held-save`])).rows[0].saving, "true");
-  const looked = camelRun.calls.length;
   let retried: Awaited<typeof held> | undefined;
   const retry = call("draw_picture", { prompt: "Held", kind: "picture" }, { key: "held-save", at: other.url }).then(answer => retried = answer);
-  // It looks at least twice (reading camelRun's counter each time) and answers nothing meanwhile.
-  const counterReads = () => camelRun.calls.slice(looked).filter(entry => entry.method === "GET" && entry.path === `/v1/agents/${agentId}`).length;
-  while (!retried && counterReads() < 2) await new Promise(resolve => setTimeout(resolve, 20));
+  // It looks again and again (twice in a second), asks camelRun nothing, and answers nothing meanwhile.
+  await new Promise(resolve => setTimeout(resolve, 1_000));
   assert.equal(retried, undefined, JSON.stringify(retried));
+  assert.equal(camelRun.images.length - asked, 1);
   saving.release();
   const [heldAnswer] = await Promise.all([held, retry]);
   assert.equal(typeof heldAnswer.value.path, "string", JSON.stringify(heldAnswer));
@@ -289,17 +263,15 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("draw_picture", { prompt: "Died saving", kind: "picture" }, { key: "died-saving" })).value, "Error: That picture was drawn but not saved: draw it again.");
   assert.deepEqual([camelRun.images.length - asked, await owed()], [0, owedBefore]);
 
-  // The day's budget: what's left, less the drawings under way, pays for each; asked for together, no more are drawn.
+  // The day's budget used: camelRun refuses the drawing (402 END_USER_CREDIT), in the daily limit's words; not billed,
+  // it keeps no slot.
   await newTurn();
-  const estimate = imageEstimate({ prompt: "Budget 1", quality: "medium" });
-  await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
-  await db.query("update builder_agents set spend_before = $2 where owner = $1", [USERS.ana.id, 5 - 2.5 * estimate]);
-  agent.spendLimit = { usd: 2.5 * estimate, spent: 0 };
-  asked = camelRun.images.length;
-  const tight = await Promise.all(Array.from({ length: 4 }, (_, n) => call("draw_picture", { prompt: `Budget ${n + 1}`, kind: "picture" }, { at: n % 2 ? other.url : base })));
-  assert.equal(camelRun.images.length - asked, 2, JSON.stringify(tight));
-  assert.match(String(tight.find(answer => typeof answer.value === "string")!.value), /^Error: camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
-  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
+  const spent = bucket().spent.builder;
+  bucket().spent.builder = 5_000_000;
+  const refused = await quietly(() => call("draw_picture", { prompt: "Over budget", kind: "picture" }));
+  assert.match(String(refused.value), /^Error: camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
+  assert.equal((await db.query("select count(*)::int as n from builder_calls where owner = $1 and result is null", [USERS.ana.id])).rows[0].n, 0);
+  bucket().spent.builder = spent;
 
   // camelRun's refusal names its categories, never the prompt; out of credit (402), drawing isn't available. Neither
   // was billed: neither keeps a slot.
@@ -313,18 +285,6 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
     for (let n = 0; n < DRAW_LIMITS.perTurn; n++) assert.equal(typeof (await call("draw_picture", { prompt: `Slot ${n}`, kind: "picture" })).value.path, "string");
   }).finally(() => { camelRun.settings.imageReply = undefined; });
 
-  // A message that sets the limit again (drawings were charged beside it), whose answer from camelRun comes after the
-  // deadline though camelRun set it: the agent is read back, and the $1.25 its limit had counted is kept.
-  await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
-  await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
-  await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, 0.0132)", [USERS.ana.id]);
-  agent.spendLimit = { usd: 5, spent: 1.25 };
-  assert.equal(await day(), 1.2632);
-  camelRun.delayAnswer((method, path) => method === "PATCH" && /\/configuration$/.test(path) ? 11_000 : 0);
-  const late = await quietly(() => send()).finally(() => camelRun.delayAnswer(() => 0));
-  assert.equal(late.status, 200, JSON.stringify(late.body));
-  assert.deepEqual(agent.spendLimit, { usd: 3.7368, spent: 0 });
-  assert.equal(await day(), 1.2632);
 
   // A file path from the model is asked for only under /workspace or /bot, with no "." or ".." segment.
   for (const path of ["/workspace/../../v1/volumes/vol_x/files/a.png", "/workspace/./a.png", "/etc/passwd", "/workspace", "/workspace//a.png"]) assert.equal(agentFilePath(path), null, path);

@@ -54,7 +54,7 @@ test("a 4014 on the shared gateway reconnects without the intent Discord took aw
   node = await createNode({
     node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
-    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1 },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
   /** The intents of each IDENTIFY, in order. */
   const identified = () => gateway.connections.flatMap((c) => c.received.filter((p) => p.op === 2).map((p) => p.d.intents as number));

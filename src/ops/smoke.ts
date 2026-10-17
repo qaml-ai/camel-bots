@@ -1,7 +1,7 @@
 /**
  * The post-deploy smoke (docs/operations/README.md, "Deploys"): once per release, the first node of it to start runs one
  * real agent turn of a team bot (SMOKE_BOT) and one ctx.ai call for it, on camelRun, exactly as the bot's own would run
- * (its owner as end user, its bucket with END_USER_CREDITS=on). infra/ecs-deploy.sh waits for the result
+ * (its owner as end user, the bot's credit bucket). infra/ecs-deploy.sh waits for the result
  * (`GET /healthz/smoke?release=<tag>`) and fails the deploy when it failed; the watcher's `smoke` check alerts.
  *
  * Written for 2026-10-15, when every bot agent turn failed after a settings change while /healthz stayed green: camelRun

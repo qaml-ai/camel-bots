@@ -12,7 +12,7 @@ CI's jobs all start together:
 | v8-exec | the bot sandbox's binary (sandbox/v8-exec), from the actions cache when its sources are unchanged | 10 s |
 | test (1), test (2) | the root typecheck, then half of tests/*.test.ts each (`TEST_SHARD`, package.json), each with its own Postgres; waits for v8-exec | 1.5-2 min |
 | web | web/: openapi.gen.ts up to date, typecheck, unit tests, the build | 45 s |
-| camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at the repository variable `CAMELRUN_REF` (set it to the commit production's camelRun runs; `main` without it), its own Postgres schema, a fake model. A node with `END_USER_CREDITS=on` runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it; and staged (`END_USER_CREDITS_OWNERS`), a covered and an uncovered owner's turns and ctx.ai. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~3 min |
+| camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at the repository variable `CAMELRUN_REF` (set it to the commit production's camelRun runs; `main` without it), its own Postgres schema, a fake model. A node (end-user credits on, as always) runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it, each charged to the owner's bot bucket. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~3 min |
 | e2e (1-4) | web/'s Playwright tests, a quarter each, against a mock-mode build served by `vite preview` | 1-1.5 min |
 | image | main only: builds the production image natively on an ARM64 runner and pushes it to ECR as `<sha:12>` | 1.3 min warm, 4 min cold |
 

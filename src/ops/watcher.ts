@@ -37,7 +37,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   gateway_missing: "platform_fault",
   smoke: "platform_fault",
   agent_turns: "platform_fault",
-  /** END_USER_CREDITS=on, and a node can't configure camelRun's end-user credits (it serves, and keeps trying). */
+  /** A node can't configure camelRun's end-user credits (it serves, and keeps trying). */
   end_user_credits: "platform_fault",
   inbox_backlog: "platform_fault",
   inbox_retries: "platform_fault",
@@ -300,7 +300,7 @@ async function endUserCredits(db: Db): Promise<Finding[]> {
   if (!failing.length) return [];
   return [{
     key: "end_user_credits:unconfigured", check: "end_user_credits", severity: "critical",
-    summary: `END_USER_CREDITS=on, but ${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
+    summary: `${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
     detail: { nodes: failing.map(row => row.node), attempts: failing.map(row => row.detail?.attempt ?? null) },
   }];
 }
@@ -1121,7 +1121,7 @@ export interface WatcherOptions {
   intervalMs?: number;
   /** camelRun's spend and the shared app's server count. */
   external?: ExternalReads;
-  /** END_USER_CREDITS=on: camel-builder's spend is read from camelRun's end-user credits, not agents' limits (captureBuilderSpend). */
+  /** camelRun's end-user credits, which camel-builder's spend is read from (captureBuilderSpend). */
   credits?: EndUserCredits;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
@@ -1264,23 +1264,20 @@ export class OpsWatcher {
 
   /**
    * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
-   * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend limits, read before their next
-   * day resets them (captureBuilderSpend), a camelRun read at a time.
+   * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend, from camelRun's end-user
+   * credits while the day lasts (captureBuilderSpend), a camelRun read at a time.
    */
   private startSpendCapture() {
-    const { camelRun, db } = this.options;
+    const { credits, db } = this.options;
     const usage = this.options.external?.usage;
-    if ((!camelRun && !usage) || this.capturing) return;
+    if ((!credits && !usage) || this.capturing) return;
     this.capturing = (async () => {
       // Once: camelRun's meter a year back, a long read of its own.
       if (usage) {
         await backfillUsage(db, usage).catch(error => console.error(JSON.stringify({ type: "ops_camelrun_usage_backfill_failed", error: clip(error, 200) })));
       }
-      if (camelRun && !this.stopping.signal.aborted) {
-        const { credits } = this.options;
-        await captureBuilderSpend(db, (agent, signal) => camelRun.agentSpent(agent, signal), {
-          signal: this.stopping.signal, ...(credits ? { credit: (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal), covers: (owner: string) => credits.covers(owner) } : {}),
-        })
+      if (credits && !this.stopping.signal.aborted) {
+        await captureBuilderSpend(db, (owner, signal) => creditBuilderSpent(db, credits, owner, signal), { signal: this.stopping.signal })
           .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
       }
     })().finally(() => { this.capturing = undefined; });

@@ -57,7 +57,7 @@ const { pool } = await testDatabase();
 const node: BotsNode = await createNode({
   node: "stopped-sql-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: sandbox,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
-  camelRun: { url: "http://127.0.0.1:9", apiKey: "k" },
+  camelRun: { url: "http://127.0.0.1:9", apiKey: "k", configureCredits: false },
 });
 after(async () => {
   await node.crash().catch(() => {});

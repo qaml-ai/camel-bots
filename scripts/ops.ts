@@ -15,7 +15,7 @@
 //   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; AI_DAILY_USD
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
-//                                              With END_USER_CREDITS=on: camelRun's count, their balance and ledger
+//                                              camelRun's count, their balance and ledger
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
@@ -224,7 +224,7 @@ const commands: Record<string, () => Promise<void> | void> = {
       user: `${body.user.name} (${body.user.id})`,
       "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd === null ? "everyone's" : `their own; everyone's is ${dollars(body.defaultUsd)}`})`,
     });
-    // With END_USER_CREDITS=on the day is camelRun's (its end-user credits); else this app's records.
+    // The day is camelRun's (its end-user credits); this app's records when camelRun could not be read.
     if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} for each bot, day ${body.credit.day}` });
     if (body.creditError) kv({ "camelRun credit": `not read: ${body.creditError}` });
     table(`bots: AI spent today (UTC${body.source === "camelRun" ? ", camelRun's count" : ""})`, body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));

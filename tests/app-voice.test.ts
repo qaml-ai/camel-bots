@@ -120,7 +120,7 @@ async function world(options: { voice: boolean }) {
     const node = await createNode({
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
-      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
       ...(options.voice ? { voice: { webhookSecret: SECRET, joinTimeoutMs: 3_000, speakRetryMs: 50 } } : {}),
     });
     nodes.push(node);
@@ -194,7 +194,7 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   assert.equal(created.length, 1);
   assert.deepEqual(created[0]!.body.discord, { guildId: GUILD, channelId: VOICE, userId: APP_USER, sessionId: "vsess-1", endpoint: "c-ams12-1a2b.discord.media:443", token: "vtoken-vsess-1" });
   assert.equal(created[0]!.body.subject, "bot:listener");
-  assert.equal(created[0]!.body.bucket, undefined, "no bucket without end-user credits");
+  assert.equal(created[0]!.body.bucket, "bot:listener", "the bot's own end-user credit bucket");
   assert.deepEqual(created[0]!.body.metadata, { botId: "listener", app: APP, guild: GUILD });
   assert.deepEqual(created[0]!.body.ignoreUserIds, [OTHER_BOT]);
   const notice = rest.find("POST", `/channels/${VOICE}/messages`);
@@ -313,7 +313,7 @@ export default {
   },
 };`;
 
-test("a bot that talks: joins unmuted, says its answers in the call (and writes them), stops, and is billed until its budget runs out", { skip, timeout: 180_000 }, async () => {
+test("a bot that talks: joins unmuted, says its answers in the call (and writes them), stops, and its cost is recorded on its day", { skip, timeout: 180_000 }, async () => {
   const w = await world({ voice: true });
   const { rest, camelRun, a, b } = w;
   await w.release("mochi", TALKER);
@@ -357,7 +357,8 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   assert.equal((await w.webhook(b, utterance("evt_7", "mochi wait now"))).status, 204);
   await w.eventually(async () => (await a.db.query("select count(*)::int as n from bot_events where bot = 'mochi' and kind = 'speech' and error like '%20 things queued%'")).rows[0].n === 1, 20_000);
 
-  // What it said is billed once per event to its day; past the day's budget ($1 here) it leaves, and its logs say why.
+  // What it said is recorded once per event on its day, for the dashboard: camelRun's end-user credit keeps the budget
+  // (and ends the session, `budget`, once it is used), so a big bill takes nobody out here.
   const ended = (id: string, costUsd: number) => ({ id, type: "voice.speech.ended", created: 1, data: { session: "vs_1", speechId: "sp_2", reason: "done", seconds: 3, costUsd, metadata: { botId: "mochi" } } });
   const spent = async () => Number((await a.db.query("select coalesce(sum(usd), 0) as usd from bot_ai_spend where bot = 'mochi'")).rows[0].usd);
   assert.equal((await w.webhook(b, ended("evt_4", 0.25))).status, 204);
@@ -365,12 +366,9 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   assert.equal(await spent(), 0.25);
   const leaves = w.voiceOps().filter(d => d.channel_id === null).length;
   assert.equal((await w.webhook(b, ended("evt_5", 0.8))).status, 204);
-  await until(() => w.voiceOps().filter(d => d.channel_id === null).length === leaves + 1, 10_000);
   assert.equal(await spent(), 1.05);
-  await w.eventually(async () => (await a.db.query("select count(*)::int as n from bot_logs where bot = 'mochi' and event_id = 0 and message like '%AI budget%'")).rows[0].n === 1);
-  assert.deepEqual(await w.calls(), []);
-  // And out of budget it can't join again (until tomorrow).
-  assert.match(await w.command("mochi", "join", [{ name: "channel", type: 7, value: VOICE }]), /^no: This bot has used today's AI budget/);
+  assert.equal(w.voiceOps().filter(d => d.channel_id === null).length, leaves);
+  assert.equal(await w.command("mochi", "leave"), "left");
 
   // A bot that only listens joins muted.
   assert.equal(await w.join("listener"), "listening");

@@ -55,6 +55,8 @@ export async function fakeAgentRuntime() {
     files: new Map<string, Buffer>(),
     /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
     toolsUrl: "", publicUrl: "",
+    /** The tenant's end-user credit settings, as PUT /v1/end-user-settings left them. */
+    endUserSettings: { enabled: false, allowances: {}, dailyLimit: null, markupBps: 0, lowBalance: null, updatedAt: null } as Record<string, unknown>,
   };
   const wake = () => { for (const waiter of [...waiters]) waiter(); };
   const wait = (ms: number, done: () => boolean) => new Promise<void>(resolve => {
@@ -86,6 +88,12 @@ export async function fakeAgentRuntime() {
       return res.end(await answer.text());
     }
     if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
+    // End-user credits, as a node configures them when it starts (src/app/credits.ts): kept, never metered here.
+    if (path === "/v1/end-user-settings") {
+      if (req.method === "PUT") Object.assign(state.endUserSettings, body, { updatedAt: Date.now() });
+      return send(200, state.endUserSettings);
+    }
+    if (req.method === "PATCH" && /^\/v1\/end-users\/[^/]+$/.test(path)) return send(200, { id: decodeURIComponent(path.split("/").at(-1)!), ...body });
     const fileAt = path.startsWith("/signed/") ? path.slice("/signed".length) : /^\/v1\/agents\/[^/]+\/files(\/.*)$/.exec(path)?.[1];
     if (req.method === "GET" && fileAt !== undefined) {
       const file = state.files.get(decodeURIComponent(fileAt));

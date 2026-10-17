@@ -110,7 +110,7 @@ export class CamelRun {
    */
   prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
-    /** With end-user credits on (src/app/credits.ts): the bucket of the agent's subject this run spends from, instead of the agent's. */
+    /** The bucket of the agent's subject's end-user credit (src/app/credits.ts) this run spends from, instead of the agent's. */
     bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
     /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
@@ -248,17 +248,6 @@ export class CamelRun {
     // A year of it (read once) is a long answer: two minutes, against the usual 40 s.
     const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v1/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
     return usage?.days ?? [];
-  }
-
-  /**
-   * What the agent's spend limit has counted since it was last set (GET /v1/agents/:id's `spendLimit.spent`): 0 with no
-   * limit, null when camelRun has no such agent. Given up on after 15 s, or on `signal`.
-   */
-  async agentSpent(agentId: string, signal?: AbortSignal): Promise<number | null> {
-    const agent = await this.call<{ spendLimit?: { spent?: number } | null }>("GET", `/v1/agents/${encodeURIComponent(agentId)}`, {
-      ok404: true, signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
-    });
-    return agent ? Number(agent.spendLimit?.spent ?? 0) : null;
   }
 
   /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */

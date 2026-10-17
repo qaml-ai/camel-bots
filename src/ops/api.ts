@@ -32,8 +32,8 @@ export interface OpsApiConfig {
   /** For `heal`: the team's Discord user ids (OPS_MCP_USERS), whose bots are never healed. */
   team?: string[];
   /**
-   * END_USER_CREDITS=on (src/app/credits.ts): `budget` reads each bot's day and the person's ledger from camelRun, which
-   * keeps them, and setting a person's own budget sets their allowance there too.
+   * camelRun's end-user credits (src/app/credits.ts): `budget` reads each bot's day and the person's ledger from
+   * camelRun, which keeps them, and setting a person's own budget sets their allowance there too.
    */
   credits?: EndUserCredits;
 }
@@ -175,12 +175,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: ownUsd ?? config.aiDailyUsd ?? null,
       bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
     };
-    const credits = config.credits?.for(person.id);
-    return credits ? { ...base, ...await creditsOf(credits, person.id, base.bots) } : base;
+    return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
   }
 
   /**
-   * With end-user credits, what camelRun counts: each bot's day (its bucket's spend, allowance and balance alike), the
+   * What camelRun counts: each bot's day (its bucket's spend, allowance and balance alike), the
    * person's own allowance there, their balance, and their latest ledger entries. A read that fails says so, and the
    * day's records here stand.
    */

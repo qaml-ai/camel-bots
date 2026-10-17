@@ -19,7 +19,7 @@ export type OpsEventKind =
   | "smoke_ok" | "smoke_failed"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
   | "ai_calls"
-  // END_USER_CREDITS=on: a node could not configure camelRun's end-user credits as it started (still trying), and its
+  // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
   | "end_user_credits_unconfigured" | "end_user_credits_configured";
 

@@ -7,7 +7,7 @@ import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOpt
 import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
-import { previewSpent, type Ai } from "./ai.ts";
+import type { Ai } from "./ai.ts";
 import { speakingReplies } from "./spoken.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
@@ -52,11 +52,6 @@ export interface DispatcherOptions {
   };
   internalSecret: string;
   pool?: CodeExecutor;
-  /**
-   * A person's camel-builder budget left today before their previews' own spend (the day's, less what their builder's
-   * turns spent): what previews' AI comes out of. Without it, AI is not available in previews here.
-   */
-  previewBudget?(owner: string): Promise<number>;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
@@ -476,7 +471,7 @@ export class Dispatcher {
   }
 
   /** A preview's ctx.agent: its own agents when it says whose and which test data (else a note that it ran none). */
-  private previewAgents(request: PreviewRequest, discord: RecordingDiscordHost, budget: () => Promise<number>, logs: EventOutcome["logs"]): BotHost["agent"] {
+  private previewAgents(request: PreviewRequest, discord: RecordingDiscordHost, logs: EventOutcome["logs"]): BotHost["agent"] {
     const { agents } = this.options;
     const { bot, event, manifest, owner, preview } = request;
     if (!agents || !owner || !preview) {
@@ -494,7 +489,7 @@ export class Dispatcher {
     };
     return {
       send: async (name, key, text, options) => {
-        const started = await agents.sendPreview({ bot, manifest, preview: turn, budget, event, name, key, text, options, stream });
+        const started = await agents.sendPreview({ bot, manifest, preview: turn, event, name, key, text, options, stream });
         discord.actions.push({ type: "agent", agent: started.agent, key, turn: started.turn });
         return { turn: started.turn };
       },
@@ -524,21 +519,7 @@ export class Dispatcher {
     });
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
     let costUsd = 0;
-    const { previewBudget } = this.options;
-    const owner = request.owner;
-    const payer = {
-      bot,
-      preview: {
-        owner: owner ?? "",
-        budget: async () => {
-          if (!owner || !previewBudget) throw new HostError("AI is not available in previews here");
-          return previewBudget(owner);
-        },
-      },
-      /** What is left for this preview: the builder's left, less what previews spent today. */
-      left: async () => (await payer.preview.budget()) - await previewSpent(this.options.db, owner ?? ""),
-      spent: (usd: number) => { costUsd += usd; },
-    };
+    const payer = { bot, preview: { owner: request.owner ?? "" }, spent: (usd: number) => { costUsd += usd; } };
     const host: BotHost = {
       discord,
       sql: database.sql,
@@ -551,7 +532,7 @@ export class Dispatcher {
         ? new PreviewSchedules(this.options.db).host({ bot, generation: request.preview.generation, code: request.preview.code, actor: request.preview.actor })
         : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
-      agent: this.previewAgents(request, discord, payer.left, previewLogs),
+      agent: this.previewAgents(request, discord, previewLogs),
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {

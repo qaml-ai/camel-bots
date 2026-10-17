@@ -4,7 +4,7 @@ import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transc
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
-import { BUILDER_BUCKET, botCredit, creditRefused, creditStopped, type Credit, type EndUserCredits } from "./credits.ts";
+import { BUILDER_BUCKET, botCredit, creditRefused, creditStopped, type Credit } from "./credits.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -12,9 +12,9 @@ export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
 
 /**
  * Who pays for a call: a bot (its id), from its daily budget; or a bot's preview, from its owner's camel-builder budget
- * for the day (`budget`: that, less what their builder's turns spent), never the bot's. `spent` hears each cost.
+ * for the day, never the bot's. `spent` hears each cost.
  */
-export type AiPayer = string | { bot: string; preview?: { owner: string; budget(): Promise<number> }; spent?(usd: number): void };
+export type AiPayer = string | { bot: string; preview?: { owner: string }; spent?(usd: number): void };
 
 /** `ctx.ai`, `ctx.transcribe` and `ctx.images` for a bot: what the dispatcher calls. */
 export interface Ai {
@@ -24,21 +24,16 @@ export interface Ai {
 }
 
 /**
- * A payer's budget: what is left of it today, recording a cost, and what to say once it is used. With end-user credits
- * on, `credit` says whose and which bucket camelRun counts it in: then camelRun keeps the budget (`left` is unbounded
- * here) and `record` only keeps the dashboard's record.
+ * A payer's budget, which camelRun's end-user credits keep (src/app/credits.ts): whose and which bucket (`credit`), the
+ * dashboard's record of a cost (`record`), and what to say once camelRun refuses or stops a call for it (`used`).
  */
 interface Wallet {
   bot: string;
-  credit?: Credit;
-  left(): Promise<number>;
+  credit: Credit;
   record(usd: number): Promise<void>;
-  /** What it is called ("today's AI budget"), and what to say once it is used. */
-  name: string;
   used: string;
 }
 
-/** What a preview is told once its owner's camel-builder budget is used. */
 /**
  * When a day's budget starts again, from now, as people say it: "in 5 hours" (days are UTC days, but a time zone's
  * midnight isn't the person's, so it's said in hours from now).
@@ -54,8 +49,6 @@ export function resetsIn(now = Date.now()): string {
 export const previewBudgetUsed = (usd: number, now = Date.now()) =>
   `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
 
-/** camelRun's price for transcription (gpt-transcribe, $0.0045 a minute), to refuse audio the budget left can't pay for. */
-const USD_PER_AUDIO_SECOND = 0.0045 / 60;
 /** One transcription, waited for past the event's end so its cost is still recorded (camelRun gives up at 5 minutes). */
 const TRANSCRIBE_TIMEOUT_MS = 310_000;
 
@@ -137,8 +130,6 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
-  /** END_USER_CREDITS=on (src/app/credits.ts): camelRun keeps the budgets, and every call names its end user and bucket. */
-  credits?: EndUserCredits;
   /** Counts ctx.ai's calls and failures for the watcher (ai_calls_failing). */
   stats?: AiCallStats;
 }
@@ -244,8 +235,7 @@ export const AI_RUN_RETENTION_S = 60;
 
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
- * key, under a per-bot daily spend cap held in Postgres. Each run's budget is what is left of the day's, so a bot
- * overshoots its cap by at most one run's rounding.
+ * key, naming its end user and bucket: camelRun's end-user credits hold the bot's day, and refuse or stop it at the line.
  */
 export class CamelRunAi implements Ai {
   private readonly options: AiOptions;
@@ -259,17 +249,12 @@ export class CamelRunAi implements Ai {
   private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
     const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
-    // Staged (END_USER_CREDITS_OWNERS): only a covered owner's calls name their credit; the rest keep our budgets.
-    const { credits } = this.options;
-    const named = !credits ? undefined : preview ? { subject: preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, bot);
-    const credit = named && credits!.covers(named.subject) ? named : undefined;
-    // A preview with nobody to pay for it (no owner), as its budget says without credits.
-    if (credit && !credit.subject) throw new HostError("AI is not available in previews here");
     if (preview) {
+      // A preview with nobody to pay for it (no owner).
+      if (!preview.owner) throw new HostError("AI is not available in previews here");
       return {
         bot,
-        ...(credit ? { credit } : {}),
-        left: credit ? async () => Infinity : async () => (await preview.budget()) - await previewSpent(db, preview.owner),
+        credit: { subject: preview.owner, bucket: BUILDER_BUCKET },
         record: async usd => {
           if (!(usd > 0)) return;
           spent?.(usd);
@@ -277,15 +262,13 @@ export class CamelRunAi implements Ai {
             insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);
         },
-        name: "today's camel-builder budget",
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
-    const daily = await botDailyUsd(db, bot, dailyUsd);
+    const [credit, daily] = await Promise.all([botCredit(db, bot), botDailyUsd(db, bot, dailyUsd)]);
     return {
       bot,
-      ...(credit ? { credit } : {}),
-      left: credit ? async () => Infinity : async () => daily - await this.spent(bot),
+      credit,
       record: async usd => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -293,32 +276,14 @@ export class CamelRunAi implements Ai {
           insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
       },
-      name: "today's AI budget",
       used: `This bot has used today's AI budget ($${daily}); it resets at midnight UTC`,
     };
   }
 
-  /**
-   * A bot's speech in voice (src/app/voice.ts), which camelRun transcribes and bills per utterance: its end user and
-   * bucket under end-user credits (camelRun keeps the budget then, and `left` is Infinity), else what is left of the
-   * bot's day and where each utterance's cost is added.
-   */
-  async voiceWallet(bot: string): Promise<{ credit?: Credit; left(): Promise<number>; record(usd: number): Promise<void>; used: string }> {
-    const { credit, left, record, used } = await this.wallet(bot);
-    return { ...(credit ? { credit } : {}), left, record, used };
-  }
-
-  /**
-   * `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost added to the bot's day. Audio
-   * whose length is known is refused first when the budget left can't pay for it.
-   */
+  /** `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost on the bot's day. */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
-    const estimate = (audio.seconds ?? 0) * USD_PER_AUDIO_SECOND;
-    if (estimate > left) throw new HostError(`Transcribing this audio costs about $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
     let result;
     try {
       result = await this.agents.transcriptions.create({
@@ -341,15 +306,11 @@ export class CamelRunAi implements Ai {
 
   /**
    * `ctx.images.generate`: camelRun's `images.generate` (or `images.edit`, with images given), one image as base64, its
-   * cost added to the bot's day. A request whose most it can cost is more than the budget left is refused first.
+   * cost on the bot's day.
    */
   async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
-    const estimate = imageEstimate(request);
-    if (estimate > left) throw new HostError(`This image costs up to $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
     const options = {
       context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
       ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
@@ -377,11 +338,6 @@ export class CamelRunAi implements Ai {
     const image = result.images[0];
     if (typeof image?.data !== "string") throw new HostError("Making the image failed; try again");
     return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width ?? 0, height: image.height ?? 0 };
-  }
-
-  private async spent(bot: string): Promise<number> {
-    const { rows } = await this.options.db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
-    return Number(rows[0]?.usd ?? 0);
   }
 
   /**
@@ -416,15 +372,13 @@ export class CamelRunAi implements Ai {
     const { bot } = wallet;
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
     let spent = 0;
-    /** One run on `model`, with what is left of the budget, its cost recorded; camelRun's refusal is returned, not thrown. */
+    /** One run on `model`, its cost recorded; camelRun's refusal is returned, not thrown. */
     const attempt = async (model: string | undefined): Promise<{ run: Awaited<ReturnType<Agents["run"]>> } | { refused: Error & { status?: number } }> => {
       let run;
       try {
@@ -433,8 +387,8 @@ export class CamelRunAi implements Ai {
           // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
           // the least it allows, a minute, not its default day (docs/operations/data-handling.md).
           retentionSeconds: AI_RUN_RETENTION_S,
-          // With end-user credits, camelRun holds the bot's (or preview's) credit itself; else the run's own limit is what is left.
-          ...wallet.credit ?? { spendLimit: { usd: Math.round((left - spent) * 1e6) / 1e6 } },
+          // camelRun holds the bot's (or preview's) credit itself.
+          ...wallet.credit,
           ...(request.system ? { instructions: request.system } : {}),
           // The bots' model, never the bot's own choice (request.model is ignored).
           ...(model ? { model } : {}),
@@ -467,11 +421,11 @@ export class CamelRunAi implements Ai {
       if (json) return { text: result.run.text ?? "", json };
     }
     // The bots' model failed it for credit, rate or the provider's 5xx (or, in JSON mode, ended without its output):
-    // once more on the fallback model, with what the failed run left of the budget and of the time.
+    // once more on the fallback model, with what the failed run left of the time.
     // Never for the end user's credit: another model spends the same credit.
     const retryable = "refused" in result ? retryableStatus(result.refused.status) && !creditRefused(result.refused)
       : (result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message)) || (request.json === true && result.run.error?.code === "output_missing");
-    if (fallbackModel && retryable && left - spent > 0 && remaining() >= FALLBACK_MIN_MS) {
+    if (fallbackModel && retryable && remaining() >= FALLBACK_MIN_MS) {
       const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
       console.error(JSON.stringify({ type: "ai_model_fallback", bot, ...failure, spent }));
       result = await attempt(fallbackModel);
@@ -505,12 +459,10 @@ export class CamelRunAi implements Ai {
       throw new HostError(wallet.used);
     }
     if (run.error?.code === "spend_limit") {
-      // camelRun says the same for either limit. The run's own (the bot's daily budget left) stops it once it has spent
-      // that; stopped short of it, the tenant's monthly cap stopped it.
-      const daily = spent >= left * 0.99;
-      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost: spent, left }));
-      if (!daily) failed("service");
-      throw new HostError(daily ? wallet.used : SERVICE_LIMIT);
+      // The run has no limit of its own (the end user's credit is camelRun's): the tenant's monthly cap stopped it.
+      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: "service", cost: spent }));
+      failed("service");
+      throw new HostError(SERVICE_LIMIT);
     }
     if (run.error) {
       // Its words name the model (model_key_missing, a provider's error): the bot is told them without it.

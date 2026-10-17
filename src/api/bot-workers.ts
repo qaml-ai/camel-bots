@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
+import { BUILDER_BUCKET } from "../app/credits.ts";
 import { mountDraft } from "./drafts.ts";
 import { LEAN_WORKER_INSTRUCTIONS, type PromptMode } from "./guides.ts";
 
@@ -102,12 +103,6 @@ export interface WorkersConfig {
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   /** camel-builder's BUILDER_PROMPT: in `lean`, the workers' prompt is lean too (LEAN_WORKER_INSTRUCTIONS). */
   prompt?: PromptMode;
-  /**
-   * With end-user credits (src/app/credits.ts): the bucket of its owner's credit a worker spends from, camel-builder's.
-   * Its runs started by camel-builder spend from their parent's anyway; this covers any other. By owner: none for an
-   * owner the credits don't cover (END_USER_CREDITS_OWNERS).
-   */
-  bucket?: (owner: string) => string | undefined;
 }
 
 const CALL_MS = 5_000;
@@ -145,9 +140,8 @@ export class BotWorkers {
    * (`{ builder: "worker", bot }`) are set when it is made, out of the model's reach; the tools go by them.
    */
   async ensure(owner: string, bot: string, draft: VolumeHandle): Promise<string> {
-    const bucket = this.config.bucket?.(owner);
     const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
-      definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker", ...(bucket ? { bucket } : {}),
+      definition: await this.definitionId(), subject: owner, context: { builder: "worker", bot }, name: "bot-worker", bucket: BUILDER_BUCKET,
     });
     await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
     return session.id;

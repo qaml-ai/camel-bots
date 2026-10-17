@@ -14,8 +14,9 @@ import { BUILDER_BUCKET, bucketSpent, type EndUserCredits } from "../app/credits
  *
  * camelRun's own meter (GET /v1/usage, kept in camelrun_usage_daily) is the day's total: the whole tenant's, per model,
  * with no word of which agent spent it. What it went to comes from our own records, each dollar in one of them:
- *  - camel-builder: a person's builder turns and its workers' (builder_spend_daily), read from their agent's spend
- *    limit, which camelRun counts and which is set afresh each day (Builder.admit), so it is read before it resets.
+ *  - camel-builder: a person's builder turns and its workers' (builder_spend_daily), read from their "builder" bucket of
+ *    camelRun's end-user credits (less previews and drawings), which camelRun answers for today only, so it is read
+ *    while the day lasts (Builder.admit, and the watcher's rounds).
  *  - previews: a person's test runs' AI, ctx.ai and their preview agents' turns (builder_preview_spend), and the pictures
  *    their camel-builder drew (draw_picture charges them on the same row).
  *  - bots: each bot's own AI in production, ctx.ai and its agents' turns (bot_ai_spend).
@@ -33,7 +34,7 @@ const round = (usd: number) => Math.round(usd * 1e4) / 1e4;
 const micro = (usd: number) => Math.round(usd * 1e6) / 1e6;
 const num = (value: unknown) => Number(value ?? 0) || 0;
 
-// --- Capture: camel-builder's spend, before its daily limit resets ---
+// --- Capture: camel-builder's spend, while the day lasts ---
 
 /**
  * A reading of the owner's camel-builder spend for `day` (YYYY-MM-DD) on `agent`: `usd`, that agent's day so far (what
@@ -71,27 +72,17 @@ export const SPEND_LIMITS = Object.freeze({
   /** Agents read in a round, at most (`delayMs` apart): the first rounds after a release close everyone's last day. */
   perRound: 100,
   delayMs: 100,
-  /** A day whose read keeps being refused (a 4xx but 429) is closed unread once it is this many days old. */
-  giveUpDays: 3,
-  /** How long a new day's first message waits, at most, for the day before's reading (Builder.admit). */
-  closeReadMs: 1_000,
 });
 
 export interface CaptureOptions {
   signal?: AbortSignal;
   perRound?: number;
   delayMs?: number;
-  /**
-   * With end-user credits (src/app/credits.ts): what a person's camel-builder spent today as camelRun counts it
-   * (creditBuilderSpent), read instead of their agent's limit, which they have none of. camelRun answers for today only,
-   * so a day that is over closes on its last reading. `covers`: whose (END_USER_CREDITS_OWNERS); everyone's without it.
-   */
-  credit?: (owner: string, signal?: AbortSignal) => Promise<number>;
-  covers?: (owner: string) => boolean;
 }
 
 /**
- * With end-user credits: what the owner's camel-builder spent today, for the dashboard's builder_spend_daily. camelRun
+ * What the owner's camel-builder spent today, for the dashboard's builder_spend_daily, from camelRun's end-user credits
+ * (src/app/credits.ts). camelRun
  * counts their builder's turns, its workers', drawings, pictures described and previews' AI in one bucket ("builder");
  * previews and drawings keep their own row (builder_preview_spend), so they are taken out here, as without credits.
  */
@@ -101,61 +92,50 @@ export async function creditBuilderSpent(db: Db, credits: EndUserCredits, owner:
 }
 
 /**
- * The watcher's part (on its lease, src/ops/watcher.ts), each round: read the spend limits camelRun counts for camel-
- * builder, so no day is lost (Builder.admit reads it as each message comes, and the day before's just before a new
- * day's first message resets it). First the days that are over (SPEND_LIMITS.closeAfterMs past midnight) and not
- * closed: each person's last day, read once and closed; then today's of those writing now (the last `activeMs`). A
- * reading is kept only while their row still says that day and agent (recordBuilderSpend), so one taken as their new
- * day began counts for nothing. An agent camelRun no longer has closes its day unread; a 429, a 5xx, a timeout or a
- * network failure ends the round and closes nothing (the next round goes on); a refusal (another 4xx) leaves the day to
- * the next round, and closes it unread once it is `giveUpDays` old. Stops between reads on `signal`.
+ * The watcher's part (on its lease, src/ops/watcher.ts), each round: camel-builder's spend read (`read`: an owner's
+ * today, creditBuilderSpent), so no day is lost (Builder.admit reads it too, as each message comes). First the days that
+ * are over (SPEND_LIMITS.closeAfterMs past midnight) and not closed: closed on their last reading, since camelRun answers
+ * for today only; then today's of those writing now (the last `activeMs`). A reading is kept only while their row still
+ * says that day and agent (recordBuilderSpend). A 429, a 5xx, a timeout or a network failure ends the round (the next
+ * round goes on); a refusal (another 4xx) leaves the owner to the next round. Stops between reads on `signal`.
  */
-export async function captureBuilderSpend(db: Db, read: (agent: string, signal?: AbortSignal) => Promise<number | null>, options: CaptureOptions = {}) {
+export async function captureBuilderSpend(db: Db, read: (owner: string, signal?: AbortSignal) => Promise<number>, options: CaptureOptions = {}) {
   const perRound = options.perRound ?? SPEND_LIMITS.perRound;
   const done = { closed: 0, read: 0, failed: 0 };
   const { rows: over } = await db.query(`
-    select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before,
-      a.spend_day < ${UTC_TODAY} - $3::int as stale, true as closing
+    select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before
     from builder_agents a
     where a.spend_agent is not null and a.spend_day < ((now() - make_interval(secs => $2)) at time zone 'utc')::date
       and not exists (select 1 from builder_spend_daily s where s.owner = a.owner and s.day = a.spend_day and s.agent = a.spend_agent and s.closed)
-    order by a.spend_day desc, a.owner limit $1`, [perRound, SPEND_LIMITS.closeAfterMs / 1000, SPEND_LIMITS.giveUpDays]);
+    order by a.spend_day desc, a.owner limit $1`, [perRound, SPEND_LIMITS.closeAfterMs / 1000]);
   const { rows: active } = await db.query(`
-    select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before, false as stale, false as closing
+    select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before
     from builder_agents a
     where a.spend_agent is not null and a.spend_day = ${UTC_TODAY}
       and exists (select 1 from builder_sends s where s.owner = a.owner and s.at > now() - make_interval(secs => $2))
     order by a.owner limit $1`, [Math.max(0, perRound - over.length), SPEND_LIMITS.activeMs / 1000]);
-  /** Unread: the highest reading kept, or what earlier limits that day counted (the history pass may rebuild it). */
-  const closeUnread = (row: any) => recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before), { closed: true, read: false });
-  for (const [index, row] of [...over, ...active].entries()) {
+  for (const row of over) {
+    if (options.signal?.aborted) break;
+    // Unread: the highest reading kept, or what earlier limits that day counted (the history pass may rebuild it).
+    await recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before), { closed: true, read: false });
+    done.closed++;
+  }
+  for (const [index, row] of active.entries()) {
     if (options.signal?.aborted) break;
     if (index) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? SPEND_LIMITS.delayMs));
-    const credit = options.credit && (options.covers?.(row.owner) ?? true) ? options.credit : undefined;
-    if (credit && row.closing) {
-      await closeUnread(row);
-      done.closed++;
-      continue;
-    }
-    let spent: number | null;
+    let spent: number;
     try {
-      spent = credit ? await credit(row.owner, options.signal) : await read(row.agent, options.signal);
+      spent = await read(row.owner, options.signal);
     } catch (error) {
       done.failed++;
       const status = (error as { status?: number }).status ?? 0;
       console.error(JSON.stringify({ type: "builder_spend_read_failed", owner: row.owner, day: row.day, status: status || null, error: clip(error, 200) }));
-      // camelRun busy or unreachable (no status: a timeout, a network failure): nothing is closed, the next round goes on.
+      // camelRun busy or unreachable (no status: a timeout, a network failure): the next round goes on.
       if (!status || status === 429 || status >= 500 || options.signal?.aborted) break;
-      if (row.closing && row.stale) { await closeUnread(row); done.closed++; }
       continue;
     }
-    if (spent === null) {
-      if (row.closing) { await closeUnread(row); done.closed++; }
-      continue;
-    }
-    await recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before) + spent, { closed: row.closing });
+    await recordBuilderSpend(db, row.owner, row.agent, row.day, num(row.spend_before) + spent);
     done.read++;
-    if (row.closing) done.closed++;
   }
   if (done.read || done.closed || done.failed) console.log(JSON.stringify({ type: "metric", name: "builder_spend_capture", ...done }));
   return done;

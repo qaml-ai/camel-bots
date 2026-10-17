@@ -1,6 +1,6 @@
 // camelBots' spend (src/ops/spend.ts, the ops tool `spend`) on a real node: Postgres, Discord faked at its REST boundary,
-// camelRun at its HTTP API. camel-builder's spend is read from its daily spend limit as messages come and by the watcher
-// before the next day resets it, each day once; camelRun's meter is kept per day; the days before are rebuilt from
+// camelRun at its HTTP API. camel-builder's spend is read from camelRun's end-user credits (the person's "builder"
+// bucket) as messages come and by the watcher while the day lasts; camelRun's meter is kept per day; the days before are rebuilt from
 // camel-builder's history; and the tool splits each day's total by what it went to, each dollar once, the rest "other".
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,8 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { refreshExternal } from "../src/ops/watcher.ts";
-import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, backfillUsage, captureBuilderSpend, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
+import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -52,8 +53,10 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 const base = node.url;
-const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
-const read = (agent: string, signal?: AbortSignal) => operator.agentSpent(agent, signal);
+const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }, builderDailyUsd: 50, botDailyUsd: 1, triageDailyUsd: 10 });
+const read = (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal);
+/** What camelRun counts of `owner`'s "builder" bucket today, in USD. */
+const builderSpent = (owner: string, usd: number) => { camelRun.endUser(owner).spent.builder = Math.round(usd * 1e6); };
 
 const signIn = async (who: string) => {
   const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
@@ -85,132 +88,92 @@ const sqlDay = (n: number) => `((now() at time zone 'utc')::date - ${n})`;
 const spendRows = async (owner: string) => (await db.query(
   "select to_char(day, 'YYYY-MM-DD') as day, usd::float8 as usd, source, closed from builder_spend_daily where owner = $1 order by day, agent", [owner])).rows;
 
-test("camel-builder's spend is read as each message comes, and again before the next day's first message resets it: each day once, its highest reading", async () => {
-  // The day's first message sets the limit afresh (counting from zero): nothing spent yet, nothing kept.
+test("camel-builder's spend is read from camelRun's credits as each message comes and by the watcher while the day lasts; a day over closes on its last reading", async () => {
+  // Its agent has no spend limit of its own: camelRun's end-user credits keep the day.
   await send(eve, "a dice bot");
-  assert.deepEqual(eveAgent().spendLimit, { usd: 50, spent: 0 });
+  assert.equal(eveAgent().spendLimit, undefined);
   // Its turn spent 30 cents: the next message reads it, and keeps it without being held up by the write.
-  eveAgent().spendLimit!.spent = 0.3;
+  builderSpent(EVE.id, 0.3);
   await send(eve, "with a /roll command");
   await eventually(async () => (await spendRows(EVE.id)).length === 1);
   assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(0), usd: 0.3, source: "limit", closed: false }]);
 
   // She is writing now: the watcher reads today's too (the turn that message started spent 20 cents more).
-  eveAgent().spendLimit!.spent = 0.5;
+  builderSpent(EVE.id, 0.5);
   assert.deepEqual(await captureBuilderSpend(db, read, { delayMs: 0 }), { closed: 0, read: 1, failed: 0 });
   assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(0), usd: 0.5, source: "limit", closed: false }]);
 
-  // As if that was yesterday: her last turn before midnight spent 30 cents more, and nothing has reset it yet. The
-  // watcher reads it once the day is over, and closes the day.
+  // As if that was yesterday: camelRun answers for today only, so the day closes on its last reading, unread.
   await db.query(`update builder_agents set spend_day = spend_day - 1 where owner = $1`, [EVE.id]);
   await db.query(`update builder_spend_daily set day = day - 1 where owner = $1`, [EVE.id]);
-  eveAgent().spendLimit!.spent = 0.8;
-  assert.deepEqual(await captureBuilderSpend(db, read, { delayMs: 0 }), { closed: 1, read: 1, failed: 0 });
-  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 0.8, source: "limit", closed: true }]);
+  assert.deepEqual(await captureBuilderSpend(db, read, { delayMs: 0 }), { closed: 1, read: 0, failed: 0 });
+  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 0.5, source: "limit", closed: true }]);
   // Closed, it isn't read again; a lower reading never lowers a day (a day's total only grows).
   assert.deepEqual(await captureBuilderSpend(db, read, { delayMs: 0 }), { closed: 0, read: 0, failed: 0 });
   await recordBuilderSpend(db, EVE.id, eveAgent().id, dayAgo(1), 0.2);
-  assert.equal((await spendRows(EVE.id))[0].usd, 0.8);
+  assert.equal((await spendRows(EVE.id))[0].usd, 0.5);
 
-  // Today's first message resets her limit: a reading of yesterday taken after that counts for nothing, and today starts
-  // from what today's limit counts.
+  // Today's first message starts today's row: a reading of yesterday taken after it counts for nothing.
+  builderSpent(EVE.id, 0.25);
   await send(eve, "and a /coin command");
-  assert.equal(eveAgent().spendLimit!.spent, 0);
   await recordBuilderSpend(db, EVE.id, eveAgent().id, dayAgo(1), 5);
-  eveAgent().spendLimit!.spent = 0.25;
-  await captureBuilderSpend(db, read, { delayMs: 0 });
+  await eventually(async () => (await spendRows(EVE.id)).length === 2);
   assert.deepEqual(await spendRows(EVE.id), [
-    { day: dayAgo(1), usd: 0.8, source: "limit", closed: true },
+    { day: dayAgo(1), usd: 0.5, source: "limit", closed: true },
     { day: dayAgo(0), usd: 0.25, source: "limit", closed: false },
   ]);
-  // A budget changed mid-day sets the limit again (counting from zero): what it counted before is kept in the day's.
-  await db.query("update builder_agents set spend_usd = 1 where owner = $1", [EVE.id]);
-  await send(eve, "and a /flip command");
-  assert.equal(Number((await db.query("select spend_before from builder_agents where owner = $1", [EVE.id])).rows[0].spend_before), 0.25);
-  eveAgent().spendLimit!.spent = 0.1;
-  await send(eve, "thanks");
-  await eventually(async () => (await spendRows(EVE.id))[1].usd === 0.35);
+  // Previews' and drawings' own row (builder_preview_spend) is taken out of the bucket's day.
+  await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, 0.05)", [EVE.id]);
+  builderSpent(EVE.id, 0.4);
+  await captureBuilderSpend(db, read, { delayMs: 0 });
+  assert.equal((await spendRows(EVE.id))[1].usd, 0.35);
+  await db.query("delete from builder_preview_spend where owner = $1", [EVE.id]);
 });
 
-test("a chat across midnight keeps its last minutes on the day before: the new day's first message reads the limit before resetting it; a read that fails is skipped, never the message", async () => {
-  // As if Eve's limit was set yesterday (10 cents under an earlier limit), read at 23:55 as a message came (60 cents),
-  // and her turns until 00:01 brought it to 90 cents: nothing has read those since.
-  await db.query("delete from builder_spend_daily where owner = $1", [EVE.id]);
-  await db.query("update builder_agents set spend_day = spend_day - 1, spend_before = 0.1 where owner = $1", [EVE.id]);
-  await recordBuilderSpend(db, EVE.id, eveAgent().id, dayAgo(1), 0.6);
-  eveAgent().spendLimit!.spent = 0.9;
-  await send(eve, "at 00:01, one more thing");
-  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 1, source: "limit", closed: true }]);
-  // Then reset for today, counting from zero.
-  assert.equal(eveAgent().spendLimit!.spent, 0);
-  assert.equal((await db.query("select to_char(spend_day, 'YYYY-MM-DD') as day from builder_agents where owner = $1", [EVE.id])).rows[0].day, dayAgo(0));
-
-  // camelRun fails that read: the message goes on, the limit is still reset, and the day before's reading stands.
-  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [EVE.id]);
-  eveAgent().spendLimit!.spent = 0.4;
-  camelRun.fail("GET", new RegExp(`^/v1/agents/${eveAgent().id.replace(/[^\w-]/g, "\\$&")}$`));
-  const logged: string[] = [];
-  const error = console.error;
-  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
-  try {
-    await send(eve, "and another");
-  } finally {
-    console.error = error;
-    camelRun.heal();
-  }
-  assert.ok(eveAgent().prompts.some(prompt => prompt.text === "and another"));
-  assert.equal(eveAgent().spendLimit!.spent, 0);
-  assert.match(logged.join("\n"), /builder_spend_close_skipped/);
-  assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(1), usd: 1, source: "limit", closed: true }]);
-});
-
-test("the watcher's reads: a blip closes nothing; an agent camelRun no longer has closes its day unread; a 429 or 5xx ends the round; a refusal closes the day after 3 days", async () => {
-  // Bea's agent is gone (after a network blip); Cid's read is refused (403) on a day 5 days old; Dee's camelRun is busy
-  // (503), then answers. (Eve isn't writing now.)
+test("the watcher's reads: a blip or a 429 or 5xx ends the round; a refusal skips the person; days over close unread", async () => {
+  // Bea's read fails (a network blip), then answers; Cid's is refused (403); Dee's camelRun is busy (503), then answers;
+  // Fay's last day is over. (Eve isn't writing now.)
   await db.query("delete from builder_sends");
-  for (const [id, name] of [["300000000000000041", "Bea"], ["300000000000000042", "Cid"], ["300000000000000043", "Dee"]]) {
+  for (const [id, name] of [["300000000000000041", "Bea"], ["300000000000000042", "Cid"], ["300000000000000043", "Dee"], ["300000000000000044", "Fay"]]) {
     await db.query("insert into users (id, name) values ($1, $2)", [id, name]);
   }
   await db.query(`insert into builder_agents (owner, agent, setup, spend_day, spend_agent, spend_before) values
-    ('300000000000000041', 'agent-bea', '[]', ${sqlDay(1)}, 'agent-bea', 0.1),
-    ('300000000000000042', 'agent-cid', '[]', ${sqlDay(5)}, 'agent-cid', 0.2),
-    ('300000000000000043', 'agent-dee', '[]', ${sqlDay(1)}, 'agent-dee', 0)`);
-  await db.query("insert into builder_spend_daily (owner, day, agent, usd, source) values ('300000000000000043', $1, 'agent-dee', 0.4, 'limit')", [dayAgo(1)]);
+    ('300000000000000041', 'agent-bea', '[]', ${sqlDay(0)}, 'agent-bea', 0),
+    ('300000000000000042', 'agent-cid', '[]', ${sqlDay(0)}, 'agent-cid', 0),
+    ('300000000000000043', 'agent-dee', '[]', ${sqlDay(0)}, 'agent-dee', 0),
+    ('300000000000000044', 'agent-fay', '[]', ${sqlDay(2)}, 'agent-fay', 0.2)`);
+  await db.query("insert into builder_sends (owner) values ('300000000000000041'), ('300000000000000042'), ('300000000000000043')");
   let dee: "busy" | "ok" = "busy";
-  let bea: "blip" | "gone" = "blip";
-  const reading = async (agent: string) => {
-    if (agent === "agent-bea") { if (bea === "blip") throw new TypeError("fetch failed"); return null; }
-    if (agent === "agent-cid") throw new CamelRunError(403, "forbidden");
-    if (agent === "agent-dee") { if (dee === "busy") throw new CamelRunError(503, "busy"); return 0.6; }
-    return read(agent);
+  let bea: "blip" | "ok" = "blip";
+  const reading = async (owner: string) => {
+    if (owner === "300000000000000041") { if (bea === "blip") throw new TypeError("fetch failed"); return 0.1; }
+    if (owner === "300000000000000042") throw new CamelRunError(403, "forbidden");
+    if (owner === "300000000000000043") { if (dee === "busy") throw new CamelRunError(503, "busy"); return 0.6; }
+    return read(owner);
   };
   const error = console.error;
   console.error = () => {};
   try {
-    // A network blip (no status: a timeout reads the same) ends the round and closes nothing: never a day at $0.
-    assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 0, read: 0, failed: 1 });
-    for (const owner of ["300000000000000041", "300000000000000042"]) assert.deepEqual(await spendRows(owner), []);
-    // Most recent first: Bea closed unread (what her earlier limit counted), Dee's 503 ends the round before Cid.
-    bea = "gone";
+    // Fay's day is closed unread (what her earlier limit counted) first; Bea's blip (no status: a timeout reads the same)
+    // ends the round.
     assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 1, read: 0, failed: 1 });
-    assert.deepEqual(await spendRows("300000000000000041"), [{ day: dayAgo(1), usd: 0.1, source: "unread", closed: true }]);
-    assert.deepEqual(await spendRows("300000000000000043"), [{ day: dayAgo(1), usd: 0.4, source: "limit", closed: false }]);
-    assert.deepEqual(await spendRows("300000000000000042"), []);
-    // The next round: Dee's read (her 60 cents), and Cid's day, refused and 5 days old, closed unread.
+    assert.deepEqual(await spendRows("300000000000000044"), [{ day: dayAgo(2), usd: 0.2, source: "unread", closed: true }]);
+    assert.deepEqual(await spendRows("300000000000000041"), []);
+    // Bea's read; Cid's refusal skips her; Dee's 503 ends the round.
+    bea = "ok";
+    assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 0, read: 1, failed: 2 });
+    assert.deepEqual(await spendRows("300000000000000041"), [{ day: dayAgo(0), usd: 0.1, source: "limit", closed: false }]);
+    assert.deepEqual(await spendRows("300000000000000043"), []);
     dee = "ok";
-    assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 2, read: 1, failed: 1 });
-    assert.deepEqual(await spendRows("300000000000000043"), [{ day: dayAgo(1), usd: 0.6, source: "limit", closed: true }]);
-    assert.deepEqual(await spendRows("300000000000000042"), [{ day: dayAgo(5), usd: 0.2, source: "unread", closed: true }]);
-    // A reading after an unread close replaces it; an unread close never lowers a reading.
-    await recordBuilderSpend(db, "300000000000000043", "agent-dee", dayAgo(1), 0, { closed: true, read: false });
-    assert.equal((await spendRows("300000000000000043"))[0].usd, 0.6);
+    assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0 }), { closed: 0, read: 2, failed: 1 });
+    assert.deepEqual(await spendRows("300000000000000043"), [{ day: dayAgo(0), usd: 0.6, source: "limit", closed: false }]);
     // A drain stops it between reads.
-    await db.query("update builder_spend_daily set closed = false where owner in ('300000000000000041', '300000000000000043')");
     const drain = new AbortController();
     drain.abort();
     assert.deepEqual(await captureBuilderSpend(db, reading, { delayMs: 0, signal: drain.signal }), { closed: 0, read: 0, failed: 0 });
   } finally {
     console.error = error;
+    await db.query("delete from builder_sends");
   }
 });
 
@@ -220,7 +183,7 @@ test("a failing spend write never fails the message: it goes to camel-builder, a
   await db.query("alter table builder_spend_daily add constraint refuse_all check (false) not valid");
   console.error = (...args: unknown[]) => void logged.push(args.join(" "));
   try {
-    eveAgent().spendLimit!.spent = 0.2;
+    builderSpent(EVE.id, 0.2);
     await send(eve, "written or not");
     assert.ok(eveAgent().prompts.some(prompt => prompt.text === "written or not"));
     await eventually(async () => logged.some(line => /builder_spend_record_failed/.test(line)));

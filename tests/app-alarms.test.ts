@@ -64,7 +64,7 @@ test("alarms fire once, by every form of when, with their data, exactly once acr
     const node = await createNode({
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
-      camelRun: { url: "http://127.0.0.1:9", apiKey: "unused" },
+      camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false },
       // Polling often, as a busy cluster's other nodes would: they race the woken node for every alarm.
       schedulerTickMs: 50,
     });

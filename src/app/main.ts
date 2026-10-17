@@ -12,7 +12,6 @@ import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { createNode } from "./node.ts";
-import { OwnerAllowlist } from "./staged.ts";
 
 const env = process.env;
 const required = (name: string) => {
@@ -95,13 +94,12 @@ function smokeRelease(sha: string, labels: Record<string, string> | undefined) {
   return family && revision ? `${sha}-${family}-r${revision}` : sha;
 }
 const builderPrompt = promptMode(env.BUILDER_PROMPT);
-// END_USER_CREDITS: `on`, camelRun's end-user credits keep camel-builder's and the bots' daily budgets (src/app/credits.ts);
-// `off` turns the tenant's metering off (the rollback); unset leaves budgets to camel-bots and the tenant alone.
-const endUserCredits = env.END_USER_CREDITS === "on" || env.END_USER_CREDITS === "off" ? env.END_USER_CREDITS : undefined;
-if (env.END_USER_CREDITS && !endUserCredits) throw new Error(`END_USER_CREDITS is "on", "off" or unset, not ${JSON.stringify(env.END_USER_CREDITS)}`);
+// camelRun's end-user credits keep camel-builder's and the bots' daily budgets, always (src/app/credits.ts). The old
+// END_USER_CREDITS switch is gone: "on" (what production had) is ignored, and anything else stops the node, since it no
+// longer turns anything off. The rollback is camelRun's (docs/operations/staged-rollouts.md).
+if (env.END_USER_CREDITS && env.END_USER_CREDITS !== "on") throw new Error(`END_USER_CREDITS=${JSON.stringify(env.END_USER_CREDITS)} does nothing now: end-user credits are always on. To turn camelRun's metering off, see docs/operations/staged-rollouts.md ("Rolling back credits"); else unset it`);
+if (env.END_USER_CREDITS_OWNERS) throw new Error("END_USER_CREDITS_OWNERS does nothing now: end-user credits are on for everyone. Unset it");
 const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS;
-// END_USER_CREDITS_OWNERS: with `on`, only these owners (user ids, or `team`) first: a staged rollout (src/app/staged.ts).
-const endUserCreditsOwners = OwnerAllowlist.parse("END_USER_CREDITS_OWNERS", env.END_USER_CREDITS_OWNERS, opsTeam);
 // VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
@@ -121,7 +119,7 @@ const node = await createNode({
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}), ...(endUserCredits ? { endUserCredits } : {}), ...(endUserCreditsOwners.all ? {} : { endUserCreditsOwners }) },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
