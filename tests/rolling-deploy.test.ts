@@ -122,7 +122,9 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
   const late = rows.map(row => row.created_at.getTime() - sent.get(row.key.slice("shared:MESSAGE_CREATE:".length))!);
   assert.ok(Math.max(...late) < LATE_MS, `none received later than ${LATE_MS} ms (the latest ${Math.max(...late)} ms)`);
   const replied = new Set(rest.find("POST", `/channels/${CHANNEL}/messages`).map(request => String(request.body.content).slice("seen ".length)));
-  assert.deepEqual([...sent.keys()].filter(id => !replied.has(id)), [], "the bot answered every message");
+  const unanswered = [...sent.keys()].filter(id => !replied.has(id));
+  const failed = unanswered.length ? (await db.query("select reason, error, node, count(*)::int as n from bot_events where bot = 'echo' and not ok group by 1, 2, 3")).rows : [];
+  assert.deepEqual(unanswered, [], `the bot answered every message (its failed runs: ${JSON.stringify(failed)})`);
 
   // The shards moved by RESUME: no IDENTIFY after the first nodes'.
   assert.equal(gateway.connections.filter(conn => conn.received.some(p => p.op === 2)).length, identifiesBefore);
