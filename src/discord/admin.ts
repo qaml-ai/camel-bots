@@ -9,6 +9,7 @@ import type { BotManifest, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
 import { DiscordTimeoutError } from "./rest.ts";
+import { botPermissions } from "./install.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 
 export interface DiscordAdmin {
@@ -21,8 +22,10 @@ export interface DiscordAdmin {
 /**
  * A bring-your-own app's commands for its bot's released manifest. An app that is not ready gets them when it is again.
  * A refusal is recorded for the bot's page (`setRegistrationProblem`), since the release itself stands, and thrown.
+ * With `install` (the bot runs under the app, not one leaving it), its own install link is made to add the bot with the
+ * manifest's permissions too (`syncInstallLink`, which never throws).
  */
-async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotManifest | null): Promise<void> {
+async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotManifest | null, { install = true }: { install?: boolean } = {}): Promise<void> {
   if (!profile.app) return;
   if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
   let client;
@@ -33,6 +36,7 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
     throw error;
   }
   const app = profile.app;
+  if (install) await admin.apps.syncInstallLink(app, botPermissions(manifest));
   try {
     const { entryPoint } = await syncAppCommands(client.rest, app, profile, manifest);
     await admin.apps.setEntryPoint(app, entryPoint);
@@ -116,7 +120,7 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
     await admin.directory.setApp(bot, app);
     results = await attempt("servers", () => admin.registrar.registerBot(bot));
     if (app) await attempt("app", () => syncApp(admin, { ...before, app }, manifest));
-    if (before.app) await attempt("old app", () => syncApp(admin, before, null));
+    if (before.app) await attempt("old app", () => syncApp(admin, before, null, { install: false }));
   }
   if (failures.length) throw failures[0];
   return results ?? [];
@@ -140,7 +144,7 @@ export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowfla
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */
 export async function removeBot(admin: DiscordAdmin, bot: string): Promise<SyncResult[]> {
   const profile = await admin.directory.bot(bot);
-  if (profile?.app) await syncApp(admin, profile, null);
+  if (profile?.app) await syncApp(admin, profile, null, { install: false });
   const guilds = await admin.directory.removeBot(bot);
   if (profile?.app) return [];
   const results: SyncResult[] = [];

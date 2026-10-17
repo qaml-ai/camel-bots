@@ -739,9 +739,20 @@ export class Bots {
     return record;
   }
 
+  /**
+   * Its own install link (the portal's, the Add App button) adds its bot with its bot's permissions, the basic ones
+   * while it runs none (DiscordApps.syncInstallLink: quiet, never throws).
+   */
+  private async installLink(record: AppRecord): Promise<void> {
+    const manifest = record.bot ? await this.deps.admin.directory.manifest(record.bot) : null;
+    await this.apps().syncInstallLink(record.applicationId, botPermissions(manifest));
+  }
+
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
   async connectApp(user: string, token: string) {
-    return this.appNamed(user, await this.apps().connect(user, token));
+    const record = await this.apps().connect(user, token);
+    await this.installLink(record);
+    return this.appNamed(user, record);
   }
 
   /** Give a connected app a new token: commands released meanwhile reach it now. */
@@ -749,9 +760,13 @@ export class Bots {
     const apps = this.apps();
     await apps.owned(user, app);
     const record = await apps.connect(user, token, app);
+    // Its commands and install link (syncApp) with the bot's.
     if (record.bot) await this.resyncCommands(record.bot);
-    // No camel bot runs under it: a made-with line its old token couldn't take off goes now.
-    else await apps.removeMadeWith(app);
+    else {
+      await this.installLink(record);
+      // No camel bot runs under it: a made-with line its old token couldn't take off goes now.
+      await apps.removeMadeWith(app);
+    }
     return this.appNamed(user, record);
   }
 

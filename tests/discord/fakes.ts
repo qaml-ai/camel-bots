@@ -262,6 +262,13 @@ export interface FakeApp {
   guilds: Array<{ id: string; name: string }>;
   /** Its OAuth2 redirects, which only its owner can change (in the portal): a PATCH ignores them, as Discord does. */
   redirects: string[];
+  /**
+   * Its install settings by integration type (`integration_types_config`). A new app's, as Discord makes it: a guild
+   * install and a user install, each with `applications.commands` alone (its link adds no bot).
+   */
+  installConfig: Record<string, any>;
+  /** Its Custom URL install link, or null (Discord Provided Link). */
+  customInstallUrl: string | null;
 }
 
 /**
@@ -285,6 +292,8 @@ export class FakeApps {
     const app: FakeApp = {
       id, token: partial.token ?? `${Buffer.from(id).toString("base64url")}.GaBcDe.${"x".repeat(30)}${n}`, botUserId: id, owner: "300000000000000001",
       username: `app${n}`, avatar: null, banner: null, description: "", flags: 1 << 19, keys: ed25519(), endpoint: null, codeGrant: false, commands: [], guilds: [], redirects: [],
+      installConfig: { "0": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } }, "1": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } } },
+      customInstallUrl: null,
       ...partial,
     };
     this.apps.set(app.token, app);
@@ -335,7 +344,8 @@ export class FakeApps {
     const view = () => ({
       id: app.id, name: `App ${app.username}`, description: app.description, verify_key: app.keys.publicKeyHex, flags: app.flags, bot: { id: app.botUserId },
       ...(app.team ? { team: app.team, owner: { id: "0" } } : { owner: { id: app.owner } }), bot_require_code_grant: app.codeGrant, interactions_endpoint_url: app.endpoint,
-      approximate_guild_count: app.guilds.length, redirect_uris: app.redirects,
+      approximate_guild_count: app.guilds.length, redirect_uris: app.redirects, integration_types_config: app.installConfig,
+      ...(app.customInstallUrl ? { custom_install_url: app.customInstallUrl } : {}),
     });
     if (path === "/applications/@me" && req.method === "GET") return { body: view() };
     if (path === "/applications/@me" && req.method === "PATCH") {
@@ -351,6 +361,8 @@ export class FakeApps {
       }
       if (req.body.description !== undefined) app.description = req.body.description;
       if (req.body.flags !== undefined) app.flags = req.body.flags;
+      // Replaced whole, as Discord does: a type left out is no longer supported.
+      if (req.body.integration_types_config !== undefined) app.installConfig = structuredClone(req.body.integration_types_config);
       return { body: view() };
     }
     const commands = /^\/applications\/(\d+)\/commands$/.exec(path);

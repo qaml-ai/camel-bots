@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  DiscordApiError, DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, registrationDetail, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  DiscordApiError, DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, botPermissions, installLinkUpdate, BOT_PERMISSIONS, MODERATION_PERMISSIONS, registrationDetail, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -352,6 +352,90 @@ test("moving a bot to its own app and back moves its commands, and releases go w
   await pg!.db.query("update discord_apps set status = 'needs_token'");
   await assert.rejects(moveBot(admin, "kit", app.id), /needs a new bot token/);
   assert.equal((await directory.bot("kit"))!.app, undefined);
+});
+
+test("an app's own install link: both scopes and the bot's permissions on its guild install, added to what it has; a Custom URL stays", () => {
+  const fresh = {
+    integration_types_config: {
+      "0": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } },
+      "1": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } },
+    },
+  };
+  assert.deepEqual(installLinkUpdate(fresh, BOT_PERMISSIONS), {
+    kind: "update",
+    body: {
+      integration_types_config: {
+        "0": { oauth2_install_params: { scopes: ["applications.commands", "bot"], permissions: String(BOT_PERMISSIONS) } },
+        "1": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } },
+      },
+    },
+  });
+  const set = { integration_types_config: { "0": { oauth2_install_params: { scopes: ["bot", "applications.commands"], permissions: String(BOT_PERMISSIONS) } } } };
+  assert.deepEqual(installLinkUpdate(set, BOT_PERMISSIONS), { kind: "current" });
+  // A bot that now needs more gets it added; scopes and permissions the owner added stay, and nothing is taken away.
+  const owners = { integration_types_config: { "0": { oauth2_install_params: { scopes: ["bot", "applications.commands", "guilds"], permissions: String(BOT_PERMISSIONS | 8n) } } } };
+  assert.deepEqual(installLinkUpdate(owners, BOT_PERMISSIONS), { kind: "current" });
+  const more = installLinkUpdate(owners, BOT_PERMISSIONS | MODERATION_PERMISSIONS);
+  assert.equal(more.kind, "update");
+  assert.deepEqual((more as any).body.integration_types_config["0"].oauth2_install_params,
+    { scopes: ["bot", "applications.commands", "guilds"], permissions: String(BOT_PERMISSIONS | MODERATION_PERMISSIONS | 8n) });
+  // No guild install yet (user install only), or no settings at all: the guild install is added; the user install stays.
+  assert.deepEqual(installLinkUpdate({ integration_types_config: { "1": {} } }, BOT_PERMISSIONS), {
+    kind: "update", body: { integration_types_config: { "1": {}, "0": { oauth2_install_params: { scopes: ["bot", "applications.commands"], permissions: String(BOT_PERMISSIONS) } } } },
+  });
+  assert.equal(installLinkUpdate({}, BOT_PERMISSIONS).kind, "update");
+  assert.deepEqual(installLinkUpdate({ custom_install_url: "https://example.com/invite", ...fresh }, BOT_PERMISSIONS), { kind: "custom" });
+});
+
+test("a bot under its own app: its app's install link adds it with its permissions as it moves and releases; a refusal or a Custom URL stops nothing", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  const userInstall = structuredClone(app.installConfig["1"]);
+  const guildInstall = () => app.installConfig["0"].oauth2_install_params;
+  const installPatches = () => rest.find("PATCH", "/applications/@me").filter(req => req.body.integration_types_config !== undefined).length;
+
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await releaseBot(admin, "mochi", manifest);
+  await moveBot(admin, "mochi", app.id);
+  assert.deepEqual(guildInstall(), { scopes: ["applications.commands", "bot"], permissions: String(botPermissions(null)) });
+  assert.deepEqual(app.installConfig["1"], userInstall, "its user install stays");
+  // The same again sends nothing.
+  const patches = installPatches();
+  await releaseBot(admin, "mochi", manifest);
+  assert.equal(installPatches(), patches);
+
+  // A release that moderates asks for more.
+  const moderating = { ...manifest, moderation: true };
+  await releaseBot(admin, "mochi", moderating);
+  assert.equal(guildInstall().permissions, String(botPermissions(moderating)));
+  assert.equal(BigInt(guildInstall().permissions) & MODERATION_PERMISSIONS, MODERATION_PERMISSIONS);
+
+  // Discord refusing the install settings fails no release; its commands still go.
+  const working = rest.handler;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me" && req.body.integration_types_config ? { status: 400, body: { message: "Nope", code: 50035 } } : working(req);
+  try {
+    app.installConfig = { "0": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } } };
+    await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
+    assert.deepEqual(app.commands.map(c => c.name), ["hello"]);
+  } finally { rest.handler = working; }
+
+  // A Custom URL is the owner's: left as it is.
+  app.customInstallUrl = "https://example.com/add-mochi";
+  const before = installPatches();
+  await releaseBot(admin, "mochi", manifest);
+  assert.equal(installPatches(), before);
+  assert.deepEqual(guildInstall(), { scopes: ["applications.commands"], permissions: "0" });
+  app.customInstallUrl = null;
+
+  // Leaving the app (or being deleted) leaves its install link alone.
+  await releaseBot(admin, "mochi", manifest);
+  const left = installPatches();
+  await moveBot(admin, "mochi", null);
+  assert.equal(installPatches(), left);
 });
 
 test("a move whose app sync fails stands, its servers drop it all the same, and moving it there again repairs it", { skip }, async () => {
