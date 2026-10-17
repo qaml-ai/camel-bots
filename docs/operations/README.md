@@ -47,7 +47,7 @@ None of them shows tokens, secrets, sessions, bots' source or what people wrote 
 |---|---|---|
 | The watcher (src/ops/watcher.ts, every 5 min) | A `platform_fault` finding opening, and again resolving (after 15 min unseen) | Email to `OPS_ALERT_TO` (default support@camelai.com) |
 | The watcher's daily digest (after 15:00 UTC) | Every other finding (`user_fault`, `product_signal`, `quiet`), the day's numbers, camel-builder's reports | The same address |
-| CloudWatch alarms (below) | Load balancer, node health, memory, database | SNS topic `camel-bots-alerts`, by email to the CTO (`alert_email` in infra/terraform/variables.tf) |
+| CloudWatch alarms (below; [slos.md](slos.md)) | SLO burn rates, the watcher's heartbeat and platform faults, the public health check, node health, memory, database | Critical: SNS `camel-bots-alerts-critical` (email to `alert_email`, and the pager once `alerts_pager_url` is set). Warning: SNS `camel-bots-alerts` (email). Both to Slack when its ids are set. |
 | camel-triage (triage-agent.md) | One GitHub issue per problem in qaml-ai/camel-bots, from the findings and alarms; a digest at 13:00 UTC | GitHub issues by `camel-triage[bot]`; the digest by email to `OPS_ALERT_TO` |
 
 Each check's class, threshold and first step are in observability.md ("Classes", and the table under "Email").
@@ -55,19 +55,24 @@ Each check's class, threshold and first step are in observability.md ("Classes",
 
 ### CloudWatch alarms
 
-From infra/terraform/alarms.tf. Each one notifies both when it fires and when it recovers.
+From infra/terraform/alarms.tf and slo.tf; what each means and what to do: [slos.md](slos.md). Each notifies when it
+fires and when it recovers, but `camel-bots-critical-faults` and `-warn-faults`, which notify once per fault.
 
-| Alarm | Fires when |
-|---|---|
-| `camel-bots-unhealthy-hosts` | a node failed the load balancer's `/healthz` check for 3 minutes |
-| `camel-bots-alb-5xx` | over 10 5xx the load balancer made itself (no healthy target, reset, timeout) in 5 minutes |
-| `camel-bots-target-5xx-rate` | over 5% of requests to the nodes returned 5xx in two 5-minute periods in a row, with at least 20 requests |
-| `camel-bots-memory`, `camel-bots-gateway-memory` | a service's tasks are above 85% memory for 10 minutes |
-| `camel-bots-database-cpu` | Postgres above 80% CPU for 15 minutes |
-| `camel-bots-database-cpu-credits` | the burstable instance's CPU credits under 30 (it will be held to its baseline) |
-| `camel-bots-database-storage` | under 5 GB free (storage autoscales to 200 GB) |
-| `camel-bots-database-memory` | under 256 MB of freeable memory for 15 minutes (it is about to swap: move to a larger class) |
-| `camel-bots-database-swap` | over 256 MB of swap in use for 15 minutes (the working set no longer fits) |
+| Alarm | Severity | Fires when |
+|---|---|---|
+| `camel-bots-slo-<slo>-critical` | critical | an SLO (api, interactions, events, event_latency, agent_turns) burns its 30-day budget 14.4x over both the last hour and 5 minutes |
+| `camel-bots-slo-<slo>-warning` | warning | the same, 6x over both the last 6 hours and 30 minutes |
+| `camel-bots-watcher-heartbeat` | critical | no watcher round for 20 minutes |
+| `camel-bots-critical-faults`, `camel-bots-warn-faults` | critical, warning | the watcher opened a platform fault of that severity |
+| `camel-bots-credit-refusals-wide` | warning | over half of bots' agent turns refused for credit, twice in 15 minutes |
+| `camel-bots-healthz` (us-east-1) | critical | Route 53's check of https://bots.camelai.com/healthz failed for 3 minutes |
+| `camel-bots-unhealthy-hosts` | critical | a node failed the load balancer's `/healthz` check for 3 minutes |
+| `camel-bots-database-storage` | critical | under 5 GB free (storage autoscales to 200 GB) |
+| `camel-bots-memory`, `camel-bots-gateway-memory` | warning | a service's tasks are above 85% memory for 10 minutes |
+| `camel-bots-database-cpu` | warning | Postgres above 80% CPU for 15 minutes |
+| `camel-bots-database-cpu-credits` | warning | the burstable instance's CPU credits under 30 (it will be held to its baseline) |
+| `camel-bots-database-memory` | warning | under 256 MB of freeable memory for 15 minutes (it is about to swap: move to a larger class) |
+| `camel-bots-database-swap` | warning | over 256 MB of swap in use for 15 minutes (the working set no longer fits) |
 
 camel-triage also reads alarms whose names start with `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and
 `camelai-agent-runtime-`, as in production). It files an issue for one still in ALARM, or for one that fired 3

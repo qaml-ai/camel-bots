@@ -11,6 +11,9 @@ import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import type { CapacityReading } from "./capacity.ts";
+import { recordCapacity, recordWatcherRound } from "./metrics.ts";
+import { PERIODIC_SMOKE, PERIODIC_SMOKE_MS, periodicRelease } from "./smoke.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -57,6 +60,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   camelrun_definitions: "platform_fault",
   /** camelRun refusing runs for the tenant's busy agents at once: bots', previews' and camel-builder's turns. */
   camelrun_busy_refused: "platform_fault",
+  /** A limit with no check of its own (src/ops/capacity.ts) at THRESHOLDS.capacity.critical; at `warn`, a product_signal. */
+  capacity: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
   /** Many owners' bots failing at once: ours, whatever each bot's own finding says. */
@@ -166,6 +171,11 @@ export const THRESHOLDS = Object.freeze({
    * intents (Message Content, Server Members) from `review` (changelog 2026-06-10); apply before it.
    */
   reach: { warn: 7_500, critical: 9_000, review: Q.PRIVILEGED_REVIEW_USERS },
+  /**
+   * The capacity table's limits without a check of their own (databases, services, Discord's gateway): warn at `warn`
+   * of the limit, critical at `critical`, each once it has lasted `confirmMin`. Readings older than `staleMin` are dropped.
+   */
+  capacity: { warn: 0.7, critical: 0.85, confirmMin: 15, staleMin: 60 },
 });
 
 /**
@@ -186,6 +196,8 @@ export interface ExternalReads {
   definitionsLimit?: number;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
+  /** The capacity watcher's own readings (src/ops/capacity.ts: CloudWatch, Discord's gateway), every round. */
+  capacity?: () => Promise<CapacityReading[]>;
 }
 
 /**
@@ -249,6 +261,10 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
       }
       catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_definitions_failed", error: clip(error, 200) })); }
     }
+  }
+  if (reads.capacity) {
+    try { await save("capacity", { readings: await reads.capacity(), at: now.toISOString() }); }
+    catch (error) { console.error(JSON.stringify({ type: "ops_capacity_failed", error: clip(error, 200) })); }
   }
   if (reads.appReach) {
     const { rows: [last] } = await db.query("select value, updated_at from ops_state where key = 'guild_count'");
@@ -316,22 +332,32 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), capacity(db, now)]);
   return results.flat();
 }
 
-/** The post-deploy smoke (src/ops/smoke.ts) failed for the release the newest live node runs, in the last 6 hours. */
+/**
+ * The smoke (src/ops/smoke.ts) failed in the last 6 hours: the post-deploy one for a release, with no success for that
+ * release since; or the periodic one (every PERIODIC_SMOKE_MS), with no periodic success since: one finding,
+ * `smoke:periodic`, for the spell, told once it has lasted past the next run.
+ */
 async function smoke(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
     select e.detail->>'release' as release, e.subject as bot, e.detail, e.at from ops_events e
     where e.kind = 'smoke_failed' and e.at > now() - interval '6 hours'
-      and not exists (select 1 from ops_events ok where ok.kind = 'smoke_ok' and ok.detail->>'release' = e.detail->>'release' and ok.id > e.id)
-    order by e.id desc limit 1`);
+      and not exists (select 1 from ops_events ok where ok.kind = 'smoke_ok' and ok.id > e.id
+        and (ok.detail->>'release' = e.detail->>'release' or (e.detail->>'release' like $1 and ok.detail->>'release' like $1)))
+    order by e.id desc limit 1`, [`${PERIODIC_SMOKE}%`]);
   return rows.map(row => {
     const failed = row.detail?.agent?.ok === false ? `agent turn: ${row.detail.agent.error}` : `ctx.ai: ${row.detail?.ai?.error}`;
+    const periodic = String(row.release).startsWith(PERIODIC_SMOKE);
     return {
-      key: `smoke:${row.release}`, check: "smoke", severity: "critical",
-      summary: `Release ${row.release}: the post-deploy smoke failed on @${row.bot} (${clip(failed, 160)})`,
+      key: periodic ? "smoke:periodic" : `smoke:${row.release}`, check: "smoke", severity: "critical",
+      // One failed run is often camelRun's or a provider's blip: told once the next has failed too.
+      ...(periodic ? { confirmMs: PERIODIC_SMOKE_MS + 5 * 60_000 } : {}),
+      summary: periodic
+        ? `The smoke every ${PERIODIC_SMOKE_MS / 60_000} minutes failed on @${row.bot} (${clip(failed, 160)}): a bot's agent turn or ctx.ai call on camelRun fails now`
+        : `Release ${row.release}: the post-deploy smoke failed on @${row.bot} (${clip(failed, 160)})`,
       detail: { release: row.release, bot: row.bot, agent: row.detail?.agent ?? null, ai: row.detail?.ai ?? null },
     };
   });
@@ -983,6 +1009,63 @@ export async function reach(db: Db): Promise<Finding[]> {
 }
 
 /**
+ * Every known limit and its share used, in one table: the capacity watcher's own readings (ops_state 'capacity', when
+ * fresh) and the ones other checks own (`checked`: camelRun's spend, busy agents and definitions, the shared app's
+ * reach), which open their own findings at their own lines. For `scripts/ops.ts capacity`, the CapacityUsedPct metric
+ * and the `capacity` check.
+ */
+export async function capacityTable(db: Db, now = new Date()): Promise<Array<CapacityReading & { checked?: string }>> {
+  const table: Array<CapacityReading & { checked?: string }> = [];
+  const own = await external<{ readings: CapacityReading[]; at: string }>(db, "capacity");
+  if (own && now.getTime() - new Date(own.at).getTime() <= THRESHOLDS.capacity.staleMin * 60_000) table.push(...own.readings);
+  const spend = await external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend");
+  if (spend && spend.month === now.toISOString().slice(0, 7) && spend.capUsd > 0) {
+    table.push({ limit: "camelrun_monthly_spend", label: "camelRun spend this month", used: Math.round(spend.spentUsd), max: spend.capUsd, unit: "USD", share: spend.spentUsd / spend.capUsd, checked: "camelrun_spend" });
+  }
+  const busy = await external<{ day: string; peak: number; limit: number }>(db, "camelrun_busy");
+  if (busy && busy.day === now.toISOString().slice(0, 10) && busy.limit > 0) {
+    table.push({ limit: "camelrun_busy_agents", label: "camelRun busy agents (today's peak)", used: busy.peak, max: busy.limit, unit: "agents", share: busy.peak / busy.limit, checked: "camelrun_busy" });
+  }
+  const definitions = await external<{ count: number; limit: number }>(db, "camelrun_definitions");
+  if (definitions && definitions.limit > 0) {
+    table.push({ limit: "camelrun_definitions", label: "camelRun agent definitions", used: definitions.count, max: definitions.limit, unit: "definitions", share: definitions.count / definitions.limit, checked: "camelrun_definitions" });
+  }
+  const { users } = await Q.reachableUsers(db);
+  const { review } = THRESHOLDS.reach;
+  table.push({ limit: "discord_privileged_review", label: "Shared app's reach before Discord's intent review", used: users, max: review, unit: "users", share: users / review, checked: "privileged_intents" });
+  return table;
+}
+
+/** The capacity table's limits with no check of their own at THRESHOLDS.capacity's lines. */
+export async function capacity(db: Db, now = new Date()): Promise<Finding[]> {
+  const { warn, critical, confirmMin } = THRESHOLDS.capacity;
+  return (await capacityTable(db, now)).filter(reading => !reading.checked && reading.share >= warn).map(reading => ({
+    key: `capacity:${reading.limit}`, check: "capacity", severity: reading.share >= critical ? "critical" as const : "warn" as const,
+    ...(reading.share >= critical ? {} : { class: "product_signal" as const }), confirmMs: confirmMin * 60_000,
+    summary: `${reading.label}: ${reading.used} of ${reading.max} ${reading.unit} (${Math.round(reading.share * 100)}%)`,
+    detail: { limit: reading.limit, used: reading.used, max: reading.max, unit: reading.unit, share: Math.round(reading.share * 1000) / 1000 },
+  }));
+}
+
+/**
+ * Platform faults that came due to be told since the last round (opened, and past their confirmation time): what the
+ * CriticalFaults and WarnFaults metrics count, which page the team through CloudWatch (infra/terraform/slo.tf). Each
+ * fault counts once, however long it stays open, so a new one pages while another is still open.
+ */
+export async function newFaults(db: Db, now = new Date()): Promise<{ critical: number; warn: number }> {
+  const since = await external<string>(db, "watcher_faults_at");
+  const { rows } = await db.query(`
+    select severity, count(*)::int as n from ops_findings
+    where class = 'platform_fault' and resolved_at is null and notify_after <= $1 and greatest(notify_after, opened_at) > $2
+    group by severity`, [now, since ?? new Date(now.getTime() - 10 * 60_000).toISOString()]);
+  await db.query(`
+    insert into ops_state (key, value, updated_at) values ('watcher_faults_at', $1, $2) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+    [JSON.stringify(now.toISOString()), now]);
+  const count = (severity: string) => rows.find(row => row.severity === severity)?.n ?? 0;
+  return { critical: count("critical"), warn: count("warn") };
+}
+
+/**
  * Bots added to channels their app can't view (its gateway sent them obfuscated, src/discord/visibility.ts): they hear
  * nothing there while their slash commands work. Someone has to allow View Channel there for the app's role. As the
  * owner notice has them (owner-notices.ts `hiddenProblems`): a paused bot hears nothing anyway, and an app that isn't
@@ -1253,6 +1336,11 @@ export interface WatcherOptions {
    * of its own, so a refresh that takes minutes holds up no check. `stop` stops it between requests.
    */
   servers?: (signal: AbortSignal) => Promise<ServersRefreshed>;
+  /**
+   * The smoke (src/ops/smoke.ts `runSmoke`) for a release: the lease holder starts the periodic one each PERIODIC_SMOKE_MS
+   * window, in the background (it takes up to two minutes). Without it, only deploys run one.
+   */
+  smoke?: (release: string) => Promise<unknown>;
 }
 
 /**
@@ -1275,6 +1363,9 @@ export class OpsWatcher {
   private backfilled = 0;
   /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
   private capturing?: Promise<void>;
+  /** The periodic smoke under way, and the last window it was started for here. */
+  private smoking?: Promise<unknown>;
+  private smokedRelease?: string;
   private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
@@ -1304,7 +1395,7 @@ export class OpsWatcher {
 
   /** Once a servers refresh, the backfill and the spend reads under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill, this.capturing]);
+    await Promise.all([this.refreshing, this.backfill, this.capturing, this.smoking]);
   }
 
   /**
@@ -1340,8 +1431,16 @@ export class OpsWatcher {
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
     this.startSpendCapture();
+    this.startSmoke();
     const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
+    // The metrics CloudWatch alarms on (src/ops/metrics.ts): what pages the team, and the round itself as a heartbeat.
+    await capacityTable(db).then(table => recordCapacity(table.map(reading => ({ limit: reading.limit, pct: reading.share * 100 }))))
+      .catch(error => console.error(JSON.stringify({ type: "ops_capacity_metric_failed", error: clip(error, 200) })));
+    recordWatcherRound(await newFaults(db).catch(error => {
+      console.error(JSON.stringify({ type: "ops_fault_count_failed", error: clip(error, 200) }));
+      return { critical: 0, warn: 0 };
+    }));
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
     catch (error) { console.error(JSON.stringify({ type: "ops_alert_email_failed", error: (error as Error).message })); }
@@ -1357,6 +1456,8 @@ export class OpsWatcher {
         .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
         .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
+      await db.query("delete from ops_state where key like $1 and updated_at < now() - interval '2 days'", [`smoke:${PERIODIC_SMOKE}%`])
+        .catch(error => console.error(JSON.stringify({ type: "smoke_state_prune_failed", error: (error as Error).message })));
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
@@ -1383,6 +1484,17 @@ export class OpsWatcher {
       .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
       .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
       .finally(() => { this.backfill = undefined; });
+  }
+
+  /** The periodic smoke for this window, once here (runSmoke's claim makes it once across nodes); never holds up a round. */
+  private startSmoke() {
+    const { smoke } = this.options;
+    const release = periodicRelease();
+    if (!smoke || this.smoking || this.smokedRelease === release || this.stopping.signal.aborted) return;
+    this.smokedRelease = release;
+    this.smoking = smoke(release)
+      .catch(error => console.error(JSON.stringify({ type: "smoke_error", release, error: clip(error, 200) })))
+      .finally(() => { this.smoking = undefined; });
   }
 
   /**

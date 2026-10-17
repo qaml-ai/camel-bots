@@ -20,6 +20,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
+import { eventResult, recordBotEvent } from "../ops/metrics.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -178,6 +179,7 @@ export class Dispatcher {
     } catch (error) {
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
+      recordBotEvent(event, "not_run");
       return { ran: false, reason: (error as Error).message, retry: true };
     }
   }
@@ -370,6 +372,7 @@ export class Dispatcher {
       }
     }
     let outcome: EventOutcome;
+    const startedAt = Date.now();
     try {
       outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
@@ -398,6 +401,7 @@ export class Dispatcher {
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome, discord.acted || startedTurn || joinedVoice, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    recordBotEvent(event, eventResult(outcome), startedAt);
     return { ran: true, node: this.options.node, outcome };
   }
 

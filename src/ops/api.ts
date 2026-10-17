@@ -9,6 +9,7 @@ import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
+import { THRESHOLDS, capacityTable } from "./watcher.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -85,13 +86,14 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "inbox": return json(await Q.inbox(db));
         case "health": return json(await Q.health(db));
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
+        case "capacity": return json({ capacity: await capacityTable(db), thresholds: THRESHOLDS.capacity });
         case "builder": return await builder(arg, query);
         case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
         case "heal": return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "capacity", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

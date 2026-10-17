@@ -22,6 +22,7 @@ import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import { ValidationError, formChoices, parseCustomId, parseFormCustomId, withChoices } from "./validate.ts";
 import { interactionPublicKey, verifyInteraction } from "./verify.ts";
+import { recordInteraction } from "../ops/metrics.ts";
 
 export interface InteractionsOptions {
   /** The application's public key (hex), from the developer portal. */
@@ -194,6 +195,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     if (interaction && interaction.type !== InteractionType.PING && isSnowflake(interaction.id)) {
       const ageMs = received - snowflakeTime(interaction.id);
       const ackMs = Date.now() - received;
+      recordInteraction({ ageMs, ackMs, status: response.status });
       if (ageMs >= LATE_INTERACTION_MS || ackMs >= SLOW_ACK_MS || target.lookupMs !== undefined) {
         report({ type: "interaction_late", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, ageMs, ackMs, status: response.status, ...(target.lookupMs !== undefined ? { lookupMs: target.lookupMs } : {}) });
       }

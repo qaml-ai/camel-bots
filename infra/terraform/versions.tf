@@ -40,5 +40,19 @@ provider "aws" {
   }
 }
 
+# Route 53 health checks publish their metrics in us-east-1 only, so their alarm and its topic are there (alerting.tf, slo.tf).
+provider "aws" {
+  alias               = "us_east_1"
+  region              = "us-east-1"
+  allowed_account_ids = [var.account_id]
+
+  default_tags {
+    tags = {
+      Project   = "camel-bots"
+      ManagedBy = "terraform/camel-bots"
+    }
+  }
+}
+
 # Reads CLOUDFLARE_API_TOKEN from the environment.
 provider "cloudflare" {}
