@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
 import { HostError } from "../discord/index.ts";
+import { transaction } from "../db.ts";
 import { nextCron, parseCron } from "./cron.ts";
 
 export const SCHEDULE_LIMITS = Object.freeze({
@@ -165,9 +166,7 @@ export class Schedules {
    * an alarm gets a claim token and a lease (or, out of attempts, is dropped).
    */
   async claimDue(limit = CLAIM_BATCH): Promise<ScheduleEvent[]> {
-    const client = await this.db.connect();
-    try {
-      await client.query("begin");
+    const { events, waiting } = await transaction(this.db, async client => {
       // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
         select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status
@@ -204,13 +203,10 @@ export class Schedules {
           events.push({ ...base, once: true, scheduledAt: (row.fire_at as Date).getTime(), claim });
         }
       }
-      await client.query("commit");
-      if (waiting.length) console.log(JSON.stringify({ type: "schedules_waiting", reason: "the bot's own Discord app is not ready", schedules: waiting.slice(0, 20), count: waiting.length }));
-      return events;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    } finally { client.release(); }
+      return { events, waiting };
+    });
+    if (waiting.length) console.log(JSON.stringify({ type: "schedules_waiting", reason: "the bot's own Discord app is not ready", schedules: waiting.slice(0, 20), count: waiting.length }));
+    return events;
   }
 
   /**

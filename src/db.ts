@@ -13,29 +13,76 @@ export type Sql = pg.PoolClient;
 
 export const MIGRATIONS = fileURLToPath(new URL("../migrations", import.meta.url));
 
-/** A pool of DATABASE_POOL_SIZE connections (10 by default) per process, unless `options.max` says. */
+/**
+ * A pool of DATABASE_POOL_SIZE connections (10 by default) per process, unless `options.max` says, built to abandon a
+ * dead database in seconds (a Multi-AZ failover, a reboot) rather than wait on it:
+ * - a connection that isn't ready in 5 s fails (the kernel's own connect timeout is about 2 minutes);
+ * - TCP keepalive notices a peer that went away while a connection sat idle;
+ * - the server stops a statement at 30 s, and the client stops waiting at 35 s, for when the server can't answer;
+ * - a client whose connection failed is dropped, not handed out again (`withClient`), and its error is logged
+ *   rather than crashing the process.
+ */
 export function createPool(connectionString: string, options: Omit<pg.PoolConfig, "connectionString"> = {}): Db {
   const size = Number(process.env.DATABASE_POOL_SIZE || 10);
   if (!Number.isInteger(size) || size < 1) throw new Error(`DATABASE_POOL_SIZE is a whole number of connections, not ${JSON.stringify(process.env.DATABASE_POOL_SIZE)}`);
-  const pool = new pg.Pool({ connectionString, max: size, statement_timeout: 30_000, ...options });
+  const pool = new pg.Pool({
+    connectionString, max: size, statement_timeout: 30_000, query_timeout: 35_000,
+    connectionTimeoutMillis: 5_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000, ...options,
+  });
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.
   pool.on("error", (error) => console.error("postgres:", error.message));
+  // So does one that is checked out (the pool listens only while it is idle): the query it is in, or the next one,
+  // fails, and `withClient` drops it.
+  pool.on("connect", (client) => client.on("error", (error) => console.error("postgres:", error.message)));
   return pool;
 }
 
-export async function transaction<T>(db: Db, work: (sql: Sql) => Promise<T>): Promise<T> {
+/** Network errors (on connecting, or on a connection that was up). */
+const NETWORK_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN"]);
+/** The server is going away or not taking connections: admin_shutdown, crash_shutdown, cannot_connect_now. */
+const SERVER_CODES = new Set(["57P01", "57P02", "57P03"]);
+/** What pg says when a connection could not be made in time, dropped, or stopped answering. */
+const LOST_MESSAGES = /^(Connection terminated|timeout exceeded when trying to connect|Query read timeout|Client has encountered a connection error|terminating connection)/;
+
+/**
+ * Whether an error says the database could not be reached or the connection broke, rather than that the statement
+ * was wrong: the client is no good any more, and asking again (on another one) may work.
+ */
+export function connectionLost(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && (NETWORK_CODES.has(code) || SERVER_CODES.has(code) || code.startsWith("08"))) return true;
+  if (error instanceof AggregateError && error.errors.some(connectionLost)) return true;
+  return LOST_MESSAGES.test(error.message);
+}
+
+/** `work` on a client of its own, returned to the pool after; one whose connection failed is closed instead. */
+export async function withClient<T>(db: Db, work: (sql: Sql) => Promise<T>): Promise<T> {
   const client = await db.connect();
+  let failure: unknown;
   try {
-    await client.query("begin");
-    const result = await work(client);
-    await client.query("commit");
-    return result;
+    return await work(client);
   } catch (error) {
-    await client.query("rollback").catch(() => undefined);
+    failure = error;
     throw error;
   } finally {
-    client.release();
+    client.release(connectionLost(failure) ? (failure as Error) : undefined);
   }
+}
+
+/** `work` in a transaction (`begin` says which kind): committed when it returns, rolled back when it throws. */
+export async function transaction<T>(db: Db, work: (sql: Sql) => Promise<T>, begin = "begin"): Promise<T> {
+  return withClient(db, async (client) => {
+    try {
+      await client.query(begin);
+      const result = await work(client);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      if (!connectionLost(error)) await client.query("rollback").catch(() => undefined);
+      throw error;
+    }
+  });
 }
 
 /** Apply the pending migrations, one runner at a time per schema. Returns the files it applied. */
