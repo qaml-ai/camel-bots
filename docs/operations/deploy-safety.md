@@ -10,7 +10,7 @@ Two ECS services, `camel-bots` (1 task at the audit, 2 or more since 2026-10-17;
 `camel-bots-gateway` (1 task at the audit, every shard of the shared app, plus every bring-your-own app's gateway;
 since 2026-10-17, 2 tasks splitting them by lease: [gateway-leases.md](gateway-leases.md)), are both rolled start-before-stop (`minimum_healthy_percent`
 100, `maximum_percent` 200). The new task starts and passes two health checks. Then ECS deregisters the old one from the
-target group, waits `deregistration_delay` (15 s at the audit, 5 s since 2026-10-17) while the ALB stops sending it requests, and sends SIGTERM. The node
+target group, waits `deregistration_delay` (15 s at the audit; 45 s since 2026-10-18, for the long polls under way) while the ALB stops sending it requests, and sends SIGTERM. The node
 drains (`BotsNode.drain`, src/app/node.ts) and exits. SIGKILL follows `stopTimeout` (120 s, Fargate's maximum) after
 SIGTERM. In the logs, an old and a new gateway task overlap for about 90 s on every deploy (for example `listening` at
 21:25:57Z, then old `draining` at 21:27:36Z).
