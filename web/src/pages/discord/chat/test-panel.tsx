@@ -106,7 +106,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     ...(entry.as === "Alex" ? { as: "alex" as const } : entry.as === "Sam" ? { as: "sam" as const } : {}),
     ...(entry.channel === "general" ? { channel: "general" as const } : {}),
   });
-  const who = place.as === "alex" ? "Alex" : place.as === "sam" ? "Sam" : "You";
+  const who = place.as === "alex" ? "Alex" : place.as === "sam" ? "Sam" : place.as === "pip" ? "Pip" : "You";
+  // Pip (a camel bot) only sends messages: anything else is done as you.
+  const acting: PreviewPlace = place.as === "pip" ? (place.channel ? { channel: place.channel } : {}) : place;
   const names = new Map(preview.names).set(me.id, me.name);
   const [looking, setLooking] = useState(false);
   const sendText = (text: string) => {
@@ -118,11 +120,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     const spec = commands.find((candidate) => candidate.name === command);
     const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
     // As live, someone without the permission it needs is refused before its form opens (#221): the server says so.
-    if (spec?.modal && place.as && spec.requires?.length) return void preview.sendCommand(command, options, place);
+    if (spec?.modal && acting.as && spec.requires?.length) return void preview.sendCommand(command, options, acting);
     if (spec?.modal) return modal ? setForm({ customId: command, from: commandText(bot, command), modal }) : toast.error(`/${command}'s form "${spec.modal}" isn't in the manifest`);
     // The attached files are its attachment options' (as Discord's file pickers), when it has any.
     const files = spec?.options?.some(isFile) ? staged.files : [];
-    void preview.sendCommand(command, options, place, files);
+    void preview.sendCommand(command, options, acting, files);
     if (files.length) staged.clear();
   };
   const sendVoice = async (file: File, seconds: number) => {
@@ -249,11 +251,11 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             {hears.members ? (
               <>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">The server (pick who in the message box)</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => void preview.member("join", place)} className="gap-2.5">
+                <DropdownMenuItem onSelect={() => void preview.member("join", acting)} className="gap-2.5">
                   <LogIn aria-hidden />
                   {who === "You" ? "You join" : `${who} joins`} the server
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void preview.member("leave", place)} className="gap-2.5">
+                <DropdownMenuItem onSelect={() => void preview.member("leave", acting)} className="gap-2.5">
                   <LogOut aria-hidden />
                   {who === "You" ? "You leave" : `${who} leaves`} the server
                 </DropdownMenuItem>
@@ -296,14 +298,14 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 author={author}
                 me={me}
                 onClick={(customId, label, values, messageId, modal) => {
-                  if (!modal) return void preview.click(customId, label, values, messageId, place);
+                  if (!modal) return void preview.click(customId, label, values, messageId, acting);
                   // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
                   const spec = modals[modal];
                   if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
                   setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
                 }}
                 onReply={setReplying}
-                {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, place) } : {})}
+                {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, acting) } : {})}
                 {...(hears.edits ? { onEdit: setEditing, onDelete: (target: PreviewEntry) => void preview.remove(target.messageId!, placeOf(target)) } : {})}
                 face={authorFace}
               />
@@ -326,7 +328,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         }
         start={
           <>
-            <PlacePicker place={place} me={me.name} channel={channel} onChange={setPlace} />
+            <PlacePicker place={place} me={me.name} channel={channel} hearsBots={!!check.data?.manifest?.hearBots} onChange={setPlace} />
             <AttachButton onFiles={staged.add} />
           </>
         }
@@ -354,7 +356,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           botId={bot.id}
           onClose={() => setForm(null)}
           onSubmit={(answers) => {
-            void preview.submitForm(form.customId, answers, place, form.opened);
+            void preview.submitForm(form.customId, answers, acting, form.opened);
             setForm(null);
           }}
         />

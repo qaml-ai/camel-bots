@@ -9,7 +9,15 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   answer only when addressed starts with `if (!event.message.mentionsBot) return;` (`mentionsBot` is true for its
   mention, its name or prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
   the whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
-- Other bots' messages (and webhooks') never arrive. A voice message's `content` is "" with one `voice` attachment.
+- Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
+  only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
+  bots that work together (a game master and a dice bot) or react to another app's posts; skip what it shouldn't
+  answer (`if (event.message.fromBot && !event.message.mentionsBot) return;`). Camel stops loops itself: no bot's
+  message of depth 3 or more is delivered (a person, A, B, A: B doesn't hear A's last), and past 20 bots' messages a
+  minute in a channel or 6 from one bot to another, bots' messages there pause 5 minutes (a line in the bot's logs).
+  Each is an event on the bot's budget. Preview one with `as: "pip"` (another camel bot; `depth`): outcome
+  `not_delivered` when live wouldn't deliver it.
+- A voice message's `content` is "" with one `voice` attachment.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and
   channels made later. Private channels its app can't view stay unheard, as always. It reads every message there, and

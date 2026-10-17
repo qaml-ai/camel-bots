@@ -48,8 +48,8 @@ export interface PreviewEntry {
 
 /** The test channel's own channels (src/api/bots.ts PREVIEW_CHANNELS): what the bot sends there shows as its own. */
 export const PREVIEW_CHANNELS = { try: "100000000000000001", general: "100000000000000002" } as const;
-/** Its people and roles besides you (src/api/bots.ts PREVIEW_PEOPLE, src/app/preview.ts PREVIEW_ROLES). */
-export const PREVIEW_PEOPLE = { alex: "200000000000000101", sam: "200000000000000102" } as const;
+/** Its people and roles besides you (src/api/bots.ts PREVIEW_PEOPLE and PREVIEW_BOT, src/app/preview.ts PREVIEW_ROLES). */
+export const PREVIEW_PEOPLE = { alex: "200000000000000101", sam: "200000000000000102", pip: "200000000000000103" } as const;
 export const PREVIEW_ROLES = { moderator: "100000000000000011", member: "100000000000000012" } as const;
 
 /** A run of the page's own, until the server has it. */
@@ -135,7 +135,7 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
  */
 export function previewNames(runs: readonly PreviewRun[], me?: { id: string; name: string }): Map<string, string> {
   const names = new Map<string, string>([
-    ...(me ? [[me.id, me.name] as const] : []), [PREVIEW_PEOPLE.alex, "Alex"], [PREVIEW_PEOPLE.sam, "Sam"],
+    ...(me ? [[me.id, me.name] as const] : []), [PREVIEW_PEOPLE.alex, "Alex"], [PREVIEW_PEOPLE.sam, "Sam"], [PREVIEW_PEOPLE.pip, "Pip"],
     [PREVIEW_CHANNELS.try, "#try"], [PREVIEW_CHANNELS.general, "#general"], [PREVIEW_ROLES.moderator, "@Moderator"], [PREVIEW_ROLES.member, "@Member"],
   ]);
   for (const run of runs) {

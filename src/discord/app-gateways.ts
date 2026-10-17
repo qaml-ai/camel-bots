@@ -58,7 +58,7 @@ import {
 } from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
-import { hearsMessages, routeAppMessage } from "./messages.ts";
+import { hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAppAudit, routeAppBoost, routeAppVoice, type RawAuditLogEntry } from "./server-events.ts";
 import { DiscordTimeoutError } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -81,6 +81,8 @@ export interface AppGatewaysOptions {
    * hear it (nor anyone's message there that doesn't mention it): their bot page says so. Ids only, never the message.
    */
   unheard?(bot: string, guild: Snowflake, channel: Snowflake): Promise<unknown>;
+  /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker, and the shared app's user. */
+  bots?: BotMessageOptions;
   intervalMs?: number;
   /** How often each connected app's token, interactions endpoint and commands are checked with Discord (default 5 minutes). */
   checkMs?: number;
@@ -336,7 +338,7 @@ export class AppGateways {
           // A message that is a boost: its boost events go with the message's, under its key.
           const boosts = type === "MESSAGE_CREATE" ? await routeAppBoost(directory, bot, data as RawMessage) : [];
           const events: BotEvent[] = type === "MESSAGE_CREATE"
-            ? await routeAppMessage(directory, bot, client.botUserId, data as RawMessage, threads, client.rest, connection.name)
+            ? await routeAppMessage(directory, bot, client.botUserId, data as RawMessage, threads, client.rest, connection.name, this.#options.bots)
             : type === "VOICE_STATE_UPDATE"
               ? await routeAppVoice(directory, bot, client.botUserId, moved)
             : type === "GUILD_AUDIT_LOG_ENTRY_CREATE"

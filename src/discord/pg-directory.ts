@@ -217,8 +217,19 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void> {
-    await this.#db.query("insert into discord_sent (channel, message, bot) values ($1, $2, $3) on conflict do nothing", [channel, message, bot]);
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
+    await this.#db.query("insert into discord_sent (channel, message, bot, depth) values ($1, $2, $3, $4) on conflict do nothing", [channel, message, bot, depth === 1 ? null : depth]);
+  }
+
+  async sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null> {
+    const { rows: [row] } = await this.#db.query<{ bot: string; depth: number | null }>("select bot, depth from discord_sent where channel = $1 and message = $2", [channel, message]);
+    return row ? { bot: row.bot, depth: row.depth ?? 1 } : null;
+  }
+
+  async camelSender(id: Snowflake): Promise<boolean> {
+    const { rows: [row] } = await this.#db.query<{ ours: boolean }>(
+      "select exists (select 1 from discord_webhooks where webhook = $1) or exists (select 1 from discord_apps where bot_user_id = $1) as ours", [id]);
+    return row?.ours === true;
   }
 
   async sentBy(channel: Snowflake, message: Snowflake): Promise<string | null> {

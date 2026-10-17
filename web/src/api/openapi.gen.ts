@@ -1243,10 +1243,12 @@ export interface components {
             /** @description interaction: the manifest modal a button opened (customId: the button's own, messageId: its message) */
             modal?: string;
             /**
-             * @description Say it as someone else in the server, not the bot's owner
+             * @description Say it as someone else in the server, not the bot's owner; pip: another camel bot (a message only), which reaches only a bot with hearBots
              * @enum {string}
              */
-            as?: "alex" | "sam";
+            as?: "alex" | "sam" | "pip";
+            /** @description A message as pip: how far down a chain of bots answering bots it is (1 by default); camel delivers none of depth 3 or more */
+            depth?: number;
             /**
              * @description In the test channel's other channel (#general), not its own
              * @enum {string}
@@ -1354,6 +1356,8 @@ export interface components {
                 replyTo?: string;
                 /** @description A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot) */
                 blank?: boolean;
+                /** @description A message as Pip (another camel bot): its chain depth */
+                depth?: number;
                 /** @description interaction: a form, submitted */
                 fields?: {
                     [key: string]: string;

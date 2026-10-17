@@ -553,6 +553,8 @@ export const manifestSchema = z.object({
   members: z.boolean().optional().catch(undefined),
   reactions: z.boolean().optional().catch(undefined),
   edits: z.boolean().optional().catch(undefined),
+  /** Whether it hears other bots' messages (`"camel"`: camel bots' only): the test channel offers talking as Pip, a bot. */
+  hearBots: z.union([z.boolean(), z.literal("camel")]).optional().catch(undefined),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -729,7 +731,8 @@ export type PreviewRuns = { runs: PreviewRun[]; rev: number };
 
 /** Who says it (someone else in the server) and where (the test channel's other channel), when not the person in its own. */
 export interface PreviewPlace {
-  as?: "alex" | "sam";
+  /** pip: another camel bot, whose messages reach a bot with hearBots (messages only). */
+  as?: "alex" | "sam" | "pip";
   channel?: "try" | "general";
 }
 

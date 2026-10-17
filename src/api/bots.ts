@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
-  ALL_CHANNELS, AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
+  ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
@@ -44,6 +44,8 @@ export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "
 /** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
 export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
+/** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
+export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
@@ -54,8 +56,13 @@ export interface PreviewInput {
   action?: "add" | "remove" | "join" | "leave" | "move";
   /** audit: what the entry did (an AuditAction: channelDelete, ban…), by `as` (the person by default). */
   auditAction?: string;
-  /** Who says it, when not the owner (someone else in the server), and in which channel (the test channel's own by default). */
-  as?: keyof typeof PREVIEW_PEOPLE;
+  /**
+   * Who says it, when not the owner (someone else in the server, or `pip`, another camel bot: a message only), and in
+   * which channel (the test channel's own by default).
+   */
+  as?: keyof typeof PREVIEW_PEOPLE | "pip";
+  /** A message `as` pip: how far down a chain of bots answering bots it is (1 by default; hear-bots.ts). */
+  depth?: number;
   channel?: keyof typeof PREVIEW_CHANNELS;
   /** message: the bot's message it replies to (a reply to the bot addresses it). */
   replyTo?: string;
@@ -384,6 +391,8 @@ export class Bots {
   readonly profiles: ServerProfiles;
   /** The shared app's own Discord user, camelBot (src/api/camel-bot.ts). */
   readonly camelBot: CamelBot;
+  /** Bots' messages in previews (`as: "pip"`), counted as live routing counts them (src/discord/hear-bots.ts). */
+  private readonly botChat = new BotChatBreaker({ tripped: () => {} });
   /** Each server's channel listing under way, by app (`guildChannels`): calls at the same time share it. */
   private readonly listings = new Map<string, ReturnType<Bots["listGuildChannels"]>>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
@@ -987,13 +996,15 @@ export class Bots {
     const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
     input = previewAsked(input);
-    const person = input.as ? PREVIEW_PEOPLE[input.as] : undefined;
-    if ((input.as && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex or sam; channel: try or general");
+    const pip = input.as === "pip";
+    const person = input.as && input.as !== "pip" ? PREVIEW_PEOPLE[input.as] : undefined;
+    if ((input.as && !pip && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex, sam or pip; channel: try or general");
+    if (pip && input.kind !== "message") throw badRequest("as pip (a camel bot): a message only; bots' other events never reach bots");
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
-    const who = person ?? { id: user.id, name: user.name };
+    const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
     const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who) }, at: Date.now() };
     // Alex and Sam are members without any permission; the person is the test server's owner. A command that needs
     // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
@@ -1002,7 +1013,7 @@ export class Bots {
       if (missing.length) throw new ApiError(400, "refused", `Discord refuses /${command} for ${person!.name}: it needs ${missing.join(" and ")}, and ${person!.name} has no permissions in the test server. Refused before the bot's code ran, as Discord refuses it live: the preview checked the command's permission, and it works; the bot didn't run. To run the handler, preview it without as (you are the server's owner)`);
     };
     // Who and where, as the run records it, when not the owner in the test channel.
-    const where = { ...(person ? { as: person.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
+    const where = { ...(person ? { as: person.name } : pip ? { as: PREVIEW_BOT.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;
@@ -1022,11 +1033,17 @@ export class Bots {
       const content = heard.blank ? "" : typed;
       const attachments = heard.blank ? [] : files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
       const shown = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
+      // Pip's message: another camel bot's, as live (src/discord/hear-bots.ts).
+      const fromBot = pip ? { camelBot: PREVIEW_BOT.camelBot, depth: input.depth ?? 1 } : undefined;
+      if (fromBot && !(Number.isInteger(fromBot.depth) && fromBot.depth >= 1 && fromBot.depth <= 10)) throw badRequest("depth: a whole number from 1 to 10");
       request = {
         kind: "message", content: typed, messageId, mentionsBot: heard.mentionsBot, ...(shown.length ? { attachments: shown } : {}),
-        ...(replyTo ? { replyTo } : {}), ...(heard.blank ? { blank: true } : {}), ...where,
+        ...(replyTo ? { replyTo } : {}), ...(heard.blank ? { blank: true } : {}), ...(fromBot ? { depth: fromBot.depth } : {}), ...where,
       };
-      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) } });
+      event = bundled => {
+        if (fromBot) this.deliversBotMessage(bot, channel, bundled.manifest, fromBot.depth);
+        return { ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(fromBot ? { fromBot } : {}) } };
+      };
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: the command's name, as its manifest names it (no /). A button or select is kind interaction, with its customId");
       const made = await this.made(bot, previewGeneration);
@@ -1220,12 +1237,28 @@ export class Bots {
       return restricted.length ? { ...run, requires: restricted } : run;
     } catch (error) {
       // Discord refusing someone a command is what the run shows, not an error of the request's.
-      if (error instanceof ApiError && error.code === "refused") return await runs.finish(bot, seq, { ok: false, reason: "refused", error: error.message, wallMs: 0, logs: [] }, []);
+      // So is a bot's message live routing wouldn't deliver (no hearBots, the chain's depth, the breaker).
+      if (error instanceof ApiError && (error.code === "refused" || error.code === "not_delivered")) return await runs.finish(bot, seq, { ok: false, reason: error.code, error: error.message, wallMs: 0, logs: [] }, []);
       // What was asked can't run (no such schedule): say so; anything else, that it couldn't run.
       const asked = error instanceof ApiError && error.status < 500;
       await runs.finish(bot, seq, { ok: false, reason: asked ? "request" : "service", error: asked ? error.message : "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
         .catch(() => undefined);
       throw error;
+    }
+  }
+
+  /**
+   * Whether Pip's message would reach the bot live (src/discord/hear-bots.ts): its manifest's `hearBots`, the chain's
+   * depth, and the breaker, counted per bot and channel on this node as live. Throws `not_delivered` when not.
+   */
+  private deliversBotMessage(bot: string, channel: string, manifest: BotManifest, depth: number): void {
+    const notDelivered = (why: string) => new ApiError(400, "not_delivered", `Live, Pip's message wouldn't reach the bot: ${why}. The bot didn't run (not an error)`);
+    if (!manifest.hearBots) throw notDelivered("bots' and webhooks' messages reach only a bot whose manifest has hearBots (true, or \"camel\" for camel bots only)");
+    const { depth: max, pairPerMinute, cooldownMs } = this.botChat.limits;
+    if (depth >= max) throw notDelivered(`it is ${depth} messages down a chain of bots answering bots, and bots hear at most ${max - 1} (camel's limit against loops; live, the bot's logs say so once)`);
+    const admitted = this.botChat.admit(`${bot}:${channel}`, { camelBot: PREVIEW_BOT.camelBot, webhook: false, depth, key: `bot:${PREVIEW_BOT.camelBot}` }, [bot]);
+    if (!admitted.length) {
+      throw notDelivered(`more than ${pairPerMinute} of Pip's messages reached it in a minute, so camel paused them for ${Math.round(cooldownMs / 60_000)} min (its limit against bots looping each other; live, the bot's logs say so once). People's messages still arrive`);
     }
   }
 

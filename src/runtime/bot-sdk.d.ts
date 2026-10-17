@@ -23,7 +23,8 @@ declare module "camel-bots" {
 
   /**
    * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. Messages by bots
-   * (other camel bots too) and webhooks never arrive.
+   * (other camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is set), and
+   * a bot never gets its own.
    */
   export interface MessageEvent extends EventBase {
     kind: "message";
@@ -39,6 +40,14 @@ declare module "camel-bots" {
       forOtherBot?: true;
       replyTo?: Snowflake;
       attachments?: Attachment[];
+      /**
+       * Set when a bot or a webhook wrote it (only with `hearBots`): `camelBot`, the id of the camel bot that did (camel
+       * bots post as webhooks, so `webhook` alone doesn't mean another app); `depth`, how far down a chain of bots
+       * answering bots it is (1: a bot's answer to a person, a command or a schedule). What this bot posts while
+       * handling it has depth + 1, and camel delivers no bot's message of depth 3 or more, so loops stop on their own.
+       * `event.user` is who wrote it (the bot's name and picture).
+       */
+      fromBot?: { camelBot?: string; webhook?: true; depth: number };
     };
   }
 
@@ -1005,6 +1014,14 @@ declare module "camel-bots" {
     messages?: boolean;
     /** It hears messages edited and deleted in its channels: the `messageEdited` and `messageDeleted` handlers (either, or neither). */
     edits?: boolean;
+    /**
+     * Its message handler hears bots' and webhooks' messages too (`"camel"`: only other camel bots'), routed as people's
+     * are (its channels, its name or prefix, a reply to it), with `event.message.fromBot` set. Never its own. Camel stops
+     * loops whatever the code: no bot's message of depth 3 or more is delivered, and past 20 bots' messages a minute in
+     * a channel (or 6 a minute from one bot to another) bots' messages there pause for 5 minutes, said in the logs.
+     * Each one is an event like any other, on the bot's budget.
+     */
+    hearBots?: boolean | "camel";
     /**
      * It gives, takes and makes roles, and (with `channels`) changes who may use the channels it made: its servers are
      * asked for Manage Roles, and its owner sees that when publishing it.

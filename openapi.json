@@ -3801,12 +3801,19 @@
             "maxLength": 32
           },
           "as": {
-            "description": "Say it as someone else in the server, not the bot's owner",
+            "description": "Say it as someone else in the server, not the bot's owner; pip: another camel bot (a message only), which reaches only a bot with hearBots",
             "type": "string",
             "enum": [
               "alex",
-              "sam"
+              "sam",
+              "pip"
             ]
+          },
+          "depth": {
+            "description": "A message as pip: how far down a chain of bots answering bots it is (1 by default); camel delivers none of depth 3 or more",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
           },
           "channel": {
             "description": "In the test channel's other channel (#general), not its own",
@@ -4115,6 +4122,10 @@
               "blank": {
                 "description": "A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)",
                 "type": "boolean"
+              },
+              "depth": {
+                "description": "A message as Pip (another camel bot): its chain depth",
+                "type": "number"
               },
               "fields": {
                 "description": "interaction: a form, submitted",

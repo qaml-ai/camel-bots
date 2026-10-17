@@ -20,7 +20,8 @@
  *   buttons and selects (`with_components`); their interactions come to the app as any other, routed by custom id.
  * - discord_sent records each one as the bot's, so replies to it and @mentions after it route to that bot
  *   (messages.ts), and with the handler's nonce, which Discord doesn't enforce for webhooks.
- * - Messages from webhooks are ignored by routing (messages.ts), so personas can't loop bots into each other.
+ * - Messages from webhooks reach only bots with `hearBots`, never the persona's own bot, within hear-bots.ts's limits
+ *   against loops (discord_sent.depth carries each message's chain depth).
  */
 
 import type { Db, Sql } from "../db.ts";
@@ -186,9 +187,9 @@ export class Personas {
    * Post `body` (a channel message's, without a reply reference) as `persona`, and record it as its bot's. A retried
    * handler's message (the same `nonce`) is found rather than posted again. Returns null when it can't be posted as
    * the persona (Discord refused the webhook message): post it as the app instead. A 5xx or a timeout throws, as the
-   * message may have been posted.
+   * message may have been posted. `depth`: its chain depth (hear-bots.ts).
    */
-  async send(persona: Persona, body: Body, files?: Files, nonce?: string): Promise<Snowflake | null> {
+  async send(persona: Persona, body: Body, files?: Files, nonce?: string, depth = 1): Promise<Snowflake | null> {
     const { db } = this.#o;
     if (nonce) {
       const { rows: [earlier] } = await db.query("select message from discord_sent where nonce = $1", [nonce]);
@@ -200,8 +201,8 @@ export class Personas {
       try {
         const sent = await this.#execute(current, body, files);
         await db.query(
-          "insert into discord_sent (channel, message, bot, webhook, nonce) values ($1, $2, $3, $4, $5) on conflict do nothing",
-          [target, sent.id, persona.bot, current.webhook, nonce ?? null],
+          "insert into discord_sent (channel, message, bot, webhook, nonce, depth) values ($1, $2, $3, $4, $5, $6) on conflict do nothing",
+          [target, sent.id, persona.bot, current.webhook, nonce ?? null, depth === 1 ? null : depth],
         );
         return sent.id;
       } catch (error) {

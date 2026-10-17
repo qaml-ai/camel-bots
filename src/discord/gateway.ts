@@ -19,7 +19,7 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
+import { BUILDER, dmTarget, routeMessage, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
@@ -579,6 +579,8 @@ export function gatewayHandler(options: {
   inbox?(key: string, events: BotEvent[]): Promise<unknown>;
   /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
   builder?: (message: RawMessage) => void | Promise<void>;
+  /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker. */
+  bots?: BotMessageOptions;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -688,7 +690,7 @@ export function gatewayHandler(options: {
             return;
           }
           // A boost message is a message too: its events go with the message's, under its key.
-          return deliver(`MESSAGE_CREATE:${message.id}`, [...await routeMessage(options.directory, appUserId!, message, options.threads), ...await routeBoost(options.directory, message)]);
+          return deliver(`MESSAGE_CREATE:${message.id}`, [...await routeMessage(options.directory, appUserId!, message, options.threads, options.bots), ...await routeBoost(options.directory, message)]);
         }
         case "CHANNEL_CREATE":
         case "CHANNEL_UPDATE":

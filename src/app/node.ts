@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
@@ -270,6 +270,18 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   snapshotGc.start();
   const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
   const directory = config.directory ?? new PgBotDirectory(db);
+  // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
+  // camel-builder's logs tool reads, and in the node's.
+  const botMessages = {
+    camelUsers: [config.discord.applicationId],
+    breaker: new BotChatBreaker({
+      tripped: note => {
+        console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
+        void db.query("insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot", [note.bots, note.message])
+          .catch(error => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: (error as Error).message })));
+      },
+    }),
+  };
   const rest = new DiscordRest({ token: config.discord.token, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
@@ -612,7 +624,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
-      inbox: (key, events) => inbox.submit(`shared:${key}`, events),
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages,
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}),
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
@@ -671,7 +683,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
     appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
-      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), ...appGatewayOptions,
+      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages, ...appGatewayOptions,
       ...(voice ? { voice: { dispatch: (app: string, type: string, data: unknown) => voice.dispatch(app, type, data), identified: (app: string) => voice.identified(app) } } : {}) });
     voice?.attachApps(appGateways);
     appGateways.start();

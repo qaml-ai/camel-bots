@@ -228,6 +228,30 @@ test("an agent's streamed answer posts and edits as the bot's persona, its reply
   assert.equal(stream.messages.length, 1);
 });
 
+test("hearBots: a persona's answer to a bot's message carries the chain on, and the other bot hears it as that bot's", { skip }, async () => {
+  // Pippy answers a message grumble wrote (depth 1): its answer, through the webhook, is depth 2.
+  const fromGrumble = messageEvent(PIPPY, CROWDED, GENERAL, { message: { id: snowflake(), content: "hi pippy", mentionsBot: true, fromBot: { camelBot: GRUMBLE, webhook: true, depth: 1 } } });
+  const { id } = await host(fromGrumble).reply(fromGrumble, "hello grumble");
+  assert.deepEqual(await directory.sent(GENERAL, id!), { bot: PIPPY, depth: 2 });
+  const hook = (await sent(GENERAL, id!)).webhook as string;
+  assert.equal(await directory.camelSender(hook), true);
+  assert.equal(await directory.camelSender("123456789012345678"), false);
+  // As the app (a server with one camel bot), a person's message's answer is depth 1 (stored as null).
+  const solo = messageEvent("b000000000000a003", ALONE, SOLO);
+  const { id: soloId } = await host(solo).send(SOLO, "hello");
+  assert.deepEqual(await directory.sent(SOLO, soloId), { bot: "b000000000000a003", depth: 1 });
+  // Grumble hears pippy's webhook message once it has hearBots, attributed to pippy.
+  const raw = { id: id!, channel_id: GENERAL, guild_id: CROWDED, content: "hello grumble", webhook_id: hook, author: { id: hook, username: "Pippy the Parrot", bot: true } } as never;
+  assert.deepEqual(await routeMessage(directory, APP, raw), []);
+  await directory.setManifest(GRUMBLE, { hearBots: "camel" });
+  try {
+    const events = await routeMessage(directory, APP, raw);
+    assert.deepEqual(events.map((e) => [e.bot, e.message.fromBot]), [[GRUMBLE, { camelBot: PIPPY, webhook: true, depth: 2 }]]);
+  } finally {
+    await directory.setManifest(GRUMBLE, null);
+  }
+});
+
 test("draft-lint: a chat handler in a channel shared with another camel bot is warned unless it reads forOtherBot or mentionsBot", () => {
   const chat = { "bot.ts": "export default { async message(event, ctx) { await ctx.reply('hi'); } }" };
   assert.equal(crowdWarnings(["message"], chat, []).length, 0, "alone in its channels");

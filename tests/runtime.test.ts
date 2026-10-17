@@ -552,6 +552,20 @@ test("edits and deletes run their handlers with `edits`; anyone's messages, DMs 
   assert.deepEqual(one.handlers, ["messageEdited"]);
 });
 
+test("manifest.hearBots: true or \"camel\", with a message handler; and the bot never sees an event's chain", { skip, timeout: 30_000 }, async () => {
+  for (const hearBots of ["true", '"camel"', "false"]) {
+    const built = await bundleBot({ "bot.ts": `export const manifest = { hearBots: ${hearBots} }; export default { message() {} };` }, "bot.ts", { pool });
+    assert.equal(built.manifest.hearBots, JSON.parse(hearBots));
+  }
+  await assert.rejects(bundleBot({ "bot.ts": 'export const manifest = { hearBots: "all" }; export default { message() {} };' }, "bot.ts", { pool }), /hearBots/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { hearBots: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.hearBots needs a message handler/);
+  const bot = await version("export default { agent(event, ctx) { ctx.log(Object.keys(event).sort().join()); } };");
+  const outcome = await run(bot, { kind: "agent", bot: "b", at: 0, guild: null, channel: "c1", user: null, agent: { name: "a", key: "k" }, turn: "t", phase: "done", text: "", messages: [], data: {}, delivery: "d", chain: 3 }, fakeHost().host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.doesNotMatch(outcome.logs[0]!.message, /chain|delivery/);
+  assert.match(outcome.logs[0]!.message, /agent/);
+});
+
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {

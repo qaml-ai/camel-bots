@@ -518,6 +518,29 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(deleted.outcome.ok, true, deleted.outcome.error);
   assert.equal(deleted.actions[0].message.content, "gone: 900000000000000125");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "messageEdited", messageId: "900000000000000124" })).status, 400);
+  // Bots hearing bots (#270): Pip, another camel bot, reaches only a bot with hearBots, within camel's loop limits.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export default { async message(event, ctx) { await ctx.reply("hi " + event.user.name); } } satisfies Bot;`);
+  const unheard = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hello", as: "pip" })).body;
+  assert.deepEqual([unheard.outcome.ok, unheard.outcome.reason, unheard.actions], [false, "not_delivered", []]);
+  assert.match(unheard.outcome.error, /hearBots/);
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { hearBots: "camel" } satisfies Manifest;
+    export default {
+      async message(event, ctx) { if (event.message.fromBot) await ctx.reply(["hi", event.user.name, event.message.fromBot.camelBot, event.message.fromBot.depth].join(" ")); },
+    } satisfies Bot;`);
+  const fromPip = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hello", as: "pip", depth: 2 })).body;
+  assert.equal(fromPip.outcome.ok, true, fromPip.outcome.error);
+  assert.deepEqual([fromPip.actions[0].message.content, fromPip.request.as, fromPip.request.depth], ["hi Pip pip 2", "Pip", 2]);
+  const deep = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hello", as: "pip", depth: 3 })).body;
+  assert.deepEqual([deep.outcome.reason, deep.actions], ["not_delivered", []]);
+  assert.match(deep.outcome.error, /3 messages down a chain/);
+  // The breaker: 6 of one bot's messages a minute, then a pause.
+  for (let i = 0; i < 5; i++) assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: `again ${i}`, as: "pip" })).body.outcome.ok, true);
+  const tripped = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "and again", as: "pip" })).body;
+  assert.equal(tripped.outcome.reason, "not_delivered");
+  assert.match(tripped.outcome.error, /more than 6 of Pip's messages reached it in a minute/);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "x", as: "pip" })).status, 400);
   // Voice time, boost thanks and an anti-nuke: publishing shows what they ask; previews run each kind.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { voice: true, boosts: true, audit: true } satisfies Manifest;

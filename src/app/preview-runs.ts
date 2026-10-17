@@ -59,6 +59,8 @@ export interface PreviewRunRequest {
   /** A message: the bot's message it replies to; `blank`, Discord gave the bot no text or files (no Message Content). */
   replyTo?: string;
   blank?: boolean;
+  /** A message as Pip, another camel bot: its chain depth (src/discord/hear-bots.ts). */
+  depth?: number;
   /** interaction: a form, submitted: a command's, or `modal` (by name) a button opened; its values as given. */
   fields?: Record<string, string>;
   selected?: Record<string, string[]>;
@@ -409,6 +411,8 @@ function resultText(run: PreviewRun): string {
   }
   // Discord refused someone the command (as it should): the bot didn't run.
   if (!outcome.ok && outcome.reason === "refused") return `refused by Discord, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
+  // A bot's message live routing wouldn't deliver (hearBots, the chain's depth, the breaker).
+  if (!outcome.ok && outcome.reason === "not_delivered") return `not delivered, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
   // What it did before it failed happened, as live.
   if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}${done.length ? `; before it failed: ${done.join("; ")}` : ""}`;
   if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
