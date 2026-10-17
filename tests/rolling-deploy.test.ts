@@ -84,27 +84,43 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
   };
   const sent = new Map<string, number>();
   let streaming = true;
+  // 20 a second, well inside the bot's REST budget: this is about delivery, not throughput (a reply that waits past
+  // its deadline fails its handler, which isn't run again).
   const stream = (async () => {
     for (let i = 0; streaming; i++) {
       const id = snowflake();
       sent.set(id, Date.now());
       sendOnShard(i % SHARDS, { id, channel_id: CHANNEL, guild_id: guilds[i % SHARDS], author: { id: "300000000000000001", username: "ana" }, content: `message ${i}` });
-      await new Promise(resolve => setTimeout(resolve, 25));
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
   })();
+  /** Wait for `predicate`, up to `ms` (a slow runner gets the time it needs; a broken handoff still fails). */
+  const until = async (what: string, predicate: () => Promise<boolean> | boolean, ms = 30_000) => {
+    const deadline = Date.now() + ms;
+    while (!(await predicate())) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting: ${what}`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  const sentSince = (count: number) => { const at = sent.size; return () => sent.size >= at + count; };
   const identifiesBefore = gateway.connections.filter(conn => conn.received.some(p => p.op === 2)).length;
   const deployStarted = new Date();
 
-  // The deploy: the new tasks start and are healthy, then the old ones are stopped together, each draining.
-  await new Promise(resolve => setTimeout(resolve, 500));
+  // The deploy: the new tasks start and are healthy (members, taking leases), then the old ones are stopped together,
+  // each draining. Messages keep coming before, during and after.
+  await until("messages before the deploy", sentSince(10));
   const fresh = [await start("gw-3", true), await start("gw-4", true), await start("node-2", false)];
-  await new Promise(resolve => setTimeout(resolve, 1_500));
+  const db = fresh[0]!.db;
+  await until("the new gateway nodes are members", async () =>
+    (await db.query("select count(*)::int as n from gateway_members where node in ('gw-3', 'gw-4')")).rows[0].n === 2);
+  await until("messages while old and new overlap", sentSince(20));
   await Promise.all(old.map(node => node.drain()));
-  await new Promise(resolve => setTimeout(resolve, 1_500));
+  await until("every shard live on the new gateway nodes", async () => liveShards().size === SHARDS
+    && (await db.query("select count(*)::int as n from gateway_leases where node in ('gw-3', 'gw-4')")).rows[0].n === SHARDS);
+  await until("messages after the deploy", sentSince(20));
   streaming = false;
   await stream;
 
-  const db = fresh[0]!.db;
   const keyOf = (id: string) => `shared:MESSAGE_CREATE:${id}`;
   // Every message reached the inbox once, and ran: one sent to the bot's old owner while it drained waits for the
   // drain to release the bot, then runs on the new owner at its next retry (the inbox backs off up to 15 s).
@@ -115,7 +131,7 @@ test("a rolling deploy of gateway nodes and nodes loses no message, runs each on
   }
   const { rows } = await db.query<{ key: string; created_at: Date; done_at: Date | null; dropped: string | null }>(
     "select key, created_at, done_at, dropped from event_inbox where key = any($1::text[])", [[...sent.keys()].map(keyOf)]);
-  assert.ok(sent.size > 100, `messages kept coming through the deploy (${sent.size})`);
+  assert.ok(sent.size >= 50, `messages kept coming through the deploy (${sent.size})`);
   assert.equal(rows.length, sent.size, "every message reached the inbox: none lost");
   const unrun = rows.filter(row => !row.done_at || row.dropped);
   assert.deepEqual(unrun.map(row => [row.key, row.dropped]), [], `and every one ran (${unrun.length} of ${rows.length} not)`);
