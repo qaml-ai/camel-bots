@@ -28,7 +28,9 @@ const VIEW = 1n << 10n;
 
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+// A create whose answer never comes times out (one test hangs a request on purpose): 2 s, since at 300 ms a slow runner
+// timed out ordinary requests to the fake too.
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 2_000, maxRetries: 0 });
 
 /** What the fake Discord holds: channels by id (threads with their parents), and the active threads. */
 let channels: Map<string, { id: string; type: number; guild_id: string; parent_id?: string | null; name: string }>;
