@@ -81,6 +81,40 @@ export const AGENT_FILE_PATH = /^\/(workspace|bot)(\/(?!\.\.?(\/|$))[^/\0]+)+$/;
 /** `path` when it is one (AGENT_FILE_PATH), else null. */
 export const agentFilePath = (path: unknown): string | null => typeof path === "string" && path.length <= 1024 && AGENT_FILE_PATH.test(path) ? path : null;
 
+/** How a handoff 503 is retried (retryHandoffs): attempts in all, and the first wait (doubling, jittered ±50%). */
+export const HANDOFF_RETRY = Object.freeze({ attempts: 4, baseMs: 250, maxWaitMs: 2_000 });
+
+/**
+ * `fetch`, retrying camelRun's 503 "This agent is served by another node; retry": an agent's ownership moving between
+ * camelRun's nodes, during which it refuses the call before doing anything, so any call can be sent again. A few
+ * jittered tries (HANDOFF_RETRY, about 2 s in all), never past the call's own signal; then the 503 as it came. A body
+ * that can't be sent twice (a stream) isn't retried. Every camelRun client of a node uses it (NodeConfig.camelRun.fetch):
+ * bots' agent turns and ctx.ai, previews, camel-builder, voice, credits, the post-deploy smoke.
+ */
+export function retryHandoffs(base: typeof globalThis.fetch, options: { attempts?: number; baseMs?: number; maxWaitMs?: number } = {}): typeof globalThis.fetch {
+  const { attempts, baseMs, maxWaitMs } = { ...HANDOFF_RETRY, ...options };
+  return async (input, init) => {
+    const replayable = !(input instanceof Request && input.body) && !(init?.body instanceof ReadableStream);
+    for (let attempt = 1; ; attempt++) {
+      const response = await base(input, init);
+      if (response.status !== 503 || attempt >= attempts || !replayable) return response;
+      const text = await response.clone().text().catch(() => "");
+      if (!/served by another node/i.test(text)) return response;
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      const after = retryAfter(response.headers.get("retry-after"));
+      const wait = Math.min(maxWaitMs, after ?? baseMs * 2 ** (attempt - 1) * (0.5 + Math.random()));
+      console.error(JSON.stringify({ type: "camelrun_handoff_retry", attempt, waitMs: Math.round(wait) }));
+      await response.body?.cancel().catch(() => {});
+      await new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(signal.reason);
+        const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, wait);
+        const stop = () => { clearTimeout(timer); reject(signal!.reason); };
+        signal?.addEventListener("abort", stop, { once: true });
+      });
+    }
+  };
+}
+
 export class CamelRun {
   private readonly config: CamelRunConfig;
   constructor(config: CamelRunConfig) { this.config = config; }

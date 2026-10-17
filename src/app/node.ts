@@ -22,7 +22,7 @@ import { AiCallStats, CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
-import { CamelRun } from "./camelrun.ts";
+import { CamelRun, retryHandoffs } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
@@ -267,6 +267,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
 export async function createNode(config: NodeConfig): Promise<BotsNode> {
+  // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
+  config = { ...config, camelRun: { ...config.camelRun, fetch: retryHandoffs(config.camelRun.fetch ?? globalThis.fetch) } };
   const ownsPool = typeof config.database === "string";
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
   await migrate(db);
