@@ -16,7 +16,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 |---|---|---|---|
 | `event_inbox` (src/app/inbox.ts) | The full event while it is delivered (seconds; retries up to 14 minutes) | Once delivered, only the bots and kinds it went to, and its key for de-duplication, a day at most. An event given up on keeps its payload a day at most, to be looked into | n/a (no bot owns a row) |
 | `bot_event_payloads` (self-heal, [self-heal.md](self-heal.md)) | Yes: failed events, and the first 2 successful events a day per bot, kind and name. Tokens, emails and keys scrubbed; strings cut at 2,000 characters; attachment URLs dropped | Failed: 3 days, to reproduce and fix the failure. A successful message or edit: 24 hours. Other successful samples: 3 days | Yes |
-| `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
+| `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (up to 100 more between trims; src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
 | `bot_events` | No text field: kind, user id and name, channel, server, and a failure's error text (which can quote text) | No time limit (usage figures) | Yes |
 | `discord_sent`, `discord_gateway_events` | No: ids only | 30 days, 1 day | n/a |
 | `preview_runs` | What the owner typed into their own test panel, not Discord members' messages | Newest 300 a bot | Yes |

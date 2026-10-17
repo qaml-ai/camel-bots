@@ -23,6 +23,12 @@ import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
+/**
+ * A bot's logs are trimmed back to LOGS_PER_BOT once it has written this many more lines here (and on its first event
+ * after this node starts), not on every event: a trim reads the bot's newest LOGS_PER_BOT index entries, so on every
+ * event it was most of what an event cost Postgres. A bot keeps at most this many lines over, until its next trim.
+ */
+export const LOGS_TRIM_EVERY = 100;
 /** The header carrying the cluster's shared secret on internal requests. */
 export const INTERNAL_SECRET_HEADER = "x-camel-internal";
 /** A forwarded event is forwarded at most this many times more (ownership can move while it is in flight). */
@@ -135,6 +141,8 @@ export class Dispatcher {
    */
   private readonly learning = new Map<string, Promise<void>>();
   private readonly unlearned = new Map<string, number>();
+  /** Log lines each bot wrote here since its logs were last trimmed (`record`). */
+  private readonly untrimmed = new Map<string, number>();
 
   constructor(options: DispatcherOptions) { this.options = options; }
 
@@ -645,6 +653,9 @@ export class Dispatcher {
       insert into bot_logs (bot, event_id, level, message, at)
       select $1, $2, level, message, to_timestamp(at / 1000.0) from jsonb_to_recordset($3::jsonb) as l(level text, message text, at double precision)`,
       [event.bot, id, JSON.stringify(outcome.logs)]);
+    const written = (this.untrimmed.get(event.bot) ?? LOGS_TRIM_EVERY) + outcome.logs.length;
+    if (written < LOGS_TRIM_EVERY) { this.untrimmed.set(event.bot, written); return; }
+    this.untrimmed.set(event.bot, 0);
     await db.query(`
       delete from bot_logs where bot = $1 and id < (select id from bot_logs where bot = $1 order by id desc offset $2 limit 1)`, [event.bot, LOGS_PER_BOT - 1]);
   }
