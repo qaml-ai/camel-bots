@@ -11,6 +11,7 @@ import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
+import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
 
 const env = process.env;
@@ -111,7 +112,7 @@ const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_S
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
-  database: required("DATABASE_URL"),
+  database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
   dir: join(dir, "bots"),
   objects: env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : new FsObjectStore(join(dir, "objects")),
   port,

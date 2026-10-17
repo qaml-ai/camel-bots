@@ -46,7 +46,7 @@ npm start
 
 | Variable | |
 |---|---|
-| `DATABASE_URL` | Postgres; the node creates its tables on start. |
+| `DATABASE_URL` | Postgres; the node creates its tables on start. `DATABASE_HOST`, when set, replaces its host (production: the RDS Proxy, infra/terraform/rds-proxy.tf). `DATABASE_POOL_SIZE`: connections per process (default 10). |
 | `INTERNAL_SECRET` | Shared by every node: they forward events to each other with it, and `npm run release` uses it. |
 | `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | The shared camel app, from the developer portal. |
 | `DISCORD_SHARDS` | `all` (default), `none`, or `<ids>/<total>` (`0,1/4`). Give each shard to exactly one node. |

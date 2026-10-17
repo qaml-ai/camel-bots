@@ -18,6 +18,7 @@ output "github_deploy_role_arn" {
 output "database" {
   value = {
     host       = aws_db_instance.main.address
+    proxy_host = aws_db_proxy.main.endpoint
     identifier = aws_db_instance.main.identifier
     secret_arn = aws_secretsmanager_secret.database_master.arn
   }
