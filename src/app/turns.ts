@@ -240,9 +240,12 @@ export class Turns {
     if (this.stopped) return;
     const current = this.watching.get(row.id);
     if (current) {
-      // Its old watch was told to stop (another node held the turn meanwhile) but hasn't finished: follow it once that
-      // has, rather than hold its lease for nothing until the lease runs out.
-      if (current.controller.signal.aborted) void current.done.then(() => this.follow(row));
+      // Taken again (its lease had lapsed) while still watched here: another node may have held it meanwhile, and the
+      // row may have changed (its start, its stream). The old watch, stopping already or not, follows the row it read
+      // first, so it stops, and the fresh row is followed once it has: never left leased and unwatched, nor watched
+      // from a stale row (whose start would never be overdue).
+      current.controller.abort();
+      void current.done.then(() => this.follow(row));
       return;
     }
     const controller = new AbortController();
