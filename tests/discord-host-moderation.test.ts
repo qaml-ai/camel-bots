@@ -27,7 +27,7 @@ const BOT_ROLE = "400000000000000002";
 
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
 
 /** What the fake Discord holds: members (with their roles), bans and roles. */
 let members: Map<string, { roles: string[]; until: string | null }>;

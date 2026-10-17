@@ -154,7 +154,9 @@ test("audit and invites ask servers for View Audit Log and Manage Server; nothin
 // The host's reads and creates, against a fake Discord.
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+// No test here waits for a timeout. At 300 ms a slow runner timed out an ordinary request to the fake (a CI flake); this
+// only catches a request that hangs.
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
 let membersForbidden = false;
 
 beforeEach(() => {

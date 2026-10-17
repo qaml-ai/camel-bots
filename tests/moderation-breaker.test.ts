@@ -20,7 +20,7 @@ const ANA = "300000000000000001";
 
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
 fake.handler = (req) => {
   const path = req.path.split("?")[0]!;
   if (req.method === "GET" && path === "/users/@me") return { body: { id: ME, username: "camel", bot: true } };

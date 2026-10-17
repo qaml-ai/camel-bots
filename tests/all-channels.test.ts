@@ -158,7 +158,7 @@ test("host: a bot in every channel posts in any channel or thread of that server
       if (m && req.method === "POST" && m[2]) return { body: { id: fake.nextId(), channel_id: m[1] } };
       return undefined;
     };
-    const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+    const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
     const directory = new MemoryBotDirectory();
     await directory.upsertBot({ id: "mod1", name: "mod" });
     await directory.bind("mod1", GUILD, ALL_CHANNELS);

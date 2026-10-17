@@ -32,7 +32,7 @@ const CLOSED = "300000000000000005";
 
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
 
 /** Who is in which server; the messages in the fake Discord, by channel/id. */
 let members: Map<string, Set<string>>;

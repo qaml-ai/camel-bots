@@ -32,7 +32,7 @@ const SEND = Permissions.SEND_MESSAGES, VIEW = Permissions.VIEW_CHANNEL, REACT =
 
 const fake = await new FakeRest().start();
 after(() => fake.stop());
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 300, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
 
 type Overwrite = { id: string; type: number; allow: string; deny: string };
 type Channel = { id: string; type: number; guild_id: string; name: string; parent_id?: string | null; topic?: string | null; rate_limit_per_user?: number; nsfw?: boolean; position?: number; permission_overwrites: Overwrite[] };
