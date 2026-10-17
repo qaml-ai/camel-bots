@@ -814,9 +814,9 @@ test("a turn still running long past the longest time limit ends failed (overdue
     await a.dispatcher.dispatch(env.message("status?"));
     await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
     // Started 41 minutes ago, and taken over by this node again (as after a restart): camelRun never ends it.
+    // Its own watch stops (the turn is node-gone's), and the same tick may take it straight back, while that watch is
+    // still finishing: it is followed once that has (Turns.follow), not left leased and unwatched.
     await a.db.query("update bot_agent_turns set created_at = now() - interval '41 minutes', lease_node = 'node-gone', lease_until = now() - interval '1 second' where state = 'running'");
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await a.db.query("update bot_agent_turns set lease_until = now() - interval '1 second' where state = 'running'");
     const [row] = await env.delivered(1);
     assert.equal(row.outcome.phase, "error");
     assert.deepEqual(row.outcome.error, { code: "failed", message: "The agent took too long to answer" });
