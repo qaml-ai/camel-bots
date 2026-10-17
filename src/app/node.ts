@@ -282,7 +282,16 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       },
     }),
   };
-  const rest = new DiscordRest({ token: config.discord.token, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
+  // Every node sends with the shared app's token, and Discord's 50 a second is the token's: each node takes its share,
+  // by the live nodes counted every 30 s (a node that can't count keeps its last count).
+  let liveNodes = 1;
+  const countNodes = () => void db.query("select count(*)::int as n from nodes where expires_at > now()")
+    .then(({ rows: [row] }) => { liveNodes = Math.max(1, Number(row?.n) || 1); })
+    .catch(error => console.error(JSON.stringify({ type: "count_nodes_failed", error: (error as Error).message })));
+  countNodes();
+  const nodesTimer = setInterval(countNodes, 30_000);
+  nodesTimer.unref?.();
+  const rest = new DiscordRest({ token: config.discord.token, globalShare: () => liveNodes, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
   const apps = config.apps && config.web
@@ -774,6 +783,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     triage?.stop();
     accepting = false;
     clearInterval(prune);
+    clearInterval(nodesTimer);
     clearInterval(previewAlarms);
     clearInterval(aiStatsTimer);
     flushAiStats();
