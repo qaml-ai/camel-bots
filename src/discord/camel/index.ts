@@ -143,9 +143,14 @@ export function createCamelHandler(options: {
     if (interaction.type === InteractionType.AUTOCOMPLETE) {
       const focused = top?.options?.find(option => option.focused);
       let choices: Array<{ name: string; value: string }> = [];
+      // Within the budget too (Discord waits 3 s for these as well): no choices when the database is slower than that.
       if (sub?.autocomplete && invocation && focused) {
-        try { choices = (await sub.autocomplete(invocation, { name: focused.name, value: String(focused.value ?? "") })).slice(0, 25); }
-        catch (error) { onError(error); }
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const found = await Promise.race([sub.autocomplete(invocation, { name: focused.name, value: String(focused.value ?? "") }), new Promise<null>(resolve => (timer = setTimeout(resolve, budget, null)))]);
+          choices = (found ?? []).slice(0, 25);
+        } catch (error) { onError(error); }
+        finally { clearTimeout(timer); }
       }
       return json({ type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: choices.map(choice => ({ name: choice.name.slice(0, 100), value: choice.value.slice(0, 100) })) } });
     }

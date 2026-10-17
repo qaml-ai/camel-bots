@@ -292,6 +292,8 @@ test("a release under an app with an Activity entry point goes through and keeps
   assert.deepEqual(app.commands.map(c => [c.name, c.type ?? 1]), [["roll", 1], ["feedback", 1], ["launch", 4]]);
   const found = (await apps.find(app.id))!;
   assert.deepEqual([found.entryPoint, found.commandsProblem], ["launch", null]);
+  // What the edge verifies with while the database stalls.
+  assert.ok((await apps.publicKeys()).some(([id, key]) => id === app.id && key === found.publicKey));
   // Without one (switched off in the portal), as before.
   app.commands = app.commands.filter(c => c.type !== 4);
   await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
