@@ -51,6 +51,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   signups_quiet: "platform_fault",
   /** At 80% of the cap; at 50%, a product_signal. */
   camelrun_spend: "platform_fault",
+  /** At 95% of the tenant's busy-agent limit; at 80%, a product_signal. */
+  camelrun_busy: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
   /** Many owners' bots failing at once: ours, whatever each bot's own finding says. */
@@ -144,6 +146,8 @@ export const THRESHOLDS = Object.freeze({
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
   camelRunSpend: { capUsd: 10_000, warn: 0.5, critical: 0.8 },
+  /** The tenant's agents busy at once (GET /v1/billing busyAgents) against its limit, the UTC day's peak: warn at `warn`, critical at `critical`. */
+  camelRunBusy: { warn: 0.8, critical: 0.95 },
   /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
   guilds: { warn: 75, critical: 95, cap: 100 },
   /**
@@ -163,6 +167,8 @@ export interface ExternalReads {
   monthSpend?: () => Promise<number>;
   usage?: (days: number) => Promise<UsageDay[]>;
   appReach?: () => Promise<AppReach>;
+  /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing), read every round. */
+  busyAgents?: () => Promise<{ busy: number; limit: number }>;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
 }
@@ -179,7 +185,7 @@ export interface AppReach {
 }
 
 /**
- * Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'; with `usage`, camelrun_usage_daily too);
+ * Read what is due and keep it in ops_state ('camelrun_spend', 'camelrun_busy', 'guild_count'; with `usage`, camelrun_usage_daily too);
  * a failed read is logged and skipped.
  */
 export async function refreshExternal(db: Db, reads: ExternalReads, now = new Date()): Promise<void> {
@@ -203,6 +209,17 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
   } else if (reads.monthSpend) {
     try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
+  }
+  if (reads.busyAgents) {
+    // Busy agents are a moment's count: the day's peak is kept, so a round between bursts doesn't hide one.
+    try {
+      const { busy, limit } = await reads.busyAgents();
+      const day = now.toISOString().slice(0, 10);
+      const kept = await external<{ day: string; peak: number }>(db, "camelrun_busy");
+      const peak = Math.max(busy, kept?.day === day ? kept.peak : 0);
+      await save("camelrun_busy", { day, busy, peak, limit, at: now.toISOString() });
+    }
+    catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_busy_failed", error: (error as Error).message })); }
   }
   if (reads.appReach) {
     const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'guild_count'");
@@ -268,7 +285,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -854,6 +871,26 @@ export async function camelRunSpend(db: Db, now = new Date()): Promise<Finding[]
   }];
 }
 
+/**
+ * camelRun's busy agents (the UTC day's peak) at `warn` or `critical` of the tenant's limit: past it, builder turns and
+ * bots' agents get 429 BUSY_AGENT_LIMIT. One finding per day and level, closed quietly when the day turns.
+ */
+export async function camelRunBusy(db: Db, now = new Date()): Promise<Finding[]> {
+  const read = await external<{ day: string; busy: number; peak: number; limit: number }>(db, "camelrun_busy");
+  const day = now.toISOString().slice(0, 10);
+  if (!read || read.day !== day || !(read.limit > 0)) return [];
+  const { warn, critical } = THRESHOLDS.camelRunBusy;
+  const share = read.peak / read.limit;
+  if (share < warn) return [];
+  const level = share >= critical ? critical : warn;
+  return [{
+    key: `camelrun_busy:${day}:${Math.round(level * 100)}`, check: "camelrun_busy", severity: level === critical ? "critical" : "warn", once: true,
+    ...(level === critical ? {} : { class: "product_signal" as const }),
+    summary: `camelRun busy agents peaked at ${read.peak} of the tenant's ${read.limit} today (${Math.round(share * 100)}%); past it, turns get 429 BUSY_AGENT_LIMIT`,
+    detail: { day, peak: read.peak, busy: read.busy, limit: read.limit, share: Math.round(share * 1000) / 1000 },
+  }];
+}
+
 /** The shared app's server count at THRESHOLDS.guilds.warn or more: time to request verification (unverified apps stop at the cap). */
 export async function guilds(db: Db): Promise<Finding[]> {
   const read = await external<{ count: number; at: string }>(db, "guild_count");
@@ -989,7 +1026,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
-    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
+    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }
 }

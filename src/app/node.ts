@@ -715,6 +715,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     external: {
       // camelRun's meter per day and model, kept for the spend tool; the month's spend is summed from it.
       usage: days => opsCamelRun.usage(days),
+      busyAgents: () => opsCamelRun.busyAgents(),
       appReach: async () => {
         const app = await rest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number }>("/applications/@me");
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");

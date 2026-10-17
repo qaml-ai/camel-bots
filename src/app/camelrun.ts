@@ -250,6 +250,14 @@ export class CamelRun {
     return usage?.days ?? [];
   }
 
+  /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing `busyAgents`). */
+  async busyAgents(): Promise<{ busy: number; limit: number }> {
+    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number } }>("GET", "/v1/billing", { signal: AbortSignal.timeout(40_000) });
+    const { busy, limit } = billing?.busyAgents ?? {};
+    if (typeof busy !== "number" || typeof limit !== "number") throw new Error("camelRun's billing has no busyAgents");
+    return { busy, limit };
+  }
+
   /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */
   async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
     return (await this.call<CamelRunModel[]>("GET", "/v1/models?available=true", signal ? { signal } : {})) ?? [];
