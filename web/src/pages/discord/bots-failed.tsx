@@ -2,11 +2,13 @@ import { TriangleAlert } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
+import { CAMELAI_INVITE } from "@/lib/help";
 
 /**
  * Home (the chat with camel-builder) when your bots didn't load (`GET /api/bots` failed, after its own retries): the
  * chat's header, and one steady screen with Try again, which asks once. It stays while that try is on (Try again keeps
- * the focus, saying "Trying again…"), and says "still" when it fails again, so a screen reader hears that too.
+ * the focus, saying "Trying again…"), and says "still" when it fails again, so a screen reader hears that too. Still
+ * stuck: the camelAI Discord.
  */
 export function BotsFailed({ bots }: { bots: Pick<UseQueryResult<unknown>, "isFetching" | "errorUpdateCount" | "refetch"> }) {
   const trying = bots.isFetching;
@@ -25,6 +27,13 @@ export function BotsFailed({ bots }: { bots: Pick<UseQueryResult<unknown>, "isFe
           <Button variant="blurple" className="mt-1 px-4 aria-disabled:opacity-70" aria-disabled={trying || undefined} onClick={() => !trying && void bots.refetch()}>
             {trying ? "Trying again…" : "Try again"}
           </Button>
+          <p className="text-[13px] text-muted-foreground">
+            Still stuck? Get help in our{" "}
+            <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
+              camelAI Discord
+            </a>
+            .
+          </p>
         </div>
       </main>
     </div>

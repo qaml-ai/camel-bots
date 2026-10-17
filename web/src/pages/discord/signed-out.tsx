@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
+import { CAMELAI_INVITE } from "@/lib/help";
 
 let focusNext = false;
 
@@ -11,7 +12,7 @@ export function focusSignInNext() {
   focusNext = true;
 }
 
-/** The Discord-style UI signed out: Camel, and Sign in with Discord. `notice`: why the last sign-in didn't finish. */
+/** The Discord-style UI signed out: Camel, Sign in with Discord, and the camelAI Discord for questions. `notice`: why the last sign-in didn't finish. */
 export function SignedOut({ notice }: { notice?: string }) {
   const signIn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -33,6 +34,13 @@ export function SignedOut({ notice }: { notice?: string }) {
       <Button ref={signIn} variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn()}>
         Sign in with Discord
       </Button>
+      <p className="mt-2 text-[13px] text-muted-foreground">
+        Questions? Join our{" "}
+        <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
+          camelAI Discord
+        </a>
+        .
+      </p>
     </main>
   );
 }
