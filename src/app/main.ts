@@ -20,12 +20,16 @@ const required = (name: string) => {
   return value;
 };
 
-/** DISCORD_SHARDS: "none", "all" (default), or "<ids>/<total>", e.g. "0,1/4". */
+/**
+ * DISCORD_SHARDS: "none", "all" (default), "<ids>/<total>", e.g. "0,1/4", or "leased": this node's share of the shards
+ * and own apps, by lease with the other leased nodes (src/discord/gateway-leases.ts).
+ */
 function shards(value = "all") {
   if (value === "none") return false as const;
   if (value === "all") return {};
+  if (value === "leased") return { leased: true };
   const match = /^([\d,]+)\/(\d+)$/.exec(value);
-  if (!match) throw new Error(`DISCORD_SHARDS is "none", "all" or "<ids>/<total>", not "${value}"`);
+  if (!match) throw new Error(`DISCORD_SHARDS is "none", "all", "leased" or "<ids>/<total>", not "${value}"`);
   return { shardIds: match[1].split(",").map(Number), totalShards: Number(match[2]) };
 }
 

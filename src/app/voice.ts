@@ -106,7 +106,7 @@ export class VoiceCalls {
   readonly #pending = new Map<string, Pending>();
   /** Bots seen in each server's voice channels, from this node's gateways: never transcribed. */
   readonly #bots = new Map<Snowflake, Set<Snowflake>>();
-  #shared: { gateway(): Gateway | undefined; botUserId(): Promise<Snowflake>; rest: Rest } | null = null;
+  #shared: { gateway(): Pick<Gateway, "shards" | "shardFor"> | undefined; botUserId(): Promise<Snowflake>; rest: Rest } | null = null;
   #apps: AppGateways | null = null;
   /** Work started by gateway dispatches and webhooks, for tests and drain. */
   readonly running = new Set<Promise<unknown>>();
@@ -116,8 +116,8 @@ export class VoiceCalls {
     this.#camelRun = new CamelRun(options.camelRun);
   }
 
-  /** This node holds the shared app's shards: joins for servers on them go out here. */
-  attachShared(shared: { gateway(): Gateway | undefined; botUserId(): Promise<Snowflake>; rest: Rest }): void {
+  /** This node holds (some of) the shared app's shards: joins for servers on them go out here. */
+  attachShared(shared: { gateway(): Pick<Gateway, "shards" | "shardFor"> | undefined; botUserId(): Promise<Snowflake>; rest: Rest }): void {
     this.#shared = shared;
   }
 

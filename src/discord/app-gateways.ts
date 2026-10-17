@@ -1,6 +1,6 @@
 /**
  * The gateway connections of bring-your-own apps: one per ready app that serves a bot, on the node that runs the shared
- * app's shard 0 (so exactly one node holds them). Every `intervalMs` it reconciles with Postgres: it connects new apps,
+ * app's shard 0 (so exactly one node holds them), or on the gateway node holding its lease (`leases`). Every `intervalMs` it reconciles with Postgres: it connects new apps,
  * disconnects ones that went away (no bot, not ready, deleted), reconnects one whose token or intents changed, and
  * updates presence and the app's name (which its bot answers to besides its own) in place. Each connection reconnects
  * and resumes on its own (gateway.ts); a 4004 close (the token was reset) marks that token generation `needs_token`; a
@@ -42,8 +42,8 @@
  * Each app's servers, for the team, are kept in app_guilds (guilds.ts) from its GUILD_CREATE, GUILD_UPDATE and
  * GUILD_DELETE (one with `unavailable` is an outage, not a removal); a failed write is logged and changes nothing else.
  *
- * Later these can be leased across gateway nodes like bots (an `app:<id>` actor in the ownership table): `reconcile`
- * would only take the apps this node holds.
+ * With `leases` (DISCORD_SHARDS=leased), the apps are spread over the gateway nodes: each reconcile connects only the
+ * apps this node holds an `app:<id>` lease on, and hands off one it gives to another node (gateway-leases.ts).
  */
 
 import type { BotEvent, Snowflake } from "../types.ts";
@@ -56,6 +56,7 @@ import {
   MEMBER_TYPES, MESSAGE_CHANGE_TYPES, REACTION_TYPES, routeAppMember, routeAppMessageChange, routeAppReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate,
   type RawReaction,
 } from "./guild-events.ts";
+import type { GatewayLeases } from "./gateway-leases.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
 import { hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
@@ -108,6 +109,11 @@ export interface AppGatewaysOptions {
    * IDENTIFY, after which Discord has dropped the app's voice connections). `link` sends on an app's connection.
    */
   voice?: { dispatch(app: Snowflake, type: string, data: unknown): void; identified(app: Snowflake): void };
+  /**
+   * Leased (DISCORD_SHARDS=leased; gateway-leases.ts): only apps this node holds a lease on are connected here; one given
+   * to another node is handed off and released. Without it, every app is.
+   */
+  leases?: Pick<GatewayLeases, "plan" | "release">;
   onError?: (error: unknown) => void;
 }
 
@@ -140,6 +146,10 @@ interface Connection {
   retryAt: number | null;
 }
 
+/** An app's connection as a gateway lease's unit (gateway-leases.ts). */
+export const APP_UNIT = "app:";
+const appUnit = (app: Snowflake) => `${APP_UNIT}${app}`;
+
 /** The session key of an app's connection: a session belongs to the token it was identified with. */
 /** A session is resumed only with the token and intents it was made with (a resume keeps the old intents). */
 const sessionKey = (app: Snowflake, generation: number, intents: number) => `app:${app}:${generation}:${intents}`;
@@ -159,6 +169,8 @@ export function codeGrantDetail(app: string): string {
 }
 
 const DAY_MS = 86_400_000;
+/** Apps a reconcile connects at once. */
+const CONNECTS_AT_ONCE = 8;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
 const MEMBERS = AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
 
@@ -234,21 +246,42 @@ export class AppGateways {
 
   async #reconcile(): Promise<void> {
     const wanted = new Map((await this.#options.apps.ready()).filter((app) => app.bot).map((app) => [app.applicationId, app]));
+    // Leased: only the apps this node holds run here (gateway-leases.ts).
+    const { leases } = this.#options;
+    const plan = leases ? await leases.plan(APP_UNIT, [...wanted.keys()].map(appUnit)) : null;
+    const released: string[] = [];
     for (const [id, connection] of this.#connections) {
       const app = wanted.get(id);
       if (!app || app.generation !== connection.generation || appIntents(app.flags) !== connection.intents) {
         connection.gateway?.stop();
         this.#connections.delete(id);
+      } else if (plan && !plan.hold.has(appUnit(id))) {
+        this.#connections.delete(id);
+        // Given to the node it prefers: closed resumably and its session saved before the lease goes, so that node
+        // resumes it. Lost (another session holds it): closed, with nothing saved.
+        if (plan.give.has(appUnit(id))) {
+          await connection.gateway?.handoff().catch((error) => this.#error(error));
+          released.push(appUnit(id));
+          log("app_gateway_given", { app: id, generation: connection.generation });
+        } else {
+          connection.gateway?.stop();
+          log("app_gateway_lost", { app: id, generation: connection.generation });
+        }
       }
     }
+    if (released.length) await leases!.release(released);
+    if (plan) for (const id of wanted.keys()) if (!plan.hold.has(appUnit(id))) wanted.delete(id);
+    // Connected after the loop, several at a time: a node draining elsewhere hands this one many apps at once, and each
+    // connect waits on KMS and Discord.
+    const connecting: AppRecord[] = [];
     for (const app of wanted.values()) {
       if (this.#stopped) return;
       const connection = this.#connections.get(app.applicationId);
       if (connection) connection.name = app.name;
-      if (!connection) await this.#connect(app);
+      if (!connection) connecting.push(app);
       else if (!connection.gateway && connection.retryAt !== null && Date.now() >= connection.retryAt) {
         this.#connections.delete(app.applicationId);
-        await this.#connect(app);
+        connecting.push(app);
       } else if (connection.gateway && connection.presence !== presenceKey(app)) {
         connection.presence = presenceKey(app);
         connection.gateway.setPresence(appPresence(app));
@@ -259,12 +292,16 @@ export class AppGateways {
           log("app_gateway_restarted", { app: app.applicationId, generation: connection.generation, downMs: Date.now() - connection.downSince });
           connection.gateway.stop();
           this.#connections.delete(app.applicationId);
-          await this.#connect(app);
+          connecting.push(app);
           continue;
         }
       }
       if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) this.#check(connection);
     }
+    await Promise.all(Array.from({ length: Math.min(CONNECTS_AT_ONCE, connecting.length) }, async () => {
+      for (let app = connecting.shift(); app && !this.#stopped; app = connecting.shift()) await this.#connect(app);
+    }));
+    if (this.#stopped) return;
     // Deleted on Discord? In the background, at most a minute apart, so slow answers never hold up a reconcile.
     if (!this.#goneChecking && Date.now() - this.#goneCheckedAt >= Math.min(60_000, this.#options.goneCheckMs ?? 900_000)) {
       this.#goneChecking = true;
