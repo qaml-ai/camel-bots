@@ -77,6 +77,20 @@ From a push to the deploy finishing, as medians of recent main runs:
    become healthy. Its logs are in CloudWatch (infra/terraform/README.md). Redeploy any commit with
    `gh workflow run Deploy` from that commit, or locally with `infra/ecs-deploy.sh <tag>`.
 
+## Slow tests
+
+The test shards are the critical path, and one test sitting out a server-side wait can be half a shard. To list a
+run's slowest tests:
+
+```sh
+gh run view <id> --job <job id> --log | awk '/ (not )?ok [0-9]+ - /{n=$0; getline; getline; if (/duration_ms/) {split($0,a,"duration_ms: "); print a[2]/1000, n}}' | sort -rn | head
+```
+
+A time just over a round number (60.2 s, 120.7 s) is usually a wait the code under test gives up on, not work. For
+example, tests/preview-agents.test.ts, "an agent sees the test channel's images" (2026-10-17): the `preview` tool waits
+up to `AGENT_ANSWER_WAIT_MS` (60 s) for the agent turn's answer, and the test ended each turn only after the tool
+returned. It now ends the turn while the preview waits, and takes under a second instead of 120 s.
+
 ## Flaky tests fixed
 
 - tests/app-deploy-safety.test.ts, "killed mid-handler": the reply and bot-event record can arrive before the inbox
