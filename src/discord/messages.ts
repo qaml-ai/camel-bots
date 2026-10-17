@@ -11,8 +11,8 @@
  * `mentionsBot` is true for the bot it addresses or a bare mention is for, and only for it: the others that see it (its
  * channel's) get `forOtherBot` instead, so several bots in one channel can each answer only what is theirs.
  * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
- * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks are
- * ignored, so bots can't loop each other.
+ * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks reach
+ * only bots whose manifest has `hearBots`, never their author, within hear-bots.ts's limits against loops; in DMs none.
  *
  * Who a message is for is decided as above whatever their code; then a bot whose released code has no message handler
  * (`hearsMessages`) gets no event, so a channel's chat costs a bot of slash commands nothing: no inbox row, no run, no
@@ -22,6 +22,7 @@
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { person, snowflakeTime, type RawMessage } from "./api.ts";
 import { hears, type BotDirectory, type BotProfile, type GuildBot } from "./directory.ts";
+import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -75,12 +76,30 @@ export function attachmentsOf(message: Pick<RawMessage, "flags" | "attachments">
 }
 
 /** The event's `message`. */
-function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined, forOtherBot = false): MessageEvent["message"] {
+function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined, forOtherBot = false, author: BotAuthor | null = null): MessageEvent["message"] {
   const attachments = attachmentsOf(message);
   return {
     id: message.id, content: message.content, mentionsBot, ...(forOtherBot ? { forOtherBot: true as const } : {}),
-    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(author ? { fromBot: fromBotOf(author) } : {}),
   };
+}
+
+/**
+ * How a bot's or webhook's message is routed (hear-bots.ts): `breaker` counts and pauses deliveries (the node's);
+ * `camelUsers`, the Discord users that are camel's besides persona webhooks and own apps (the shared app's).
+ */
+export interface BotMessageOptions {
+  breaker?: BotChatBreaker;
+  camelUsers?: Snowflake[];
+  /** How to wait for a camel message's sender to record it (tests' own). */
+  wait?: (ms: number) => Promise<void>;
+}
+
+/** Of `events` for a bot's message, those the breaker lets through. */
+function admitted(message: RawMessage, author: BotAuthor | null, events: MessageEvent[], breaker: BotChatBreaker): MessageEvent[] {
+  if (!author || !events.length) return events;
+  const allowed = new Set(breaker.admit(message.channel_id, author, events.map(event => event.bot)));
+  return events.filter(event => allowed.has(event.bot));
 }
 
 /**
@@ -113,10 +132,13 @@ export async function dmTarget(directory: BotDirectory, message: RawMessage): Pr
   return replied ?? (await directory.dmBot(message.author.id)) ?? BUILDER;
 }
 
-export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
-  if (message.author.bot || message.webhook_id) return [];
+export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, options: BotMessageOptions = {}): Promise<MessageEvent[]> {
+  const fromBot = byBot(message);
+  // Bots don't DM each other's bots.
+  if (fromBot && !message.guild_id) return [];
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
+  let author: BotAuthor | null = null;
   const event = (bot: string, mentionsBot: boolean, forOtherBot = false): MessageEvent => ({
     kind: "message",
     bot,
@@ -124,7 +146,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     channel: message.channel_id,
     user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
-    message: messageOf(message, mentionsBot, replyTo, forOtherBot),
+    message: messageOf(message, mentionsBot, replyTo, forOtherBot, author),
   });
 
   if (!message.guild_id) {
@@ -134,6 +156,15 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 
   const bots = await directory.guildBots(message.guild_id);
   if (!bots.some(hearsMessages)) return [];
+  if (fromBot) {
+    // Only when some bot here hears bots is its author looked up.
+    if (!bots.some(guildBot => guildBot.manifest?.hearBots && hearsMessages(guildBot))) return [];
+    const camelUsers = [appUserId, ...(options.camelUsers ?? [])];
+    author = await botAuthor(directory, message, async () => camelUsers.includes(message.author.id) || (await directory.camelSender(message.webhook_id ?? message.author.id)), options.wait);
+    if (!author) return [];
+  }
+  /** Whether a bot gets a message it would see: a person's always; a bot's when it hears bots and didn't write it. */
+  const takes = (guildBot: GuildBot) => hearsMessages(guildBot) && (!author || (guildBot.bot.id !== author.camelBot && hearsBots(guildBot.manifest, author)));
   const appMentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   // A message in a thread is in its parent channel too; only look the parent up when a binding could depend on it.
@@ -147,15 +178,16 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   // The bots it names or replies to; failing those, a mention's bot. A reply pings the app too: it stays the reply's.
   const addressed = new Set(bots.filter(({ bot }) => repliedBot === bot.id || addresses(bot, message.content)).map(({ bot }) => bot.id));
   const channels = parent ? [message.channel_id, parent] : [message.channel_id];
-  const mentioned = appMentioned && !addressed.size ? await mentionedBot(directory, message.guild_id, channels, bots, where) : null;
+  // A bot's bare @camelBot is never for itself.
+  const mentioned = appMentioned && !addressed.size ? await mentionedBot(directory, message.guild_id, channels, author?.camelBot ? bots.filter(({ bot }) => bot.id !== author!.camelBot) : bots, where) : null;
   if (mentioned) addressed.add(mentioned);
   const events: MessageEvent[] = [];
   for (const guildBot of bots) {
     const { bot } = guildBot;
     const mentionsBot = addressed.has(bot.id);
-    if ((mentionsBot || where(guildBot)) && hearsMessages(guildBot)) events.push(event(bot.id, mentionsBot, !mentionsBot && addressed.size > 0));
+    if ((mentionsBot || where(guildBot)) && takes(guildBot)) events.push(event(bot.id, mentionsBot, !mentionsBot && addressed.size > 0));
   }
-  return events;
+  return admitted(message, author, events, options.breaker ?? defaultBreaker());
 }
 
 /**
@@ -163,41 +195,57 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
  * sees every message in its bound channels (or, ALL_CHANNELS, every channel the app can view, which are the ones Discord
  * sends it) and the channels it made (and their threads), messages that @mention it, reply to it or address it
  * by prefix or by name (its handle, or `appName`, the app's on Discord, followed by a comma, a colon or nothing:
- * `addressesOwnBot`), and every DM to it. `rest` is the app's, for looking a thread's parent up.
+ * `addressesOwnBot`), and every DM to it. `rest` is the app's, for looking a thread's parent up. Bots' and webhooks'
+ * messages as routeMessage's: with `hearBots`, never its own, within hear-bots.ts's limits.
  */
 export async function routeAppMessage(
   directory: BotDirectory,
-  bot: BotProfile,
+  bot: BotProfile & { handlers?: HandlerName[] },
   appUserId: Snowflake,
   message: RawMessage,
   threads?: ThreadMap,
   rest?: DiscordRest,
   appName?: string,
+  options: BotMessageOptions = {},
 ): Promise<MessageEvent[]> {
-  if (message.author.bot || message.webhook_id) return [];
-  const replyTo = message.message_reference?.message_id;
-  const event = (mentionsBot: boolean): MessageEvent => ({
+  let author: BotAuthor | null = null;
+  if (byBot(message)) {
+    // Its own (the app's user, or an interaction's follow-up), a DM, or a bot that doesn't hear bots: nothing.
+    if (!message.guild_id || message.author.id === appUserId || message.webhook_id === appUserId || !hearsMessages(bot)) return [];
+    const manifest = await directory.manifest(bot.id);
+    if (!manifest?.hearBots) return [];
+    const camelUsers = options.camelUsers ?? [];
+    author = await botAuthor(directory, message, async () => camelUsers.includes(message.author.id) || (await directory.camelSender(message.webhook_id ?? message.author.id)), options.wait);
+    if (!author || author.camelBot === bot.id || !hearsBots(manifest, author)) return [];
+  }
+  const mentionsBot = await appMessageFor(directory, bot, appUserId, message, threads, rest, appName);
+  if (mentionsBot === null) return [];
+  const event: MessageEvent = {
     kind: "message",
     bot: bot.id,
     guild: message.guild_id ?? null,
     channel: message.channel_id,
     user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
-    message: messageOf(message, mentionsBot, replyTo),
-  });
-  if (!message.guild_id) return [event(true)];
+    message: messageOf(message, mentionsBot, message.message_reference?.message_id, false, author),
+  };
+  return admitted(message, author, [event], options.breaker ?? defaultBreaker());
+}
+
+/** Whether a bring-your-own app's bot sees a message: null if not, else whether it addresses the bot (`mentionsBot`). */
+async function appMessageFor(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, rest?: DiscordRest, appName?: string): Promise<boolean | null> {
+  if (!message.guild_id) return true;
   const mentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   const replied = message.referenced_message?.author?.id === appUserId;
-  const addressed = mentioned || replied || addressesOwnBot(bot, message.content, appName);
-  if (addressed) return [event(true)];
+  if (mentioned || replied || addressesOwnBot(bot, message.content, appName)) return true;
   const binding = await directory.binding(bot.id, message.guild_id);
-  if (!binding) return [];
-  if (hears(binding, message.channel_id)) return [event(false)];
-  if (!binding.channels.length) return [];
+  if (!binding) return null;
+  if (hears(binding, message.channel_id)) return false;
+  if (!binding.channels.length) return null;
   const parent = threads ? await threads.parentOf(message.channel_id, rest ?? null) : null;
-  if (hears(binding, message.channel_id, parent)) return [event(false)];
+  if (hears(binding, message.channel_id, parent)) return false;
   // A channel (or a thread in one) it made is its own, as a bound one is.
   const made = await directory.madeBy(parent ? [message.channel_id, parent] : [message.channel_id]);
-  return made.get(message.channel_id) === bot.id || (parent !== null && made.get(parent) === bot.id) ? [event(false)] : [];
+  return made.get(message.channel_id) === bot.id || (parent !== null && made.get(parent) === bot.id) ? false : null;
 }

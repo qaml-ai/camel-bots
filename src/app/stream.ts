@@ -70,6 +70,8 @@ export interface TurnStreamOptions {
   rest: Pick<DiscordRest, "post" | "patch" | "delete">;
   directory: Pick<BotDirectory, "recordSent">;
   state: StreamState;
+  /** The chain depth its messages carry (src/discord/hear-bots.ts): 1 unless a bot's message started the turn. */
+  depth?: number;
   /** interaction: its application and token, and until when the token may be used. */
   interaction?: { applicationId: Snowflake; token: string; until: number };
   /** Keep the state (a new message was written). */
@@ -203,7 +205,7 @@ export class TurnStream {
           body: { ...note, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) },
         });
         this.state.messages.push({ id: sent.id, via: "channel" });
-        await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+        await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
       }
     }
     if (files.length) {
@@ -215,7 +217,7 @@ export class TurnStream {
         const sent = await rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body, files: checked });
         if (!first) {
           this.state.messages.push({ id: sent.id, via: "hook" });
-          await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+          await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
         }
       } else if (first?.via === "channel") await rest.patch(`/channels/${target.channel}/messages/${first.id}`, { body, files: checked });
       else if (first?.via === "webhook") await this.options.personas!.sends.edit(first.webhook!, target.channel, first.id, { ...body, allowed_mentions: NONE }, checked);
@@ -225,7 +227,7 @@ export class TurnStream {
           body: { ...body, allowed_mentions: NONE, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) }, files: checked,
         });
         this.state.messages.push({ id: sent.id, via: "channel" });
-        await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+        await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
       } else skipped += files.length;
       // Shown once Discord took them (a private answer whose token ran out shows none).
       if (skipped < images.length) this.state.shown = paths;
@@ -300,7 +302,7 @@ export class TurnStream {
       this.state.messages.push(posted);
       this.shown[index] = content;
       this.stopTyping();
-      await directory.recordSent(bot, target.channel, posted.id).catch(() => {});
+      await directory.recordSent(bot, target.channel, posted.id, this.options.depth).catch(() => {});
       await this.options.save(this.state);
     }
     // The answer came out shorter than what streamed (text before a tool call, say): its extra messages go.
@@ -346,7 +348,7 @@ export class TurnStream {
     if (personas) {
       this.persona ??= personas.sends.persona(this.options.bot, personas.guild, target.channel);
       const persona = await this.persona;
-      const id = persona && await personas.sends.send(persona, { content: this.withLine(index, content), allowed_mentions: NONE });
+      const id = persona && await personas.sends.send(persona, { content: this.withLine(index, content), allowed_mentions: NONE }, undefined, undefined, this.options.depth);
       if (persona && id) return { id, via: "webhook", webhook: persona.webhook };
     }
     const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {

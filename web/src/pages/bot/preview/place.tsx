@@ -6,12 +6,12 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * Who you talk to the bot as in its test channel (you, or someone else in the server), and where (its own channel or
- * #general): what a bot does with several people and channels can be tried.
+ * Who you talk to the bot as in its test channel (you, someone else in the server, or Pip, another camel bot, for a bot
+ * that hears bots), and where (its own channel or #general): what a bot does with several people and channels can be tried.
  */
-const PEOPLE = { alex: "Alex", sam: "Sam" } as const;
+const PEOPLE = { alex: "Alex", sam: "Sam", pip: "Pip" } as const;
 
-export function PlacePicker({ place, me, channel, onChange }: { place: PreviewPlace; me: string; channel: string; onChange: (place: PreviewPlace) => void }) {
+export function PlacePicker({ place, me, channel, hearsBots = false, onChange }: { place: PreviewPlace; me: string; channel: string; hearsBots?: boolean; onChange: (place: PreviewPlace) => void }) {
   const who = place.as ? PEOPLE[place.as] : me;
   const where = place.channel === "general" ? "general" : channel;
   return (
@@ -27,10 +27,11 @@ export function PlacePicker({ place, me, channel, onChange }: { place: PreviewPl
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-[220px]">
         <DropdownMenuLabel className="text-xs text-muted-foreground">Talk as</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={place.as ?? "me"} onValueChange={(value) => onChange({ ...place, as: value === "me" ? undefined : (value as "alex" | "sam") })}>
+        <DropdownMenuRadioGroup value={place.as ?? "me"} onValueChange={(value) => onChange({ ...place, as: value === "me" ? undefined : (value as "alex" | "sam" | "pip") })}>
           <DropdownMenuRadioItem value="me">{me} (you)</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="alex">Alex</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="sam">Sam</DropdownMenuRadioItem>
+          {hearsBots || place.as === "pip" ? <DropdownMenuRadioItem value="pip">Pip (a bot, messages only)</DropdownMenuRadioItem> : null}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs text-muted-foreground">In</DropdownMenuLabel>

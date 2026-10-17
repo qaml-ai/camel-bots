@@ -58,6 +58,8 @@ interface TurnRow {
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
   outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null; speak?: boolean;
+  /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts); null for 1. */
+  chain?: number | null;
 }
 
 /** The server of the channel a turn streams into: the event's, or (another channel of the bot's) Discord's answer. */
@@ -254,7 +256,7 @@ export class Turns {
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
     return new TurnStream({
-      bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream,
+      bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
@@ -383,6 +385,8 @@ export class Turns {
       agent: { name: row.name, key: row.key }, turn: row.id, phase: end.phase, text: end.text,
       ...(end.stopped ? { stopped: end.stopped } : {}), ...(end.error ? { error: end.error } : {}),
       messages: (row.stream?.messages ?? []).map(message => message.id as Snowflake), data: row.data ?? {}, delivery: row.id,
+      // What its handler posts follows from the bot's message that started the turn, as the turn's answer does.
+      ...(row.chain && row.chain > 1 ? { chain: row.chain } : {}),
     };
     let result: Dispatched;
     const { previewDeliver } = this.options;

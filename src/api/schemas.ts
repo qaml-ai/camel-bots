@@ -192,7 +192,8 @@ export const PreviewRequest = z.object({
   selected: z.record(z.string(), z.array(z.string().max(100)).max(25)).optional().describe("interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id"),
   checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes, by field id"),
   modal: z.string().max(32).optional().describe("interaction: the manifest modal a button opened (customId: the button's own, messageId: its message)"),
-  as: z.enum(["alex", "sam"]).optional().describe("Say it as someone else in the server, not the bot's owner"),
+  as: z.enum(["alex", "sam", "pip"]).optional().describe("Say it as someone else in the server, not the bot's owner; pip: another camel bot (a message only), which reaches only a bot with hearBots"),
+  depth: z.number().int().min(1).max(10).optional().describe("A message as pip: how far down a chain of bots answering bots it is (1 by default); camel delivers none of depth 3 or more"),
   channel: z.enum(["try", "general"]).optional().describe("In the test channel's other channel (#general), not its own"),
 }).meta({ id: "PreviewRequest" });
 
@@ -231,6 +232,7 @@ export const PreviewRun = z.object({
       voice: z.object({ seconds: z.number() }).optional(),
     })).optional().describe("A message's files, or a command's attachment options', as the bot got them"),
     replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
+    depth: z.number().optional().describe("A message as Pip (another camel bot): its chain depth"),
     fields: z.record(z.string(), z.string()).optional().describe("interaction: a form, submitted"),
     selected: z.record(z.string(), z.array(z.string())).optional().describe("interaction: a form's selects and checkbox groups"),
     checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes"),

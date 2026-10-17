@@ -20,6 +20,7 @@ import {
   checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
   notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
+import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
@@ -342,7 +343,7 @@ export class DiscordBotHost implements DiscordHost {
   async #record(channel: Snowflake, sent: { id?: unknown } | null): Promise<Snowflake | null> {
     this.#acted = true;
     const id = sent && isSnowflake(sent.id) ? sent.id : null;
-    if (id) await this.#directory.recordSent(this.#bot, channel, id);
+    if (id) await this.#directory.recordSent(this.#bot, channel, id, sendDepth(this.#event));
     return id;
   }
 
@@ -386,7 +387,7 @@ export class DiscordBotHost implements DiscordHost {
       if (persona) {
         // A reaction's message may be a bot's (the app's, or a webhook's): only a message's or an edit's author is named.
         const author = e.kind === "reaction" ? null : e.user.id;
-        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce);
+        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e));
         if (id) { this.#acted = true; return { id }; }
       }
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
@@ -439,7 +440,7 @@ export class DiscordBotHost implements DiscordHost {
     const nonce = this.#nonce();
     const persona = await this.#persona(target);
     if (persona) {
-      const id = await this.#personas!.send(persona, payload, files, nonce.nonce);
+      const id = await this.#personas!.send(persona, payload, files, nonce.nonce, sendDepth(this.#event));
       if (id) { this.#acted = true; return { id }; }
     }
     const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...nonce }, ...uploading(files) });

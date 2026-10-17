@@ -10,6 +10,7 @@ export * from "./directory.ts";
 export * from "./files.ts";
 export * from "./gateway.ts";
 export * from "./gateway-state.ts";
+export * from "./hear-bots.ts";
 export * from "./host.ts";
 export * from "./http.ts";
 export * from "./install.ts";

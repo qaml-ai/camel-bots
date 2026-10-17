@@ -20,11 +20,23 @@ export interface EventBase {
    * retry runs it once; bots never see it.
    */
   delivery?: string;
+  /**
+   * The chain depth of what the bot posts while handling it, when it follows from a bot's message (an agent event of a
+   * turn that message started; src/discord/hear-bots.ts); bots never see it.
+   */
+  chain?: number;
 }
 
 export interface MessageEvent extends EventBase {
   kind: "message";
-  message: { id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[] };
+  message: {
+    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[];
+    /**
+     * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
+     * wrote it, when one did; `webhook` when it came through one; its chain depth.
+     */
+    fromBot?: { camelBot?: string; webhook?: true; depth: number };
+  };
 }
 
 /** A file on a message (its `url` on Discord's CDN, signed for about a day; in a preview, on our origin). `voice`: a voice message's recording. */
@@ -269,6 +281,8 @@ export interface AgentEvent extends TurnOrigin {
   data: Record<string, string>;
   /** The delivery's id, which the owner records in the bot's database with the handler's writes; bots never see it. */
   delivery?: string;
+  /** The chain depth of the turn, when a bot's message started it (EventBase's `chain`); bots never see it. */
+  chain?: number;
 }
 
 /** A call of one of the bot's tools by one of its agents (src/api/agent-tools.ts): runs `tools[name].run(args, ctx, call)`. */
@@ -290,8 +304,8 @@ export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | Schedule
  * interaction through the host.
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
-type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
-  : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
+type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
+  : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
 export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
@@ -764,6 +778,11 @@ export interface BotManifest {
   messages?: boolean;
   /** It hears messages edited and deleted in its channels (the `messageEdited` and `messageDeleted` handlers). */
   edits?: boolean;
+  /**
+   * Its message handler hears bots' and webhooks' messages too (`"camel"`: only other camel bots'), within the
+   * platform's limits against loops (src/discord/hear-bots.ts). Never its own.
+   */
+  hearBots?: boolean | "camel";
   /**
    * It gives and takes roles, makes roles, and changes who may use the channels it made (ctx.discord.addRole and the
    * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.

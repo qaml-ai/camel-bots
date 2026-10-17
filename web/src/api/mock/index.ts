@@ -211,7 +211,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   // A message's files, as the bot gets them.
   const attachments = asked.kind === "message" ? (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []) : [];
   // Who said it and where, as the server records them; a reply to the bot addresses it.
-  const people = { alex: "Alex", sam: "Sam" } as const;
+  const people = { alex: "Alex", sam: "Sam", pip: "Pip" } as const;
   const where = { ...(asked.as ? { as: people[asked.as] } : {}), ...(asked.channel === "general" ? { channel: "general" } : {}) };
   const replyTo = asked.kind === "message" ? asked.replyTo : undefined;
   const addressed = mentionsBot || !!replyTo;

@@ -113,9 +113,16 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    */
   bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS): Promise<void>;
   unbind(bot: string, guild: Snowflake): Promise<void>;
-  /** Which bot sent a message (the shared app has one Discord user, so this is the only way to tell). */
-  recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
+  /**
+   * Which bot sent a message (the shared app has one Discord user, so this is the only way to tell), and its chain
+   * depth (1 by default; hear-bots.ts).
+   */
+  recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number): Promise<void>;
   sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
+  /** Which bot sent a message and its chain depth, or null. */
+  sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null>;
+  /** Whether a Discord user or webhook is camel's: a persona's webhook or an own app's bot user (hear-bots.ts). */
+  camelSender(id: Snowflake): Promise<boolean>;
   /**
    * Of a guild's `bots` (two or more), the one a bare @mention of the shared app is for: the last of them to send a
    * message in `channels` (a message's channel and a thread's parent), else the first of them added to the guild.
@@ -265,6 +272,9 @@ export class MemoryBotDirectory implements BotDirectory {
   /** guild → bot → its channels there, or ALL_CHANNELS */
   readonly #bindings = new Map<Snowflake, Map<string, Snowflake[] | typeof ALL_CHANNELS>>();
   readonly #sent = new Map<string, string>();
+  readonly #depths = new Map<string, number>();
+  /** Persona webhooks and own apps' bot users (Postgres reads discord_webhooks and discord_apps); tests add them here. */
+  readonly camelSenders = new Set<Snowflake>();
   readonly #dm = new Map<Snowflake, string>();
   readonly installed = new Map<Snowflake, string>();
   /** Each server's details, as the events gave them (`guildInstalled`). */
@@ -409,10 +419,24 @@ export class MemoryBotDirectory implements BotDirectory {
     if (bots?.size === 0) this.#bindings.delete(guild);
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void> {
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
     if (this.#sent.has(`${channel}/${message}`)) return;
     this.#sent.set(`${channel}/${message}`, bot);
-    if (this.#sent.size > this.#maxSent) this.#sent.delete(this.#sent.keys().next().value!);
+    if (depth !== 1) this.#depths.set(`${channel}/${message}`, depth);
+    if (this.#sent.size > this.#maxSent) {
+      const oldest = this.#sent.keys().next().value!;
+      this.#sent.delete(oldest);
+      this.#depths.delete(oldest);
+    }
+  }
+
+  async sent(channel: Snowflake, message: Snowflake) {
+    const bot = this.#sent.get(`${channel}/${message}`);
+    return bot === undefined ? null : { bot, depth: this.#depths.get(`${channel}/${message}`) ?? 1 };
+  }
+
+  async camelSender(id: Snowflake) {
+    return this.camelSenders.has(id);
   }
 
   async sentBy(channel: Snowflake, message: Snowflake) {

@@ -246,7 +246,7 @@ test("a bot whose released code has no message handler gets no messages; one who
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" }))), ["rex1*"]);
 });
 
-test("messages from bots and webhooks are ignored (no bot loops)", async () => {
+test("messages from bots and webhooks reach no bot without hearBots (hear-bots.test.ts has the rest)", async () => {
   const d = await directory();
   assert.deepEqual(await routeMessage(d, APP_USER, message("mochi", { channel_id: GENERAL, author: { id: APP_USER, username: "camel", bot: true } })), []);
   assert.deepEqual(await routeMessage(d, APP_USER, message("mochi", { channel_id: GENERAL, webhook_id: "1" })), []);
