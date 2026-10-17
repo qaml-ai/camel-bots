@@ -13,7 +13,7 @@ import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../sr
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
-import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
 import { MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { channelVisibility } from "../src/discord/visibility.ts";
@@ -674,6 +674,36 @@ test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, wit
   // A failed read keeps the last one.
   await refreshExternal(db, { monthSpend: async () => { throw new Error("camelRun down"); } }, now);
   assert.equal((await camelRunSpend(db, now))[0].key, "camelrun_spend:2026-10:80");
+});
+
+test("camelRun's busy agents: the day's peak opens a finding at 80% and at 95% of the tenant's limit", async () => {
+  const now = new Date("2026-10-17T12:00:00Z");
+  let busy = 300;
+  const reads = { busyAgents: async () => ({ busy, limit: 500 }) };
+  await refreshExternal(db, reads, now);
+  assert.deepEqual(await camelRunBusy(db, now), [], "60%: nothing");
+  busy = 410;
+  await refreshExternal(db, reads, now);
+  busy = 20;
+  await refreshExternal(db, reads, now);
+  const [high] = await camelRunBusy(db, now);
+  assert.equal(high.key, "camelrun_busy:2026-10-17:80", "the peak is kept after the burst ends");
+  assert.equal(high.severity, "warn");
+  assert.equal(classOf(high), "product_signal");
+  assert.match(high.summary, /peaked at 410 of the tenant's 500 today \(82%\)/);
+  busy = 480;
+  await refreshExternal(db, reads, now);
+  const [critical] = await camelRunBusy(db, now);
+  assert.equal(critical.key, "camelrun_busy:2026-10-17:95");
+  assert.equal(classOf(critical), "platform_fault");
+  // A new day starts from its own reading, and a failed read keeps the last one.
+  const tomorrow = new Date("2026-10-18T01:00:00Z");
+  assert.deepEqual(await camelRunBusy(db, tomorrow), []);
+  busy = 10;
+  await refreshExternal(db, reads, tomorrow);
+  assert.deepEqual(await camelRunBusy(db, tomorrow), [], "yesterday's peak doesn't carry over");
+  await refreshExternal(db, { busyAgents: async () => { throw new Error("camelRun down"); } }, tomorrow);
+  assert.deepEqual(await camelRunBusy(db, tomorrow), []);
 });
 
 test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
