@@ -63,5 +63,8 @@ select l.unit, l.node, l.taken_at, n.expires_at > now() as live
 from gateway_leases l left join nodes n on n.node = l.node and n.session = l.session order by l.node, l.unit;
 ```
 
+After every deploy, the deploy check (`infra/ecs-deploy.sh`, src/ops/deploy-check.ts) reports how late gateway
+messages were during the rollout and fails the deploy if any was lost.
+
 The watcher's `gateway_missing` also fires when leased members are live but no shared shard is held under a live
 heartbeat.

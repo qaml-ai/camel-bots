@@ -13,6 +13,7 @@ import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../d
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
 import { helpCommand } from "../discord/camel/help.ts";
+import { deployCheck } from "../ops/deploy-check.ts";
 import { recordUnheard } from "../discord/reach.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
@@ -607,6 +608,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       const release = new URL(request.url).searchParams.get("release") || smokeRelease;
       if (!config.smoke || !release) return json({ state: "off" });
       return json({ release, ...await smokeState(db, release) });
+    }
+    // The deploy check (src/ops/deploy-check.ts), which infra/ecs-deploy.sh asks for once a deploy's old tasks are gone.
+    if (path === "/healthz/deploy") {
+      const since = Number(new URL(request.url).searchParams.get("since"));
+      if (!Number.isFinite(since) || since <= 0) return json({ error: "since is a time in ms" }, 400);
+      const { messages: _messages, ...report } = await deployCheck(db, { since: new Date(since) });
+      return json(report);
     }
     if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
