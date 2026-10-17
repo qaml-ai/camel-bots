@@ -89,7 +89,8 @@ gh run view <id> --job <job id> --log | awk '/ (not )?ok [0-9]+ - /{n=$0; getlin
 A time just over a round number (60.2 s, 120.7 s) is usually a wait the code under test gives up on, not work. For
 example, tests/preview-agents.test.ts, "an agent sees the test channel's images" (2026-10-17): the `preview` tool waits
 up to `AGENT_ANSWER_WAIT_MS` (60 s) for the agent turn's answer, and the test ended each turn only after the tool
-returned. It now ends the turn while the preview waits, and takes under a second instead of 120 s.
+returned. It now ends the turn while the preview waits, and takes under a second instead of 120 s. tests/app-voice.test.ts's
+`join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
 ## Flaky tests fixed
 
