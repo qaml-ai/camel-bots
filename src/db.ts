@@ -13,8 +13,11 @@ export type Sql = pg.PoolClient;
 
 export const MIGRATIONS = fileURLToPath(new URL("../migrations", import.meta.url));
 
+/** A pool of DATABASE_POOL_SIZE connections (10 by default) per process, unless `options.max` says. */
 export function createPool(connectionString: string, options: Omit<pg.PoolConfig, "connectionString"> = {}): Db {
-  const pool = new pg.Pool({ connectionString, max: 10, statement_timeout: 30_000, ...options });
+  const size = Number(process.env.DATABASE_POOL_SIZE || 10);
+  if (!Number.isInteger(size) || size < 1) throw new Error(`DATABASE_POOL_SIZE is a whole number of connections, not ${JSON.stringify(process.env.DATABASE_POOL_SIZE)}`);
+  const pool = new pg.Pool({ connectionString, max: size, statement_timeout: 30_000, ...options });
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.
   pool.on("error", (error) => console.error("postgres:", error.message));
   return pool;
