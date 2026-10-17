@@ -114,6 +114,21 @@ test("the proactive global limit spaces bursts to N per second", async () => {
   assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited for the window");
 });
 
+test("the global limit is shared: with N processes on the token, each takes 1/N of it (at least 1 a second)", async () => {
+  let processes = 2;
+  const client = rest({ globalPerSecond: 10, globalShare: () => processes });
+  assert.equal(client.globalPerSecond, 5);
+  const t0 = Date.now();
+  await Promise.all(Array.from({ length: 7 }, (_, i) => client.get(`/channels/${2000000000000100 + i}`)));
+  assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited: this process's share is 5 a second");
+  processes = 4;
+  assert.equal(client.globalPerSecond, 2, "follows the count as it changes");
+  processes = 50;
+  assert.equal(client.globalPerSecond, 1);
+  processes = Number.NaN;
+  assert.equal(client.globalPerSecond, 10, "a count that isn't one leaves it whole");
+});
+
 test("gives up after maxRetries 429s", async () => {
   fake.handler = () => ({ status: 429, body: { retry_after: 0.01, global: false } });
   await assert.rejects(rest({ maxRetries: 2 }).get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError);

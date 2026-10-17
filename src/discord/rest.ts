@@ -20,6 +20,11 @@ export interface RestOptions {
   maxRetries?: number;
   /** Discord's global limit is 50 requests per second per bot token. */
   globalPerSecond?: number;
+  /**
+   * How many processes send with this token at once (1 by default): each takes an equal share of globalPerSecond (at
+   * least 1 a second), since Discord counts the token's requests from all of them together.
+   */
+  globalShare?: () => number;
   userAgent?: string;
   /** Called when Discord answers 401 to a request made with the bot token: the token no longer works. */
   onUnauthorized?: () => void;
@@ -145,6 +150,7 @@ export class DiscordRest {
   readonly #maxQueue: number;
   readonly #maxRetries: number;
   readonly #globalPerSecond: number;
+  readonly #globalShare: (() => number) | undefined;
   readonly #userAgent: string;
   readonly #onUnauthorized: (() => void) | undefined;
   #pending = 0;
@@ -165,8 +171,15 @@ export class DiscordRest {
     this.#maxQueue = options.maxQueue ?? 1000;
     this.#maxRetries = options.maxRetries ?? 3;
     this.#globalPerSecond = options.globalPerSecond ?? 50;
+    this.#globalShare = options.globalShare;
     this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
     this.#onUnauthorized = options.onUnauthorized;
+  }
+
+  /** This process's share of the token's global limit, a second. */
+  get globalPerSecond(): number {
+    const share = this.#globalShare?.() ?? 1;
+    return Math.max(1, Math.floor(this.#globalPerSecond / (Number.isFinite(share) && share > 1 ? share : 1)));
   }
 
   /** Requests queued or in flight. */
@@ -228,7 +241,7 @@ export class DiscordRest {
     for (;;) {
       const now = Date.now();
       while (this.#globalWindow.length && this.#globalWindow[0]! <= now - 1000) this.#globalWindow.shift();
-      if (this.#globalWindow.length < this.#globalPerSecond) {
+      if (this.#globalWindow.length < this.globalPerSecond) {
         this.#globalWindow.push(now);
         return;
       }
