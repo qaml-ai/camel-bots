@@ -604,6 +604,12 @@ export class DiscordApps {
     return rows[0] ? record(rows[0]) : null;
   }
 
+  /** Every app's public key, by application id: what the edge verifies with while the database is too slow to ask. */
+  async publicKeys(): Promise<Array<[Snowflake, string]>> {
+    const { rows } = await this.#options.db.query("select application_id, public_key from discord_apps");
+    return rows.map(row => [row.application_id, row.public_key]);
+  }
+
   /** Every app that should be online (the gateway's list). */
   async ready(): Promise<AppRecord[]> {
     const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.status = 'ready' order by a.application_id`);

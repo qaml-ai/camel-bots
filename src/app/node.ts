@@ -412,6 +412,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       const app = await apps.find(id);
       return app && { publicKey: app.publicKey, ready: app.status === "ready", bot: await directory.appBot(id) };
     },
+    publicKeys: () => apps.publicKeys(),
   });
   let accepting = true;
   const smokeRelease = config.smoke?.release ?? config.issueReports?.release?.sha;

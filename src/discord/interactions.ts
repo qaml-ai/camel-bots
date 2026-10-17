@@ -80,6 +80,8 @@ export function createInteractionHandler(options: InteractionsOptions): (request
 export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publicKey" | "applicationId" | "camel"> {
   /** A bring-your-own app's public key, status and bot by its application id (null: none such). */
   app: (applicationId: Snowflake) => Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null>;
+  /** Every app's public key, read once at start (best effort): what verifies while `app` is too slow to answer. */
+  publicKeys?: () => Promise<Iterable<[Snowflake, string]>>;
 }
 
 export const APP_NOT_READY = "This bot's Discord app needs its owner's attention. Try again later.";
@@ -88,22 +90,53 @@ export const APP_NOT_READY = "This bot's Discord app needs its owner's attention
  * The interactions endpoint of bring-your-own apps, `/interactions/<application id>`: each verified with its own app's
  * public key and routed to the one bot it serves. PINGs are answered whatever the app's status (Discord sends one when
  * the endpoint is set).
+ *
+ * The app is looked up in the database within the route budget. When the database is slower than that (a failover),
+ * the request is verified with the app's last known public key (an app's key never changes) and acked, and routing
+ * finishes behind the ack once the lookup answers. An app whose key this node has never seen gets a 503 instead.
  */
 export function createAppInteractionHandler(options: AppInteractionsOptions): (request: Request, applicationId: string) => Promise<Response> {
   const respond = responder(options);
+  const budget = options.routeBudgetMs ?? 1500;
+  const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
+  const known = new Map<Snowflake, string>();
+  if (options.publicKeys) {
+    void options.publicKeys().then((keys) => { for (const [id, key] of keys) if (!known.has(id)) known.set(id, key); }).catch(onError);
+  }
   return async (request, applicationId) => {
-    const app = isSnowflake(applicationId) ? await options.app(applicationId) : null;
-    if (!app) return new Response("unknown application", { status: 404 });
+    const received = Date.now();
+    if (!isSnowflake(applicationId)) return new Response("unknown application", { status: 404 });
+    const lookup = options.app(applicationId).then((app) => {
+      if (app) known.set(applicationId, app.publicKey);
+      else known.delete(applicationId);
+      return app;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const found = await Promise.race([lookup.then((app) => ({ app }), () => null), new Promise<null>((resolve) => (timer = setTimeout(resolve, budget, null)))]);
+    clearTimeout(timer);
+    if (found && !found.app) return new Response("unknown application", { status: 404 });
+    const publicKey = found ? found.app!.publicKey : known.get(applicationId);
+    if (!publicKey) {
+      lookup.catch(onError);
+      return new Response("database unavailable", { status: 503, headers: { "retry-after": "1" } });
+    }
     let key: KeyObject;
     try {
-      key = interactionPublicKey(app.publicKey);
+      key = interactionPublicKey(publicKey);
     } catch {
       return new Response("unknown application", { status: 404 });
     }
     return respond(request, {
       key,
       applicationId,
+      received,
+      // What the lookup left of the budget (none when it missed it: the ack goes out now).
+      budgetMs: Math.max(0, budget - (Date.now() - received)),
+      ...(found ? {} : { lookupMs: Date.now() - received }),
       route: async (interaction) => {
+        // In time, the app as it was found; late (or failed), as the lookup answers, behind the ack.
+        const app = found ? found.app! : await lookup;
+        if (!app) return { ok: false, message: NOT_AVAILABLE };
         if (!app.ready || !app.bot) return { ok: false, message: APP_NOT_READY };
         return routeApp(options.directory, app.bot, interaction);
       },
@@ -146,18 +179,23 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     route: (interaction: RawInteraction) => Promise<Routed>;
     /** Interactions answered before routing to bots (`/camel`): a response, or null to route as usual. */
     intercept?: (interaction: RawInteraction) => Promise<Response | null>;
+    /** When the request arrived (default: now), and how long routing may take (default: the route budget). */
+    received?: number;
+    budgetMs?: number;
+    /** How long the app's lookup took, when it missed the budget (the ack went out without it). */
+    lookupMs?: number;
   };
 
   return async (request: Request, target: Target): Promise<Response> => {
-    const received = Date.now();
+    const received = target.received ?? Date.now();
     const seen: { interaction?: RawInteraction; form?: string } = {};
     const response = await answer(request, target, seen);
     const interaction = seen.interaction;
     if (interaction && interaction.type !== InteractionType.PING && isSnowflake(interaction.id)) {
       const ageMs = received - snowflakeTime(interaction.id);
       const ackMs = Date.now() - received;
-      if (ageMs >= LATE_INTERACTION_MS || ackMs >= SLOW_ACK_MS) {
-        report({ type: "interaction_late", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, ageMs, ackMs, status: response.status });
+      if (ageMs >= LATE_INTERACTION_MS || ackMs >= SLOW_ACK_MS || target.lookupMs !== undefined) {
+        report({ type: "interaction_late", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, ageMs, ackMs, status: response.status, ...(target.lookupMs !== undefined ? { lookupMs: target.lookupMs } : {}) });
       }
       // A form opens without running the bot, so it leaves no event: this line is the only trace that it was sent.
       if (seen.form) report({ type: "interaction_form", app: target.applicationId, interaction: interaction.id, interactionType: interaction.type, form: seen.form, ageMs, ackMs });
@@ -199,7 +237,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
       return { ok: false, message: "Something went wrong. Try again in a moment." };
     });
     let timer: NodeJS.Timeout | undefined;
-    const outcome = await Promise.race([routing, new Promise<null>((resolve) => (timer = setTimeout(resolve, budget, null)))]);
+    const outcome = await Promise.race([routing, new Promise<null>((resolve) => (timer = setTimeout(resolve, target.budgetMs ?? budget, null)))]);
     clearTimeout(timer);
     if (outcome === null) {
       void routing.then((routed) => late(target.applicationId, interaction, routed));
