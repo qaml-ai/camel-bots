@@ -56,8 +56,11 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
     camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
   const { db, directory, dispatcher, versions } = node;
-  // The shared gateway's handler and the inbox, as the node wires them.
-  const inbox = new Inbox({ db, node: node.node, session: () => "test-session", dispatch: event => dispatcher.dispatch(event) });
+  // The shared gateway's handler and the inbox, as the node wires them, under the node's live heartbeat session: rows
+  // under a session no heartbeat names are a dead node's, which the node's own inbox sweep takes and runs again, racing
+  // these (the "legacy ran nothing" flake).
+  const { rows: [{ session }] } = await db.query<{ session: string }>("select session from nodes where node = $1", [node.node]);
+  const inbox = new Inbox({ db, node: node.node, session: () => session, dispatch: event => dispatcher.dispatch(event) });
   const handle = gatewayHandler({ directory, dispatch: () => { throw new Error("the inbox takes them"); }, inbox: (key, events) => inbox.submit(`shared:${key}`, events) });
   await handle("READY", { user: { id: APP_USER } });
 
