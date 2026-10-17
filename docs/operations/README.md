@@ -88,6 +88,13 @@ times in a day (triage-agent.md, "AWS alarms").
   (src/ops/smoke.ts). `infra/ecs-deploy.sh` waits for it at `/healthz/smoke` and fails when it failed; the watcher's
   `smoke` finding (critical) alerts, with camelRun's words, as does `agent_turns` when turns fail across bots. Healthy
   targets alone don't show bots' AI works: on 2026-10-15 every agent turn failed while /healthz was green.
+- **The deploy check.** Once every old task has stopped, `infra/ecs-deploy.sh` asks `/healthz/deploy?since=<rollout
+  start>` (src/ops/deploy-check.ts) how the gateway messages since the rollout fared. It measures how late each one
+  reached the inbox after Discord sent it (from the time in its id), and whether each ran. A message given up on, or
+  not run 3 minutes on, fails the deploy ("lost"). One received more than 15 s late is a warning ("late"). The
+  rollout can't be undone by then: this tells, and the logs to read are in its message.
+  `tests/rolling-deploy.test.ts` shows the same in CI: a rolling deploy of two gateway nodes and a node, under a steady
+  stream of messages, loses none, runs each once and delays none past 5 s.
 - **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,
   `inbox`.
 - **Roll back**: revert the commit on main, which deploys like any other. To go back faster, an operator runs

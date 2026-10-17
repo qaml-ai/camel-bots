@@ -39,6 +39,8 @@ if [[ $# -eq 0 ]]; then
 fi
 
 declare -A revision
+# When the rollout starts, for the deploy check at the end.
+rolled_ms=$(($(date +%s) * 1000))
 for service in "${SERVICES[@]}"; do
   echo "==> Registering a $service revision with $image"
   current=$(aws ecs describe-task-definition --task-definition "$service" --include TAGS --output json)
@@ -134,4 +136,25 @@ if [[ -z "${superseded:-}" && "$tag" != *-dirty-* ]]; then
     ((SECONDS < smoke_deadline)) || { echo "smoke: no result after 10 minutes ($state): see the logs for smoke_ok/smoke_failed" >&2; exit 1; }
     sleep 10
   done
+fi
+
+# The deploy check (src/ops/deploy-check.ts): once every old task has drained and stopped, how the gateway messages
+# since the rollout started fared. Lost (given up on, or never run) fails the deploy; late (received more than 15 s after
+# Discord sent it) is a warning. The old tasks are gone either way: this tells, it can't roll back.
+if [[ -z "${superseded:-}" ]]; then
+  check_deadline=$((SECONDS + 600))
+  for service in "${SERVICES[@]}"; do
+    until [[ "$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --query 'length(services[0].deployments)' --output text)" == 1 ]]; do
+      ((SECONDS < check_deadline)) || { echo "deploy check: $service's old tasks still running after 10 minutes; not checked" >&2; exit 1; }
+      sleep 5
+    done
+  done
+  report=$(curl -sS -m 30 "https://${HOSTNAMES[0]}/healthz/deploy?since=$rolled_ms" || echo '{"state":"unreachable"}')
+  echo "deploy check: $report"
+  case "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("state","unreachable"))' "$report" 2>/dev/null || echo unreachable)" in
+    ok|none) ;;
+    late) echo "::warning::deploy check: gateway messages arrived late during the rollout ($report). Logs: gateway_given, gateway_taken, app_gateway_resumed." ;;
+    lost) echo "deploy check FAILED: gateway messages were lost during the rollout ($report). Logs: event_dropped, event_not_run, gateway_lost." >&2; exit 1 ;;
+    *) echo "::warning::deploy check: no answer from /healthz/deploy" ;;
+  esac
 fi
