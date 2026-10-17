@@ -66,6 +66,8 @@ From infra/terraform/alarms.tf. Each one notifies both when it fires and when it
 | `camel-bots-database-cpu` | Postgres above 80% CPU for 15 minutes |
 | `camel-bots-database-cpu-credits` | the burstable instance's CPU credits under 30 (it will be held to its baseline) |
 | `camel-bots-database-storage` | under 5 GB free (storage autoscales to 200 GB) |
+| `camel-bots-database-memory` | under 256 MB of freeable memory for 15 minutes (it is about to swap: move to a larger class) |
+| `camel-bots-database-swap` | over 256 MB of swap in use for 15 minutes (the working set no longer fits) |
 
 camel-triage also reads alarms whose names start with `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and
 `camelai-agent-runtime-`, as in production). It files an issue for one still in ALARM, or for one that fired 3
