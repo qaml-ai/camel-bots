@@ -165,6 +165,16 @@ and its own app (its commands move with it; every sync is tried, servers the sha
 Discord refuses one the move stands, and moving it there again syncs them); under its own app it never collides with
 the shared app's bots.
 
+The app's own install link (the portal's "Discord Provided Link" under Installation, the Add App button on its
+profile) adds its bot too: a new app's guild install has only `applications.commands`, which offers "Create commands"
+and no bot, so camel sets the guild install's settings (PATCH /applications/@me `integration_types_config["0"]`) to
+`bot applications.commands` and its bot's permissions (`botPermissions`, the basic ones while it runs none) as the app
+connects, gets a new token, or its bot is moved onto it or released (`DiscordApps.syncInstallLink`). It only adds:
+scopes and permissions the owner added stay, the user install is sent back as Discord gave it, and a Custom URL install
+link is the owner's and stays (logged `app_install_link_custom`). A failure is logged (`app_install_link_failed`) and
+changes nothing else; the next release tries again. `scripts/apps-install-link.ts [--apply]` did it for the apps
+connected before (2026-10-17).
+
 A bot has one name, its handle, unique among its owner's bots (`src/api/names.ts`, enforced in `Bots`; existing
 duplicates stay). On the shared app the owner picks it (409 `name_taken` when another of their bots has it). Under its
 own app it is made from the app's name ("Dicey Bot" is `dicey-bot`, numbered `dicey-bot-2` when taken) and follows it:

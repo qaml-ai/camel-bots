@@ -850,6 +850,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(connected.body.botId, null);
   const invite = new URL(connected.body.installUrl);
   assert.deepEqual([invite.searchParams.get("client_id"), invite.searchParams.get("scope"), invite.searchParams.get("integration_type")], [own.id, "bot applications.commands", "0"]);
+  // The app's own install link (the portal's, its Add App button) adds the bot too, not only its commands; its user
+  // install stays as it was.
+  assert.deepEqual(own.installConfig, {
+    "0": { oauth2_install_params: { scopes: ["applications.commands", "bot"], permissions: invite.searchParams.get("permissions") } },
+    "1": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } },
+  });
   assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((entry: { id: string }) => entry.id), [own.id]);
   assert.deepEqual((await call(bo, "GET", "/api/apps")).body, []);
   assert.equal((await call(bo, "GET", `/api/apps/${own.id}`)).status, 404);
