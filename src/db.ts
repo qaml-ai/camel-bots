@@ -56,6 +56,22 @@ export function connectionLost(error: unknown): boolean {
   return LOST_MESSAGES.test(error.message);
 }
 
+/**
+ * `work`, asked again when the database connection failed (`connectionLost`): up to `delaysMs.length` more times,
+ * each after its delay, from half to all of it (jittered, so nodes don't come back in step). Only for work that is
+ * safe to do twice: reads, and writes that set what they set again.
+ */
+export async function retrying<T>(work: () => Promise<T>, delaysMs: readonly number[] = [200, 800]): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= delaysMs.length || !connectionLost(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]! * (0.5 + Math.random() / 2)));
+    }
+  }
+}
+
 /** `work` on a client of its own, returned to the pool after; one whose connection failed is closed instead. */
 export async function withClient<T>(db: Db, work: (sql: Sql) => Promise<T>): Promise<T> {
   const client = await db.connect();
