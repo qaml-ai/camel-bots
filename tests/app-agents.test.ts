@@ -29,7 +29,7 @@ const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BOT = "support";
 const PUBLIC_URL = "https://bots.example.test";
 
-async function setup(options: { botModel?: string; voice?: boolean } = {}) {
+async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?: number } = {}) {
   const rest = await new FakeRest().start();
   rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
   const camelRun = await fakeAgentRuntime();
@@ -43,7 +43,7 @@ async function setup(options: { botModel?: string; voice?: boolean } = {}) {
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, ...(botModel ? { botModel } : {}) },
       web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-      turnsTickMs: 100, ...(options.voice ? { voice: { webhookSecret: `whsec_${Buffer.from("secret").toString("base64")}` } } : {}),
+      turnsTickMs: options.turnsTickMs ?? 100, ...(options.voice ? { voice: { webhookSecret: `whsec_${Buffer.from("secret").toString("base64")}` } } : {}),
     });
     nodes.push(node);
     return node;
@@ -802,7 +802,8 @@ test("a turn whose agent is deleted under it ends failed (agent_gone) and is del
 });
 
 test("a turn still running long past the longest time limit ends failed (overdue), freeing its place", { skip, timeout: 120_000 }, async () => {
-  const env = await setup();
+  // Ticks by hand (none of its own for an hour), so where a tick falls against the row's changes is the test's.
+  const env = await setup({ turnsTickMs: 3_600_000 });
   after(env.cleanup);
   const { camelRun, rest, a } = env;
   const gate = new Promise<void>(() => {});
@@ -813,10 +814,11 @@ test("a turn still running long past the longest time limit ends failed (overdue
   try {
     await a.dispatcher.dispatch(env.message("status?"));
     await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
-    // Started 41 minutes ago, and taken over by this node again (as after a restart): camelRun never ends it.
-    // Its own watch stops (the turn is node-gone's), and the same tick may take it straight back, while that watch is
-    // still finishing: it is followed once that has (Turns.follow), not left leased and unwatched.
+    // Started 41 minutes ago, and taken over by this node again (as after a restart): camelRun never ends it. One tick
+    // stops its own watch (the turn is node-gone's) and takes it straight back while that watch is still finishing; the
+    // fresh row is followed once it has (Turns.follow), not left leased and unwatched, nor watched from the stale row.
     await a.db.query("update bot_agent_turns set created_at = now() - interval '41 minutes', lease_node = 'node-gone', lease_until = now() - interval '1 second' where state = 'running'");
+    await a.turns.tick();
     const [row] = await env.delivered(1);
     assert.equal(row.outcome.phase, "error");
     assert.deepEqual(row.outcome.error, { code: "failed", message: "The agent took too long to answer" });
