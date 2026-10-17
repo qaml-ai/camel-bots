@@ -12,14 +12,15 @@ concurrency:
 jobs:
   test:
     # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
-    # The node tests are split across two runners (TEST_SHARD, package.json), each with its own Postgres.
+    # The node tests are split across three runners (TEST_SHARD, package.json), each with its own Postgres; the first
+    # also runs the root typecheck.
     needs: v8-exec
     timeout-minutes: 20
     # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
-      matrix: { shard: [1, 2] }
+      matrix: { shard: [1, 2, 3] }
     services:
       postgres:
         # Hosted runners are exempt from Docker Hub pull limits; ECR Public can throttle them.
@@ -28,7 +29,7 @@ jobs:
         ports: ["127.0.0.1::5432"]
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
-      TEST_SHARD: ${{ matrix.shard }}/2
+      TEST_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -45,7 +46,8 @@ jobs:
             sudo apt-get install -yq libsqlite3-dev
           fi
       - run: npm ci
-      - run: npm run typecheck
+      - if: matrix.shard == 1
+        run: npm run typecheck
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
