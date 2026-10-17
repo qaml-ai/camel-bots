@@ -271,8 +271,10 @@ The nodes service then scales on CPU (autoscaling.tf): it keeps about `node_cpu_
 `node_count` tasks and `node_max_count` (10). An apply sets it back to `node_count`, and it scales out again from there.
 The gateway service doesn't scale: it stays at `gateway_count`, each task `gateway_task_cpu` / `gateway_task_memory`
 (2 vCPU / 4 GB), larger than a node (`task_cpu` / `task_memory`, 1 vCPU / 2 GB), so one can hold every shard and own
-app's connection while the other is replaced. Each task's share of the shared app's REST limit (50 a second) is split
-over every live task of both services (#320), so adding tasks never sends more than Discord allows.
+app's connection while the other is replaced. The shared app's REST limit (50 a second) is shared by what each task
+sends (#337): every task publishes its rate every 5 s and may use what the others leave, less a fifth, never less than
+an even split among the tasks sending. Tasks sending nothing (quiet gateway tasks) take none, so adding tasks doesn't
+starve the busy ones, and the total stays under what Discord allows.
 
 **Deploys.** Both services roll at once, start-before-stop. For each: the new tasks start (~30 s, the image pull),
 pass two health checks 5 s apart, then the old ones are deregistered (5 s), drain (0.4-12 s measured) and stop
