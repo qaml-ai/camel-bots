@@ -66,12 +66,14 @@ test("syncing an app's commands overwrites them only when they differ", async ()
   const app = fakes.add();
   const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
   const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: null });
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: null, drift: { missing: ["roll", "feedback"], extra: [], changed: [] } });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
   const ids = app.commands.map(c => c.id);
   assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false, entryPoint: null });
   assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
-  await syncAppCommands(appRest, app.id, profile, { commands: [manifest.commands[0]!, { name: "hello", description: "Hi" }] });
+  // A release's new command, and one it dropped: what the overwrite put right is said, by name.
+  const release = await syncAppCommands(appRest, app.id, profile, { commands: [{ ...manifest.commands[0]!, description: "Roll again" }, { name: "hello", description: "Hi" }] });
+  assert.deepEqual(release.drift, { missing: ["hello"], extra: ["feedback"], changed: ["roll"] });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "hello"]);
   assert.equal(app.commands[0].id, ids[0], "a command that stays keeps its id");
   await syncAppCommands(appRest, app.id, profile, null);
@@ -98,7 +100,7 @@ test("commands Discord keeps in another shape than sent are overwritten once, no
   console.log = (line: string) => { logged.push(line); };
   try {
     const photo = { commands: [{ name: "photo", description: "Post a photo", options: [{ name: "file", description: "The photo", type: "attachment" as const, fileTypes: ["image"] }] }] };
-    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: true, entryPoint: null });
+    assert.equal((await syncAppCommands(appRest, app.id, profile, photo, settled)).changed, true);
     assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: false, entryPoint: null });
     assert.deepEqual(await syncAppCommands(appRest, app.id, profile, photo, settled), { changed: false, entryPoint: null });
     assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
@@ -119,18 +121,18 @@ test("commands Discord keeps in another shape than sent are overwritten once, no
   }
 });
 
-test("Discord dropping emoji variation selectors and answering file types in any order isn't a change", async () => {
+test("Discord dropping invisible characters and answering file types in any order isn't a change", async () => {
   const app = fakes.add();
   const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
   const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
-  // As Discord does: "🖍️" kept as "🖍", and an attachment's file types in another order at every answer.
+  // As Discord does: "🖍️" kept as "🖍", "🐈‍⬛" as "🐈⬛", and an attachment's file types in another order at every answer.
   const handler = rest.handler;
   let turn = 0;
   rest.handler = async req => {
     const answer = await handler(req);
     if (req.path !== `/applications/${app.id}/commands`) return answer;
     for (const command of app.commands) {
-      command.description = command.description.replaceAll("\uFE0F", "");
+      command.description = command.description.replace(/[\uFE0F\u200D]/g, "");
       for (const option of command.options ?? []) {
         for (const choice of option.choices ?? []) choice.name = choice.name.replaceAll("\uFE0F", "");
         if (option.file_types) option.file_types = [...option.file_types.slice(++turn % option.file_types.length), ...option.file_types.slice(0, turn % option.file_types.length)];
@@ -140,10 +142,10 @@ test("Discord dropping emoji variation selectors and answering file types in any
   };
   try {
     const manifest = { commands: [
-      { name: "draw", description: "🖍️ Draw", options: [{ name: "style", description: "Look", type: "string" as const, choices: [{ name: "🖥️ Screen", value: "screen" }] }] },
+      { name: "draw", description: "🖍️ Draw a 🐈‍⬛", options: [{ name: "style", description: "Look", type: "string" as const, choices: [{ name: "🖥️ Screen", value: "screen" }] }] },
       { name: "load", description: "Load a schematic", options: [{ name: "file", description: "The file", type: "attachment" as const, fileTypes: [".lite", ".litematic", ".schematic"] }] },
     ] };
-    assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest, new Map()), { changed: true, entryPoint: null });
+    assert.equal((await syncAppCommands(appRest, app.id, profile, manifest, new Map())).changed, true);
     for (let check = 0; check < 3; check++) assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest, new Map()), { changed: false, entryPoint: null });
     assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
   } finally {
@@ -264,7 +266,7 @@ test("an app's Activity entry point is kept, as Discord gave it, in every overwr
   const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
   const entry = entryPoint(app);
   app.commands = [structuredClone(entry)];
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: "launch" });
+  assert.deepEqual((({ changed, entryPoint }) => ({ changed, entryPoint }))(await syncAppCommands(appRest, app.id, profile, manifest)), { changed: true, entryPoint: "launch" });
   const [put] = rest.find("PUT", `/applications/${app.id}/commands`);
   assert.deepEqual(put!.body.map((c: any) => c.name), ["roll", "feedback", "launch"]);
   assert.deepEqual(put!.body[2], entry, "the entry point goes back unchanged");

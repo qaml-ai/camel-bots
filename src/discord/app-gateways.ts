@@ -489,8 +489,10 @@ export class AppGateways {
       const bot = await directory.appBot(connection.app);
       if (bot) {
         try {
-          const { changed, entryPoint } = await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id));
-          if (changed) log("app_commands_restored", { ...fields, bot: bot.id });
+          const { changed, entryPoint, drift } = await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id));
+          // What Discord had instead, by command name: a release's commands missing, or others (the owner's own code
+          // registering its old ones with the same token, say) in their place.
+          if (changed) log("app_commands_restored", { ...fields, bot: bot.id, ...drift });
           await apps.setEntryPoint(connection.app, entryPoint);
         } catch (error) {
           if (error instanceof DiscordTimeoutError) throw error;

@@ -385,7 +385,7 @@ export interface AppCommandDef extends CommandDef {
  * matching: without it every check (each app's, every 5 minutes) sent the overwrite again, and each one gave the
  * commands a new version, which Discord's apps answer with "This command is outdated" until they reload.
  */
-export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null, settled: Map<Snowflake, SettledCommands> = SETTLED): Promise<{ changed: boolean; entryPoint: string | null }> {
+export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null, settled: Map<Snowflake, SettledCommands> = SETTLED): Promise<{ changed: boolean; entryPoint: string | null; drift?: CommandsDrift }> {
   const desired = manifest ? appCommands(profile, manifest) : [];
   const path = `/applications/${applicationId}/commands`;
   const all = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
@@ -400,6 +400,7 @@ export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflak
   }
   const before = settled.get(applicationId);
   if (before && before.sent === want && before.kept === have) return { changed: false, entryPoint };
+  const drift = commandsDrift(desired, existing);
   const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: [...desired, ...kept] });
   const stored = Array.isArray(answer) ? answer.filter((command) => command.type !== CommandType.PRIMARY_ENTRY_POINT) : null;
   const storedKey = stored && commandsKey(stored);
@@ -413,7 +414,28 @@ export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflak
       sent: [...sent].find((def) => !got.has(def))?.slice(0, 1000) ?? null, kept: [...got].find((def) => !sent.has(def))?.slice(0, 1000) ?? null,
     }));
   } else settled.delete(applicationId);
-  return { changed: true, entryPoint };
+  return { changed: true, entryPoint, drift };
+}
+
+/** How an app's commands on Discord differed from its bot's, by name: what an overwrite put right. */
+export interface CommandsDrift {
+  /** The bot's commands Discord didn't have. */
+  missing: string[];
+  /** Commands Discord had that the bot doesn't (someone else's, or an older release's). */
+  extra: string[];
+  /** Commands both had, in another shape. */
+  changed: string[];
+}
+
+function commandsDrift(desired: AppCommandDef[], existing: RawApplicationCommand[]): CommandsDrift {
+  const key = (def: { name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }) => commandsKey([def]);
+  const want = new Map(desired.map((def) => [def.name, key(def)]));
+  const have = new Map(existing.map((def) => [def.name, key(def)]));
+  return {
+    missing: [...want.keys()].filter((name) => !have.has(name)),
+    extra: [...have.keys()].filter((name) => !want.has(name)),
+    changed: [...want].filter(([name, def]) => have.has(name) && have.get(name) !== def).map(([name]) => name),
+  };
 }
 
 /** An overwrite whose commands Discord kept in another shape (`syncAppCommands`): the keys of what was sent and what it kept. */
@@ -493,15 +515,16 @@ export function readTopLevel(name: string | undefined, options: Array<{ name: st
 }
 
 /**
- * Text as Discord keeps it: without emoji variation selectors (U+FE0F), which it drops from names and descriptions
- * ("🖍️" comes back "🖍").
+ * Text as Discord keeps it: without the invisible characters it drops from descriptions and choices, emoji variation
+ * selectors ("🖍️" comes back "🖍") and zero-width joiners ("🐈‍⬛" comes back "🐈⬛"), and the other zero-width ones.
  */
-const unvaried = <T,>(text: T): T => (typeof text === "string" ? text.replaceAll("\uFE0F", "") as T : text);
+const INVISIBLE = /[\u200B-\u200D\u2060\uFE00-\uFE0F]/g;
+const unvaried = <T,>(text: T): T => (typeof text === "string" ? text.replace(INVISIBLE, "") as T : text);
 
 /**
  * The fields that matter for a diff, in a stable shape, so Discord's defaults, extra fields and rewrites don't look
- * like changes: emoji variation selectors dropped, and an attachment's file types as a set (Discord answers them in an
- * order of its own, not the same each time). Without these, an app's commands were overwritten at every check.
+ * like changes: invisible characters dropped (`unvaried`), and an attachment's file types as a set (Discord answers
+ * them in an order of its own, not the same each time). Without these, an app's commands were overwritten at every check.
  */
 export function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[]; default_member_permissions?: string | null }): string {
   const options = (os: RawCommandOptionDef[] | undefined): unknown =>
