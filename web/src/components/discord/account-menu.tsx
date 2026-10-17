@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, LogOut, Mail } from "lucide-react";
+import { ChartColumn, LifeBuoy, LogOut, Mail } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
 import { useUpdateMe } from "@/api/queries";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { UserAvatar, useSignOut } from "@/components/user-menu";
+import { CAMELAI_INVITE } from "@/lib/help";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 
 // "Your email": its code loads when it first opens.
@@ -17,7 +18,7 @@ const initial = "text-[0.42em] font-bold text-white";
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, your email ("Your
  * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), the
- * team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the avatar up.
+ * camelAI Discord (a new tab), the team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
   const signOut = useSignOut();
@@ -69,6 +70,12 @@ export function AccountMenu({ me }: { me: Me }) {
             </span>
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+          <DropdownMenuItem asChild className="gap-2.5">
+            <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer">
+              <LifeBuoy />
+              Get help in our Discord
+            </a>
+          </DropdownMenuItem>
           {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
           {me.ops ? (
             <DropdownMenuItem asChild className="gap-2.5">

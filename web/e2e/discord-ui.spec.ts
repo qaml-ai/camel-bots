@@ -21,8 +21,8 @@ test("dark only, with Discord's colours, even over a choice from the old UI", as
     expect(await look(page)).toEqual({ classes: ["dark", "discord"], background: "rgb(0, 0, 0)" });
   }
   await page.getByRole("button", { name: "Rowan: your account" }).click();
-  // No theme or UI choice: the email, and Sign out.
-  await expect(page.getByRole("menuitem")).toHaveText(["Email · rowan@example.com", "Sign out"]);
+  // No theme or UI choice: the email, our Discord, and Sign out.
+  await expect(page.getByRole("menuitem")).toHaveText(["Email · rowan@example.com", "Get help in our Discord", "Sign out"]);
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /mochi/ }).first().click();
   await expect(page).toHaveURL(/\/bots\/bot_mochi/);

@@ -88,7 +88,11 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   const menu = page.getByRole("menu");
   await expect(menu).toContainText("Rowan");
   await expect(menu).toContainText("Signed in with Discord");
-  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Email · rowan@example.com", "Sign out"]);
+  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Email · rowan@example.com", "Get help in our Discord", "Sign out"]);
+  // The camelAI Discord, in a new tab.
+  const discord = menu.getByRole("menuitem", { name: "Get help in our Discord" });
+  await expect(discord).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
+  await expect(discord).toHaveAttribute("target", "_blank");
   // Offline notices: on, and turned off and on again right here (the menu stays open).
   const notices = menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot has a problem/ });
   await expect(notices).toContainText("A DM from camelBot, and an email to rowan@example.com");
@@ -104,16 +108,19 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  // Opened by keyboard, its first item has the focus (the email); Sign out is two down. Each move lands a moment
+  // Opened by keyboard, its first item has the focus (the email); Sign out is three down. Each move lands a moment
   // after its key (Radix moves the focus in a timeout), so each is waited for.
   await expect(menu.getByRole("menuitem", { name: "Email · rowan@example.com" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(notices).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Get help in our Discord" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
   await expect(page.getByText("You're signed out.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "camelAI Discord" })).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
   await expect(rail(page)).toHaveCount(0);
   const signIn = page.getByRole("button", { name: "Sign in with Discord" });
   await expect(signIn).toBeFocused();
@@ -134,6 +141,7 @@ test("the shell doesn't remount the page as it appears: a notice from the addres
 test("signing in comes back to the page it started from", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/new?mock=new&fast");
   await expect(page.getByText("You're signed out.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "camelAI Discord" })).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
   await expect(page).toHaveURL(/\/new(\?|$)/);
   await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();
