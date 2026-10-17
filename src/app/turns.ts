@@ -237,7 +237,14 @@ export class Turns {
   }
 
   private follow(row: TurnRow) {
-    if (this.stopped || this.watching.has(row.id)) return;
+    if (this.stopped) return;
+    const current = this.watching.get(row.id);
+    if (current) {
+      // Its old watch was told to stop (another node held the turn meanwhile) but hasn't finished: follow it once that
+      // has, rather than hold its lease for nothing until the lease runs out.
+      if (current.controller.signal.aborted) void current.done.then(() => this.follow(row));
+      return;
+    }
     const controller = new AbortController();
     const done = this.run(row, controller.signal)
       .catch(error => { if (!controller.signal.aborted) console.error(JSON.stringify({ type: "turn_watch_failed", bot: row.bot, turn: row.id, error: (error as Error).message })); })
