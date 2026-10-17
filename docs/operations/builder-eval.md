@@ -71,7 +71,7 @@ reported as going off by itself or preview clock.
 
 | Setting | Values | What it changes |
 |---|---|---|
-| `MODEL` (required) | a camelRun model id: `anthropic/claude-sonnet-5-5`, `openrouter/deepseek/deepseek-v4.1-flash-1017`, `openrouter/deepseek/deepseek-v4.1-flash`, `openrouter/z-ai/glm-5.3-flash` | camel-builder's model (production's `BUILDER_MODEL`) |
+| `MODEL` (required) | a camelRun model id: `anthropic/claude-sonnet-5-5`, `openrouter/deepseek/deepseek-v4.1-flash`, `openrouter/z-ai/glm-5.3-flash` | camel-builder's model (production's `BUILDER_MODEL`) |
 | `BUILDER_THINKING` | `off` … `max` | its thinking level, as in production |
 | `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
 | `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
@@ -183,12 +183,6 @@ DeepSeek V4.1 Flash, `high`, `BUILDER_DAILY_USD=0.5`, all 21 tasks once with `BU
 - **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code, so no apply is needed. `BUILDER_WEB=off` in `var.app_env` turns it off: a new definition revision, applied to live builders at once.
 - **Bots: `BOT_MODEL` DeepSeek V4.1 Flash, `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`** (PR #185, live 2026-10-14).
   Bots' `ctx.ai` runs with no reasoning, on purpose: latency, and the 30 s event limit.
-- **Both: DeepSeek V4.1 Flash 1017** (`openrouter/deepseek/deepseek-v4.1-flash-1017`, 2026-10-17). OpenRouter's
-  2026-10-17 snapshot of V4.1 Flash, at the same list price; OpenRouter's unversioned `deepseek/deepseek-v4.1-flash`
-  stays on the 2026-09-10 release, so the id names the snapshot. `BOT_MODEL` and `BUILDER_MODEL` move together, the
-  fallback stays `azure/gpt-6-luna` and `BUILDER_THINKING` stays `high`. camelRun must list the id first (its catalog
-  entry, qaml-ai/run): a camelRun that doesn't know it refuses every bot's AI run and builder turn on it. Not
-  run through this eval before the switch: run the quick set on it once camelRun lists it.
 - **GLM 5.3 Flash: rejected.** 6 of 18 builds looped on `create_bot`. PR #190 made that mistake's error say the fix.
   A breaker for repeated identical calls belongs in camelRun (a follow-up).
 - **#190 (`mentionsBot` guidance, `create_bot`'s error): verified.** In the third eval every chat bot checked

@@ -155,9 +155,9 @@ variable "app_env" {
   default = {
     CAMELRUN_URL       = "https://run.camelai.com"
     AI_DAILY_USD       = "1"
-    BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
-    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     SMOKE_BOT          = "b994232c8b6635fdf"
