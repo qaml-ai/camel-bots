@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import { transaction } from "../db.ts";
 import { LostClaim } from "./errors.ts";
 import type { Claim } from "./ownership.ts";
 
@@ -76,20 +77,14 @@ export interface LogRow { seq: number; epoch: number; record: Buffer; hash: Buff
 
 /** A bot's latest snapshot and every log record after it, read in one snapshot of the database. */
 export async function readLog(db: pg.Pool, bot: string): Promise<{ snapshot?: Snapshot; rows: LogRow[] }> {
-  const client = await db.connect();
-  try {
-    await client.query("begin isolation level repeatable read read only");
+  return transaction(db, async client => {
     const { rows: [snapshot] } = await client.query("select seq, key, sha256, hash, bytes from bot_snapshots where bot = $1", [bot]);
     const { rows } = await client.query("select seq, epoch, changeset, hash from bot_log where bot = $1 and seq > $2 order by seq", [bot, snapshot?.seq ?? 0]);
-    await client.query("commit");
     return {
       snapshot: snapshot && { seq: Number(snapshot.seq), key: snapshot.key, sha256: snapshot.sha256, hash: snapshot.hash, bytes: Number(snapshot.bytes) },
       rows: rows.map(row => ({ seq: Number(row.seq), epoch: Number(row.epoch), record: row.changeset, hash: row.hash })),
     };
-  } catch (error) {
-    await client.query("rollback").catch(() => {});
-    throw error;
-  } finally { client.release(); }
+  }, "begin isolation level repeatable read read only");
 }
 
 /**
@@ -97,19 +92,13 @@ export async function readLog(db: pg.Pool, bot: string): Promise<{ snapshot?: Sn
  * that first locks the claim's ownership row (LostClaim once it is not current). Its snapshot objects are the caller's.
  */
 export async function destroyLog(db: pg.Pool, claim: Claim) {
-  const client = await db.connect();
-  try {
-    await client.query("begin");
+  await transaction(db, async client => {
     const { rowCount } = await client.query("select 1 from bot_owners where bot = $1 and session = $2 and epoch = $3 for update", [claim.bot, claim.session, claim.epoch]);
     if (!rowCount) throw new LostClaim(claim.bot);
     await client.query("delete from bot_log where bot = $1", [claim.bot]);
     await client.query("delete from bot_snapshots where bot = $1", [claim.bot]);
     await client.query("delete from bot_owners where bot = $1", [claim.bot]);
-    await client.query("commit");
-  } catch (error) {
-    await client.query("rollback").catch(() => {});
-    throw error;
-  } finally { client.release(); }
+  });
 }
 
 /**
@@ -118,22 +107,17 @@ export async function destroyLog(db: pg.Pool, claim: Claim) {
  * object storage. Says whether it was recorded (not when one as recent already was).
  */
 export async function recordSnapshot(db: pg.Pool, claim: Claim, snapshot: Snapshot): Promise<{ recorded: boolean }> {
-  const client = await db.connect();
-  try {
-    await client.query("begin");
+  return transaction(db, async client => {
     const { rowCount } = await client.query("select 1 from bot_owners where bot = $1 and session = $2 and epoch = $3 for share", [claim.bot, claim.session, claim.epoch]);
     if (!rowCount) throw new LostClaim(claim.bot);
     const { rows: [previous] } = await client.query("select seq from bot_snapshots where bot = $1 for update", [claim.bot]);
-    if (previous && Number(previous.seq) >= snapshot.seq) { await client.query("rollback"); return { recorded: false }; }
+    // Nothing written: committing only lets go of the locks.
+    if (previous && Number(previous.seq) >= snapshot.seq) return { recorded: false };
     await client.query(`
       insert into bot_snapshots (bot, seq, key, sha256, hash, bytes) values ($1, $2, $3, $4, $5, $6)
       on conflict (bot) do update set seq = excluded.seq, key = excluded.key, sha256 = excluded.sha256, hash = excluded.hash,
         bytes = excluded.bytes, created_at = now()`, [claim.bot, snapshot.seq, snapshot.key, snapshot.sha256, snapshot.hash, snapshot.bytes]);
     await client.query("delete from bot_log where bot = $1 and seq <= $2", [claim.bot, snapshot.seq]);
-    await client.query("commit");
     return { recorded: true };
-  } catch (error) {
-    await client.query("rollback").catch(() => {});
-    throw error;
-  } finally { client.release(); }
+  });
 }
