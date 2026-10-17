@@ -2,7 +2,11 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20 }: { maxBodyBytes?: number | ((url: string) => number) } = {}) {
+/**
+ * `closing`: while it says so (a draining node), every response says `Connection: close`, so the load balancer opens no
+ * more requests on that socket, and the node closes it once the response is written rather than resetting it later.
+ */
+export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20, closing }: { maxBodyBytes?: number | ((url: string) => number); closing?: () => boolean } = {}) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const chunks: Buffer[] = [];
@@ -31,7 +35,7 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
         signal: closed.signal,
       });
       const response = await handler(request);
-      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...(closing?.() ? { connection: "close" } : {}) });
       if (!response.body) return void res.end();
       // Written as it comes: a stream's parts reach the client at once.
       for await (const chunk of response.body) {

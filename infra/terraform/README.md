@@ -277,7 +277,7 @@ an even split among the tasks sending. Tasks sending nothing (quiet gateway task
 starve the busy ones, and the total stays under what Discord allows.
 
 **Deploys.** Both services roll at once, start-before-stop. For each: the new tasks start (~30 s, the image pull),
-pass two health checks 5 s apart, then the old ones are deregistered (5 s), drain (0.4-12 s measured) and stop
+pass two health checks 5 s apart, then the old ones are deregistered (until the requests under way end, at most 45 s: previews', camel-builder's and its MCP's long polls), drain (0.4-12 s measured) and stop
 (~25 s for Fargate to tear the task down). The circuit breaker rolls back a revision whose tasks never become healthy.
 
 **Rolling back the gateway to one task:** `infra/apply.sh gateway_shards=all gateway_count=1`, then redeploy the

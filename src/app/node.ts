@@ -640,7 +640,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return response;
   };
   // A test channel's file uploads take up to a file's limit; everything else a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20 }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20, closing: () => !accepting }));
+  // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
+  // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
+  server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
+  server.headersTimeout = HTTP_KEEP_ALIVE_MS + 1_000;
   await new Promise<void>(resolve => server.listen(config.port, config.host ?? "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   // Bound to every interface, peers reach it by the machine's name; set internalUrl where that does not resolve.
@@ -883,7 +887,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }, config.previewAlarmsTickMs ?? 5_000);
   previewAlarms.unref();
 
-  const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+  // A drain: idle sockets closed now, requests under way answered in full (each says Connection: close) for up to
+  // HTTP_DRAIN_MS, then whatever is left cut. A crash cuts at once.
+  const closeServer = (graceMs = HTTP_DRAIN_MS) => new Promise<void>(resolve => {
+    const cut = setTimeout(() => server.closeAllConnections(), graceMs);
+    server.close(() => { clearTimeout(cut); resolve(); });
+    if (graceMs > 0) server.closeIdleConnections();
+    else server.closeAllConnections();
+  });
   const stopTaking = () => {
     creditsSetup?.stop();
     snapshotGc.stop();
@@ -952,7 +963,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ownership.stop();
       reports?.close();
       help?.close();
-      await closeServer();
+      await closeServer(0);
       if (!config.pool) (pool as V8Exec).close();
     },
   };
@@ -970,6 +981,11 @@ export async function shareRestRate(db: pg.Pool, node: string, rate: number, lim
     from nodes n left join app_nodes a using (node) where n.expires_at > now() and n.node <> $1`, [node, rate, limit]);
   return rows.map(row => Number(row.rate) || 0);
 }
+
+/** How long a node's idle keep-alive sockets stay open: past the load balancer's idle timeout (120 s, alb.tf). */
+export const HTTP_KEEP_ALIVE_MS = 125_000;
+/** How long a draining node's server answers the requests under way before cutting them (the drain's last step). */
+export const HTTP_DRAIN_MS = 10_000;
 
 /** Discord's global limit for the shared app's token, a second (shared by every node: globalAllowance). */
 const DISCORD_GLOBAL_PER_SECOND = 50;

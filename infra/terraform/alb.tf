@@ -139,10 +139,13 @@ resource "aws_lb_target_group" "main" {
   protocol    = "HTTP"
   port        = local.app_port
   vpc_id      = aws_vpc.main.id
-  # SIGTERM comes once this ends; then the node drains (finishes events, snapshots and releases its bots). Requests
-  # through the ALB are short (an interaction is answered within 3 s), and the drain still serves what arrives until it
-  # closes its server, so 5 s is enough. Each second here is a second of every deploy.
-  deregistration_delay = 5
+  # SIGTERM comes once this ends; then the node drains (finishes events, snapshots and releases its bots). Long enough
+  # for the longest request through the ALB to finish: previews' long polls (20 s), camel-builder chat's (25 s),
+  # camel-builder MCP's turn waits (40 s). At 5 s (and 15 s before), the ALB cut those under way, an ELB 502 each, on
+  # every deploy (access logs 2026-10-17: preview?wait=1 open 4-19 s). The ALB ends a target's draining as soon as its
+  # requests are done, so a deploy waits this long only behind one; a bot's live log (server-sent events, up to 10
+  # minutes) is cut at the end and its page reconnects.
+  deregistration_delay = 45
 
   health_check {
     # 200 while accepting work; 503 once draining. Every 5 s, so a new task is in service about 10 s after it listens.
