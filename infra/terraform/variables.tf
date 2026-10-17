@@ -94,19 +94,30 @@ variable "image_tag" {
 }
 
 variable "node_count" {
-  description = "Tasks of the nodes service (no gateway shards: interactions, web, internal forwarding, bots). 0 until every secret is filled (README.md, \"Scaling up\"); then 1 or more."
+  description = "Tasks of the nodes service (no gateway shards: interactions, web, internal forwarding, bots), and the least autoscaling keeps. 0 until every secret is filled (README.md, \"Scaling up\"); then 2 or more, so a task lost or replaced leaves one serving."
   type        = number
   default     = 0
 }
 
 variable "gateway_count" {
-  description = "Tasks of the gateway service: a node that also holds every Discord gateway shard (DISCORD_SHARDS=all). 0 or 1: two would both receive, and handle, every gateway event, until shards are leased (PLAN.md)."
+  description = "Tasks of the gateway service: nodes that also hold the Discord gateway connections (the shared app's shards, the own apps'). With gateway_shards = \"leased\", 2 or more split them and take over each other's; with \"all\", 0 or 1."
   type        = number
   default     = 0
 
   validation {
-    condition     = contains([0, 1], var.gateway_count)
-    error_message = "gateway_count is 0 or 1 until gateway shards are leased."
+    condition     = var.gateway_count >= 0 && (var.gateway_shards == "leased" || var.gateway_count <= 1)
+    error_message = "gateway_count is 0 or more; above 1 only with gateway_shards = \"leased\" (two \"all\" tasks would both connect everything)."
+  }
+}
+
+variable "gateway_shards" {
+  description = "The gateway service's DISCORD_SHARDS: \"leased\" (each task runs its share, by lease: docs/operations/gateway-leases.md) or \"all\" (one task runs everything; the rollback)."
+  type        = string
+  default     = "leased"
+
+  validation {
+    condition     = contains(["leased", "all"], var.gateway_shards)
+    error_message = "gateway_shards is \"leased\" or \"all\"."
   }
 }
 
