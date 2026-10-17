@@ -72,9 +72,9 @@ variable "database_password_version" {
 }
 
 variable "database_use_proxy" {
-  description = "The nodes connect to Postgres through RDS Proxy (rds-proxy.tf), not the instance's endpoint. Ships with the next deploy (or a redeploy of the running tag); false goes back to the instance."
+  description = "The nodes connect to Postgres through RDS Proxy (rds-proxy.tf), not the instance's endpoint. Ships with the next deploy (or a redeploy of the running tag); false goes back to the instance. Off until production's prod.tfvars turns it on (README.md, \"Through RDS Proxy, or not\")."
   type        = bool
-  default     = true
+  default     = false
 }
 
 # --- Snapshots bucket (s3.tf) ---

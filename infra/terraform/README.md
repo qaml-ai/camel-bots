@@ -110,7 +110,7 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   attributes to the instance, to `camel-bots/database-master` (JSON) and to `camel-bots/DATABASE_URL`
   (`sslmode=verify-full` against the RDS CA bundle in the image).
 - **RDS Proxy** `camel-bots` (`rds-proxy.tf`) in front of the instance, in the private subnets, TLS required, logging
-  in with `camel-bots/database-master`. With `database_use_proxy = true` (the default) the tasks get `DATABASE_HOST` =
+  in with `camel-bots/database-master`. With `database_use_proxy = true` (false by default; set in prod.tfvars) the tasks get `DATABASE_HOST` =
   the proxy's endpoint, which replaces `DATABASE_URL`'s host, so a failover, reboot or resize is a pause of seconds (a
   statement waits up to 120 s for a database connection) rather than dead connections. The tasks can still reach the
   instance directly (maintenance scripts use `DATABASE_URL` as it is). Its log: `/aws/rds/proxy/camel-bots` (30 days).
@@ -295,14 +295,14 @@ only from the repository's `production` environment (variable `AWS_DEPLOY_ROLE_A
 
 ### Through RDS Proxy, or not
 
-`database_use_proxy` picks where the tasks connect: the proxy (true, the default) or the instance. Like any
+`database_use_proxy` picks where the tasks connect: the proxy (true) or the instance (false, the default). Like any
 environment change it ships with the next deploy. The first time, after the image has the Amazon Trust Services roots
 (Dockerfile):
 
-1. `infra/apply.sh database_use_proxy=false`: creates the proxy, changes nothing the tasks use.
+1. `infra/apply.sh`: creates the proxy, changes nothing the tasks use.
 2. Check it: `aws rds describe-db-proxy-targets --region us-west-2 --db-proxy-name camel-bots` says `AVAILABLE`, and
    from a task (ECS Exec), `node -e` a `select 1` through `DATABASE_URL` with the proxy's host (`tofu output database`).
-3. `infra/apply.sh database_use_proxy=true`, then `infra/ecs-deploy.sh <running tag>`. The nodes log no
+3. `infra/apply.sh database_use_proxy=true` (written to prod.tfvars), then `infra/ecs-deploy.sh <running tag>`. The nodes log no
    `postgres:` errors; the proxy's `DatabaseConnectionsCurrentlySessionPinned` metric stays near 0.
 
 To go back: `infra/apply.sh database_use_proxy=false`, then `infra/ecs-deploy.sh <running tag>`.

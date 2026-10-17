@@ -3,7 +3,7 @@
 # promoted, and sends them to the new primary: the nodes see a pause of seconds instead of dead connections to the old
 # primary's IP (2026-10-17's resize: about 3 minutes of `connect ETIMEDOUT` after AWS reported the failover done).
 #
-# The nodes connect through it when database_use_proxy is true: DATABASE_HOST (ecs.tf) replaces DATABASE_URL's host,
+# The nodes connect through it when database_use_proxy is true (false by default; prod.tfvars turns it on): DATABASE_HOST (ecs.tf) replaces DATABASE_URL's host,
 # and the password and the TLS settings stay the URL's. Setting it false sends the next deploy straight to the
 # instance again; the proxy stays, and so does the tasks' own way to the instance (rds.tf), for maintenance scripts
 # and debugging.
