@@ -26,7 +26,10 @@ export type OpsEventKind =
   // DefinitionLimitError). The watcher's agent_definitions.
   | "agent_definition_limit"
   // The definitions sweep deleted what nothing used (POST /ops/definitions): how many.
-  | "definitions_swept";
+  | "definitions_swept"
+  // camelRun refused a run for the tenant's busy agents at once (429 BUSY_AGENT_LIMIT): where (bot turn, preview, the
+  // builder's DM). The watcher's camelrun_busy_refused.
+  | "busy_agent_limit";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
@@ -50,6 +53,9 @@ export const CREATE_FLOW_STEP_PER_MINUTE = 30;
 /** The kinds with a limit of their own, and each one's count this minute. */
 const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE };
 const kindCount = new Map<OpsEventKind, number>();
+
+/** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
+export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";
 
 export function clip(error: unknown, chars = ERROR_CHARS): string {
   const text = redactTokens(String(error instanceof Error ? error.message : error).replace(/\s+/g, " ").trim());

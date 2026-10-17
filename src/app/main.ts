@@ -144,6 +144,7 @@ const node = await createNode({
     ...(env.OPS_MCP_USERS ? { mcpUsers: opsTeam } : {}),
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
+    ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts,

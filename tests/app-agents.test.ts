@@ -506,6 +506,11 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.match((await failure("x"))!, /the AI service's spending limit has been reached/);
   camelRun.state.refusePrompt = 429;
   assert.match((await failure("x"))!, /The AI service is busy/);
+  // The tenant's busy agents at once: the same words, and recorded for the watcher (camelrun_busy_refused).
+  camelRun.state.refuseCode = "BUSY_AGENT_LIMIT";
+  assert.match((await failure("x"))!, /The AI service is busy/);
+  assert.deepEqual((await a.db.query("select subject, detail from ops_events where kind = 'busy_agent_limit'")).rows.map(row => [row.subject, row.detail.where]), [[BOT, "bot"]]);
+  camelRun.state.refuseCode = "";
   camelRun.state.refusePrompt = 0;
   assert.equal((await env.turnRows()).length, 7);
 
@@ -910,7 +915,7 @@ test("an agent gone from the manifest loses its definition and agents; the defin
   } finally { console.error = errors; }
   assert.equal((await a.versions.released(BOT))!.manifest.agents && Object.keys((await a.versions.released(BOT))!.manifest.agents!).length, 0, "the release did not happen");
   const { rows: events } = await a.db.query("select subject, detail from ops_events where kind = 'agent_definition_limit'");
-  assert.deepEqual(events.map(row => [row.subject, row.detail.name]), [[BOT, "support"]]);
+  assert.deepEqual(events.map(row => [row.subject, row.detail.name, row.detail.limit]), [[BOT, "support", camelRun.state.definitionLimit]]);
   const finding = (await detect(a.db)).find(entry => entry.check === "agent_definitions");
   assert.equal(finding?.key, "agent_definitions:limit");
   assert.equal(CHECK_CLASS[finding!.check], "platform_fault");

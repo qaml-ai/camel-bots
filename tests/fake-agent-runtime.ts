@@ -125,7 +125,10 @@ export async function fakeAgentRuntime() {
       const key = String(req.headers["idempotency-key"]);
       const known = definitions.get(key);
       if (body.model === "nobody/unknown") return send(400, { error: "Unknown model nobody/unknown" });
-      if (!known && state.definitionLimit && definitions.size >= state.definitionLimit) return send(400, { error: `A tenant can have at most ${state.definitionLimit} definitions` });
+      // As camelRun answers since qaml-ai/run#187 (a 400 in the same words before).
+      if (!known && state.definitionLimit && definitions.size >= state.definitionLimit) {
+        return send(409, { error: `A tenant can have at most ${state.definitionLimit} definitions: delete ones no agent uses (GET /v1/definitions?unused=true lists them), or ask for a higher limit`, code: "DEFINITIONS_LIMIT", limit: state.definitionLimit });
+      }
       const changed = !known || JSON.stringify(known.body) !== JSON.stringify(body);
       const definition = { id: known?.id ?? `def_${definitions.size + 1}`, revision: (known?.revision ?? 0) + (changed ? 1 : 0), body, updatedAt: changed ? Date.now() : known!.updatedAt };
       definitions.set(key, definition);
