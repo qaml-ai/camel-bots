@@ -6,7 +6,7 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
-  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
+  createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
@@ -288,16 +288,30 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       },
     }),
   };
-  // Every node sends with the shared app's token, and Discord's 50 a second is the token's: each node takes its share,
-  // by the live nodes counted every 30 s (a node that can't count keeps its last count).
-  let liveNodes = 1;
-  const countNodes = () => void db.query("select count(*)::int as n from nodes where expires_at > now()")
-    .then(({ rows: [row] }) => { liveNodes = Math.max(1, Number(row?.n) || 1); })
-    .catch(error => console.error(JSON.stringify({ type: "count_nodes_failed", error: (error as Error).message })));
-  countNodes();
-  const nodesTimer = setInterval(countNodes, 30_000);
+  // Every node sends with the shared app's token, and Discord's 50 a second is the token's. Every 5 s each node publishes
+  // its own rate (app_nodes.rest_per_second) and reads the other live nodes': it may send what they leave, less some
+  // headroom, and never less than an even split among the nodes sending (globalAllowance). A node that doesn't say (one
+  // from before this, or silent for 15 s) is taken to use an even split of all the live nodes. Until the first read,
+  // half. A node that can't read keeps what it last read.
+  let restPeers: number[] = [Number.POSITIVE_INFINITY];
+  let restSent = 0;
+  let restAt = Date.now();
+  const publishRest = () => {
+    const now = Date.now();
+    const rate = ((rest.globalSent - restSent) * 1000) / Math.max(1, now - restAt);
+    restSent = rest.globalSent;
+    restAt = now;
+    void shareRestRate(db, config.node, rate, DISCORD_GLOBAL_PER_SECOND)
+      .then(peers => { restPeers = peers; })
+      .catch(error => console.error(JSON.stringify({ type: "rest_rates_failed", error: (error as Error).message })));
+  };
+  const rest = new DiscordRest({
+    token: config.discord.token, globalPerSecond: DISCORD_GLOBAL_PER_SECOND, globalAllowance: () => globalAllowance(DISCORD_GLOBAL_PER_SECOND, restPeers),
+    ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}),
+  });
+  publishRest();
+  const nodesTimer = setInterval(publishRest, 5_000);
   nodesTimer.unref?.();
-  const rest = new DiscordRest({ token: config.discord.token, globalShare: () => liveNodes, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
   const apps = config.apps && config.web
@@ -929,6 +943,22 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
   };
 }
+
+/**
+ * Publish this node's rate against the shared app's global REST limit, and read the other live nodes' (a second each).
+ * A node that hasn't published in 15 s (one from before this, or stuck) counts as an even split of `limit` among the
+ * live nodes.
+ */
+export async function shareRestRate(db: pg.Pool, node: string, rate: number, limit: number): Promise<number[]> {
+  const { rows } = await db.query<{ rate: number }>(`
+    with mine as (update app_nodes set rest_per_second = $2, rest_at = now() where node = $1)
+    select case when a.rest_at > now() - interval '15 seconds' then a.rest_per_second else $3::real / (count(*) over () + 1) end as rate
+    from nodes n left join app_nodes a using (node) where n.expires_at > now() and n.node <> $1`, [node, rate, limit]);
+  return rows.map(row => Number(row.rate) || 0);
+}
+
+/** Discord's global limit for the shared app's token, a second (shared by every node: globalAllowance). */
+const DISCORD_GLOBAL_PER_SECOND = 50;
 
 /** The longest wait between tries at configuring end-user credits while camelRun refuses (startCredits). */
 export const CREDITS_RETRY_MAX_MS = 5 * 60_000;

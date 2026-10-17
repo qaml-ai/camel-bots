@@ -33,8 +33,8 @@ Before this, one task held every connection (`DISCORD_SHARDS=all`), and `gateway
   change of Discord's recommended shard count. Every event is still run once, because the inbox's key
   (`event_inbox`) is the dedup.
 
-The nodes service stays `DISCORD_SHARDS=none`. Each task's REST share of the shared app's 50 requests a second already
-counts every live node (#320).
+The nodes service stays `DISCORD_SHARDS=none`. Gateway tasks whose bots send little take little of the shared app's
+REST limit: each node's part follows the rates the nodes publish (src/discord/rest.ts `globalAllowance`).
 
 ## Turning it on
 
