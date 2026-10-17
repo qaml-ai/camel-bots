@@ -251,8 +251,10 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
     }
   }
   if (reads.appReach) {
-    const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'guild_count'");
-    if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
+    const { rows: [last] } = await db.query("select value, updated_at from ops_state where key = 'guild_count'");
+    // A reading from before `verified` was kept says nothing of it: read again now, not a day after it.
+    const unversioned = (() => { try { return last ? !("verified" in JSON.parse(last.value)) : false; } catch { return true; } })();
+    if (!last || unversioned || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
       try {
         const read = await reads.appReach();
         await save("guild_count", { count: read.guilds, userInstalls: read.userInstalls, userAuthorizations: read.userAuthorizations, verified: read.verified ?? null, at: now.toISOString() });

@@ -706,6 +706,28 @@ test("camelRun's busy agents: the day's peak opens a finding at 80% and at 95% o
   assert.deepEqual(await camelRunBusy(db, tomorrow), []);
 });
 
+test("a server count kept before `verified` was is read again at once, and a verified app's finding closes", async () => {
+  const day = new Date("2026-10-17T16:29:50Z");
+  await db.query(`insert into ops_state (key, value, updated_at) values ('guild_count', $1, $2)
+    on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+    [JSON.stringify({ count: 108, userInstalls: 20, userAuthorizations: null, at: day.toISOString() }), day]);
+  const [stale] = await guilds(db);
+  assert.equal(stale.key, "guilds:shared", "the old reading still finds it");
+  assert.equal((await reconcile(db, [stale])).opened.length, 1);
+  let reads = 0;
+  const external = { appReach: async () => { reads++; return { guilds: 121, userInstalls: 20, userAuthorizations: null, verified: true }; } };
+  const later = new Date("2026-10-17T22:00:00Z");
+  await refreshExternal(db, external, later);
+  assert.equal(reads, 1, "not a day after the old reading: now");
+  assert.deepEqual(await guilds(db), []);
+  assert.deepEqual((await reconcile(db, [], 0)).resolved.map(row => row.key).filter(key => key === "guilds:shared"), ["guilds:shared"]);
+  const { rows } = await db.query("select resolved_at from ops_findings where key = 'guilds:shared' order by id desc limit 1");
+  assert.ok(rows[0]?.resolved_at, "resolved");
+  await refreshExternal(db, external, new Date("2026-10-17T23:00:00Z"));
+  assert.equal(reads, 1, "a reading with `verified` waits its day");
+  await db.query("delete from ops_state where key = 'guild_count'");
+});
+
 test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
   let reads = 0, count = 74, verified = false;
   const external = { appReach: async () => { reads++; return { guilds: count, userInstalls: 7, userAuthorizations: 40, verified }; } };
