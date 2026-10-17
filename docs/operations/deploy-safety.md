@@ -96,3 +96,8 @@ replacement is kept, as its claim differs). An alarm taken and never done, becau
 dropped an hour after it was taken.
 
 `stopTimeout` stays at 120 s (the maximum).
+
+**More than one gateway task** (`DISCORD_SHARDS=leased`, [gateway-leases.md](gateway-leases.md)). Each gateway task runs
+a share of the connections under leases. A drain leaves the members, hands each connection off resumably, then releases
+its leases, and the other tasks resume them within about 2 s: late, never lost. A crashed task's connections are taken
+over once its heartbeat expires (30 s) and identify afresh, so only that gap is lost (finding 6, for its share only).

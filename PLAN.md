@@ -187,8 +187,9 @@ addresses it. Back on the shared app it keeps its name (when that clashes in one
 or take the bot out of that server). A bot can be created under its own app (`POST /api/bots` with `appId` instead of
 `name`): named after the app, it is under the app from the start and never on the shared app.
 
-Gateway shards are assigned to nodes statically for now (`DISCORD_SHARDS`). In milestone 4 they become leased like bots:
-the same ownership table with actor `shard:<n>`, so a dead node's shards move to a live one.
+Gateway shards are assigned to nodes statically (`DISCORD_SHARDS=all` or `<ids>/<total>`), or leased
+(`DISCORD_SHARDS=leased`): the shared app's shards and the own apps' connections spread over the gateway nodes by lease,
+and a drained or dead node's move to a live one (docs/operations/gateway-leases.md).
 
 ### 5. Infra (`infra/`)
 

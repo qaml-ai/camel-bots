@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
@@ -84,8 +84,12 @@ export interface NodeConfig {
     applicationId: string;
     publicKey: string;
     apiBase?: string;
-    /** The gateway shards this node runs: none (false), or all of them, or `shardIds` of `totalShards`. Give each shard to one node. */
-    gateway?: false | { totalShards?: number; shardIds?: number[] };
+    /**
+     * The gateway shards this node runs: none (false), or all of them, or `shardIds` of `totalShards`; give each shard to
+     * one node. `leased`: its share of every shard and of the own apps' connections, by lease with the other leased
+     * nodes (src/discord/gateway-leases.ts).
+     */
+    gateway?: false | { totalShards?: number; shardIds?: number[]; leased?: boolean };
   };
   /** Where the edge looks bots up; by default the Postgres one, on `database`. */
   directory?: BotDirectory;
@@ -153,6 +157,8 @@ export interface NodeConfig {
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
+  /** Leased gateways (discord.gateway.leased): how often leases are planned (2 s), and GatewayLeases' options. */
+  gatewayLeases?: { tickMs?: number; orphanMs?: number; maxMoves?: number };
   appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; checkMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   /**
    * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
@@ -621,9 +627,28 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const gatewayState = new PgGatewayState(db);
   // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
   const handling = new Set<Promise<void>>();
-  let gateway: Gateway | undefined;
+  // DISCORD_SHARDS=leased: this node's share of the shared app's shards and of the own apps' connections, by lease
+  // (src/discord/gateway-leases.ts); the other gateway nodes take them over when it drains or dies.
+  const leased = config.discord.gateway !== false && config.discord.gateway?.leased === true;
+  const { tickMs: _tickMs, ...leaseOptions } = config.gatewayLeases ?? {};
+  const leases = leased ? new GatewayLeases({ db, node: config.node, session: () => ownership.sessionId, ...leaseOptions }) : undefined;
+  const leaseTickMs = config.gatewayLeases?.tickMs ?? 2_000;
+  // The shared app's connections here, by unit: "all" (static shards: one Gateway for them all), or each leased shard's.
+  const sharedGateways = new Map<string, Gateway>();
+  const gateway = {
+    get shards() { return [...sharedGateways.values()].flatMap(shared => shared.shards); },
+    shardFor: (guild: string) => {
+      for (const shared of sharedGateways.values()) {
+        const shard = shared.shardFor(guild);
+        if (shard) return shard;
+      }
+      return null;
+    },
+  };
+  let sharedTick: Promise<void> | undefined;
+  let sharedTimer: NodeJS.Timeout | undefined;
   if (config.discord.gateway !== false) {
-    const shards = config.discord.gateway ?? {};
+    const { leased: _leased, ...shards } = config.discord.gateway ?? {};
     // Message Content and Server Members only while Discord lets the camel app have them (its flags): asking without
     // one closes the gateway (4014). A session resumes only with the intents it was made with, so they are in its key.
     const readFlags = () => rest.get<{ flags?: number }>("/applications/@me").then(app => app.flags ?? 0, error => {
@@ -643,10 +668,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       gateway: () => gateway, rest,
       botUserId: () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; }),
     });
-    const connect = async (intents: number): Promise<void> => {
-      const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });
-      gateway = shared;
-      let dropping = false;
+    let intents = sharedIntents(await readFlags());
+    let dropping = false;
+    // Each unit's shards, to connect it again (with fewer intents).
+    const unitShards = new Map<string, { totalShards?: number; shardIds?: number[] }>();
+    const connect = async (unit: string, options: { totalShards?: number; shardIds?: number[] }): Promise<void> => {
+      const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...options });
+      sharedGateways.set(unit, shared);
+      unitShards.set(unit, options);
       shared.on("dispatch", (type: string, data: unknown) => {
         voice?.dispatch(config.discord.applicationId, type, data);
         const done = handle(type, data);
@@ -662,16 +691,20 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         // 4014: Discord took a privileged intent away (past its review line, unapproved). Reconnect without it, so the
         // bots keep hearing mentions, DMs, reactions and servers rather than the whole gateway going dark. Every shard
         // closes alike, so the first one reconnects them all; each retry asks for fewer intents, so this ends.
-        if (code !== 4014 || !accepting || gateway !== shared || dropping) return;
+        if (code !== 4014 || !accepting || sharedGateways.get(unit) !== shared || dropping) return;
         dropping = true;
         void (async () => {
           const flags = await readFlags();
           const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags));
           if (next === intents) return;
-          shared.stop();
           console.error(JSON.stringify({ type: "gateway_intents_dropped", from: intents, to: next }));
-          await connect(next);
-        })().catch(error => console.error(JSON.stringify({ type: "gateway_reconnect_failed", error: (error as Error).message })));
+          intents = next;
+          for (const [held, old] of [...sharedGateways]) {
+            old.stop();
+            await connect(held, unitShards.get(held) ?? {});
+          }
+        })().catch(error => console.error(JSON.stringify({ type: "gateway_reconnect_failed", error: (error as Error).message })))
+          .finally(() => { dropping = false; });
       });
       // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
       shared.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard, intents })));
@@ -686,14 +719,60 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       });
       await shared.start();
     };
-    await connect(sharedIntents(await readFlags()));
+    if (!leases) await connect("all", shards);
+    else {
+      // Every gateway node leases the same units: Discord's recommended shard count when it started (or totalShards).
+      // Nodes that started either side of a change of it hold both counts' shards until the next deploy: their events
+      // are received twice, and run once (the inbox).
+      const total = shards.totalShards ?? (await rest.get<{ shards: number }>("/gateway/bot")).shards;
+      const units = [...Array(total).keys()].map(shard => `${SHARED_UNIT}${shard}/${total}`);
+      const tick = async () => {
+        const plan = await leases.plan(SHARED_UNIT, units);
+        let changed = false;
+        for (const [unit, shared] of [...sharedGateways]) {
+          if (plan.hold.has(unit)) continue;
+          sharedGateways.delete(unit);
+          changed = true;
+          // Given: closed resumably, its session saved before the lease goes, so the node it prefers resumes it.
+          if (plan.give.has(unit)) {
+            await shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", unit, error: (error as Error).message })));
+            await leases.release([unit]);
+            console.log(JSON.stringify({ type: "gateway_given", unit }));
+          } else {
+            shared.stop();
+            console.error(JSON.stringify({ type: "gateway_lost", unit }));
+          }
+        }
+        for (const unit of plan.hold) {
+          if (sharedGateways.has(unit) || !accepting) continue;
+          changed = true;
+          console.log(JSON.stringify({ type: "gateway_taken", unit }));
+          await connect(unit, { totalShards: total, shardIds: [Number(unit.slice(SHARED_UNIT.length).split("/")[0])] }).catch(error => {
+            // Tried again next tick, under the same lease.
+            sharedGateways.get(unit)?.stop();
+            sharedGateways.delete(unit);
+            console.error(JSON.stringify({ type: "gateway_take_failed", unit, error: (error as Error).message }));
+          });
+        }
+        if (changed) await voice?.register();
+      };
+      const loop = () => {
+        sharedTick = tick().catch(error => console.error(JSON.stringify({ type: "gateway_lease_failed", error: (error as Error).message })))
+          .finally(() => { if (accepting) { sharedTimer = setTimeout(loop, leaseTickMs); sharedTimer.unref(); } });
+      };
+      loop();
+      await sharedTick;
+    }
   }
-  // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.
+  // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them; leased, each
+  // gateway node holds its share.
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
-  if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
+  if (apps && (runAppGateways ?? (leased || (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0))))) {
     appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
-      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages, ...appGatewayOptions,
+      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages,
+      // Leased, a reconcile is also how this node takes apps another drained or gave: every lease tick.
+      ...(leases ? { leases, intervalMs: leaseTickMs } : {}), ...appGatewayOptions,
       ...(voice ? { voice: { dispatch: (app: string, type: string, data: unknown) => voice.dispatch(app, type, data), identified: (app: string) => voice.identified(app) } } : {}) });
     voice?.attachApps(appGateways);
     appGateways.start();
@@ -707,7 +786,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   inbox.start();
   turns.start();
   builderDm?.start();
-  const gatewayShards = config.discord.gateway === false ? "none" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
+  const gatewayShards = config.discord.gateway === false ? "none" : leased ? "leased" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
   // `madeWith`: the made-with line this release adds; while a live node says another (or none: a release from before
   // it said), own apps get the line before (DiscordApps' #madeWithLine).
   await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways), madeWith: MADE_WITH_LINE }, config.node);
@@ -786,6 +865,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     accepting = false;
     clearInterval(prune);
     clearInterval(nodesTimer);
+    clearTimeout(sharedTimer);
     clearInterval(previewAlarms);
     clearInterval(aiStatsTimer);
     flushAiStats();
@@ -799,12 +879,18 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       clearTimeout(smokeTimer);
       const started = Date.now();
       stopTaking();
+      // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
+      await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
+      await sharedTick;
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
       await Promise.all([
-        gateway?.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message }))),
+        ...[...sharedGateways.values()].map(shared => shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })))),
         // Bring-your-own apps' too, each under its app and token, once the messages they are handling are dispatched.
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
+      sharedGateways.clear();
+      // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
+      await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       await Promise.allSettled([...handling, ...voice?.running ?? []]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
@@ -832,7 +918,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       stopTaking();
       turns!.crash();
       await builderDm?.crash();
-      gateway?.stop();
+      for (const shared of sharedGateways.values()) shared.stop();
       appGateways?.stop();
       ownership.stop();
       reports?.close();

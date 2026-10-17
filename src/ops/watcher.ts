@@ -587,7 +587,13 @@ async function gateway(db: Db): Promise<Finding[]> {
     with live as (select a.node from app_nodes a join nodes n using (node) where n.expires_at > now()),
     started as (select distinct on (node) node, detail from ops_events where kind = 'node_started' and node in (select node from live) order by node, id desc)
     select count(*)::int as reporting, count(*) filter (where detail->>'gateway' is not null and detail->>'gateway' <> 'none')::int as holding from started`);
-  if (held.reporting > 0 && held.holding === 0) {
+  // Leased gateway nodes (src/discord/gateway-leases.ts) say "leased" whether or not they hold a shard: while any is a
+  // member, a shard of the shared app must be held under a live heartbeat.
+  const { rows: [leased] } = await db.query(`
+    select (select count(*) from gateway_members m join nodes n on n.node = m.node and n.session = m.session where n.expires_at > now())::int as members,
+      (select count(*) from gateway_leases l join nodes n on n.node = l.node and n.session = l.session
+       where n.expires_at > now() and starts_with(l.unit, 'shared:'))::int as shards`);
+  if ((held.reporting > 0 && held.holding === 0) || (leased.members > 0 && leased.shards === 0)) {
     findings.push({
       key: "gateway:missing", check: "gateway_missing", severity: "critical", confirmMs: THRESHOLDS.gatewayMissingConfirmMin * 60_000,
       summary: "No live node holds the shared Discord gateway: bots hear no messages", detail: { liveNodes: held.reporting },

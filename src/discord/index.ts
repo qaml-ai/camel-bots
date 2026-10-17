@@ -9,6 +9,7 @@ export * from "./commands.ts";
 export * from "./directory.ts";
 export * from "./files.ts";
 export * from "./gateway.ts";
+export * from "./gateway-leases.ts";
 export * from "./gateway-state.ts";
 export * from "./hear-bots.ts";
 export * from "./host.ts";
