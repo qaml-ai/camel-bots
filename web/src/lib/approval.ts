@@ -1,4 +1,5 @@
 import type { Bot, BotProfile } from "@/api/types";
+import { ALL_CHANNELS, allChannelsWarning, placeText } from "./binding";
 import type { InputOutcome } from "./inputs";
 import { pictureWords, toolName } from "./steps";
 import { MAX_APPS } from "./app-setup";
@@ -98,7 +99,7 @@ function lookChanges(args: Record<string, unknown>, name: string, current: Appro
 function where(bot: CardBot, name: string): string | null {
   const [first, ...rest] = bot.bindings;
   if (!first) return null;
-  return `${name} in #${first.channelName}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? "channel" : "channels"}` : ""}`;
+  return `${name} in ${placeText(first)}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? "channel" : "channels"}` : ""}`;
 }
 
 export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>, context: ApprovalContext = {}): ApprovalWords {
@@ -163,6 +164,22 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
     case "uninstall": {
       // The channel by its name: from the bot while it's there, from the result once it's gone.
       const removed = result?.removed as { channelName?: unknown; guildName?: unknown } | undefined;
+      if (args.channel === ALL_CHANNELS) {
+        // Every channel of a server: it leaves the server.
+        const server = bot?.bindings.find((binding) => binding.guildId === args.guild && binding.allChannels)?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
+        const from = `every channel of ${server ?? "that server"}`;
+        return {
+          title: `Remove ${name} from ${from}?`,
+          detail: `${name} stops reading and answering in ${server ?? "that server"}. Its code and data stay; you can add it back any time.`,
+          confirm: "Remove it",
+          tone: "danger",
+          cancel: "Keep it",
+          busy: "Removing…",
+          done: `You removed ${name} from ${from}`,
+          declined: `${name} stays in ${from}`,
+          failed: "Didn't remove it",
+        };
+      }
       const channel = typeof args.channel === "string" ? bot?.bindings.find((binding) => binding.channelId === args.channel) : undefined;
       const channelName = channel?.channelName ?? (typeof removed?.channelName === "string" ? removed.channelName : null);
       const guildName = channel?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
@@ -177,6 +194,22 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         done: `You removed ${name} from ${from}`,
         declined: `${name} stays in ${from}`,
         failed: "Didn't remove it",
+      };
+    }
+    case "add_all_channels": {
+      // The server by its name: the result's, once it ran.
+      const added = (result?.channels as Array<{ guildId?: unknown; guildName?: unknown; allChannels?: unknown }> | undefined)?.find((entry) => entry.guildId === args.guild && entry.allChannels);
+      const server = typeof added?.guildName === "string" ? added.guildName : "that server";
+      return {
+        title: `Add ${name} to every channel of ${server}?`,
+        detail: allChannelsWarning(name, bot?.app?.name ?? name, server),
+        confirm: "Add to every channel",
+        tone: "blurple",
+        cancel: "Not now",
+        busy: "Adding…",
+        done: `You added ${name} to every channel of ${server}`,
+        declined: `${name} stays in its channels`,
+        failed: "Didn't add it",
       };
     }
     case "enable_server_members": {

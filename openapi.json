@@ -2107,7 +2107,7 @@
     },
     "/api/bots/{id}/bindings": {
       "post": {
-        "summary": "Put the bot in a channel",
+        "summary": "Put the bot in a channel, or in every channel of a server (allChannels)",
         "operationId": "postApiBotsBy_idBindings",
         "parameters": [
           {
@@ -2155,7 +2155,7 @@
     },
     "/api/bots/{id}/bindings/{guildId}/{channelId}": {
       "delete": {
-        "summary": "Take the bot out of a channel",
+        "summary": "Take the bot out of a channel; channelId \"all\": out of a server where it hears every channel",
         "operationId": "deleteApiBotsBy_idBindingsBy_guildIdBy_channelId",
         "parameters": [
           {
@@ -3171,12 +3171,21 @@
             "type": "string"
           },
           "channelId": {
+            "nullable": true,
+            "description": "Null where it hears every channel of the server (allChannels)",
             "type": "string",
             "pattern": "^\\d{15,21}$"
           },
           "channelName": {
             "nullable": true,
             "type": "string"
+          },
+          "allChannels": {
+            "description": "It hears every channel (and thread) of the server its app can view, channels made later too: one binding for the server, without a channel",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           },
           "camelInstalled": {
             "type": "boolean",
@@ -4540,20 +4549,44 @@
         ]
       },
       "CreateBinding": {
-        "type": "object",
-        "properties": {
-          "guildId": {
-            "type": "string",
-            "pattern": "^\\d{15,21}$"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "guildId": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "channelId": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              }
+            },
+            "required": [
+              "guildId",
+              "channelId"
+            ]
           },
-          "channelId": {
-            "type": "string",
-            "pattern": "^\\d{15,21}$"
+          {
+            "type": "object",
+            "properties": {
+              "guildId": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "allChannels": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ],
+                "description": "Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget"
+              }
+            },
+            "required": [
+              "guildId",
+              "allChannels"
+            ]
           }
-        },
-        "required": [
-          "guildId",
-          "channelId"
         ]
       },
       "BotEvent": {

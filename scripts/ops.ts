@@ -145,7 +145,7 @@ const commands: Record<string, () => Promise<void> | void> = {
       commands: bot.manifest?.commands.join(", "), schedules: bot.manifest?.schedules.join(", "), agents: bot.manifest?.agents.join(", "), tools: bot.manifest?.tools.join(", "),
       app: bot.app ? `${bot.app.name} (${bot.app.id}): ${bot.app.status}${bot.app.statusDetail ? ` (${bot.app.statusDetail})` : ""}; gateway ${bot.app.gateway ?? "-"}${bot.app.gatewayDetail ? ` (${bot.app.gatewayDetail})` : ""} since ${ago(bot.app.gatewaySince)}` : "camel app",
     });
-    table("bindings", bot.bindings.map((binding: any) => ({ server: binding.guildName, channels: binding.channels.join(", ") })), 80);
+    table("bindings", bot.bindings.map((binding: any) => ({ server: binding.guildName, channels: binding.allChannels ? "(every channel)" : binding.channels.join(", ") })), 80);
     if (bot.app?.recentGateway.length) table("app gateway (latest first)", bot.app.recentGateway.map((event: any) => ({ at: ago(event.at), state: event.state, detail: event.detail })), 80);
     table("events (latest first)", bot.events.map((event: any) => ({ at: ago(event.at), v: event.version, kind: event.kind, name: event.name, ok: event.ok ? "ok" : "FAIL", ms: event.wallMs, reason: event.reason, error: event.error })), 90);
     table("versions", bot.versions.map((version: any) => ({ version: version.version, made: ago(version.createdAt), "from draft": version.fromDraft })));

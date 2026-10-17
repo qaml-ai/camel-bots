@@ -93,6 +93,7 @@ const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, ve
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
   delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
+  add_all_channels: { verb: "Add", yes: "Add to every channel", no: "Not now" },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
   // Its card's words are lookCard's.
@@ -663,6 +664,7 @@ export class BuilderDm {
       const lines = [
         look ? look.title
           : tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**`
+          : tool === "add_all_channels" ? `**Add ${name ? `@${name}` : "this bot"} to every channel of a server?**`
           : pictures ? `**${pictures.removes ? "Remove" : "Change"} ${whose}'s ${pictures.what} in Discord?**`
           : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
         ...(look?.lines ?? []),
@@ -672,6 +674,8 @@ export class BuilderDm {
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
         ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : `-# It stops counting toward your ${MAX_APPS_PER_OWNER} apps.`] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
+        ...(tool === "uninstall" && args.channel === "all" ? ["-# From every channel of that server: it leaves the server."] : []),
+        ...(tool === "add_all_channels" ? ["-# It reads every message in every channel it can view there, channels made later too, and any AI it uses on them counts toward its daily AI budget."] : []),
       ];
       return {
         content: lines.join("\n"),

@@ -39,7 +39,7 @@ export interface HelpContext {
   /** The bot it's about, when it is the user's; null: not about one. */
   bot: {
     id: string; name: string; emoji: string; status: string;
-    servers: Array<{ name: string; channels: string[] }>;
+    servers: Array<{ name: string; channels: string[]; allChannels?: true }>;
     app: { id: string; name: string; status: string } | null;
     release: { version: number; at: string } | null;
     /** Its camelRun agent (bot_workers). */
@@ -159,7 +159,7 @@ export function helpInternalEmail(row: HelpRow): Email {
     ["Name", `${bot.emoji} ${botName(bot)}`],
     ["ID", bot.id],
     ["Status", bot.status],
-    ["Servers", bot.servers.length ? bot.servers.map(server => `${server.name}${server.channels.length ? ` (${server.channels.map(channel => `#${channel}`).join(", ")})` : ""}`).join("; ") : "in no server"],
+    ["Servers", bot.servers.length ? bot.servers.map(server => `${server.name}${server.allChannels ? " (every channel)" : server.channels.length ? ` (${server.channels.map(channel => `#${channel}`).join(", ")})` : ""}`).join("; ") : "in no server"],
     ["Discord app", bot.app ? `its own: ${bot.app.name} (${bot.app.id}), ${bot.app.status}` : "the shared camel app"],
     ["Last deploy", bot.release ? `${utc(bot.release.at)}, v${bot.release.version}` : "never released"],
     ["camelRun agent", bot.worker ?? "none"],

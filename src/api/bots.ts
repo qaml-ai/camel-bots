@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
-  AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
+  ALL_CHANNELS, AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
@@ -425,8 +425,9 @@ export class Bots {
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name
-      from discord_bindings g cross join unnest(g.channels) as bound (channel)
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels
+      -- A server where it hears every channel is one binding, without a channel.
+      from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids);
@@ -440,7 +441,10 @@ export class Bots {
       draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null, usesLast24h: row.uses_24h,
       bindings: bindings.filter(binding => binding.bot === row.bot)
-        .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed })),
+        .map(binding => ({
+          guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed,
+          ...(binding.all_channels ? { allChannels: true as const } : {}),
+        })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
@@ -952,7 +956,7 @@ export class Bots {
   async channelCompany(bot: string): Promise<string[]> {
     const { rows } = await this.deps.db.query(`
       select distinct d2.name from discord_bindings me join discord_bots d using (bot)
-      join discord_bindings o on o.guild = me.guild and o.bot <> me.bot and o.channels && me.channels
+      join discord_bindings o on o.guild = me.guild and o.bot <> me.bot and (o.channels && me.channels or o.all_channels or me.all_channels)
       join discord_bots d2 on d2.bot = o.bot and d2.app is null
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where me.bot = $1 and d.app is null and r.version is not null and (v.handlers is null or 'message' = any(v.handlers)) order by d2.name`, [bot]);
@@ -1563,28 +1567,34 @@ export class Bots {
 
   /**
    * Bind the bot to channels of a guild the user manages, where the app is: one, or several at once (one listing of the
-   * server's channels from Discord, one binding). Changes to one bot's channels go one at a time on a node, each adding
-   * to what the last left; calls at once (camel-builder adds channels in parallel) share one listing, which Discord
-   * limits per server.
+   * server's channels from Discord, one binding), or every channel there (ALL_CHANNELS: the ones its app can view,
+   * made later too), which replaces its channels there. A channel added where it hears every channel changes nothing.
+   * Changes to one bot's channels go one at a time on a node, each adding to what the last left; calls at once
+   * (camel-builder adds channels in parallel) share one listing, which Discord limits per server.
    */
-  async bind(bot: string, guild: string, channel: string | string[]) {
-    const wanted = [...new Set(typeof channel === "string" ? [channel] : channel)];
-    if (!wanted.length) throw badRequest("Name a channel to add the bot to");
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS) {
+    const all = channel === ALL_CHANNELS;
+    const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
+    if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
+    // Every channel, too, is checked against the listing: it fails as a channel would where the app isn't.
     const listing = await this.guildChannels(guild, bot);
     const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing)));
     const previous = this.binding.get(bot) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
-      const current = await this.deps.admin.directory.channels(bot, guild);
-      try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, ...wanted])]); }
+      const current = await this.deps.admin.directory.binding(bot, guild);
+      if (!all && current?.all) return;
+      try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])]); }
       catch (error) { throw this.conflict(error); }
     });
     this.binding.set(bot, run);
     try { await run; }
     finally { if (this.binding.get(bot) === run) this.binding.delete(bot); }
+    // Every channel's names, for its Activity: the listing has them.
+    const named = all ? listing.channels : infos;
     await this.deps.db.query(`
       insert into bot_channels (channel, guild, name) select * from unnest($1::text[], $2::text[], $3::text[])
       on conflict (channel) do update set name = excluded.name, updated_at = now()`,
-      [infos.map(info => info.id), infos.map(() => guild), infos.map(info => info.name)]);
+      [named.map(info => info.id), named.map(() => guild), named.map(info => info.name)]);
     const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
@@ -1595,9 +1605,9 @@ export class Bots {
    * Add the bot to a channel the way "Add to Discord" does: release the draft first when nothing is released yet, or
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
-  async add(user: string, bot: string, guild: string, channel: string) {
+  async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS) {
     const current = await this.get(user, bot);
-    if (!current.bindings.some(binding => binding.channelId === channel)) {
+    if (!current.bindings.some(binding => binding.guildId === guild && (binding.allChannels || binding.channelId === channel))) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
@@ -1625,12 +1635,15 @@ export class Bots {
     return (await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, [bot]);
   }
 
-  /** The bots in a channel, whoever owns them and whichever app they run under (its name, for one of their own). */
-  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string; app: string | null }>> {
+  /**
+   * The bots in a channel, whoever owns them and whichever app they run under (its name, for one of their own), and
+   * those that hear every channel of its server (`all`).
+   */
+  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string; app: string | null; all?: true }>> {
     const { rows } = await this.deps.db.query(`
-      select g.bot, d.name, a.name as app from discord_bindings g join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
-      where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
-    return rows.map(row => ({ id: row.bot, name: row.name, app: row.app ?? null }));
+      select g.bot, d.name, a.name as app, g.all_channels from discord_bindings g join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
+      where g.guild = $1 and ($2 = any(g.channels) or g.all_channels) order by d.name`, [guild, channel]);
+    return rows.map(row => ({ id: row.bot, name: row.name, app: row.app ?? null, ...(row.all_channels ? { all: true as const } : {}) }));
   }
 
   /** The server the user last added one of their bots to, to start Discord's picker on. */
@@ -1642,10 +1655,19 @@ export class Bots {
     return rows[0]?.guild ?? null;
   }
 
-  /** Take the bot out of one channel. Returns the server's channels it is still in: with none, it is out of the server. */
-  async unbind(bot: string, guild: string, channel: string): Promise<string[]> {
-    const current = await this.deps.admin.directory.channels(bot, guild);
-    if (!current?.includes(channel)) throw notFound("The bot is not in that channel");
+  /**
+   * Take the bot out of one channel, or out of every channel (ALL_CHANNELS: where it hears all of them, it can't leave
+   * one alone). Returns the server's channels it is still in: with none, it is out of the server.
+   */
+  async unbind(bot: string, guild: string, channel: string | typeof ALL_CHANNELS): Promise<string[]> {
+    const binding = await this.deps.admin.directory.binding(bot, guild);
+    if (binding?.all) {
+      if (channel !== ALL_CHANNELS) throw new ApiError(409, "all_channels", "The bot hears every channel in that server: remove All channels to take it out of the server, then add the channels you want");
+      await unbindBot(this.deps.admin, bot, guild);
+      return [];
+    }
+    const current = binding?.channels ?? [];
+    if (!current.includes(channel)) throw notFound(channel === ALL_CHANNELS ? "The bot doesn't hear every channel in that server" : "The bot is not in that channel");
     const rest = current.filter(entry => entry !== channel);
     if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
     else await unbindBot(this.deps.admin, bot, guild);
@@ -1722,7 +1744,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       select u.guild, u.channel, u.last_at from bot_unheard_channels u
       where u.bot = $1 and u.last_at > now() - interval '1 day'
-        and not exists (select 1 from discord_bindings g where g.bot = u.bot and g.guild = u.guild and u.channel = any(g.channels))
+        and not exists (select 1 from discord_bindings g where g.bot = u.bot and g.guild = u.guild and (g.all_channels or u.channel = any(g.channels)))
       order by u.last_at desc limit 5`, [bot]);
     let client: AppClient;
     try { client = await this.deps.admin.apps.client(listed.app.id); }
@@ -1738,6 +1760,8 @@ export class Bots {
         ]);
         channels = found;
         for (const binding of listed.bindings.filter(entry => entry.guildId === guild)) {
+          // Every channel: where the app's role can't read, Discord sends it nothing, as it chose.
+          if (binding.channelId === null) continue;
           // A thread, or a channel since deleted: not one to check here.
           const channel = channels.find(entry => entry.id === binding.channelId);
           if (!channel) {

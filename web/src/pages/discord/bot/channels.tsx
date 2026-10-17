@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, type Binding, type Bot } from "@/api";
 import { errorText, keys, storeBot, useApp, useCheck, useGuildIcons, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { ALL_CHANNELS, bindingKey, placeText } from "@/lib/binding";
 import { howToUse } from "@/lib/bot-settings";
 import { GuildIcon } from "../../bot/add/pickers";
 import { small } from "./problems";
@@ -43,27 +44,30 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
     (next === ADD ? add.current : list.current?.querySelector<HTMLElement>(`[data-remove="${next}"]`))?.focus();
   });
   const remove = async (binding: Binding) => {
-    if (pending.current.has(binding.channelId) || Date.now() < settled.current) return;
-    pending.current.add(binding.channelId);
+    const key = bindingKey(binding);
+    if (pending.current.has(key) || Date.now() < settled.current) return;
+    pending.current.add(key);
     setRemoving(new Set(pending.current));
     await client.cancelQueries({ queryKey: keys.bot(bot.id), exact: true });
     try {
-      await api.unbind(bot.id, binding.guildId, binding.channelId);
+      // Every channel: it leaves the server (it can't leave one channel alone).
+      await api.unbind(bot.id, binding.guildId, binding.channelId ?? ALL_CHANNELS);
       const now = client.getQueryData<Bot>(keys.bot(bot.id)) ?? bot;
-      const row = list.current?.querySelector(`[data-channel="${binding.channelId}"]`);
+      const row = list.current?.querySelector(`[data-channel="${key}"]`);
       const active = document.activeElement;
       if (!active || active === document.body || row?.contains(active)) {
-        const at = now.bindings.findIndex((item) => item.channelId === binding.channelId);
-        focusNext.current = (now.bindings[at + 1] ?? now.bindings[at - 1])?.channelId ?? ADD;
+        const at = now.bindings.findIndex((item) => bindingKey(item) === key);
+        const next = now.bindings[at + 1] ?? now.bindings[at - 1];
+        focusNext.current = next ? bindingKey(next) : ADD;
       }
       settled.current = Date.now() + SETTLE_MS;
-      storeBot(client, { ...now, bindings: now.bindings.filter((item) => item.channelId !== binding.channelId) });
+      storeBot(client, { ...now, bindings: now.bindings.filter((item) => bindingKey(item) !== key) });
       void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
-      toast(`${bot.name} left #${binding.channelName}`);
+      toast(`${bot.name} left ${placeText(binding)}`);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
-      pending.current.delete(binding.channelId);
+      pending.current.delete(key);
       setRemoving(new Set(pending.current));
     }
   };
@@ -71,19 +75,23 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
     <div className="grid gap-3">
       <ul ref={list} aria-label="Its channels" className="rounded-xl border bg-card">
         {bot.bindings.map((binding) => {
-          const leaving = removing.has(binding.channelId);
+          const key = bindingKey(binding);
+          const leaving = removing.has(key);
+          const place = placeText(binding);
           return (
-            <li key={binding.channelId} data-channel={binding.channelId} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
+            <li key={key} data-channel={key} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
               <GuildIcon guild={{ name: binding.guildName, iconUrl: guilds.data?.get(binding.guildId) ?? null }} loading={guilds.isLoading} className="size-8 rounded-[30%] text-xs" />
               <div className="grid min-w-0 flex-1">
-                <b className="truncate font-semibold text-dc-strong">#{binding.channelName}</b>
-                <span className="truncate text-[13px] text-muted-foreground">{leaving ? "Removing…" : binding.guildName}</span>
+                <b className="truncate font-semibold text-dc-strong">{binding.allChannels ? "All channels" : `#${binding.channelName}`}</b>
+                <span className="truncate text-[13px] text-muted-foreground">
+                  {leaving ? "Removing…" : binding.allChannels ? `${binding.guildName}: every channel it can view, new ones too` : binding.guildName}
+                </span>
               </div>
               <Button asChild variant="grey" className={small}>
-                <a href={`https://discord.com/channels/${binding.guildId}/${binding.channelId}`} target="_blank" rel="noreferrer">
+                <a href={`https://discord.com/channels/${binding.guildId}${binding.channelId ? `/${binding.channelId}` : ""}`} target="_blank" rel="noreferrer">
                   <span className="max-sm:sr-only">Open in Discord</span>
                   <ExternalLink aria-hidden className="size-3.5" />
-                  <span className="sr-only"> #{binding.channelName} (opens in a new tab)</span>
+                  <span className="sr-only"> {binding.allChannels ? binding.guildName : place} (opens in a new tab)</span>
                 </a>
               </Button>
               {/* Off while it works, but still focusable: the focus stays on it till the row goes. */}
@@ -91,9 +99,9 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                 variant="ghost"
                 size="icon-sm"
                 className="text-muted-foreground aria-disabled:opacity-60"
-                data-remove={binding.channelId}
-                aria-label={`Remove from #${binding.channelName}`}
-                title={`Remove from #${binding.channelName}`}
+                data-remove={key}
+                aria-label={binding.allChannels ? `Remove from ${binding.guildName}` : `Remove from ${place}`}
+                title={binding.allChannels ? `Remove from ${binding.guildName} (it hears every channel there)` : `Remove from ${place}`}
                 aria-disabled={leaving || undefined}
                 onClick={() => void remove(binding)}
               >

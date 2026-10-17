@@ -4,7 +4,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, ALL_CHANNELS, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import type { BotManifest } from "../types.ts";
@@ -296,7 +296,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -1328,14 +1328,15 @@ export class Builder {
   }
 
   /** An install request of the owner's (request_install) still open, for its link (GET /bots/:id/add); else null. */
-  async installRequest(owner: string, id: string): Promise<{ bot: string; guild: string | null } | null> {
+  async installRequest(owner: string, id: string): Promise<{ bot: string; guild: string | null; allChannels: boolean } | null> {
     const { rows: [row] } = await this.config.db.query(
-      "select bot, guild from builder_install_requests where id = $1 and owner = $2 and expires_at > now() and fulfilled_at is null", [id, owner]);
-    return row ? { bot: row.bot, guild: row.guild } : null;
+      "select bot, guild, all_channels from builder_install_requests where id = $1 and owner = $2 and expires_at > now() and fulfilled_at is null", [id, owner]);
+    return row ? { bot: row.bot, guild: row.guild, allChannels: row.all_channels } : null;
   }
 
   /**
-   * The bot of an install request was added to a channel (the install callback): the request is fulfilled, and
+   * The bot of an install request was added to a channel, or to every channel (`channel` ALL_CHANNELS), by the install
+   * callback: the request is fulfilled, and
    * camel-builder's call waiting on it is answered as the owner, so it goes on (the web chat's and the DM's cards
    * settle with it). Once: a second install through the same link changes nothing here.
    */
@@ -1832,7 +1833,7 @@ export class Builder {
    * answers the input once the bot is in a channel (installed, pickedHere); camelRun then calls again, with the same
    * key, so the same request, and this says where.
    */
-  private async requestInstall(caller: { owner: string; agent: string }, args: { bot: string; guild?: string | undefined }, context: ToolContext) {
+  private async requestInstall(caller: { owner: string; agent: string }, args: { bot: string; guild?: string | undefined; allChannels?: boolean | undefined }, context: ToolContext) {
     const { db } = this.config;
     if (context.idempotencyKey === context.callId) throw new Error("camelRun gave this call no key to find its answer by, so it can't ask");
     const id = createHash("sha256").update(`install:${caller.agent}:${context.idempotencyKey}`).digest("base64url").slice(0, 32);
@@ -1841,24 +1842,25 @@ export class Builder {
       const bot = await this.botFor(caller.owner, args.bot);
       if (args.guild !== undefined && !/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_installs)");
       await db.query(`
-        insert into builder_install_requests (id, owner, agent, bot, guild, expires_at)
-        values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) on conflict (id) do nothing`,
-        [id, caller.owner, caller.agent, bot.id, args.guild ?? null, INPUT_EXPIRES_SECONDS]);
+        insert into builder_install_requests (id, owner, agent, bot, guild, expires_at, all_channels)
+        values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7) on conflict (id) do nothing`,
+        [id, caller.owner, caller.agent, bot.id, args.guild ?? null, INPUT_EXPIRES_SECONDS, args.allChannels === true]);
     }
     const { rows: [row] } = await db.query(`
-      select r.bot, d.name, r.fulfilled_at, r.fulfilled_guild, g.name as guild_name, r.fulfilled_channel, c.name as channel_name
+      select r.bot, d.name, r.fulfilled_at, r.fulfilled_guild, g.name as guild_name, r.fulfilled_channel, c.name as channel_name, r.all_channels
       from builder_install_requests r join discord_bots d using (bot) left join discord_guilds g on g.guild = r.fulfilled_guild
         left join bot_channels c on c.channel = r.fulfilled_channel
       where r.id = $1 and r.owner = $2`, [id, caller.owner]);
     if (!row) throw new Error("This call's key is another call's");
     const app = (await this.config.bots.get(caller.owner, row.bot)).app;
     const onPage = app && !(await this.oneScreen(app)) ? app.name : null;
-    const accepted = await context.requireUrl(this.installPage(row.bot, id),
-      onPage ? `Add @${row.name} to Discord: invite ${onPage} to a server, then pick its channel` : `Add @${row.name} to Discord: pick a server and a channel`);
+    const accepted = await context.requireUrl(this.installPage(row.bot, id), row.all_channels
+      ? onPage ? `Add @${row.name} to every channel of a server: invite ${onPage} to it, then choose All channels` : `Add @${row.name} to every channel of a server: pick the server (and any channel: it reads all of them)`
+      : onPage ? `Add @${row.name} to Discord: invite ${onPage} to a server, then pick its channel` : `Add @${row.name} to Discord: pick a server and a channel`);
     if (row.fulfilled_at) {
       return {
-        done: true, bot: { id: row.bot, name: row.name },
-        guild: { id: row.fulfilled_guild, name: row.guild_name ?? null }, channel: { id: row.fulfilled_channel, name: row.channel_name ?? null },
+        done: true, bot: { id: row.bot, name: row.name }, guild: { id: row.fulfilled_guild, name: row.guild_name ?? null },
+        ...(row.fulfilled_channel === ALL_CHANNELS ? { allChannels: true } : { channel: { id: row.fulfilled_channel, name: row.channel_name ?? null } }),
       };
     }
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
@@ -1886,7 +1888,7 @@ export class Builder {
       [entry.id, await bots.profiles.servers(entry.id, owner).catch(() => [])] as const)));
     return listed.map(entry => {
       type Server = {
-        id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
+        id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>; allChannels?: true;
         look?: { shows: string; why: string; notShown?: string; withLook?: string; state: string; error?: string; grantUrl?: string };
       };
       const servers = new Map<string, Server>();
@@ -1894,7 +1896,8 @@ export class Builder {
       const joined = entry.app ? appGuilds && new Set(appGuilds.map(guild => guild.id)) : shared;
       for (const binding of entry.bindings) {
         const server: Server = servers.get(binding.guildId) ?? { id: binding.guildId, name: binding.guildName, appInServer: joined ? joined.has(binding.guildId) : null, channels: [] };
-        server.channels.push({ id: binding.channelId, name: binding.channelName });
+        if (binding.channelId === null) server.allChannels = true;
+        else server.channels.push({ id: binding.channelId, name: binding.channelName });
         servers.set(binding.guildId, server);
       }
       for (const guild of appGuilds ?? []) {
@@ -2330,7 +2333,7 @@ export class Builder {
         execute: async (args, context) => this.requestToken(await this.caller(context.identity), args, context),
       }),
       list_installs: tool({
-        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one). A released bot with no servers isn't in Discord yet: request_install adds it.",
+        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there (`allChannels`: it hears every channel there), and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one). A released bot with no servers isn't in Discord yet: request_install adds it.",
         input: schema.Object({ bot: schema.Optional(bot) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2347,7 +2350,9 @@ export class Builder {
           const invite = appInstallUrl(found.app.id, undefined, permissions);
           if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
-          const bound = new Set(found.bindings.filter(binding => binding.guildId === args.guild).map(binding => binding.channelId));
+          const here = found.bindings.filter(binding => binding.guildId === args.guild);
+          const all = here.some(binding => binding.allChannels);
+          const bound = new Set(here.map(binding => binding.channelId));
           let channels: Awaited<ReturnType<Bots["channels"]>>;
           try { channels = await this.config.bots.channels(args.guild, found.id); }
           catch (error) {
@@ -2355,13 +2360,13 @@ export class Builder {
             throw error;
           }
           return {
-            bot: { id: found.id, name: found.name }, guild: args.guild, channels: channels.map(channel => ({ ...channel, botIsIn: bound.has(channel.id) })),
+            bot: { id: found.id, name: found.name }, guild: args.guild, ...(all ? { allChannels: true } : {}), channels: channels.map(channel => ({ ...channel, botIsIn: all || bound.has(channel.id) })),
             note: `Private channels ${found.app.name} can't view aren't listed (Discord hides them from it). To add the bot to one, the person opens that channel's settings in Discord, then Permissions, and allows View Channel and Send Messages for ${found.app.name}; then call this again.`,
           };
         },
       }),
       add_channel: tool({
-        description: "Put a bot under the person's own Discord app in channels they named (list_channels gives the ids), all of one server in one call (`channels`): it then reads every message there and its commands work there. Call it only for channels the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. A bot on the camel app is added with request_install instead.",
+        description: "Put a bot under the person's own Discord app in channels they named (list_channels gives the ids), all of one server in one call (`channels`): it then reads every message there and its commands work there. Call it only for channels the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. Every channel of a server: add_all_channels. A bot on the camel app is added with request_install instead.",
         input: schema.Object({
           bot, guild: schema.String({ description: "The server's id" }),
           channels: schema.Optional(schema.Array(schema.String(), { description: "The channels' ids, all of that server's to add at once" })),
@@ -2381,12 +2386,41 @@ export class Builder {
             throw error;
           }
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels }));
+          // Where it hears every channel already, nothing changed.
+          if (after.bindings.some(binding => binding.guildId === args.guild && binding.allChannels)) return { bot: { id: found.id, name: found.name }, allChannels: true, note: "It hears every channel of that server already: nothing changed", channels: after.bindings.map(channelOf) };
           return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: after.bindings.map(channelOf) };
         },
       }),
+      add_all_channels: tool({
+        description: "Put a bot under the person's own Discord app in every channel of one server (list_channels gives the servers): every channel and thread its app can view there, channels made later too, in place of the channels it is in there. Only when the person asks for every channel (a moderation bot, say): it then reads every message in that server, and any AI it uses on them counts toward its daily AI budget. The person approves it in a card that says so. To go back to some channels, uninstall with channel \"all\", then add_channel. A bot on the camel app: request_install with allChannels.",
+        input: schema.Object({ bot: botId, guild: schema.String({ description: "The server's id" }) }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          return this.once(context, caller, "add_all_channels", async () => {
+            const found = await this.ownAppBot(caller.owner, args.bot);
+            if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
+            if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
+            let after: Awaited<ReturnType<Bots["bind"]>>;
+            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS); }
+            catch (error) {
+              if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
+              throw error;
+            }
+            console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels: ALL_CHANNELS }));
+            return {
+              bot: { id: found.id, name: found.name }, added: { guild: args.guild, allChannels: true }, channels: after.bindings.map(channelOf),
+              note: `It hears every channel ${found.app.name} can view there, channels made later too. Private channels need View Channel for ${found.app.name} in their settings.`,
+            };
+          }, async kept => kept);
+        },
+      }),
       request_install: tool({
-        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app without a client secret (and camel bots' redirect) goes to its page instead, which invites the app to a server with its plain invite link and picks the channel; or list_channels with add_channel add it.",
-        input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })) }),
+        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. `allChannels`: only when the person asks for every channel (a moderation bot, say): the bot then hears every channel and thread of the server it can view, channels made later too, not only the one picked (and reads every message there, and any AI it uses on them counts toward its daily AI budget: tell them). Again on a server it is in already, it switches it to every channel. Returns once they did: done, with the server and channel (or allChannels), or done false when they chose not to. A bot under its own Discord app without a client secret (and camel bots' redirect) goes to its page instead, which invites the app to a server with its plain invite link and picks the channel; or list_channels with add_channel add it.",
+        input: schema.Object({
+          bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })),
+          allChannels: schema.Optional(schema.Boolean({ description: "Every channel of that server, made later too, not only the one picked" })),
+        }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
       }),
@@ -2581,14 +2615,14 @@ export class Builder {
         },
       }),
       uninstall: tool({
-        description: "Take a bot out of one of its channels (list_installs): it stops reading and answering there. The person approves it in a card that shows this call; don't call it again after a decline. Returns the channels it is still in.",
-        input: schema.Object({ bot: botId, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id" }) }),
+        description: "Take a bot out of one of its channels (list_installs): it stops reading and answering there. Where it hears every channel (allChannels), `channel` \"all\" takes it out of that server (it can't leave one channel alone). The person approves it in a card that shows this call; don't call it again after a decline. Returns the channels it is still in.",
+        input: schema.Object({ bot: botId, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id, or \"all\" where it hears every channel" }) }),
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
           return this.once(context, caller, "uninstall", async () => {
             const found = await this.botById(caller.owner, args.bot);
-            const was = (await bots.get(caller.owner, found.id)).bindings.find(binding => binding.guildId === args.guild && binding.channelId === args.channel);
+            const was = (await bots.get(caller.owner, found.id)).bindings.find(binding => binding.guildId === args.guild && (binding.channelId === args.channel || (args.channel === ALL_CHANNELS && binding.allChannels)));
             await bots.unbind(found.id, args.guild, args.channel);
             return {
               bot: found, removed: { guild: args.guild, guildName: was?.guildName ?? null, channel: args.channel, channelName: was?.channelName ?? null },

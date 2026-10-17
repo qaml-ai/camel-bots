@@ -15,7 +15,7 @@
 
 import type { BotManifest, MemberEvent, MessageDeletedEvent, MessageEditedEvent, ReactionEvent, Snowflake } from "../types.ts";
 import { person, type RawMember, type RawMessage, type RawUser } from "./api.ts";
-import type { BotDirectory, BotProfile } from "./directory.ts";
+import { hears, type BotDirectory, type BotProfile } from "./directory.ts";
 import { attachmentsOf } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -104,8 +104,8 @@ export async function routeReaction(directory: BotDirectory, appUserId: Snowflak
   const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.reactions === true);
   if (!bots.length) return [];
   const direct = bots.some((b) => b.channels.includes(raw.channel_id));
-  const parent = !direct && threads ? await threads.parentOf(raw.channel_id) : null;
-  const bound = bots.filter((b) => b.channels.includes(raw.channel_id) || (parent !== null && b.channels.includes(parent)));
+  const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(raw.channel_id) : null;
+  const bound = bots.filter((b) => hears(b, raw.channel_id, parent));
   // The bot that sent the message hears its reactions wherever it is (a role menu in a channel it made). Its author
   // doesn't settle it: a bot's persona's messages (personas.ts) are by a webhook of the app's, so the ledger is asked.
   const ask = bound.length < bots.length;
@@ -124,14 +124,15 @@ export async function routeMessageChange(directory: BotDirectory, appUserId: Sno
   const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.edits === true);
   if (!bots.length) return [];
   const direct = bots.some((b) => b.channels.includes(raw.channel_id));
-  const parent = !direct && threads ? await threads.parentOf(raw.channel_id) : null;
-  return bots.filter((b) => b.channels.includes(raw.channel_id) || (parent !== null && b.channels.includes(parent)))
+  const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(raw.channel_id) : null;
+  return bots.filter((b) => hears(b, raw.channel_id, parent))
     .map((b) => changeEvent(b.bot.id, type, raw, appUserId)!);
 }
 
 /** A bring-your-own app's bot: its manifest, when it is bound in `guild`. */
 async function appBotIn(directory: BotDirectory, bot: BotProfile, guild: Snowflake): Promise<BotManifest | null> {
-  if (!(await directory.channels(bot.id, guild)).length) return null;
+  const binding = await directory.binding(bot.id, guild);
+  if (!binding || (!binding.all && !binding.channels.length)) return null;
   return directory.manifest(bot.id);
 }
 
@@ -145,10 +146,10 @@ export async function routeAppReaction(directory: BotDirectory, bot: BotProfile,
   if (manifest?.reactions !== true) return [];
   const own = raw.message_author_id !== undefined ? raw.message_author_id === appUserId : (await directory.sentBy(raw.channel_id, raw.message_id)) === bot.id;
   if (own) return [reactionEvent(bot.id, action, raw)];
-  const channels = await directory.channels(bot.id, raw.guild_id);
-  if (channels.includes(raw.channel_id)) return [reactionEvent(bot.id, action, raw)];
+  const binding = await directory.binding(bot.id, raw.guild_id);
+  if (hears(binding, raw.channel_id)) return [reactionEvent(bot.id, action, raw)];
   const parent = threads ? await threads.parentOf(raw.channel_id, rest ?? null) : null;
-  return parent && channels.includes(parent) ? [reactionEvent(bot.id, action, raw)] : [];
+  return hears(binding, raw.channel_id, parent) ? [reactionEvent(bot.id, action, raw)] : [];
 }
 
 export async function routeAppMember(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, action: MemberEvent["action"], raw: RawMemberEvent): Promise<MemberEvent[]> {
@@ -161,8 +162,8 @@ export async function routeAppMember(directory: BotDirectory, bot: BotProfile, a
 export async function routeAppMessageChange(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: RawMessageUpdate | RawMessageDelete, threads?: ThreadMap, rest?: DiscordRest): Promise<Array<MessageEditedEvent | MessageDeletedEvent>> {
   const event = raw.guild_id ? changeEvent(bot.id, type, raw, appUserId) : null;
   if (!event || (await appBotIn(directory, bot, raw.guild_id!))?.edits !== true) return [];
-  const channels = await directory.channels(bot.id, raw.guild_id!);
-  if (channels.includes(raw.channel_id)) return [event];
+  const binding = await directory.binding(bot.id, raw.guild_id!);
+  if (hears(binding, raw.channel_id)) return [event];
   const parent = threads ? await threads.parentOf(raw.channel_id, rest ?? null) : null;
-  return parent && channels.includes(parent) ? [event] : [];
+  return hears(binding, raw.channel_id, parent) ? [event] : [];
 }

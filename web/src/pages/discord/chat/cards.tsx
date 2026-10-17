@@ -9,6 +9,7 @@ import { AppChecks, CreateAppHelp, SetupStep, TokenHelp } from "@/components/dis
 import { TokenField } from "@/components/discord/token-field";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { setupErrorText } from "@/lib/app-setup";
+import { allChannelsWarning } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
@@ -534,10 +535,12 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
   const { problem, answer } = useAnswer(chat);
   const [opened, setOpened] = useState(false);
   const outcome = inputOutcome(part);
-  const data = part.result?.data as { done?: boolean; guild?: { name?: string | null }; channel?: { name?: string | null } } | undefined;
+  const data = part.result?.data as { done?: boolean; guild?: { name?: string | null }; channel?: { name?: string | null }; allChannels?: boolean } | undefined;
+  // Asked for every channel of the server (not only the one Discord's screen picks).
+  const every = part.args?.allChannels === true;
   if (!input) {
     if (outcome === "done" && data?.done) {
-      const where = data.channel?.name ? `#${data.channel.name}${data.guild?.name ? ` on ${data.guild.name}` : ""}` : "Discord";
+      const where = data.allChannels ? `every channel of ${data.guild?.name ?? "that server"}` : data.channel?.name ? `#${data.channel.name}${data.guild?.name ? ` on ${data.guild.name}` : ""}` : "Discord";
       return <Resolved>{bot ? `@${bot.name} is in ${where}` : `Added to ${where}`}</Resolved>;
     }
     const closed = closedWords(outcome);
@@ -549,9 +552,18 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
   return (
     <Embed accent={BLURPLE}>
       <p className="text-sm font-semibold text-dc-strong">
-        Add {bot ? <Mention bot={bot} onMention={onMention} /> : "it"} to Discord
+        Add {bot ? <Mention bot={bot} onMention={onMention} /> : "it"} to {every ? "every channel of a server" : "Discord"}
       </p>
-      <p className="text-[13px] text-muted-foreground">Discord's own screen picks the server and the channel, in a new tab. This updates once it's in.</p>
+      <p className="text-[13px] text-muted-foreground">
+        {every
+          ? "Discord's own screen picks the server (and a channel, any one: it hears all of them), in a new tab. This updates once it's in."
+          : "Discord's own screen picks the server and the channel, in a new tab. This updates once it's in."}
+      </p>
+      {every ? (
+        <p role="note" className="text-[13px] text-dc-strong">
+          {allChannelsWarning(bot ? bot.name : "It", bot?.app?.name ?? "camel bots", "that server")}
+        </p>
+      ) : null}
       <AnswerError input={input} local={problem} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <Button

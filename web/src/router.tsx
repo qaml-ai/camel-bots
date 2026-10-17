@@ -100,6 +100,8 @@ const botSearch = z.object({
   added: z.string().optional(),
   guildId: z.string().optional(),
   channelId: z.string().optional(),
+  /** Back from Discord's screen with the bot in every channel of that server (`added=1&guildId=…&allChannels=1`). */
+  allChannels: z.string().optional(),
   installError: z.string().optional(),
   /** Open Add to Discord's picker (a bot whose own app picks here, sent from the chat or a DM). */
   pick: z.string().optional(),

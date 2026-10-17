@@ -198,6 +198,25 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const parallel = await Promise.all([call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL }), call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND })]);
   assert.ok(parallel.every(result => !result.error), JSON.stringify(parallel.map(result => result.value)));
   assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, true], [PLAYGROUND, true]]);
+
+  // add_all_channels: every channel of the server, once the person approves; then add_channel changes nothing.
+  assert.ok((await call("add_all_channels", { bot: tally, guild: GUILD }, { key: "all-1" })).asked);
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${tally}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId).sort(), [GENERAL, PLAYGROUND]);
+  const everywhere = await call("add_all_channels", { bot: tally, guild: GUILD }, { key: "all-1", approvedBy: { via: "api", from: USERS.ana.id } });
+  assert.equal(everywhere.error, false, String(everywhere.value));
+  assert.deepEqual(everywhere.value.added, { guild: GUILD, allChannels: true });
+  assert.deepEqual(everywhere.value.channels, [{ guildId: GUILD, guildName: "Test server", channelId: null, channelName: null, allChannels: true }]);
+  assert.equal((await call("list_channels", { bot: tally, guild: GUILD })).value.allChannels, true);
+  assert.ok((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.every((c: { botIsIn: boolean }) => c.botIsIn));
+  assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [], allChannels: true }]);
+  assert.equal((await call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL })).value.note, "It hears every channel of that server already: nothing changed");
+  // A bot on the camel app: Discord's screen (request_install with allChannels) instead.
+  assert.match(String((await call("add_all_channels", { bot, guild: GUILD }, { key: "all-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /runs on Camel's app/);
+  // uninstall: one channel can't be left alone; "all" takes it out of the server.
+  assert.match(String((await call("uninstall", { bot: tally, guild: GUILD, channel: GENERAL }, { key: "un-3", approvedBy: { via: "api", from: USERS.ana.id } })).value), /hears every channel in that server/);
+  const out = await call("uninstall", { bot: tally, guild: GUILD, channel: "all" }, { key: "un-4", approvedBy: { via: "api", from: USERS.ana.id } });
+  assert.deepEqual([out.value.removed.guildName, out.value.channels], ["Test server", []]);
+  for (const channel of [GENERAL, PLAYGROUND]) assert.equal((await call("add_channel", { bot: tally, guild: GUILD, channel })).error, false);
   own.guilds = [];
   const handler = discord.handler;
   discord.handler = req => req.path === "/guilds/100000000000000077/channels" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);

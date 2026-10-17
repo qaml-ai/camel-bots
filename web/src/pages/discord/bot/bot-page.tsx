@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usesToday } from "@/lib/activity";
+import { ALL_CHANNELS } from "@/lib/binding";
 import { botProblem } from "@/lib/bot-problem";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
@@ -78,7 +79,7 @@ function Page({ bot }: { bot: Bot }) {
   // Back from Discord's install screen: "Add to Discord" opens on what happened (in a channel; in a server, or with
   // what went wrong).
   const returned: Returned =
-    search.added && search.guildId && search.channelId ? { added: { guildId: search.guildId, channelId: search.channelId } }
+    search.added && search.guildId && (search.channelId || search.allChannels) ? { added: { guildId: search.guildId, channelId: search.channelId ?? ALL_CHANNELS } }
     : search.installed && search.guildId ? { guildId: search.guildId, ...(search.installError ? { error: search.installError } : {}) }
     : search.installError ? { error: search.installError }
     : null;
@@ -180,7 +181,7 @@ function Page({ bot }: { bot: Bot }) {
         onOpenChange={(open) => {
           setAdding(open);
           if (!open && (search.installed || search.added || search.installError || search.pick)) {
-            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, installError: undefined, pick: undefined }), replace: true });
+            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
         onDashboard={() => {

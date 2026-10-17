@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
+import { ALL_CHANNELS } from "@/lib/binding";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
@@ -132,7 +133,7 @@ export const realApi: Api = {
     const response = await request("GET", `/api/bots/${enc(id)}/install${guildId ? `?guildId=${enc(guildId)}` : ""}`);
     return ((await response.json()) as { url: string }).url;
   },
-  bind: (id, guildId, channelId) => json(botSchema, "POST", `/api/bots/${enc(id)}/bindings`, { guildId, channelId }),
+  bind: (id, guildId, channelId) => json(botSchema, "POST", `/api/bots/${enc(id)}/bindings`, channelId === ALL_CHANNELS ? { guildId, allChannels: true } : { guildId, channelId }),
   async unbind(id, guildId, channelId) {
     await request("DELETE", `/api/bots/${enc(id)}/bindings/${enc(guildId)}/${enc(channelId)}`);
   },

@@ -328,8 +328,11 @@ export type Channel = z.infer<typeof channelSchema>;
 export const bindingSchema = z.object({
   guildId: z.string(),
   guildName: z.string().nullable().transform((name) => name ?? "your server"),
-  channelId: z.string(),
+  /** Null where it hears every channel of the server (`allChannels`): one binding for the server. */
+  channelId: z.string().nullable(),
   channelName: z.string().nullable().transform((name) => name ?? "a channel"),
+  /** It hears every channel (and thread) of the server its app can view, channels made later too. */
+  allChannels: z.literal(true).optional(),
   /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
   camelInstalled: z.boolean().optional(),
 });

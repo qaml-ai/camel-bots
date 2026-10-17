@@ -265,7 +265,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -699,6 +699,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.ok(discord.find("POST", `/applications/${APP}/guilds/${GUILD}/commands`).some(request => request.body.name === "counter-bot"));
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/${CHANNEL}`)).status, 204);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings, []);
+  // All channels: one binding for the server, without a channel, in place of its channels there.
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
+  const everywhere = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, allChannels: true });
+  assert.equal(everywhere.status, 201, JSON.stringify(everywhere.body));
+  const all = [{ guildId: GUILD, guildName: "Test server", channelId: null, channelName: null, allChannels: true, camelInstalled: true }];
+  assert.deepEqual(everywhere.body.bindings, all);
+  // Its server's channels have names for its Activity.
+  assert.equal((await pool().query("select name from bot_channels where channel = '200000000000000011'")).rows[0]?.name, "commands");
+  // A channel added now changes nothing; one channel can't be left alone; "all" takes it out of the server.
+  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL })).body.bindings, all);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/${CHANNEL}`)).status, 409);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, allChannels: false })).status, 400);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/all`)).status, 204);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings, []);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/all`)).status, 404);
 
   // Install: a link with a signed state, and its callback back to the bot's page.
   const link = new URL((await call(ana, "GET", `/api/bots/${bot.id}/install?guildId=${GUILD}`)).body.url);
