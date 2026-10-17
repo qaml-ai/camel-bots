@@ -12,8 +12,8 @@ concurrency:
 jobs:
   test:
     # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
-    # The node tests are split across three runners (TEST_SHARD, package.json), each with its own Postgres; the first
-    # also runs the root typecheck.
+    # The node tests are split across three runners (TEST_SHARD, package.json), each with its own Postgres; the third,
+    # with the fewest long files (about half the others' 145 s), also runs the root typecheck.
     needs: v8-exec
     timeout-minutes: 20
     # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
@@ -46,7 +46,7 @@ jobs:
             sudo apt-get install -yq libsqlite3-dev
           fi
       - run: npm ci
-      - if: matrix.shard == 1
+      - if: matrix.shard == 3
         run: npm run typecheck
       - run: npm test
         env:
