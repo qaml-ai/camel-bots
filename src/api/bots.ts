@@ -9,7 +9,7 @@ import {
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
-import type { PreviewTurn } from "../app/agents.ts";
+import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
@@ -1477,7 +1477,14 @@ export class Bots {
 
   private async publish(bot: string, version: number) {
     try { await this.deps.release(bot, version); }
-    catch (error) { throw error instanceof ManifestError ? new ApiError(422, "manifest_invalid", error.message) : error; }
+    catch (error) {
+      if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
+      // camelRun's tenant is at its limit of agent definitions (issue #311): ours, said plainly, never "something went wrong".
+      if (error instanceof DefinitionLimitError) throw new ApiError(503, "agent_limit", error.message);
+      // camelRun refused one of its agents (an unknown model): its words, for the owner and camel-builder.
+      if (error instanceof AgentRefusedError) throw new ApiError(422, "agents_refused", error.message);
+      throw error;
+    }
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
   }
 

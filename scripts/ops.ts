@@ -30,6 +30,9 @@
 //                                              (no turn now, no AI). --as: who's writing (default: git user.name)
 //   scripts/ops.ts reply <report id> --draft [--as <name>]   the same, with camel-triage's draft for that report as it
 //                                              is (scripts/ops.ts triage shows it first); once
+//   scripts/ops.ts definitions [--apply]       camelRun's agent definitions for the tenant (it allows few: issue #311): in use, and
+//                                              those nothing uses (previews', agents gone from their manifests, bots gone);
+//                                              --apply deletes those (with the agents of names gone from their manifests)
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -53,6 +56,7 @@ const dry = flag("dry") !== undefined;
 const turns = flag("turns");
 const messages = flag("messages");
 const fromDraft = flag("draft") !== undefined;
+const apply = flag("apply") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -78,9 +82,9 @@ function token(): string {
   return readFileSync(TOKEN_FILE, "utf8").trim();
 }
 
-async function get(path: string, init: { method: string; body: unknown } | null = null): Promise<any> {
+async function get(path: string, init: { method: string; body: unknown } | null = null, timeoutMs = 60_000): Promise<any> {
   const response = await fetch(new URL(`/ops/${path}`, base), {
-    headers: { authorization: `Bearer ${token()}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(60_000),
+    headers: { authorization: `Bearer ${token()}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
     ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
   });
   const body = await response.json().catch(() => null) as any;
@@ -357,6 +361,19 @@ const commands: Record<string, () => Promise<void> | void> = {
       id: report.id, at: ago(report.at), kind: report.kind, user: report.user ? `${report.user.name} (${report.user.id})` : "(gone)", summary: report.summary,
       reply: report.replies.length ? report.replies.map(replyState).join("; ") : "-",
     })), 80);
+  },
+  async definitions() {
+    const body = await get("definitions", apply ? { method: "POST", body: {} } : null, 300_000);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    const why: Record<string, number> = {};
+    for (const entry of body.unused) why[entry.why] = (why[entry.why] ?? 0) + 1;
+    kv({ "in camelRun": body.total, "in use": body.live, unused: `${body.unused.length} (${Object.entries(why).map(([kind, n]) => `${kind} ${n}`).join(", ") || "none"})`, unknown: body.unknown.length });
+    table("unused", body.unused.map((entry: any) => ({ id: entry.id, bot: entry.bot, name: entry.name, why: entry.why, camelRun: entry.inCamelRun ? "yes" : "gone" })), 60);
+    table("unknown (left alone)", body.unknown.map((entry: any) => ({ id: entry.id, name: entry.name })), 60);
+    if (apply) {
+      console.log(`\nDeleted ${body.deleted}; ${body.failed.length} failed.`);
+      table("failed", body.failed);
+    } else console.log("\nA dry run: nothing was deleted. Delete the unused ones with: scripts/ops.ts definitions --apply");
   },
   async reply() {
     const [to, ...words] = rest;

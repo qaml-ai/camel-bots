@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { clip, opsEvent } from "./events.ts";
@@ -15,7 +16,8 @@ import type { Triage } from "./triage.ts";
  * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`). It reads only, except `POST
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
- * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd).
+ * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
+ * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them).
  */
 export interface OpsApiConfig {
   db: Db;
@@ -36,6 +38,8 @@ export interface OpsApiConfig {
    * camelRun, which keeps them, and setting a person's own budget sets their allowance there too.
    */
   credits?: EndUserCredits;
+  /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
+  definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
 }
 
 /** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
@@ -61,7 +65,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     const [, , command, ...rest] = url.pathname.split("/");
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply and /ops/budget" }, 405);
+    if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -86,7 +91,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
         case "heal": return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "heal", "reports", "triage", "POST reply", "POST budget"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -94,6 +99,22 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ error: clip(error) }, 500);
     }
   };
+
+  /**
+   * GET /ops/definitions: camelRun's definitions for the tenant, which are in use, and which nothing uses (issue #311);
+   * POST deletes those. Recorded (ops_events `definitions_swept`).
+   */
+  async function definitions(apply: boolean): Promise<Response> {
+    if (!config.definitions) return json({ error: "agents are off on this node" }, 404);
+    try {
+      const swept = await config.definitions(apply);
+      if (apply) await opsEvent(db, "definitions_swept", null, { total: swept.total, deleted: swept.deleted, failed: swept.failed.length }, config.node ?? null);
+      return json(swept);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "definitions", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
 
   /**
    * POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user.

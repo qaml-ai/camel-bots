@@ -21,7 +21,12 @@ export type OpsEventKind =
   | "ai_calls"
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
-  | "end_user_credits_unconfigured" | "end_user_credits_configured";
+  | "end_user_credits_unconfigured" | "end_user_credits_configured"
+  // camelRun refused a bot's agent definition: the tenant has as many as it allows (src/app/agents.ts
+  // DefinitionLimitError). The watcher's agent_definitions.
+  | "agent_definition_limit"
+  // The definitions sweep deleted what nothing used (POST /ops/definitions): how many.
+  | "definitions_swept";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

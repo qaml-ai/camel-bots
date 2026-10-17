@@ -109,9 +109,11 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
   assert.deepEqual(agent.body.context, { bot: bot.id, agent: "helper", key: PREVIEW_CHANNEL, preview: 1, code: "draft" });
   assert.equal(agent.body.subject, ANA.id);
-  const definition = [...camelRun.definitions.entries()].find(([, entry]) => entry.id === agent.body.definition)!;
-  assert.match(definition[0], new RegExp(`^cb-${bot.id}-helper-[0-9a-f]{8}-preview-draft$`));
-  assert.deepEqual(definition[1].fields.mcpServers[0].allowTools, ["lookup"]);
+  // Its configuration is its own, the draft's: no definition (a tenant's are few, #311).
+  assert.equal(agent.body.definition, undefined);
+  assert.equal([...camelRun.definitions.keys()].filter(key => key.includes("-preview-")).length, 0);
+  assert.deepEqual(agent.body.mcpServers[0].allowTools, ["lookup"]);
+  assert.match(agent.body.systemPrompt, /Help with orders/);
   const prompt = agent.prompts[0];
   assert.equal(prompt.text, "helper, where is order a-1?");
   // A quarter of the day's camel-builder budget ($50), all of it left.

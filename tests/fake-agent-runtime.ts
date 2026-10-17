@@ -28,7 +28,7 @@ type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; im
 
 export async function fakeAgentRuntime() {
   const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
-  const definitions = new Map<string, { id: string; revision: number; body: any }>();
+  const definitions = new Map<string, { id: string; revision: number; body: any; updatedAt?: number }>();
   const agents = new Map<string, FakeAgent>();
   const events = new Map<string, Array<{ id: number; data: unknown }>>();
   const requests = new Map<string, { state: "running" | "completed"; outcome?: unknown; stopped?: string; status?: string }>();
@@ -43,6 +43,8 @@ export async function fakeAgentRuntime() {
     refuseError: "refused",
     /** And this code (by default SPEND_LIMIT for a 402, RATE_LIMITED otherwise): END_USER_CREDIT, an end user's credit. */
     refuseCode: "",
+    /** The most definitions the tenant may have (camelRun's MAX_DEFINITIONS); 0: no limit. */
+    definitionLimit: 0,
     /** Refuse a prompt's `speak` (its voice session) with this, before the run, as camelRun's pre-checks do. */
     refuseSpeak: null as null | { status: number; code: string },
     /** What POST /v1/runs answers instead of "OK" (fields of the run: `status`, `error`, `text`...). */
@@ -123,10 +125,14 @@ export async function fakeAgentRuntime() {
       const key = String(req.headers["idempotency-key"]);
       const known = definitions.get(key);
       if (body.model === "nobody/unknown") return send(400, { error: "Unknown model nobody/unknown" });
+      if (!known && state.definitionLimit && definitions.size >= state.definitionLimit) return send(400, { error: `A tenant can have at most ${state.definitionLimit} definitions` });
       const changed = !known || JSON.stringify(known.body) !== JSON.stringify(body);
-      const definition = { id: known?.id ?? `def_${definitions.size + 1}`, revision: (known?.revision ?? 0) + (changed ? 1 : 0), body };
+      const definition = { id: known?.id ?? `def_${definitions.size + 1}`, revision: (known?.revision ?? 0) + (changed ? 1 : 0), body, updatedAt: changed ? Date.now() : known!.updatedAt };
       definitions.set(key, definition);
       return send(200, { id: definition.id, revision: definition.revision, createdAt: 0, updatedAt: Date.now(), ...body });
+    }
+    if (req.method === "GET" && path === "/v1/definitions") {
+      return send(200, [...definitions.values()].map(definition => ({ id: definition.id, revision: definition.revision, createdAt: 0, updatedAt: definition.updatedAt ?? 0, ...definition.body })));
     }
     let match = /^\/v1\/definitions\/([^/]+)$/.exec(path);
     if (match && req.method === "PATCH") {
@@ -139,11 +145,12 @@ export async function fakeAgentRuntime() {
     }
     if (req.method === "POST" && path === "/v1/agents") {
       const key = String(req.headers["idempotency-key"]);
+      if (body.model === "nobody/unknown") return send(400, { error: "Unknown model nobody/unknown" });
       let agent = agents.get(key);
       if (!agent || agent.deleted) {
         agent = { id: `client_${agents.size + 1}`, key, body, deleted: false };
         agents.set(key, agent);
-      }
+      } else agent.body = body;
       return send(200, { id: agent.id, token: `token-${agent.id}`, expiresAt: null });
     }
     match = /^\/v1\/agents\/([^/]+)(\/.*)?$/.exec(path);
