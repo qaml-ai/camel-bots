@@ -645,6 +645,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const reachable = !config.host || config.host === "0.0.0.0" || config.host === "::" ? (config.host ? hostname() : "127.0.0.1") : config.host;
   const url = config.internalUrl ?? `http://${reachable}:${port}`;
   await db.query("insert into app_nodes (node, url) values ($1, $2) on conflict (node) do update set url = excluded.url, updated_at = now()", [config.node, url]);
+  // Its REST rate at once, now that its row is there: until a node says, the others count it as an even split.
+  publishRest();
 
   // Sessions handed off between nodes on drain, and claims that run each camel-builder DM once (gateway-state.ts).
   const gatewayState = new PgGatewayState(db);
