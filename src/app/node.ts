@@ -155,11 +155,11 @@ export interface NodeConfig {
   help?: { to?: string; retryMs?: number[]; intervalMs?: number };
   /**
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
-   * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
+   * shard 0, or when leased); the rest is how they reconcile and reconnect (tests use short intervals).
    */
+  appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; checkMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   /** Leased gateways (discord.gateway.leased): how often leases are planned (2 s), and GatewayLeases' options. */
   gatewayLeases?: { tickMs?: number; orphanMs?: number; maxMoves?: number };
-  appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; checkMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   /**
    * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
    * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
