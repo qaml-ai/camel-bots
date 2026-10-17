@@ -15,6 +15,8 @@ const COPY: Record<string, (message: string) => string> = {
   apps_unavailable: () => "Using your own Discord app isn't switched on here yet.",
   app_unavailable: () => "That Discord app needs a new bot token first.",
   builder_unavailable: () => "The builder is taking a short break. Try again in a minute.",
+  // camelRun's limit of agent setups (#311): ours, and the server's message says so, though it's a 503.
+  agent_limit: (message) => message,
   // Discord refused or didn't answer: the server's message says what happened (a move that stands: "The bot moved…").
   discord: (message) => message,
   discord_error: (message) => message,

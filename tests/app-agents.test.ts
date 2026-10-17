@@ -15,10 +15,10 @@ import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { BotAgents, toolsAudience } from "../src/app/agents.ts";
+import { BotAgents, DefinitionLimitError, toolsAudience } from "../src/app/agents.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { runSmoke, smokeState } from "../src/ops/smoke.ts";
-import { detect } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, detect } from "../src/ops/watcher.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -720,7 +720,7 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
     const manifest = (await a.versions.released(BOT))!.manifest;
     const unnamed = (error: Error) => /camelRun refused agent "support": Unknown model the model/.test(error.message) && !error.message.includes("nobody");
     await assert.rejects(refused.prepare(BOT, "support", manifest), unnamed);
-    // A preview's definition too.
+    // A preview's agent too.
     const previewAgentFor = (refused as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(refused);
     await assert.rejects(previewAgentFor(BOT, "support", { generation: 1, code: "saved" }, "support", "k", manifest), unnamed);
   } finally { console.error = errors; }
@@ -859,6 +859,61 @@ test("a bot's own model is ignored; a changed release reaches its live agents; d
   for (const table of ["bot_agents", "bot_agent_definitions", "bot_agent_turns"]) {
     assert.equal((await a.db.query(`select count(*)::int as n from ${table} where bot = $1`, [BOT])).rows[0].n, 0, table);
   }
+});
+
+test("an agent gone from the manifest loses its definition and agents; the definitions sweep; camelRun's definition limit said plainly (#311)", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  await a.dispatcher.dispatch(env.message("hello"));
+  await env.delivered(1);
+  const live = (await a.db.query("select definition_id from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].definition_id as string;
+
+  // What the sweep finds: a preview's definition from before previews had their own configuration, one for a bot's
+  // tools here that nothing records, and one that isn't a bot's (camel-builder's, say), which it leaves alone.
+  const preview = await a.agents.runtime.upsertDefinition(`cb-${BOT}-support-preview-draft`, { name: "support: support", systemPrompt: "old preview" });
+  await a.db.query("insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, 'preview:draft:support', $2, $3)", [BOT, preview.id, preview.revision]);
+  const orphan = await a.agents.runtime.upsertDefinition("cb-gone-helper", { name: "gone: helper", mcpServers: [{ name: "bot", url: `${PUBLIC_URL}/agents/mcp/gone`, auth: { type: "runtime" } }] });
+  const other = await a.agents.runtime.upsertDefinition("camel-builder", { name: "camel-builder", systemPrompt: "builds" });
+  const ids = () => [...camelRun.definitions.values()].map(definition => definition.id);
+  // An hour on: one changed since may be a release's, in the making.
+  const later = Date.now() + 2 * 3_600_000;
+  const dry = await a.agents.sweepDefinitions({ now: later });
+  assert.deepEqual(dry.unused.map(entry => [entry.id, entry.why]).sort(), [[orphan.id, "unrecorded"], [preview.id, "preview"]].sort());
+  assert.ok(dry.unknown.some(entry => entry.id === other.id));
+  assert.deepEqual([dry.total, dry.live, dry.deleted], [ids().length, 1, 0]);
+  assert.equal((await a.agents.sweepDefinitions()).unused.length, 1, "the orphan changed just now is left");
+  const swept = await a.agents.sweepDefinitions({ apply: true, now: later });
+  assert.deepEqual([swept.deleted, swept.failed], [2, []]);
+  assert.ok(ids().includes(live) && ids().includes(other.id) && !ids().includes(preview.id) && !ids().includes(orphan.id));
+  assert.equal((await a.db.query("select count(*)::int as n from bot_agent_definitions where bot = $1", [BOT])).rows[0].n, 1);
+  assert.equal((await a.agents.sweepDefinitions({ now: later })).unused.length, 0);
+
+  // A release without the agent: its definition and agents go.
+  const released = (await a.versions.released(BOT))!;
+  const agent = [...camelRun.agents.values()].find(entry => !entry.deleted)!;
+  await a.release(BOT, (await a.versions.create(BOT, released.script, { ...released.manifest, agents: {} })).version);
+  assert.ok(!ids().includes(live));
+  assert.ok(agent.deleted);
+  for (const table of ["bot_agents", "bot_agent_definitions"]) {
+    assert.equal((await a.db.query(`select count(*)::int as n from ${table} where bot = $1`, [BOT])).rows[0].n, 0, table);
+  }
+
+  // At camelRun's limit, a release with a new agent is refused in words the owner and camel-builder can use, recorded
+  // for the watcher, which opens a platform fault.
+  camelRun.state.definitionLimit = camelRun.definitions.size;
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(a.release(BOT, (await a.versions.create(BOT, released.script, released.manifest)).version), (error: Error) =>
+      error instanceof DefinitionLimitError && /on our side, not your code/.test(error.message) && !/definitions/.test(error.message));
+  } finally { console.error = errors; }
+  assert.equal((await a.versions.released(BOT))!.manifest.agents && Object.keys((await a.versions.released(BOT))!.manifest.agents!).length, 0, "the release did not happen");
+  const { rows: events } = await a.db.query("select subject, detail from ops_events where kind = 'agent_definition_limit'");
+  assert.deepEqual(events.map(row => [row.subject, row.detail.name]), [[BOT, "support"]]);
+  const finding = (await detect(a.db)).find(entry => entry.check === "agent_definitions");
+  assert.equal(finding?.key, "agent_definitions:limit");
+  assert.equal(CHECK_CLASS[finding!.check], "platform_fault");
 });
 
 test("a preview runs a draft's tool, and records agent sends without starting turns", { skip, timeout: 120_000 }, async () => {

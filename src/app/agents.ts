@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
-import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
+import { AgentRuntime, type Builtin, type CreateAgentOptions, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
+import { opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
@@ -43,6 +44,27 @@ export const dailyLimit = (usd: number) => `This bot has used today's AI budget 
 
 /** The post-deploy smoke's agent key (BotAgents.smoke): its own agent, apart from every key the bot uses. */
 export const SMOKE_KEY = "camel-smoke";
+
+/** camelRun refused one of a bot's agents' configuration (a model it does not know): its words, for the owner and camel-builder. */
+export class AgentRefusedError extends HostError {
+  constructor(message: string) {
+    super(message);
+    this.name = "AgentRefusedError";
+  }
+}
+
+/**
+ * camelRun refused a definition because the tenant has as many as it allows (issue #311): ours to fix, not the owner's
+ * code. Its message is what the owner and camel-builder are told; the refusal is logged (agent_definition_limit) and
+ * recorded for the watcher, which emails the team.
+ */
+export class DefinitionLimitError extends AgentRefusedError {
+  constructor() {
+    super("camel bots can't set up this bot's agents right now: the platform is at its limit for agent setups. This is on our side, not your code, and the team has been alerted; try publishing again later");
+    this.name = "DefinitionLimitError";
+  }
+}
+const DEFINITION_LIMIT = /at most \d+ definitions/;
 
 /** Where a turn's answer streams in Discord (src/app/stream.ts). */
 export interface StreamTarget {
@@ -81,6 +103,17 @@ export interface AgentsOptions {
   previewDailyUsd?: number;
   /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
   model?: string;
+}
+
+/** What the definitions sweep found (BotAgents.sweepDefinitions), and with `apply`, did. */
+export interface DefinitionsSweep {
+  /** camelRun's definitions for the tenant, and those a live bot's released agents use. */
+  total: number;
+  live: number;
+  unused: Array<{ id: string; bot: string; name: string; why: "preview" | "not_in_manifest" | "bot_not_live" | "unrecorded"; inCamelRun: boolean }>;
+  unknown: Array<{ id: string; name: string }>;
+  deleted: number;
+  failed: Array<{ id: string; error: string }>;
 }
 
 /** A preview's turn (bot_agent_turns.preview): whose budget, which test data and code, who ran it, and its run. */
@@ -215,13 +248,24 @@ export class BotAgents {
       try {
         definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest, tenant));
       } catch (error) {
-        // The bots' model is never named to the bot or camel-builder.
-        console.error(JSON.stringify({ type: "agent_definition_refused", bot, name, error: (error as Error).message }));
-        throw new HostError(`camelRun refused agent "${name}": ${maskModel((error as Error).message, this.model)}`);
+        throw await this.refused(error, bot, name);
       }
       prepared.push({ name, id: definition.id, revision: definition.revision });
     }
     return prepared;
+  }
+
+  /** What a refused upsert of a definition is thrown as: the tenant's limit as DefinitionLimitError, else camelRun's words. */
+  private async refused(error: unknown, bot: string, name: string, preview?: string): Promise<AgentRefusedError> {
+    const message = (error as Error).message;
+    if (DEFINITION_LIMIT.test(message)) {
+      console.error(JSON.stringify({ type: "agent_definition_limit", bot, name, ...(preview ? { preview } : {}), error: message }));
+      await opsEvent(this.options.db, "agent_definition_limit", bot, { name, error: message.slice(0, 300) }, this.options.node).catch(() => undefined);
+      return new DefinitionLimitError();
+    }
+    // The bots' model is never named to the bot or camel-builder.
+    console.error(JSON.stringify({ type: "agent_definition_refused", bot, name, ...(preview ? { preview } : {}), error: message }));
+    return new AgentRefusedError(`camelRun refused agent "${name}": ${maskModel(message, this.model)}`);
   }
 
   /**
@@ -245,6 +289,97 @@ export class BotAgents {
       const failed = (applied?.applied ?? []).filter(result => result.status === "failed").length;
       console.log(JSON.stringify({ type: "agent_definition_applied", bot, name, revision, agents: applied?.applied?.length ?? 0, failed }));
     }
+    await this.prune(bot, prepared.map(entry => entry.name));
+  }
+
+  /**
+   * The bot's agents no longer in its released manifest (`kept`: the names it has): their definitions and agents go,
+   * with their histories (issue #311: a tenant's definitions are few). Previews' are not touched. Failures are logged,
+   * and tried again at the next release or definitions sweep.
+   */
+  private async prune(bot: string, kept: string[]) {
+    const { db } = this.options;
+    const { rows } = await db.query("select name, definition_id from bot_agent_definitions where bot = $1 and name not like 'preview:%' and not (name = any($2))", [bot, kept]);
+    for (const { name, definition_id } of rows) {
+      try {
+        await this.removeAgentsNamed(bot, name);
+        await this.deleteDefinition(definition_id);
+        await db.query("delete from bot_agent_definitions where bot = $1 and name = $2", [bot, name]);
+        console.log(JSON.stringify({ type: "agent_definition_deleted", bot, name, why: "not_in_manifest" }));
+      } catch (error) {
+        console.error(JSON.stringify({ type: "agent_definition_delete_failed", bot, name, error: (error as Error).message }));
+      }
+    }
+  }
+
+  private async removeAgentsNamed(bot: string, name: string) {
+    const { db } = this.options;
+    for (const { agent_id } of (await db.query("select agent_id from bot_agents where bot = $1 and name = $2", [bot, name])).rows) {
+      console.log(JSON.stringify({ type: "agent_deleted", bot, agent: agent_id, why: "not_in_manifest" }));
+      await this.camelRun.deleteAgent(agent_id).catch(error => { if ((error as CamelRunError).status !== 404) throw error; });
+      await db.query("delete from bot_agents where agent_id = $1", [agent_id]);
+    }
+  }
+
+  /** A definition gone from camelRun: already gone is fine. */
+  private async deleteDefinition(id: string) {
+    await this.runtime.deleteDefinition(id).catch(error => { if ((error as { status?: number }).status !== 404) throw error; });
+  }
+
+  /**
+   * The definitions sweep (issue #311; POST /ops/definitions, scripts/ops.ts definitions): the tenant's definitions
+   * nothing uses, found, and with `apply` deleted. Unused: a preview's (previews' agents have their own configuration
+   * now), an agent no longer in its bot's released manifest (its agents go too), a bot with no release or gone, and one
+   * camelRun has for a bot's tools on this server that no bot records. Never camel-builder's, its workers' or the
+   * triage agent's, another server's, or one changed in the last hour (a release may be making it). `unknown`: what
+   * camelRun has that none of that accounts for, listed only.
+   */
+  async sweepDefinitions(options: { apply?: boolean; now?: number } = {}): Promise<DefinitionsSweep> {
+    const { db, versions, publicUrl } = this.options;
+    const now = options.now ?? Date.now();
+    const definitions = await this.runtime.definitions();
+    const byId = new Map(definitions.map(definition => [definition.id, definition]));
+    const { rows: recorded } = await db.query("select bot, name, definition_id from bot_agent_definitions order by bot, name");
+    const names = new Map<string, Set<string> | null>();
+    const live = new Set<string>();
+    const unused: DefinitionsSweep["unused"] = [];
+    for (const row of recorded) {
+      if (!names.has(row.bot)) {
+        const released = await versions.released(row.bot);
+        const exists = (await db.query("select 1 from discord_bots where bot = $1", [row.bot])).rowCount;
+        names.set(row.bot, released && exists ? new Set(Object.keys(released.manifest.agents ?? {})) : null);
+      }
+      const agents = names.get(row.bot);
+      const why = row.name.startsWith("preview:") ? "preview" : !agents ? "bot_not_live" : !agents.has(row.name) ? "not_in_manifest" : null;
+      if (!why) { live.add(row.definition_id); continue; }
+      unused.push({ id: row.definition_id, bot: row.bot, name: row.name, why, inCamelRun: byId.has(row.definition_id) });
+    }
+    const listed = new Set(unused.map(entry => entry.id));
+    const tools = publicUrl ? new URL("/agents/mcp/", publicUrl).toString() : null;
+    const unknown: DefinitionsSweep["unknown"] = [];
+    for (const definition of definitions) {
+      if (live.has(definition.id) || listed.has(definition.id)) continue;
+      const url = String((definition.mcpServers?.[0] as { url?: unknown } | undefined)?.url ?? "");
+      const bot = tools && url.startsWith(tools) ? url.slice(tools.length).split("/")[0] : null;
+      if (bot && now - definition.updatedAt > 3_600_000) unused.push({ id: definition.id, bot, name: definition.name, why: "unrecorded", inCamelRun: true });
+      else unknown.push({ id: definition.id, name: definition.name });
+    }
+    let deleted = 0;
+    const failed: DefinitionsSweep["failed"] = [];
+    if (options.apply) {
+      for (const entry of unused) {
+        try {
+          if (entry.why === "not_in_manifest" || entry.why === "bot_not_live") await this.removeAgentsNamed(entry.bot, entry.name);
+          if (entry.inCamelRun) await this.deleteDefinition(entry.id);
+          if (entry.why !== "unrecorded") await db.query("delete from bot_agent_definitions where bot = $1 and name = $2 and definition_id = $3", [entry.bot, entry.name, entry.id]);
+          deleted++;
+        } catch (error) {
+          failed.push({ id: entry.id, error: (error as Error).message.slice(0, 200) });
+        }
+      }
+      console.log(JSON.stringify({ type: "agent_definitions_swept", total: definitions.length, deleted, failed: failed.length }));
+    }
+    return { total: definitions.length, live: live.size, unused, unknown, deleted, failed };
   }
 
   /**
@@ -545,48 +680,43 @@ export class BotAgents {
 
   /**
    * A preview's agent for (name, key) in its test data's generation: made in camelRun on first use from the previewed
-   * code's definition (upserted on every send, so it follows the code), with the tools it may call recorded.
+   * code's configuration, and set to it again on every send, so it follows the code, with the tools it may call
+   * recorded. Its configuration is its own, not a definition's: a tenant's definitions are few (issue #311), and a
+   * preview's agents are few and short-lived.
    */
   private async previewAgentFor(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<string> {
     const { db } = this.options;
     const { generation, code } = preview;
     const config = manifest.agents![name];
     const tenant = await this.tenant();
-    // One definition per code (saved, draft), so the person's and the builder's previews don't undo each other's.
-    const definition = await this.runtime.upsertDefinition(`${this.definitionKey(bot, name)}-preview-${code}`, this.definitionInput(bot, botName, name, config, manifest, tenant))
-      .catch(error => {
-        console.error(JSON.stringify({ type: "agent_definition_refused", bot, name, preview: code, error: (error as Error).message }));
-        throw new HostError(`camelRun refused agent "${name}": ${maskModel((error as Error).message, this.model)}`);
-      });
-    const recorded = `preview:${code}:${name}`;
-    const { rows: before } = await db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, recorded]);
-    await db.query(`
-      insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, $2, $3, $4)
-      on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision`, [bot, recorded, definition.id, definition.revision]);
+    const { name: _name, ...configuration } = this.definitionInput(bot, botName, name, config, manifest, tenant);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
-    const known = await db.query(
-      "update preview_agents set last_used_at = now(), tools = $6 where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id",
-      [bot, generation, code, name, key, JSON.stringify(tools)]);
-    if (known.rows[0]) {
-      // The code changed since its agent was made: its agents follow it.
-      if (before[0] && (before[0].definition_id !== definition.id || before[0].revision !== definition.revision)) {
-        await this.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" })
-          .catch(error => console.error(JSON.stringify({ type: "preview_definition_apply_failed", bot, name, error: (error as Error).message })));
-      }
-      return known.rows[0].agent_id;
+    const known = await db.query("select agent_id from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5", [bot, generation, code, name, key]);
+    if (!known.rows[0]) {
+      const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
+      if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
     }
-    const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
-    if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-    // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's).
-    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview:${generation}:${code}:${key}`), {
-      definition: definition.id, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code }, name: `${bot}/preview/${name}/${key}`.slice(0, 100),
-      bucket: BUILDER_BUCKET,
+    // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's). Its key is not the
+    // one agents made from a preview definition had: an agent's definition cannot change.
+    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), {
+      ...configuration as Omit<CreateAgentOptions, "subject">, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code },
+      name: `${bot}/preview/${name}/${key}`.slice(0, 100), bucket: BUILDER_BUCKET,
+    }).catch(async error => {
+      // camelRun's words for a configuration it refuses (a model it does not know), as a definition's.
+      const status = (error as { status?: number }).status ?? 0;
+      throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
     });
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (bot, generation, code, name, key) do update set agent_id = excluded.agent_id, tools = excluded.tools, last_used_at = now()`,
       [bot, generation, code, name, key, session.id, JSON.stringify(tools)]);
+    // One made from a preview definition before: replaced by this one.
+    const before = known.rows[0]?.agent_id;
+    if (before && before !== session.id) {
+      console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "preview_inline" }));
+      await this.camelRun.deleteAgent(before).catch(() => undefined);
+    }
     return session.id;
   }
 

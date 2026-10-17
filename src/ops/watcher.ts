@@ -37,6 +37,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   gateway_missing: "platform_fault",
   smoke: "platform_fault",
   agent_turns: "platform_fault",
+  /** camelRun refusing bots' agent definitions at the tenant's limit (issue #311): publishing fails for everyone with agents. */
+  agent_definitions: "platform_fault",
   /** A node can't configure camelRun's end-user credits (it serves, and keeps trying). */
   end_user_credits: "platform_fault",
   inbox_backlog: "platform_fault",
@@ -266,7 +268,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -302,6 +304,23 @@ async function endUserCredits(db: Db): Promise<Finding[]> {
     key: "end_user_credits:unconfigured", check: "end_user_credits", severity: "critical",
     summary: `${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
     detail: { nodes: failing.map(row => row.node), attempts: failing.map(row => row.detail?.attempt ?? null) },
+  }];
+}
+
+/**
+ * camelRun refusing bots' agent definitions because the tenant has as many as it allows (src/app/agents.ts
+ * DefinitionLimitError), in the last 6 hours: releases with agents (and their previews' first sends) fail until some go.
+ * The fix: scripts/ops.ts definitions (--apply), or a higher limit in camelRun.
+ */
+async function agentDefinitions(db: Db): Promise<Finding[]> {
+  const { rows: [row] } = await db.query(`
+    select count(*)::int as n, count(distinct subject)::int as bots, max(at) as last, (array_agg(detail->>'error' order by id desc))[1] as error
+    from ops_events where kind = 'agent_definition_limit' and at > now() - interval '6 hours'`);
+  if (!row?.n) return [];
+  return [{
+    key: "agent_definitions:limit", check: "agent_definitions", severity: "critical",
+    summary: `camelRun refused ${row.n} agent definition${row.n === 1 ? "" : "s"} at the tenant's limit in 6 h, on ${row.bots} bot${row.bots === 1 ? "" : "s"}: publishing bots with agents fails (scripts/ops.ts definitions --apply frees unused ones; camelRun: ${clip(String(row.error ?? ""), 120)})`,
+    detail: { refusals: row.n, bots: row.bots, last: (row.last as Date).toISOString() },
   }];
 }
 

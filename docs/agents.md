@@ -306,10 +306,10 @@ camelRun's own: its busy-agent limit (Tier 4: 1,000 at once) and runs a minute (
 A preview's `agent.send` (the web app's test channel, or camel-builder's `preview`) starts a real turn, apart from the
 live bot's in everything:
 
-- **Its own agents**: one per (bot, test data generation, code, name, key) in `preview_agents`, made from the previewed
-  code's definition (`cb-<bot>-<name>-preview-saved` for the person's saved code, `-preview-draft` for the builder's
-  working draft, upserted on every send so its agents follow the code). Their context says `preview` (the generation)
-  and `code`; the live bot's agents never get a preview's messages, nor the other way round.
+- **Its own agents**: one per (bot, test data generation, code, name, key) in `preview_agents`, with the previewed
+  code's configuration as their own (no definition: a tenant's definitions are few, issue #311), set again on every
+  send (`upsertAgent`) so they follow the code. Their context says `preview` (the generation) and `code`; the live
+  bot's agents never get a preview's messages, nor the other way round.
 - **Its tools** run on the test data with the code that started the turn (the saved code, or the draft as it is now),
   each as a run of the test channel ("The support agent used the tool lookup_order"). A call is refused unless its
   agent's subject owns the bot, the tool is one its code gave it, and the test data wasn't reset since.
@@ -327,7 +327,10 @@ live bot's in everything:
 
 - **Release** (and rollback): for each of the version's agents, `upsertDefinition("cb-<bot>-<name>", …)`; a new revision
   is applied to the bot's live agents of that name (`apply: "all"`: between their turns, history kept). An agent name
-  the version no longer declares keeps its definition and agents until they idle out; `send` to it throws. Definition
+  the version no longer declares loses its definition and agents (with their histories) once the release is applied:
+  camelRun allows a tenant few definitions (200; issue #311). At that limit a release with a new agent is refused
+  with `agent_limit` (503), said to the owner and camel-builder as ours, and the watcher's `agent_definitions` opens;
+  `scripts/ops.ts definitions --apply` deletes what nothing uses. Definition
   keys carry the environment for non-production public URLs, as the builder's do, so environments sharing a tenant
   never touch each other's.
 - **Idle agents:** an agent unused for 30 days (`AGENT_IDLE_DAYS`) is deleted with its history and files, by a sweep on
