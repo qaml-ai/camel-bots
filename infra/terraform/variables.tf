@@ -93,6 +93,12 @@ variable "image_tag" {
   default     = "bootstrap"
 }
 
+variable "nat_per_az" {
+  description = "A NAT gateway in each AZ, each AZ's tasks going out through their own (network.tf), so losing an AZ leaves the other's tasks their egress. false: one, in the first AZ."
+  type        = bool
+  default     = true
+}
+
 variable "node_count" {
   description = "Tasks of the nodes service (no gateway shards: interactions, web, internal forwarding, bots), and the least autoscaling keeps. 0 until every secret is filled (README.md, \"Scaling up\"); then 2 or more, so a task lost or replaced leaves one serving."
   type        = number

@@ -7,7 +7,7 @@ the old EC2 deployment). Nothing here touches camelRun.
 
 | File | Contents |
 |---|---|
-| `network.tf` | VPC `10.78.0.0/16`, public and private subnets in us-west-2a and us-west-2b, one NAT gateway, S3 gateway endpoint |
+| `network.tf` | VPC `10.78.0.0/16`, public and private subnets in us-west-2a and us-west-2b, a NAT gateway in each (`nat_per_az`), S3 gateway endpoint |
 | `alb.tf` | public ALB (Cloudflare's IPv4 ranges only), target group, listeners, `/internal/*` blocked, access logs bucket |
 | `dns.tf` | one ACM certificate for `hostname` and `aliases`, validated through Cloudflare, and a proxied CNAME to the ALB for each |
 | `ecs.tf` | cluster, the two services and their task definitions, roles, task security group, log groups |
@@ -75,14 +75,14 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
      SG task: 8080 from the ALB and from itself (node-to-node forwarding)
      ├── RDS Postgres 16 camel-bots  (Multi-AZ; 5432 from the task SG)
      ├── S3 camel-bots-snapshots-904534089871/snapshots/*  (through the S3 gateway endpoint)
-     └── Discord, camelRun: through the NAT gateway
+     └── Discord, camelRun: through each AZ's NAT gateway
 ```
 
 - **Network.** The tasks and the database are in private subnets. The tasks need the internet (Discord's API and
-  gateway, camelRun), so there is a NAT gateway: just one, in us-west-2a (about $33 a month plus $0.045/GB). A
-  second one would double that so that tasks could survive the loss of an AZ that also takes half the service with
-  it. S3 traffic (snapshots, and the ECR image layers, which are stored in S3) goes through a free gateway endpoint
-  and never touches the NAT. Interface endpoints for ECR, CloudWatch Logs and Secrets Manager would each cost about
+  gateway, camelRun), so there is a NAT gateway in each AZ (`nat_per_az`; about $33 a month each plus $0.045/GB),
+  and each AZ's tasks go out through their own: losing an AZ leaves the other's tasks, and so the service, their
+  egress. Their egress addresses are the two NAT EIPs; nothing here allowlists either. S3 traffic (snapshots, and
+  the ECR image layers, which are stored in S3) goes through a free gateway endpoint and never touches the NAT. Interface endpoints for ECR, CloudWatch Logs and Secrets Manager would each cost about
   $15 a month across two AZs, which is more than the NAT data they would save at this size.
 - **Two services.** The gateway service's tasks hold the Discord gateway connections, and the nodes service's hold
   none. Both register in the same target group and are full nodes: any of them owns bots, answers interactions and
@@ -505,17 +505,17 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task <id> --co
 |---|---|
 | RDS `db.t4g.small` Multi-AZ, 20 GB gp3 (×2), backups | ~$52 |
 | RDS Proxy (2 vCPU minimum) | ~$22 |
-| NAT gateway, one AZ, light data | ~$34 |
+| NAT gateways, one per AZ, light data | ~$68 |
 | ALB hour + LCUs (light traffic) | ~$20 |
-| Public IPv4: NAT + 2 ALB addresses ($3.65 each) | ~$11 |
+| Public IPv4: 2 NAT + 2 ALB addresses ($3.65 each) | ~$15 |
 | Secrets Manager, 14 secrets | ~$6 |
 | KMS key (app tokens), requests | ~$1 |
 | CloudWatch alarms and logs, S3, ECR | ~$5 |
-| **At 0 tasks** | **~$151** |
+| **At 0 tasks** | **~$189** |
 | Fargate ARM64 1 vCPU / 2 GB + 29 GiB extra disk, Container Insights, per node task | ~$33 |
 | Per gateway task at 2 vCPU / 4 GB | ~$60 |
-| **At 1 node and 1 gateway** | **~$244** |
-| **At 2 nodes and 2 gateways** (the least without a single task to lose) | **~$337** |
+| **At 1 node and 1 gateway** | **~$282** |
+| **At 2 nodes and 2 gateways** (the least without a single task to lose) | **~$375** |
 | Each node autoscaling adds while busy, per month it runs | ~$33 |
 
 ## Remote state
