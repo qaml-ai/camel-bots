@@ -6,7 +6,7 @@ export class ApiError extends Error {
   readonly code: string;
   /** What is wrong with a draft, for draft_invalid. */
   readonly problems?: Array<{ file?: string; line?: number; message: string }>;
-  /** A 429's whole seconds until asking again works: the Retry-After header and `error.retryAfter`. */
+  /** A 429's or 503's whole seconds until asking again works: the Retry-After header and `error.retryAfter`. */
   readonly retryAfter?: number;
   constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number) {
     super(message);

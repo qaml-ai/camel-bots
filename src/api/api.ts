@@ -11,7 +11,7 @@ import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import type { Db } from "../db.ts";
+import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
@@ -61,6 +61,8 @@ const versionOf = (params: Params) => {
 const INSTALL_MS = 30 * 60_000;
 const LIVE_POLL_MS = 1_000;
 const LIVE_MAX_MS = 10 * 60_000;
+/** When to ask again after a 503 because the database could not be reached (a failover takes seconds behind RDS Proxy). */
+const DATABASE_RETRY_AFTER_S = 5;
 
 type Context = { session: Session | null };
 type Handler = (request: Request, params: Params, context: Context) => Promise<Response>;
@@ -727,16 +729,26 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         const from = request.headers.get("origin");
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
-      const context: Context = { session: await auth.session(request) };
-      // camel-builder's chat: @camelai/run's agent handler, which checks the session itself.
-      if (path === CHAT_PATH) return await builder().chat(request);
-      const found = match(request.method, path);
-      if (!found) throw notFound();
-      if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
-      return await found.route.handler(request, found.params, context);
+      const handle = async () => {
+        const context: Context = { session: await auth.session(request) };
+        // camel-builder's chat: @camelai/run's agent handler, which checks the session itself.
+        if (path === CHAT_PATH) return await builder().chat(request);
+        const found = match(request.method, path);
+        if (!found) throw notFound();
+        if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
+        return await found.route.handler(request, found.params, context);
+      };
+      // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
+      // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once).
+      return request.method === "GET" && path.startsWith("/api/") ? await retrying(handle) : await handle();
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
       if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
+      // The database can't be reached: a 503 to ask again shortly (the web app does), not a 500.
+      if (connectionLost(error)) {
+        console.error(JSON.stringify({ type: "api_database_unavailable", method: request.method, path, error: (error as Error).message }));
+        return errorResponse(new ApiError(503, "database_unavailable", "camel bots can't reach its database right now. Try again in a few seconds.", undefined, DATABASE_RETRY_AFTER_S));
+      }
       console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
     }
