@@ -162,11 +162,12 @@ async function world(options: { voice: boolean }) {
     gateway.dispatchTo(session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: APP_USER, session_id: voiceSession, member: { user: { id: APP_USER, username: "camel", bot: true } } });
     gateway.dispatchTo(session(), "VOICE_SERVER_UPDATE", { guild_id: GUILD, token, endpoint: "c-ams12-1a2b.discord.media:443" });
   };
-  /** Join `channel` with `bot`: Discord answers the OP 4 once the shard sent it. */
+  /** Join `channel` with `bot`: Discord answers the OP 4 once the shard sent it. A refused join replies without one. */
   const join = async (bot: string, channel = VOICE, voiceSession = "vsess-1") => {
     const sent = voiceOps().length;
-    const reply = command(bot, "join", [{ name: "channel", type: 7, value: channel }]);
-    await until(() => voiceOps().length > sent, 20_000).then(() => answer(channel, voiceSession, `vtoken-${voiceSession}`), () => {});
+    let replied = false;
+    const reply = command(bot, "join", [{ name: "channel", type: 7, value: channel }]).finally(() => { replied = true; });
+    await until(() => replied || voiceOps().length > sent, 20_000).then(() => { if (voiceOps().length > sent) answer(channel, voiceSession, `vtoken-${voiceSession}`); }, () => {});
     return reply;
   };
   const webhook = (node: BotsNode, event: object, secret?: string) => fetch(`${node.url}/webhooks/camelrun`, signed(event, secret));

@@ -415,16 +415,19 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
   const linked = new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`);
 
-  // The preview's own agent gets the picture by its link in the test channel, and the bytes inline.
-  const sent = await tool("preview", { bot: "eyes", kind: "message", content: "eyes, what is this?", attachments: [{ path: "/bot/cat.png" }] });
+  // The preview's own agent gets the picture by its link in the test channel, and the bytes inline. The preview waits
+  // for the turn's answer, so the turn ends while it waits.
+  const sending = tool("preview", { bot: "eyes", kind: "message", content: "eyes, what is this?", attachments: [{ path: "/bot/cat.png" }] });
+  await until(async () => [...camelRun.agents.values()].some(entry => entry.body?.context?.bot === bot.id && entry.prompts.length > 0), 10_000);
+  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
+  const [prompt] = agent.prompts;
+  camelRun.end(agent.id, prompt!.requestId, { reply: "A cat.", usage: { costUsd: 0.01 } });
+  const sent = await sending;
   assert.equal(sent.outcome.ok, true, sent.outcome.error);
   const [cat] = sent.request.attachments;
   assert.match(cat.url, linked);
-  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
-  const [prompt] = agent.prompts;
   assert.equal(prompt!.text, "eyes, what is this?");
   assert.deepEqual(prompt!.files, [{ url: cat.url, name: "cat.png", contentType: "image/png" }, { name: "dot.gif", data: "R0lG", contentType: "image/gif" }]);
-  camelRun.end(agent.id, prompt!.requestId, { reply: "A cat.", usage: { costUsd: 0.01 } });
 
   // Read back with fetchMessages, that picture is this event's to show ctx.ai.
   const asked = camelRun.runs.length;
@@ -441,11 +444,14 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   ]);
 
   // Pictures alone: a few neutral words go with them, as camelRun takes files without words only for audio.
-  const alone = await tool("preview", { bot: "eyes", kind: "message", content: "", attachments: [{ path: "/bot/cat.png" }] });
-  assert.equal(alone.outcome.ok, true, alone.outcome.error);
+  const prompted = agent.prompts.length;
+  const showing = tool("preview", { bot: "eyes", kind: "message", content: "", attachments: [{ path: "/bot/cat.png" }] });
+  await until(async () => agent.prompts.length > prompted, 10_000);
   const pictures = agent.prompts.at(-1)!;
-  assert.deepEqual([pictures.text, pictures.files!.map(file => file.name)], ["(sent 2 pictures)", ["cat.png", "dot.gif"]]);
   camelRun.end(agent.id, pictures.requestId, { reply: "A cat, and a dot.", usage: { costUsd: 0.01 } });
+  const alone = await showing;
+  assert.equal(alone.outcome.ok, true, alone.outcome.error);
+  assert.deepEqual([pictures.text, pictures.files!.map(file => file.name)], ["(sent 2 pictures)", ["cat.png", "dot.gif"]]);
   const turns = async (running = false) => (await db.query(`select count(*)::int as n from bot_agent_turns where bot = $1${running ? " and state = 'running'" : ""}`, [bot.id])).rows[0].n as number;
   await until(async () => await turns(true) === 0, 10_000);
 
