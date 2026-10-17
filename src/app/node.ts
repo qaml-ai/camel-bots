@@ -717,10 +717,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       usage: days => opsCamelRun.usage(days),
       busyAgents: () => opsCamelRun.busyAgents(),
       appReach: async () => {
-        const app = await rest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number }>("/applications/@me");
+        const app = await rest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number; bot?: { public_flags?: number } }>("/applications/@me");
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
         const count = (value: unknown) => (typeof value === "number" ? value : null);
-        return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count) };
+        // The bot user's VERIFIED_BOT flag (1 << 16): Discord verified the app, and its 100-server cap is gone.
+        const verified = typeof app.bot?.public_flags === "number" ? (app.bot.public_flags & (1 << 16)) !== 0 : null;
+        return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count), verified };
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
     },

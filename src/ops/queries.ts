@@ -311,7 +311,7 @@ export async function health(db: Db) {
     deploys: deploys.rows.map(row => ({ sha: row.sha as string | null, firstAt: iso(row.first_at), nodes: row.nodes as number })),
     openFindings: findings.rows[0].open as number,
     camelRunSpend: kept("camelrun_spend") as { month: string; spentUsd: number; capUsd: number; at: string } | null,
-    guilds: kept("guild_count") as { count: number; userInstalls?: number | null; userAuthorizations?: number | null; at: string } | null,
+    guilds: kept("guild_count") as { count: number; userInstalls?: number | null; userAuthorizations?: number | null; verified?: boolean | null; at: string } | null,
     /** The users the shared app reaches in servers (an upper bound), against Discord's privileged-intent review line. */
     reach: { users: reached.users, guilds: reached.guilds, unknownGuilds: reached.unknown, review: PRIVILEGED_REVIEW_USERS },
   };
