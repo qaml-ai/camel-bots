@@ -143,6 +143,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
+    // Voice on (VOICE=on), as in production: previews of speech say what a talking bot would speak.
+    voice: { webhookSecret: `whsec_${Buffer.from("api test").toString("base64")}` },
   });
   const base = node.url;
 
@@ -571,6 +573,31 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([heard.request.kind, heard.request.content, heard.request.as], ["speech", "add milk to the list", "Sam"]);
   assert.deepEqual([heard.actions[0].type, heard.actions[0].message.content], ["reply", `Sam said add milk to the list in ${PREVIEW_VOICE.lounge} (2 s)`]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech" })).status, 400);
+  // A simulated call with a voice character: only what is addressed reaches it, a follow-up needs no wake word, someone
+  // else's does; the timeline says what camel made of each line and what the bot said aloud.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], speechEvents: "addressed", followUpSeconds: 20 } satisfies Manifest;
+    export default {
+      async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
+    } satisfies Bot;`);
+  const call1 = (await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [
+    { says: "is anyone else hungry?" }, { says: "Mochi, what's for dinner?" }, { says: "and dessert?", after: 2 }, { says: "and for me?", as: "sam" }, { says: "and a drink?", after: 60 },
+  ] })).body;
+  assert.deepEqual(call1.timeline.map((step: { addressed: boolean; delivered: boolean; spoken: string[] }) => [step.addressed, step.delivered, step.spoken]), [
+    [false, false, []], [true, true, ["You said: Mochi, what's for dinner?"]], [true, true, ["You said: and dessert?"]], [false, false, []], [false, false, []],
+  ]);
+  assert.deepEqual(call1.timeline.map((step: { decision: string }) => step.decision), [
+    "heard as not addressed: it says neither the bot's name nor a wake word", "heard as addressed: it says “mochi”",
+    "heard as addressed: a follow-up (the bot just answered them aloud)", "heard as not addressed: it says neither the bot's name nor a wake word",
+    "heard as not addressed: it says neither the bot's name nor a wake word",
+  ]);
+  assert.equal(call1.timeline[3].who, "Sam");
+  assert.ok(call1.timeline[1].estimate.firstAudioMs >= 2_000, JSON.stringify(call1.timeline[1].estimate));
+  assert.equal(call1.summary, "5 lines: 2 addressed to the bot, 2 answered aloud");
+  // Each line is a run in the test channel, with camel's decision first in its logs.
+  const step = (await call(ana, "GET", `/api/bots/${bot.id}/preview`)).body.runs.find((run: { seq: number }) => run.seq === call1.timeline[1].run);
+  assert.equal(step.outcome.logs[0].message, "camel: heard as addressed: it says “mochi”");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [] })).status, 400);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

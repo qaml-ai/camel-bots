@@ -554,6 +554,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { clientId, ...input } = await body(request, S.PreviewRequest);
     return ok(S.PreviewRun, await bots.preview(session.user, bot, input, clientId ? { clientId } : {}));
   });
+  route("POST", "/api/bots/:id/preview/call", async (request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    return ok(S.PreviewCall, await bots.previewCall(session.user, bot, (await body(request, S.PreviewCallRequest)).lines));
+  });
   route("GET", "/api/bots/:id/preview", async (request, params, context) => {
     const query = new URL(request.url).searchParams;
     const after = Number(query.get("after") ?? 0);
@@ -819,6 +823,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
     summary: "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
+  { method: "POST", path: "/api/bots/{id}/preview/call", summary: "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)", body: S.PreviewCallRequest, response: S.PreviewCall },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },
   { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
