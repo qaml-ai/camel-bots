@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, ChevronDown, Database, Hash, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Database, Hash, Headphones, Lock, LogIn, LogOut, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -30,6 +30,7 @@ import { TestData } from "../../bot/preview/test-data";
 import type { PreviewEntry } from "../../bot/preview/use-preview";
 import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
+import { VoicePanel } from "../../bot/preview/voice-panel";
 
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
 
@@ -111,6 +112,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const acting: PreviewPlace = place.as === "pip" ? (place.channel ? { channel: place.channel } : {}) : place;
   const names = new Map(preview.names).set(me.id, me.name);
   const [looking, setLooking] = useState(false);
+  // A bot that listens in voice gets voice channel Lounge to try it in: talk, type what's said, or play a call.
+  const listens = !!check.data?.manifest?.listen;
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const sendText = (text: string) => {
     void preview.sendText(text, staged.files, { ...place, ...(replying?.messageId ? { replyTo: replying.messageId } : {}) });
     staged.clear();
@@ -242,6 +246,16 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             </TooltipContent>
           </Tooltip>
         ) : null}
+        {listens ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Voice channel Lounge" aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
+                <Headphones />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Try it in a voice call: talk, or play a call</TooltipContent>
+          </Tooltip>
+        ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
           <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
@@ -313,6 +327,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           </PreviewNames.Provider>
         </div>
       </div>
+      {listens && voiceOpen ? (
+        <VoicePanel me={me.name} entries={preview.entries} place={place} onSay={(text, at) => void preview.say(text, at)} onCall={preview.call} onClose={() => setVoiceOpen(false)} />
+      ) : null}
       <SlashInput
         commands={commands}
         channel={place.channel === "general" ? "general" : channel}

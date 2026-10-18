@@ -255,6 +255,16 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   if (asked.kind === "reaction") return finish(runPreview(entry, () => (asked.action === "remove" ? [] : [{ type: "reply", message: { content: `${speaker} reacted ${asked.emoji}` } }])));
   if (asked.kind === "messageEdited") return finish(runPreview(entry, () => [{ type: "reply", message: { content: `✏️ ${speaker} edited a message to “${asked.content}”` } }]));
   if (asked.kind === "messageDeleted") return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: "🗑️ A message was deleted." } }]));
+  // Something said in voice (the welcome and general bots listen and talk): answered aloud when it names the bot, as live.
+  if (asked.kind === "speech") {
+    const named = asked.content.toLowerCase().includes(entry.bot.name.toLowerCase());
+    const decision = named ? `camel: heard as addressed: it says “${entry.bot.name.toLowerCase()}”` : "camel: heard as not addressed: it says neither the bot's name nor a wake word";
+    const answer = `Hi ${speaker}, you said: ${asked.content}`;
+    return finish({
+      outcome: { ok: true, wallMs: 30, logs: [{ level: "info", message: decision, at: Date.now() }] },
+      actions: named ? [{ type: "reply", message: { content: answer } }, { type: "discord", note: `🔊 Said aloud in voice channel Lounge: “${answer}” (a preview changes nothing in Discord)` }] : [],
+    }, named ? 0.0012 : 0);
+  }
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
@@ -433,7 +443,9 @@ export const mockApi: Api = {
     const handlers: CheckResult["handlers"] = entry.kind === "welcome" || entry.kind === "general" ? ["message", "command"] : ["command", "interaction"];
     // A bot with /rules has the form its rules' button opens.
     const modals = entry.commands.includes("rules") ? { modals: clone(MODALS) } : {};
-    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals, members: true, reactions: true, edits: true }, handlers };
+    // The welcome and general bots listen and talk in voice too: the test channel offers voice channel Lounge.
+    const voice = entry.kind === "welcome" || entry.kind === "general" ? { listen: true, speak: true } : {};
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals, members: true, reactions: true, edits: true, ...voice }, handlers };
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),
@@ -467,6 +479,28 @@ export const mockApi: Api = {
   previewRuns: (id, after, options) => {
     find(id);
     return mockRuns.since(id, after, options);
+  },
+  // A simulated voice call, as the server plays one: a line naming the bot (or following up on its answer) is answered.
+  async previewCall(id, lines) {
+    await latency();
+    const name = find(id).bot.name.toLowerCase();
+    let at = 0, follow: { who: string; until: number } | null = null;
+    const timeline = lines.map((line, index) => {
+      at += line.after ?? 1;
+      const who = line.as === "alex" ? "Alex" : line.as === "sam" ? "Sam" : "You";
+      const named = line.says.toLowerCase().includes(name);
+      const addressed = named || (!!follow && follow.who === who && at <= follow.until);
+      const step = {
+        at, who, says: line.says, addressed, delivered: true, run: index + 1, ok: true,
+        decision: named ? `heard as addressed: it says “${name}”` : addressed ? "heard as addressed: a follow-up (the bot just answered them aloud)" : "heard as not addressed: it says neither the bot's name nor a wake word",
+        spoken: addressed ? [`You said: ${line.says}`] : [], written: addressed ? [`You said: ${line.says}`] : [],
+        ...(addressed ? { estimate: { pipelineMs: 1_650, handlerMs: 40, firstAudioMs: 2_140 } } : {}),
+      };
+      at += Math.max(1, line.says.split(/\s+/).length / 2.5);
+      if (addressed) follow = { who, until: at + 15 };
+      return step;
+    });
+    return { timeline, summary: `${lines.length} lines: ${timeline.filter((step) => step.addressed).length} addressed to the bot, ${timeline.filter((step) => step.spoken.length).length} answered aloud` };
   },
   async resetPreview(id) {
     await latency();

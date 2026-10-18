@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
+import { api, type PreviewCall, type PreviewCallLine, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
 import type { FormAnswers } from "./form-dialog";
 import { previewEntries, previewNames, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
@@ -139,6 +139,19 @@ export function usePreview(botId: string, words: EntryWords) {
     /** A message of someone's here, edited or deleted by them: as whoever said it, where they said it. */
     edit: (messageId: string, content: string, place: PreviewPlace = {}) => run({ kind: "messageEdited", messageId, content, ...place }),
     remove: (messageId: string, place: PreviewPlace = {}) => run({ kind: "messageDeleted", messageId, ...place }),
+    /** Something said in voice channel Lounge (a bot that listens), by whoever is picked. */
+    say: (content: string, place: PreviewPlace = {}) => run({ kind: "speech", content, ...(place.as && place.as !== "pip" ? { as: place.as } : {}) }),
+    /** A simulated voice call: its lines show here as they run (followed); answers its timeline, or null when it failed. */
+    async call(lines: PreviewCallLine[]): Promise<PreviewCall | null> {
+      try {
+        const call = await api.previewCall(botId, lines);
+        take(target, (await api.previewRuns(botId, target.rev)).runs);
+        return call;
+      } catch (error) {
+        toast.error(errorText(error));
+        return null;
+      }
+    },
     async reset() {
       try {
         await api.resetPreview(botId);

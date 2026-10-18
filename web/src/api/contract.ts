@@ -2,7 +2,7 @@ import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type {
   OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, BotChanges, BuilderFile, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, BotChanges, BuilderFile, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewCall, PreviewCallLine, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -79,6 +79,8 @@ export interface Api {
   preview(id: string, request: PreviewRequest): Promise<PreviewRun>;
   /** The test channel's runs written after `after` (a rev); with `wait`, waits a while for one (until `signal` aborts). */
   previewRuns(id: string, after: number, options?: { wait?: boolean; signal?: AbortSignal }): Promise<PreviewRuns>;
+  /** A simulated voice call against the saved code: each line a speech run here; the call's timeline. */
+  previewCall(id: string, lines: PreviewCallLine[]): Promise<PreviewCall>;
   resetPreview(id: string): Promise<void>;
   /** A file for the test channel, to attach to a message there; `voiceSeconds` makes it a voice message. */
   uploadPreviewFile(id: string, file: Blob, options: { name: string; voiceSeconds?: number }): Promise<PreviewFile>;
