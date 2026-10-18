@@ -13,6 +13,22 @@ import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
+import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
+
+/** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
+function chime(hz: number): Blob {
+  const rate = 24_000, samples = rate / 2;
+  const view = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at: number, value: string) => [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + samples * 2, true); text(8, "WAVE"); text(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples * 2, true);
+  for (let index = 0; index < samples; index++) {
+    const fade = Math.min(1, index / 600, (samples - index) / 2_400);
+    view.setInt16(44 + index * 2, Math.round(Math.sin((2 * Math.PI * hz * index) / rate) * 6_000 * fade), true);
+  }
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
 import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -404,6 +420,7 @@ export const mockApi: Api = {
     if (rest.picture !== undefined && entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
     if (rest.picture) mockPicture(rest.picture);
     if (rest.avatarColor && !/^#[0-9a-f]{6}$/i.test(rest.avatarColor)) throw new ApiError(400, "invalid_request", "avatarColor: a colour as #rrggbb");
+    if (rest.voice !== undefined && !botVoice(rest.voice)) throw new ApiError(400, "invalid_request", `voice: one of ${VOICE_LIST}`);
     if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
     if (rest.name !== undefined && rest.name !== entry.bot.name) {
@@ -490,6 +507,14 @@ export const mockApi: Api = {
     throw new ApiError(404, "not_found", "That live call ended: start it again");
   },
   async endVoiceTest() {},
+  // No camelRun here: a short chime, higher for each voice, stands for its line (the limits are the server's).
+  async previewVoice(id, voice, text) {
+    await latency();
+    find(id);
+    if (!botVoice(voice)) throw new ApiError(400, "invalid_request", `voice: one of ${VOICE_LIST}`);
+    if (text && text.trim().length > 120) throw new ApiError(400, "invalid_request", "text: 120 characters at most");
+    return chime(220 + 40 * BOT_VOICES.findIndex((entry) => entry.id === voice));
+  },
   // A simulated voice call, as the server plays one: a line naming the bot (or following up on its answer) is answered.
   async previewCall(id, lines) {
     await latency();

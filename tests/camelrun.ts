@@ -602,6 +602,14 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       }
     }
 
+    // Speech on its own (POST /v1/speech, a voice's preview): a WAV header and a little silence, as camelRun streams it.
+    if (method === "POST" && path === "/v1/speech") {
+      if (typeof body?.text !== "string" || !body.text.trim() || body.text.length > 4_000) refuse(400, "invalid_request", "text must be 1 to 4,000 characters");
+      if (body.format !== undefined && !["pcm", "wav"].includes(body.format)) refuse(400, "invalid_request", "format must be one of: pcm, wav");
+      const wav = Buffer.alloc(44 + 480);
+      wav.write("RIFF", 0); wav.write("WAVE", 8);
+      return { content: wav, contentType: body.format === "pcm" ? "audio/pcm" : "audio/wav", version: 0 };
+    }
     // Voice sessions a browser is the call of (provider "browser"): made, spoken in, ended. Discord's are app-voice's fake.
     if (method === "POST" && path === "/v1/voice/sessions" && body?.provider === "browser") {
       const id = `vs_${randomBytes(12).toString("hex")}`;

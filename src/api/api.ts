@@ -566,6 +566,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { session, bot } = await owned(context, params);
     return json(await bots.endVoiceTest(session.user, bot, params.session));
   });
+  // A voice's preview (Settings → Voice): WAV as camelRun makes it, never cached.
+  route("POST", "/api/bots/:id/voice/preview", async (request, params, context) => {
+    const { audio, contentType } = await bots.voicePreview(signedIn(context).user.id, params.id, await body(request, S.VoicePreviewRequest), request.signal);
+    return new Response(audio, { headers: { "content-type": contentType, "cache-control": "no-store" } });
+  });
   route("POST", "/api/bots/:id/preview/call", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     return ok(S.PreviewCall, await bots.previewCall(session.user, bot, (await body(request, S.PreviewCallRequest)).lines));
@@ -838,6 +843,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/preview/voice", summary: "Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one", body: S.VoiceTestRequest, response: S.VoiceTest },
   { method: "POST", path: "/api/bots/{id}/preview/voice/{session}/heard", summary: "What the live test's call heard (camelRun's utterance from the socket): a speech preview, whose spoken answers are said in the call", body: S.VoiceTestHeard, response: S.PreviewRun },
   { method: "DELETE", path: "/api/bots/{id}/preview/voice/{session}", summary: "End a live voice test" },
+  { method: "POST", path: "/api/bots/{id}/voice/preview", summary: "Hear a voice the bot could speak in: `text` (else a line with its name; 120 characters at most) said in `voice`, as WAV streamed as it is made (never cached), from the owner's camel-builder budget. 429 voice_preview_limit past 30 an hour (with retryAfter); 502 voice_preview_failed when camelRun can't make it (its message says why); 404 voice_off where voice is off", body: S.VoicePreviewRequest, produces: "audio/wav" },
   { method: "POST", path: "/api/bots/{id}/preview/call", summary: "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)", body: S.PreviewCallRequest, response: S.PreviewCall },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },

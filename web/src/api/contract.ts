@@ -86,6 +86,8 @@ export interface Api {
   /** What the live call heard: a speech run here, its spoken answer said in the call. */
   voiceTestHeard(id: string, session: string, heard: { text: string; as?: "alex" | "sam" }): Promise<PreviewRun>;
   endVoiceTest(id: string, session: string): Promise<void>;
+  /** A voice's preview: `text` (else a line with the bot's name) said in `voice`, as audio (429 voice_preview_limit past 30 an hour). */
+  previewVoice(id: string, voice: string, text?: string): Promise<Blob>;
   resetPreview(id: string): Promise<void>;
   /** A file for the test channel, to attach to a message there; `voiceSeconds` makes it a voice message. */
   uploadPreviewFile(id: string, file: Blob, options: { name: string; voiceSeconds?: number }): Promise<PreviewFile>;

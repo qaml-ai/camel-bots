@@ -19,7 +19,8 @@ import type { Versions } from "../app/versions.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
-import { ApiError, badRequest, notFound } from "./http.ts";
+import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
@@ -185,7 +186,7 @@ export interface BotsDeps {
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
   /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
-  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest">;
+  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice">;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -464,7 +465,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -512,6 +513,8 @@ export class Bots {
           commandsProblem: row.app_commands_problem_kind ? { kind: row.app_commands_problem_kind, detail: row.app_commands_problem ?? "" } : null,
         }),
       } : null,
+      // A voice since dropped from the list is the default's.
+      voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -602,8 +605,9 @@ export class Bots {
    * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean }) {
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string }) {
     await this.owned(user, bot);
+    if (input.voice !== undefined && !botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     if (input.picture !== undefined && (await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
@@ -624,10 +628,10 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
-        picture_hash = case when $6 then $9 else picture_hash end, updated_at = now()
+        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, input.voice ?? null]);
     return this.get(user, bot);
   }
 
@@ -1067,6 +1071,37 @@ export class Bots {
   async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
     await this.owned(user.id, bot);
     return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
+  }
+
+  /**
+   * Hear one of the voices (Settings → Voice): `text` (else a line with the bot's name) in `voice`, made by camelRun now
+   * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
+   */
+  async voicePreview(user: string, bot: string, input: { voice: string; text?: string }, signal?: AbortSignal) {
+    await this.owned(user, bot);
+    if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
+    if (!botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
+    const text = (input.text ?? "").trim();
+    if (text.length > VOICE_PREVIEW_LIMITS.textChars) throw badRequest(`text: ${VOICE_PREVIEW_LIMITS.textChars} characters at most`);
+    const { db } = this.deps;
+    // Each user's own: an advisory lock keeps two at once from both taking the last one.
+    const wait = await transaction(db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('voice-previews:' || $1))", [user]);
+      await sql.query("delete from voice_previews where owner = $1 and at < now() - interval '1 hour'", [user]);
+      const { rows: [row] } = await sql.query<{ count: number; wait: number | null }>(
+        "select count(*)::int as count, ceil(extract(epoch from (min(at) + interval '1 hour' - now())))::int as wait from voice_previews where owner = $1", [user]);
+      if (row.count >= VOICE_PREVIEW_LIMITS.perHour) return Math.max(1, row.wait ?? 60);
+      await sql.query("insert into voice_previews (owner) values ($1)", [user]);
+      return 0;
+    });
+    if (wait) throw tooMany("voice_preview_limit", `That's ${VOICE_PREVIEW_LIMITS.perHour} previews in the last hour. Try again in ${Math.ceil(wait / 60)} min.`, wait);
+    const name = (await this.deps.admin.directory.bot(bot))?.name ?? "your bot";
+    try {
+      return await this.deps.voice.previewVoice({ bot, owner: user, voice: input.voice, text: text || previewLine(name), ...(signal ? { signal } : {}) });
+    } catch (error) {
+      if (error instanceof HostError) throw new ApiError(502, "voice_preview_failed", error.message);
+      throw error;
+    }
   }
 
   /**

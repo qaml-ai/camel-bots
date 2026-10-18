@@ -106,7 +106,7 @@ voice character, a game host, an announcer. It plays no music or sound files.
   /join and /leave, testing). Joining another channel in the same server moves it. It throws, saying why, when the
   id isn't a voice channel in its servers, its app lacks Connect there, or another camel bot is in voice (camel app:
   one per server): catch it and reply with the message.
-- Join options: `voice` (alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer, verse), `style` (how it
+- Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style` (how it
   speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks: announcers; by default
   someone talking stops it), `pauseMs` (the pause that ends what someone said: 800 by default; 1200 for people who
   think aloud, 500 for quick games), `language`, `vocabulary` (names and words to hear right: players, places),

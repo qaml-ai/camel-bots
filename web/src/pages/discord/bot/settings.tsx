@@ -31,6 +31,7 @@ import { useFirstCommand } from "./channels";
 import { small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
+import { VoiceRow } from "./voice";
 
 const PORTAL = "https://discord.com/developers/applications";
 const field =
@@ -77,6 +78,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
       {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
+      <VoiceRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
   );

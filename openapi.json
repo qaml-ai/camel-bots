@@ -1720,6 +1720,55 @@
         }
       }
     },
+    "/api/bots/{id}/voice/preview": {
+      "post": {
+        "summary": "Hear a voice the bot could speak in: `text` (else a line with its name; 120 characters at most) said in `voice`, as WAV streamed as it is made (never cached), from the owner's camel-builder budget. 429 voice_preview_limit past 30 an hour (with retryAfter); 502 voice_preview_failed when camelRun can't make it (its message says why); 404 voice_off where voice is off",
+        "operationId": "postApiBotsBy_idVoicePreview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoicePreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/preview/call": {
       "post": {
         "summary": "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)",
@@ -3569,6 +3618,10 @@
               }
             ]
           },
+          "voice": {
+            "type": "string",
+            "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
+          },
           "updatedAt": {
             "type": "string",
             "description": "ISO 8601"
@@ -3589,6 +3642,7 @@
           "bindings",
           "notAddedChannels",
           "app",
+          "voice",
           "updatedAt"
         ]
       },
@@ -3728,8 +3782,30 @@
             "nullable": true,
             "type": "string",
             "maxLength": 1000000
+          },
+          "voice": {
+            "description": "The voice it speaks in, in voice calls",
+            "type": "string"
           }
         }
+      },
+      "VoicePreviewRequest": {
+        "type": "object",
+        "properties": {
+          "voice": {
+            "type": "string",
+            "description": "The voice to hear"
+          },
+          "text": {
+            "description": "What it says, 120 characters at most; by default a line with the bot's name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "voice"
+        ]
       },
       "FileEntry": {
         "type": "object",

@@ -237,7 +237,11 @@ declare module "camel-bots" {
 
   /** How the bot is in a call: ctx.voice.join's options. */
   export interface VoiceJoinOptions {
-    /** The voice it speaks in: alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer or verse (alloy by default). */
+    /**
+     * The voice it speaks in: rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel or charlie
+     * (OpenAI's names, alloy, coral…, still work). By default the bot's Voice setting, which its owner picks in its
+     * Settings; give one only when the code needs another.
+     */
     voice?: string;
     /** How it speaks, for ctx.reply and ctx.voice.say in this call: tone, pace, accent, character (1,000 characters). */
     style?: string;

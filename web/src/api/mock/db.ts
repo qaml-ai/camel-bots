@@ -1,6 +1,7 @@
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
+import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -8,9 +9,11 @@ import { MAX_APPS } from "@/lib/app-setup";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture"> & {
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture" | "voice"> & {
   bindings: Array<Omit<Binding, "camelInstalled">>;
   notAddedChannels?: Bot["notAddedChannels"];
+  /** Its voice (@shared/voices); none: the default. */
+  voice?: string;
   /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
   avatarColor?: string | null;
   picture?: string | null;
@@ -130,7 +133,7 @@ export function fitsRequest(body: unknown): void {
 export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   return structuredClone({
-    ...bot, avatarColor: bot.avatarColor ?? null, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...bot, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });
 }
