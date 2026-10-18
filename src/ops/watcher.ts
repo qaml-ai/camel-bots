@@ -106,10 +106,12 @@ export const THRESHOLDS = Object.freeze({
   botFailures: { windowMin: 15, failures: 5, rate: 0.3 },
   /**
    * A busy live bot gone quiet. Only a bot with `perDay` events or more on each of the 7 days before its last one; and
-   * silent `quietHours` while other bots in its servers had events from people, or else `gapFactor` times its usual daily lull
-   * (each day's longest gap between events, the median of the 7), and never less than `quietHours`.
+   * silent `activeGapFactor` times its usual daily lull (each day's longest gap between events, the median of the 7)
+   * while other bots in its servers had events from people, or else `gapFactor` times it; never less than `quietHours`.
+   * An active server alone was too little: 12 findings in a week (#306), each over by itself, the latest a bot quiet
+   * for 6 h whose usual lull was 10 h.
    */
-  silentBot: { perDay: 3, quietHours: 6, gapFactor: 3 },
+  silentBot: { perDay: 3, quietHours: 6, activeGapFactor: 1.5, gapFactor: 3 },
   /** An own app's gateway reconnecting this long. */
   appReconnectingMin: 10,
   /** An own app's gateway reconnect loop: `changes` to reconnecting in `windowMin`. */
@@ -519,12 +521,13 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
 
 /**
  * Busy bots gone quiet (THRESHOLDS.silentBot): a steady bot (`perDay`+ events on each of the 7 days before its last),
- * live and unpaused, with its own app (if any) connected, silent for `quietHours` while other bots had events from people
- * in its servers (messages, commands, buttons, reactions, members, by bot_channels; schedules say nothing of a server), or else for `gapFactor` times its
- * usual daily lull. A quiet server makes no finding: its other bots are quiet too, and its nights are in the lull.
+ * live and unpaused, with its own app (if any) connected, silent for `activeGapFactor` times its usual daily lull while
+ * other bots had events from people in its servers (messages, commands, buttons, reactions, members, by bot_channels;
+ * schedules say nothing of a server), or else for `gapFactor` times it, and `quietHours` at least. A quiet server makes
+ * no finding: its other bots are quiet too, and its nights are in the lull.
  */
 async function silentBots(db: Db): Promise<Finding[]> {
-  const { perDay, quietHours, gapFactor } = THRESHOLDS.silentBot;
+  const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
   // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
   // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
   const { rows } = await db.query(`
@@ -555,7 +558,7 @@ async function silentBots(db: Db): Promise<Finding[]> {
   for (const row of rows) {
     const quietMs = now - (row.last_at as Date).getTime();
     const lullMs = Number(row.lull_s) * 1000;
-    const needMs = row.server_active ? quietHours * 3600_000 : Math.max(quietHours * 3600_000, gapFactor * lullMs);
+    const needMs = Math.max(quietHours * 3600_000, (row.server_active ? activeGapFactor : gapFactor) * lullMs);
     if (quietMs < needMs) continue;
     const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
     findings.push({

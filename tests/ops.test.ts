@@ -1115,7 +1115,7 @@ test("the daily digest: findings by class, new or ongoing, counts per check, whe
   await db.query("delete from ops_findings; delete from issue_reports where id like 'rep_%'");
 });
 
-test("a silent bot: only a steady one, silent while its server is active, or for 3 times its usual daily lull", async () => {
+test("a silent bot: only a steady one, silent 1.5 times its usual daily lull while its server is active, or 3 times it", async () => {
   const last = "now() - interval '7 hours'";
   const bot = async (id: string, guild: string, hours: string) => {
     await db.query("insert into discord_bots (bot, name, manifest) values ($1, $1, '{}')", [id]);
@@ -1127,8 +1127,9 @@ test("a silent bot: only a steady one, silent while its server is active, or for
   };
   await db.query("insert into bot_channels (channel, guild, name) values ('ch-g1', 'g1', 'a'), ('ch-g2', 'g2', 'b'), ('ch-g4', 'g4', 'c')");
   await bot("silent-hourly", "g1", "true");                  // every hour, round the clock: a 7-hour silence is 3x its lull
-  await bot("silent-busy-server", "g2", "h % 24 < 4");       // 4 an hour each day: a 20-hour lull, but its server is active
-  await bot("quiet-server", "g4", "h % 24 < 4");             // the same, alone in its server: a quiet day, no finding
+  await bot("silent-busy-server", "g2", "h % 24 < 21");      // 21 hours a day: a 4-hour lull (7 h is under 3x it), but its server is active
+  await bot("quiet-server", "g4", "h % 24 < 21");            // the same, alone in its server: a quiet day, no finding
+  await bot("long-lull", "g2", "h % 24 < 4");                // 4 hours a day: a 21-hour lull, so 7 h is its usual quiet, active server or not (#306)
   await bot("rare", "g2", "h % 24 < 2");                     // 2 a day: never steady
   // Another bot in g2 hears people now; a schedule in g4 says nothing of g4.
   await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, channel, at) values
@@ -1138,9 +1139,9 @@ test("a silent bot: only a steady one, silent while its server is active, or for
   assert.deepEqual(silent.map(finding => finding.key).sort(), ["silent_bot:silent-busy-server", "silent_bot:silent-hourly"]);
   assert.ok(silent.every(finding => classOf(finding) === "quiet"));
   const busy = silent.find(finding => finding.key === "silent_bot:silent-busy-server")!;
-  assert.match(busy.summary, /no events for 7 h \(4 a day the week before, longest daily lull about 21 h\); other bots in its servers had events meanwhile/);
+  assert.match(busy.summary, /no events for 7 h \(21 a day the week before, longest daily lull about 4 h\); other bots in its servers had events meanwhile/);
   assert.deepEqual([busy.detail!.serverActive, silent.find(finding => finding.key === "silent_bot:silent-hourly")!.detail!.serverActive], [true, false]);
-  const ids = ["silent-hourly", "silent-busy-server", "quiet-server", "rare", "other-g2", "other-g4"];
+  const ids = ["silent-hourly", "silent-busy-server", "quiet-server", "long-lull", "rare", "other-g2", "other-g4"];
   await db.query("delete from bot_events where bot = any($1)", [ids]);
   await db.query("delete from bot_releases where bot = any($1)", [ids]);
   await db.query("delete from bot_versions where bot = any($1)", [ids]);
