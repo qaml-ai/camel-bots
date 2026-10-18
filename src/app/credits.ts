@@ -7,7 +7,7 @@
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
  * from `builder`. The allowances are today's free amounts: `builder` BUILDER_DAILY_USD ($50), every `bot:*`
- * AI_DAILY_USD ($1), the triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong
+ * AI_DAILY_USD ($5), the triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong
  * bucket is refused rather than free. Nobody has a paid balance yet.
  *
  * Each agent's bucket is set as it is made (and on its update), never only per message: camelRun starts runs of its own
