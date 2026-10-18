@@ -330,6 +330,25 @@ export class CamelRun {
   // Voice sessions (camelRun's docs/guides/voice-calls.md; src/app/voice.ts). The Discord voice token goes in a create or
   // an update's body only: camelRun keeps it encrypted, and nothing here logs a body.
 
+  /**
+   * Speech made alone (POST /v1/speech): `text` in the voice a session would speak it in, as WAV streamed as it is
+   * made, for a voice's preview. Billed to `subject`'s `bucket` per second made. Nothing of it is kept.
+   */
+  async speech(body: SpeechRequest, signal?: AbortSignal): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
+    const response = await (this.config.fetch ?? fetch)(new URL("/v1/speech", this.config.url), {
+      method: "POST", headers: { authorization: `Bearer ${this.config.apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ format: "wav", ...body }), signal: signal ?? AbortSignal.timeout(30_000),
+    });
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => "");
+      let error: any = null;
+      try { error = text ? JSON.parse(text) : null; } catch {}
+      throw new CamelRunError(response.status, String(error?.error ?? error?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof error?.code === "string" ? error.code : undefined,
+        retryAfter(response.headers.get("retry-after")));
+    }
+    return { audio: response.body as ReadableStream<Uint8Array>, contentType: response.headers.get("content-type") ?? "audio/wav" };
+  }
+
   /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
   async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
     return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
@@ -345,7 +364,7 @@ export class CamelRun {
    * saying (20 at most), or at once with `interrupt`. 409 VOICE_SPEAK_DISABLED for a session that doesn't speak, 429
    * VOICE_SPEECH_QUEUE_FULL, 503 while the session moves between camelRun's nodes.
    */
-  async speak(id: string, body: { text: string; voice?: string; instructions?: string; interrupt?: boolean }): Promise<VoiceSpeech> {
+  async speak(id: string, body: { text: string; voice?: string; voices?: SpeechVoices; instructions?: string; interrupt?: boolean }): Promise<VoiceSpeech> {
     return (await this.call<VoiceSpeech>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { body, signal: AbortSignal.timeout(15_000) }))!;
   }
 
@@ -368,10 +387,22 @@ export class CamelRun {
   }
 }
 
+/**
+ * The voice for each text-to-speech provider of camelRun's chain (its "Speech providers"): ElevenLabs' voice id, and
+ * OpenAI's voice for its fallback (src/shared/voices.ts speechVoices).
+ */
+export type SpeechVoices = { elevenlabs: string; openai: string };
+
+/** POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"). */
+export interface SpeechRequest {
+  text: string; voice?: string; speech?: { voices: SpeechVoices }; format?: "wav" | "pcm";
+  subject?: string; bucket?: string; context?: Record<string, unknown>;
+}
+
 /** A browser call's session settings (camelRun's docs/guides/voice-calls.md, "From a browser"). */
 export interface BrowserVoiceSessionInput {
   subject?: string; bucket?: string; context?: Record<string, unknown>; metadata?: Record<string, unknown>;
-  deliver: { webhooks: false }; speak?: boolean; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
+  deliver: { webhooks: false }; speak?: boolean; voice?: string; speech?: { voices: SpeechVoices }; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
   emptySeconds?: number; maxMinutes?: number;
 }
 export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
@@ -385,9 +416,10 @@ export interface VoiceSessionInput {
   metadata?: Record<string, unknown>;
   ignoreUserIds?: string[];
   notice?: string;
-  /** The session talks too (POST …/speak); `voice` its default voice ("alloy" by default). */
+  /** The session talks too (POST …/speak); `voice` its OpenAI voice, `speech.voices` its voice for each provider. */
   speak?: boolean;
   voice?: string;
+  speech?: { voices: SpeechVoices };
   /** With speak: a person starting to talk stops the bot (camelRun's default: true). */
   bargeIn?: boolean;
   /** Silence that ends an utterance (200-5,000 ms; 800 by default), the language spoken, and words to expect. */

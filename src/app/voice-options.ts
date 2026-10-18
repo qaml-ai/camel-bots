@@ -12,8 +12,7 @@
 import { HostError, isSnowflake } from "../discord/index.ts";
 import type { Snowflake } from "../types.ts";
 
-/** camelRun's voices (its docs/guides/voice-calls.md). */
-export const VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"] as const;
+import { isVoiceName, VOICE_LIST } from "../shared/voices.ts";
 
 export const VOICE_OPTION_LIMITS = Object.freeze({
   styleChars: 1_000, vocabulary: 50, vocabularyChars: 1_000, people: 50,
@@ -42,7 +41,7 @@ export function joinOptions(given: unknown): VoiceJoinOptions {
   if (extra) throw new HostError(`ctx.voice.join has no option ${extra}: ${known.join(", ")}${extra === "wakeWords" ? " (wake words are the manifest's `wakeWords`)" : ""}`);
   const out: VoiceJoinOptions = {};
   if (input.voice !== undefined) {
-    if (typeof input.voice !== "string" || !(VOICES as readonly string[]).includes(input.voice)) throw new HostError(`voice is one of ${VOICES.join(", ")}`);
+    if (!isVoiceName(input.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral…); the bot's Voice setting by default`);
     out.voice = input.voice;
   }
   if (input.style !== undefined) {

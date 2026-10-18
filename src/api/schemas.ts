@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
 import { HANDLERS } from "../types.ts";
 
 /**
@@ -116,8 +117,12 @@ export const Bot = z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
+  voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
+
+/** A voice of src/shared/voices.ts, by its id. */
+const botVoice = z.string().refine(id => VOICE_IDS.includes(id), `one of ${VOICE_LIST}`);
 
 /** The colour behind a bot's emoji. */
 const avatarColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour as #rrggbb").transform(color => color.toLowerCase());
@@ -156,7 +161,13 @@ export const UpdateBot = z.object({
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
   avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
   picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
+  voice: botVoice.optional().describe("The voice it speaks in, in voice calls"),
 }).meta({ id: "UpdateBot" });
+
+export const VoicePreviewRequest = z.object({
+  voice: botVoice.describe("The voice to hear"),
+  text: z.string().trim().min(1).max(VOICE_PREVIEW_LIMITS.textChars).optional().describe(`What it says, ${VOICE_PREVIEW_LIMITS.textChars} characters at most; by default a line with the bot's name`),
+}).meta({ id: "VoicePreviewRequest" });
 
 export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).meta({ id: "FileEntry" });
 export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });

@@ -88,6 +88,9 @@ export const realApi: Api = {
   async endVoiceTest(id, session) {
     await request("DELETE", `/api/bots/${enc(id)}/preview/voice/${enc(session)}`);
   },
+  async previewVoice(id, voice, text) {
+    return (await request("POST", `/api/bots/${enc(id)}/voice/preview`, { voice, ...(text ? { text } : {}) })).blob();
+  },
   async previewRuns(id, after, options = {}) {
     const response = await request("GET", `/api/bots/${enc(id)}/preview?after=${after}${options.wait ? "&wait=1" : ""}`, undefined, options.signal);
     return previewRunsSchema.parse(await response.json());

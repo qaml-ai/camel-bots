@@ -10,6 +10,7 @@ import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
+import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
@@ -2237,13 +2238,14 @@ export class Builder {
         },
       }),
       update_bot: tool({
-        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows. A new name can't be a well-known bot's or Discord's own: ask for a different one.",
+        description: "Change a bot's settings: its name, emoji or description, its voice in voice calls, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows. A new name can't be a well-known bot's or Discord's own: ask for a different one.",
         input: schema.Object({
           bot,
           name: schema.Optional(schema.String()),
           emoji: schema.Optional(schema.String()),
           description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
           paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again" })),
+          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.accent} ${voice.gender})`).join(", ")}. ctx.voice.join's voice wins over it` })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2253,11 +2255,11 @@ export class Builder {
           // could make it another of the person's bots' picture. Its emoji as it is changes nothing.
           const emojiChanges = args.emoji !== undefined && args.emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
           const patch = parsed(S.UpdateBot, {
-            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused,
+            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused, voice: args.voice,
             ...(emojiChanges ? { avatarEmoji: args.emoji, avatarColor: null } : {}),
           });
-          const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : [])];
-          if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description or paused");
+          const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : []), ...(args.voice !== undefined ? ["voice"] : [])];
+          if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description, voice or paused");
           // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
           // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
           if (!app && emojiChanges && await bots.profiles.get(found.id)) {
@@ -2275,7 +2277,7 @@ export class Builder {
           const after = await bots.get(owner, found.id);
           return {
             bot: { id: found.id, name: after.name }, changed, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
-            emoji: after.avatarEmoji, description: after.description, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
+            emoji: after.avatarEmoji, description: after.description, voice: after.voice, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
           };
         },
       }),

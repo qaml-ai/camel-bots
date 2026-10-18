@@ -38,6 +38,24 @@ import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } 
 import { BUILDER_BUCKET, botCredit } from "./credits.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, followUntil, names, transcriptionPrompt, VOICE_OPTION_LIMITS, type FollowUp, type VoiceJoinOptions } from "./voice-options.ts";
+import { botVoice, DEFAULT_VOICE, isVoiceName, speechVoices, VOICE_LIST } from "../shared/voices.ts";
+
+/** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
+export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
+  const { rows: [row] } = await db.query<{ voice: string | null }>("select voice from app_bots where bot = $1", [bot]);
+  return row?.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE;
+}
+
+/** A speaking session's voice for camelRun: OpenAI's (`voice`) and each provider's (`speech.voices`). */
+const sessionVoice = (name: string) => {
+  const voices = speechVoices(name);
+  return { voice: voices.openai, speech: { voices } };
+};
+/** One speech's voice for camelRun (POST …/speak): OpenAI's (`voice`) and each provider's (`voices`). */
+const speechVoice = (name: string) => {
+  const voices = speechVoices(name);
+  return { voice: voices.openai, voices };
+};
 
 /** The REST calls voice makes with an app's client. */
 type Rest = Pick<DiscordRest, "get" | "post">;
@@ -267,7 +285,7 @@ export class VoiceCalls {
   async say(bot: string, guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: Snowflake; followUpSeconds: number; speechEndAt?: number } } = {}): Promise<{ speechId: string }> {
     if (typeof text !== "string" || !text.trim()) throw new HostError("ctx.voice.say takes the text to speak");
     if (text.length > SAY_LIMITS.characters) throw new HostError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
-    if (options.voice !== undefined && (typeof options.voice !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/i.test(options.voice))) throw new HostError("voice is a voice's name (alloy, verse…)");
+    if (options.voice !== undefined && !isVoiceName(options.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral…)`);
     if (options.style !== undefined && (typeof options.style !== "string" || !options.style.trim() || options.style.length > VOICE_OPTION_LIMITS.styleChars)) {
       throw new HostError(`style says how to say it (tone, pace, accent), ${VOICE_OPTION_LIMITS.styleChars} characters at most`);
     }
@@ -275,15 +293,15 @@ export class VoiceCalls {
     if (!call.speak) throw new HostError("The bot is muted in this call (it joined before it could speak): leave and join again to talk");
     // How it speaks: this speech's style, else the call's (ctx.voice.join's `style`).
     const style = options.style ?? call.options?.style;
-    const body = { text, ...(options.voice ? { voice: options.voice } : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) };
+    const body = { text, ...(options.voice ? speechVoice(options.voice) : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) };
     if (options.answering) await this.answered(bot, call.guild, options.answering.user, text.length, options.answering.followUpSeconds);
     const askedAt = Date.now();
     try {
       // A 503 is the session moving between camelRun's nodes: once more, shortly after.
-      const { speechId } = await this.#camelRun.speak(call.session!, body).catch(async error => {
+      const { speechId } = await this.#speak(call.session!, body).catch(async error => {
         if ((error as CamelRunError).status !== 503) throw error;
         await new Promise(resolve => setTimeout(resolve, this.#options.speakRetryMs ?? 1_000));
-        return this.#camelRun.speak(call.session!, body);
+        return this.#speak(call.session!, body);
       });
       // An answer to someone's speech: timed from when they stopped talking (ops' voice latency).
       const speechEndAt = options.answering?.speechEndAt;
@@ -348,7 +366,8 @@ export class VoiceCalls {
       created = await this.#camelRun.createBrowserVoiceSession({
         subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot },
         deliver: { webhooks: false }, ...(speaks ? { speak: true } : {}), emptySeconds: 300, maxMinutes: 30,
-        ...(speaks && options.voice ? { voice: options.voice } : {}), ...(speaks && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+        // As live: its code's voice, else its owner's pick.
+        ...(speaks ? sessionVoice(options.voice ?? await savedVoice(db, input.bot)) : {}), ...(speaks && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
         ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
         prompt: transcriptionPrompt(input.name, input.wakeWords, options.vocabulary),
       });
@@ -377,11 +396,46 @@ export class VoiceCalls {
     if (!row) throw new HostError("The live call ended: start it again to hear the bot");
     const style = options.style ?? (row.options as VoiceJoinOptions).style;
     try {
-      const { speechId } = await this.#camelRun.speak(session, { text: text.slice(0, SAY_LIMITS.characters), ...(options.voice ? { voice: options.voice } : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+      const { speechId } = await this.#speak(session, { text: text.slice(0, SAY_LIMITS.characters), ...(options.voice && isVoiceName(options.voice) ? speechVoice(options.voice) : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
       return { speechId };
     } catch (error) {
       const { status } = error as CamelRunError;
       throw new HostError(status === 404 || status === 409 ? "The live call ended: start it again to hear the bot" : status === 429 ? "The bot has 20 things queued to say already" : "camel couldn't speak that in the live call; try again");
+    }
+  }
+
+  /**
+   * POST …/speak. A speech's `voices` (each provider's voice for it) is camelRun's since run#255: a camelRun from before
+   * refuses the field (400), and the speech goes again with OpenAI's voice alone, as before. Drop the retry once
+   * run#255 is deployed.
+   */
+  async #speak(session: string, body: Parameters<CamelRun["speak"]>[1]) {
+    try {
+      return await this.#camelRun.speak(session, body);
+    } catch (error) {
+      if (!body.voices || (error as CamelRunError).status !== 400 || !/voices/.test((error as Error).message)) throw error;
+      const { voices: _voices, ...before } = body;
+      return this.#camelRun.speak(session, before);
+    }
+  }
+
+  /**
+   * A voice's preview (Settings → Voice): `text` said in `voice` by camelRun's POST /v1/speech, streamed back as WAV
+   * as it is made and kept nowhere. Paid from the owner's camel-builder day, as previews are. Throws HostError saying
+   * why when camelRun can't make it.
+   */
+  async previewVoice(input: { bot: string; owner: string; voice: string; text: string; signal?: AbortSignal }): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
+    const voices = speechVoices(input.voice);
+    try {
+      return await this.#camelRun.speech({
+        text: input.text, voice: voices.openai, speech: { voices }, subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
+      }, input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined);
+    } catch (error) {
+      const { status, code } = error as CamelRunError;
+      console.error(JSON.stringify({ type: "voice_preview_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
+      throw new HostError(status === 404 ? "Voice previews aren't available yet"
+        : status === 402 ? "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)"
+        : status === 400 && code !== "SPEECH_UNAVAILABLE" ? "camel couldn't say that line: try other words" : "The preview couldn't be made; try again");
     }
   }
 
@@ -523,8 +577,8 @@ export class VoiceCalls {
       context: { bot }, metadata: { botId: bot, app, guild }, ignoreUserIds: ignore,
       notice: noticeText(request.name, speak), ...(speak ? { speak: true } : {}),
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
-      // Its voice and barge-in are a speaking session's.
-      ...(speak && options.voice ? { voice: options.voice } : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+      // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in are a speaking session's.
+      ...(speak ? sessionVoice(options.voice ?? await savedVoice(db, bot)) : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
     };
     let session;
     try {

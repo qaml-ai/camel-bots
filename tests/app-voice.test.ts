@@ -52,7 +52,7 @@ export default {
 async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
-  const state = { refuse: null as null | { status: number; code: string }, speakRefusals: [] as Array<{ status: number; code: string }>, muteSpeakers: false };
+  const state = { refuse: null as null | { status: number; code: string }, speakRefusals: [] as Array<{ status: number; code?: string; error?: string }>, muteSpeakers: false };
   const server = createServer(async (req: IncomingMessage, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -66,7 +66,7 @@ async function fakeCamelRun() {
     }
     if (req.method === "POST" && /^\/v1\/voice\/sessions\/vs_\d+\/speak$/.test(req.url!)) {
       const refused = state.speakRefusals.shift();
-      if (refused) return send(refused.status, { error: "refused", code: refused.code });
+      if (refused) return send(refused.status, { error: refused.error ?? "refused", code: refused.code });
       return send(202, { speechId: `sp_${next++}`, session: req.url!.split("/")[4], state: "queued", position: 0, voice: body.voice ?? "alloy", characters: body.text.length });
     }
     if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(200, { stopped: true });
@@ -371,6 +371,9 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: false, self_deaf: false });
   const created = camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!;
   assert.equal(created.body.speak, true);
+  // Its code names no voice and its owner picked none: the default, Rachel on ElevenLabs and alloy for OpenAI's fallback.
+  assert.equal(created.body.voice, "alloy");
+  assert.deepEqual(created.body.speech, { voices: { elevenlabs: "21m00Tcm4TlvDq8ikWAM", openai: "alloy" } });
   assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak in this channel\./);
 
   // What is meant for it is answered aloud, in its session (now, cutting itself off, when asked), and in the voice chat.
@@ -385,7 +388,8 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   // The reply is written as it is and spoken as words: no markdown or link, the mention as the person's name.
   await until(() => spoken().length === 2, 20_000);
   assert.deepEqual(spoken().map(call => [call.path, call.body]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))), [
-    ["/v1/voice/sessions/vs_1/speak", { text: "stopping stop now", voice: "verse", interrupt: true }],
+    // say's own voice (OpenAI's verse): Will on ElevenLabs, verse for the fallback, for this speech.
+    ["/v1/voice/sessions/vs_1/speak", { text: "stopping stop now", voice: "verse", voices: { elevenlabs: "bIHbv24MWmeRgasZH58o", openai: "verse" }, interrupt: true }],
     ["/v1/voice/sessions/vs_1/speak", { text: "You said what time is it, Ana. See for more." }],
   ]);
   await until(() => rest.find("POST", `/channels/${VOICE}/messages`).length === 2, 20_000);
@@ -403,6 +407,15 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   camelRun.state.speakRefusals.push({ status: 429, code: "VOICE_SPEECH_QUEUE_FULL" });
   assert.equal((await w.webhook(b, utterance("evt_7", "mochi wait now"))).status, 204);
   await w.eventually(async () => (await a.db.query("select count(*)::int as n from bot_events where bot = 'mochi' and kind = 'speech' and error like '%20 things queued%'")).rows[0].n === 1, 20_000);
+  // A camelRun from before a speech's `voices` (run#255) refuses the field: the speech goes again with OpenAI's voice alone.
+  const asked = spoken().length;
+  camelRun.state.speakRefusals.push({ status: 400, error: "body.voices is not a field: text, voice, instructions, interrupt" });
+  assert.equal((await w.webhook(b, utterance("evt_8", "mochi again now"))).status, 204);
+  await until(() => spoken().length === asked + 2, 20_000);
+  assert.deepEqual(spoken().slice(asked).map(call => call.body), [
+    { text: "stopping again now", voice: "verse", voices: { elevenlabs: "bIHbv24MWmeRgasZH58o", openai: "verse" }, interrupt: true },
+    { text: "stopping again now", voice: "verse", interrupt: true },
+  ]);
 
   // What it said is recorded once per event on its day, for the dashboard: camelRun's end-user credit keeps the budget
   // (and ends the session, `budget`, once it is used), so a big bill takes nobody out here.
@@ -424,9 +437,15 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // camelRun decides how the bot is in the channel: a session that won't speak has it muted again, and say says so.
   await w.release("mochi2", TALKER);
+  // Its owner picked George (Settings → Voice): its session speaks as George.
+  await a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await a.db.query("insert into app_bots (bot, owner, voice) values ('mochi2', 'owner', 'george')");
   camelRun.state.muteSpeakers = true;
   const before = w.voiceOps().length;
   assert.equal(await w.join("mochi2", VOICE, "vsess-9"), "listening");
+  const george = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!;
+  assert.equal(george.body.voice, "fable");
+  assert.deepEqual(george.body.speech, { voices: { elevenlabs: "JBFqnCBsd6RMkjVDRZzb", openai: "fable" } });
   await until(() => w.voiceOps().length === before + 2, 10_000);
   assert.deepEqual(w.voiceOps().slice(before).map(d => d.self_mute), [false, true]);
   assert.deepEqual((await a.db.query("select bot, speak from voice_calls")).rows, [{ bot: "mochi2", speak: false }]);
@@ -549,6 +568,8 @@ test("voice options: a session made as the bot asked, only addressed speech hear
   assert.equal(await w.join("talky"), "listening");
   const created = camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!;
   assert.equal(created.body.voice, "coral");
+  // OpenAI's coral, from code written before the voice list: Aria on ElevenLabs, coral itself for the fallback.
+  assert.deepEqual(created.body.speech, { voices: { elevenlabs: "9BWtsMINqrJLrRacOk9x", openai: "coral" } });
   assert.equal(created.body.bargeIn, false);
   assert.equal(created.body.silenceMs, 1200);
   assert.equal(created.body.language, "es");

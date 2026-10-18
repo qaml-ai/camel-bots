@@ -208,7 +208,11 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
 
 test("update_bot: name, emoji, description, pause; under its own app a new name renames the app, and the bot follows", async () => {
   const renamed = (await tool("update_bot", { bot: "dice-roller", name: "Dicey", emoji: "🎯", description: "Rolls any dice" })).value;
-  assert.deepEqual(renamed, { bot: { id: dice, name: "dicey" }, changed: ["name", "emoji", "description"], renamedFrom: "dice-roller", emoji: "🎯", description: "Rolls any dice", status: "draft", app: null });
+  assert.deepEqual(renamed, { bot: { id: dice, name: "dicey" }, changed: ["name", "emoji", "description"], renamedFrom: "dice-roller", emoji: "🎯", description: "Rolls any dice", voice: "rachel", status: "draft", app: null });
+  // Its voice in voice calls: one of the list (its Settings → Voice), else refused saying which.
+  const voiced = (await tool("update_bot", { bot: "dicey", voice: "george" })).value as { changed: string[]; voice: string };
+  assert.deepEqual([voiced.changed, voiced.voice], [["voice"], "george"]);
+  assert.match((await tool("update_bot", { bot: "dicey", voice: "darth" })).value, /voice: one of rachel, aria/);
   assert.equal((await tool("update_bot", { bot: "dicey", paused: true })).value.status, "paused");
   assert.equal((await tool("update_bot", { bot: "dicey", paused: false })).value.status, "draft");
   assert.match((await tool("update_bot", { bot: "dicey", name: "pebble" })).value, /already have a bot called pebble/);
