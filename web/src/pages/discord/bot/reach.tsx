@@ -7,7 +7,8 @@ import { channelLabel, listed, reachProblem } from "@/lib/reach-problem";
 import { Notice, small } from "./problems";
 
 /**
- * Why its own app's bot misses messages while its slash commands still work (`reachProblem`), with the fix, when
+ * A voice bot whose app lacks Connect or Speak in one of its servers (Grant, on Discord's screen), on either app; and
+ * why its own app's bot misses messages while its slash commands still work (`reachProblem`), with the fix, when
  * nothing `botProblem` names is wrong: a channel its app's role can't see or post in (fixed in Discord: Check again),
  * and for code that reads messages, one its owner wrote in that it isn't added to (Add it there), or Message Content
  * off (Turn it on). With `settingsOpen`, Message Content is left to Settings' Discord app row, so it shows once.
@@ -15,7 +16,8 @@ import { Notice, small } from "./problems";
 export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsOpen?: boolean }) {
   const client = useQueryClient();
   const own = bot.app?.status === "ready" ? bot.app : null;
-  const reach = useReach(bot.id, !!own);
+  // Own apps' channels, and any released bot's voice permissions (a voice bot on camel's app too).
+  const reach = useReach(bot.id, !!own || bot.releasedVersion !== null);
   const app = useApp(own?.id ?? null);
   const contentOff = !!own && app.data?.messageContent === false && !settingsOpen;
   // Only then is the draft's check needed: whether its code reads messages.
@@ -37,9 +39,26 @@ export function ReachNotice({ bot, settingsOpen = false }: { bot: Bot; settingsO
     },
     onError: (error) => toast.error(errorText(error)),
   });
-  if (!own) return null;
-  const problem = reachProblem(reach.data, { reads: check.data?.handlers?.includes("message") ?? false, contentOff });
+  const problem = reachProblem(reach.data, { reads: !!own && (check.data?.handlers?.includes("message") ?? false), contentOff });
   if (!problem) return null;
+
+  if (problem.kind === "voice") {
+    const app = own?.name ?? "camel's app";
+    const where = problem.guild.name ?? "one of its servers";
+    return (
+      <Notice text={`${app} lacks ${listed(problem.missing)} in ${where}, so ${bot.name} can't ${problem.missing.includes("Connect") ? "join its voice channels" : "talk in its voice channels"}. Someone who manages ${where} grants it on Discord's screen.`}>
+        <Button variant="blurple" className={small} asChild>
+          <a href={problem.grantUrl} target="_blank" rel="noopener noreferrer">
+            Grant {listed(problem.missing)}
+          </a>
+        </Button>
+        <Button variant="grey" className={small} disabled={reach.isFetching} onClick={() => void reach.refetch()}>
+          Check again
+        </Button>
+      </Notice>
+    );
+  }
+  if (!own) return null;
 
   if (problem.kind === "blocked") {
     const where = channelLabel(problem.channel.name);

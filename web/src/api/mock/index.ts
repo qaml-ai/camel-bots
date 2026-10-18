@@ -558,7 +558,7 @@ export const mockApi: Api = {
   },
   async reach(id) {
     await latency();
-    const reach = find(id).reach ?? { blocked: [], unheard: [] };
+    const reach = find(id).reach ?? { blocked: [], unheard: [], voice: [] };
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };

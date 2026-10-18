@@ -63,6 +63,18 @@ export function missingIn(permissions: bigint): string[] {
   return NEEDED.filter(([bit]) => !(permissions & bit)).map(([, name]) => name);
 }
 
+/**
+ * What a voice bot's app lacks in a server to join its voice channels, by Discord's names: Connect (with `listen`) and
+ * Speak (with `speak`), from the server's roles and its member (a channel's overwrites can still deny them there; the
+ * join says so). An app joined before the bot's version asked for them has neither until someone grants them.
+ */
+export function voiceMissing(guild: Snowflake, roles: RawRole[], member: { id: Snowflake; roles: Snowflake[] }, manifest: { listen?: boolean; speak?: boolean } | null | undefined): string[] {
+  if (manifest?.listen !== true) return [];
+  const allowed = channelPermissions(guild, roles, member, []);
+  const needed: Array<readonly [bigint, string]> = [[Permissions.CONNECT, "Connect"], ...(manifest.speak === true ? [[Permissions.SPEAK, "Speak"] as const] : [])];
+  return needed.filter(([bit]) => !(allowed & bit)).map(([, name]) => name);
+}
+
 /** How long an unheard channel is kept (it's shown for a day). */
 const KEEP = "7 days";
 

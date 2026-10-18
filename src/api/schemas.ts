@@ -388,7 +388,12 @@ export const BotReach = z.object({
   unheard: z.array(z.object({
     guildId: snowflake, channelId: snowflake, channelName: z.string().nullable().describe("When the app sees it"), lastAt: z.string().describe("ISO 8601: its owner's latest message there"),
   })).describe("Channels where its owner wrote in the last day though it isn't added there, so it heard nothing there but mentions (5 at most)"),
-}).meta({ id: "BotReach", description: "Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready" });
+  voice: z.array(z.object({
+    guildId: snowflake, guildName: z.string().nullable(),
+    missing: z.array(z.string()).describe("What its app lacks in that server to join voice: Connect (it listens), Speak (it talks)"),
+    grantUrl: z.string().describe("Discord's screen that grants them, for someone who manages the server"),
+  })).describe("For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels"),
+}).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
