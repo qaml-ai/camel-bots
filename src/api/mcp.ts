@@ -54,6 +54,9 @@ const INSTALL_MINUTES = 30;
 const TRANSCRIPT_LINES = 6;
 const TRANSCRIPT_CHARS = 240;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** Files of one reply given links (present_file), and how long a link works: a day, camelRun's longest. */
+const PRESENTED_FILES = 10;
+const PRESENTED_LINK_SECONDS = 86_400;
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID",
@@ -63,7 +66,7 @@ const CORS = {
 const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-builder, camelBots' own builder agent, writes each bot's code, tries it in a test channel and saves it; the person publishes it and adds it to a Discord server with its install link.
 - To make a bot, call create_bot with what it should do, in the person's words. To change or ask about a bot, call message_builder.
 - camel-builder's turns take a minute or more. When a tool answers status "working", call get_builder_reply with its requestId until it is done; tell the person it is still building meanwhile.
-- Show camel-builder's reply as it wrote it; don't invent what the bot does.
+- Show camel-builder's reply as it wrote it; don't invent what the bot does. A reply's files (pictures it drew, files it made) come with links: give the person each one's link.
 - When camel-builder asks a question, ask the person, then send their answer with message_builder. When it asks to publish, call publish_bot only if the person wants it live.
 - Never ask for or pass on Discord bot tokens, client secrets or other credentials: camelBots asks for them on its own pages.
 - Adding a bot to a server happens on Discord's own screen: give the person the install link (get_install_link).`;
@@ -152,6 +155,30 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     return { kind: input.kind, message: input.message, next: `Answer it in camelBots: ${origin}` };
   };
 
+  /**
+   * The files a run presented (present_file: its result's `presented`), each with a link the person can open for a day.
+   * The web chat and DMs show them; an MCP client got only the reply, which said a file was there (#349).
+   */
+  const presentedFiles = async (agent: string, result: unknown): Promise<{ files?: Array<Record<string, unknown>> }> => {
+    const list = (result as { presented?: unknown } | null | undefined)?.presented;
+    const files = (Array.isArray(list) ? list : []).filter((file): file is Record<string, unknown> => typeof file?.path === "string").slice(0, PRESENTED_FILES);
+    if (!files.length) return {};
+    return {
+      files: await Promise.all(files.map(async file => {
+        const path = file.path as string;
+        const link = await camelRun.link(agent, path, PRESENTED_LINK_SECONDS).catch(error => {
+          console.error(JSON.stringify({ type: "mcp_file_link_failed", agent, error: (error as Error).message }));
+          return null;
+        });
+        return {
+          name: path.split("/").pop(), ...(typeof file.contentType === "string" ? { contentType: file.contentType } : {}), ...(typeof file.size === "number" ? { size: file.size } : {}),
+          ...(typeof file.caption === "string" && file.caption ? { caption: file.caption } : {}),
+          ...(link ? { url: link.url, ...(link.expiresAt ? { expiresAt: new Date(link.expiresAt).toISOString() } : {}) } : { note: `Its link couldn't be made: it is in camel-builder's chat at ${origin}` }),
+        };
+      })),
+    };
+  };
+
   /** Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. */
   const follow = async (owner: Owner, agent: string, requestId: string, deadline: number) => {
     let current = requestId;
@@ -177,7 +204,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
           }
           continue;
         }
-        if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), asks: await Promise.all(pending.map(input => asked(owner, input))) };
+        if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), ...await presentedFiles(agent, record.outcome?.result), asks: await Promise.all(pending.map(input => asked(owner, input))) };
         const resumed = await camelRun.requestOrNull(agent, resumeId(current));
         if (resumed) { current = resumed.id; continue; }
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
@@ -187,9 +214,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
       // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on.
       if ((record.outcome?.result?.stopped ?? record.stopped) === "turn_limit" || record.outcome?.result?.code === "turn_limit") {
-        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder." };
+        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, ...await presentedFiles(agent, record.outcome?.result), note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder." };
       }
-      return { requestId, status: "done", reply: reply ?? "" };
+      return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, record.outcome?.result) };
     }
   };
 

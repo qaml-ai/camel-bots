@@ -226,6 +226,19 @@ export class CamelRun {
   }
 
   /**
+   * A link to one of the agent's files that anyone holding it can download until it expires (POST /v1/agents/:id/links),
+   * by the path the agent sees it at (agentFilePath: under /workspace or /bot). Null when it isn't such a path or camelRun
+   * has no such file.
+   */
+  async link(agentId: string, path: string, expiresInSeconds: number): Promise<{ url: string; expiresAt: number | null } | null> {
+    const signFor = agentFilePath(path);
+    if (!signFor) return null;
+    const link = await this.call<{ url?: unknown; expiresAt?: unknown }>("POST", `/v1/agents/${encodeURIComponent(agentId)}/links`, { body: { path: signFor, expiresIn: expiresInSeconds }, ok404: true, signal: AbortSignal.timeout(15_000) });
+    if (typeof link?.url !== "string") return null;
+    return { url: new URL(link.url, this.config.url).toString(), expiresAt: typeof link.expiresAt === "number" ? link.expiresAt : null };
+  }
+
+  /**
    * A file the agent presented (or a look's card sets): through its signed link (`file_presented`'s url), else (none, or
    * refused: links last 15 minutes) a link signed for it now with the node's key (POST /v1/agents/:id/links), by the path
    * the agent sees it at. That path is the model's to give: only one under /workspace or /bot, with no "." or ".."
