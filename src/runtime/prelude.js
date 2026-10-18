@@ -225,7 +225,9 @@
     }),
     // Voice channels it listens in (`listen: true`): what people say there comes as `speech` events.
     voice: Object.freeze({
-      join: channel => call("voice_join", { channel }),
+      // Without a channel: the voice channel the event's person is in ("join me").
+      join: channel => call("voice_join", { channel: channel ?? null }),
+      channelOf: (user, guild) => call("voice_channel_of", { user, guild: guild ?? null }),
       leave: guild => call("voice_leave", { guild: guild ?? null }),
       say: (text, options = {}) => call("voice_say", { text, options: { voice: options?.voice, interrupt: options?.interrupt }, guild: options?.guild ?? null }),
       stop: guild => call("voice_stop", { guild: guild ?? null }),

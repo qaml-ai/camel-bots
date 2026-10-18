@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { modalProblems } from "../discord/modals.ts";
 import { MODAL_NAME } from "../discord/validate.ts";
-import { Limits } from "../discord/api.ts";
+import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
 import { commandLayoutProblems, commandSizeProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
@@ -41,7 +41,9 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
       fileTypes: z.array(z.string().regex(FILE_TYPE, "image, video, audio, or an extension such as .pdf")).min(1).max(10).optional(),
-    }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")).max(25).optional(),
+      channelTypes: z.array(z.enum(Object.keys(CHANNEL_KINDS) as [keyof typeof CHANNEL_KINDS, ...Array<keyof typeof CHANNEL_KINDS>])).min(1).max(Object.keys(CHANNEL_KINDS).length).optional(),
+    }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")
+      .refine(option => !option.channelTypes || option.type === "channel", "only channel options have channelTypes")).max(25).optional(),
     group: name.optional(),
     ephemeral: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),

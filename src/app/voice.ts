@@ -28,7 +28,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import type { BotEvent, Snowflake, SpeechEvent } from "../types.ts";
-import { GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
+import { DiscordApiError, GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
 import { SAY_LIMITS } from "../runtime/run.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { botCredit } from "./credits.ts";
@@ -152,6 +152,25 @@ export class VoiceCalls {
     return await this.#toGateway(app, raw.guild_id, {
       op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
+  }
+
+  /**
+   * ctx.voice.channelOf: the voice channel `user` is in now in `guild` (one of the bot's servers), or null. Discord's
+   * own record (GET /guilds/{guild}/voice-states/{user}), as the bot's app sees it: for "join me".
+   */
+  async channelOf(bot: string, guild: Snowflake, user: Snowflake): Promise<Snowflake | null> {
+    if (!isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    if (!isSnowflake(user)) throw new HostError("user must be a member's id");
+    if (!(await this.#options.directory.botGuilds(bot)).includes(guild)) throw new HostError(`server ${guild} isn't one of the bot's servers`);
+    const rest = await this.#options.restOf(bot);
+    try {
+      const state = await rest.get<{ channel_id?: Snowflake | null }>(`/guilds/${guild}/voice-states/${user}`);
+      return state?.channel_id ?? null;
+    } catch (error) {
+      // Not in voice: Discord's Unknown Voice State (10065), a 404.
+      if (error instanceof DiscordApiError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   /** ctx.voice.leave: leave `guild`'s voice (the event's server, or the one server the bot listens in, when null). */

@@ -491,7 +491,10 @@ export interface BotHost {
    * and leave (the event's server, or the bot's only one in voice, when null). Absent where listening is off (VOICE).
    */
   voice?: {
-    join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+    /** `channel` null: the voice channel the event's person is in (a command's caller: "join me"). */
+    join(channel: Snowflake | null): Promise<{ channel: Snowflake; guild: Snowflake }>;
+    /** The voice channel `user` is in now, in `guild` (the event's when null); null when they aren't in one. */
+    channelOf(user: Snowflake, guild: Snowflake | null): Promise<Snowflake | null>;
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
     /** Speak in the call (the manifest's `speak`): `guild` the event's, or the bot's only call, when null. */
     say(guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
@@ -728,7 +731,7 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[] }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[]; channelTypes?: ChannelKind[] }>;
     /**
      * Under a group: `/<bot> <group> <name>` on the shared app, `/<group> <name>` on an own app (src/discord/commands.ts,
      * COMMAND_LIMITS). Command names stay unique across groups, so an event's `name` names one.

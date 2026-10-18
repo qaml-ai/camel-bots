@@ -479,6 +479,9 @@ test("a speech event reaches the speech handler; ctx.voice joins, talks, stops a
     export default {
       async speech(event, ctx) {
         await ctx.voice.join("v9");
+        await ctx.voice.join();
+        if (await ctx.voice.channelOf(event.user.id) !== "v7") throw new Error("channelOf");
+        await ctx.voice.channelOf("u2", "g2");
         await ctx.voice.say("heard you", { interrupt: true, voice: "verse" });
         await ctx.voice.stop();
         await ctx.reply(event.user.name + ": " + event.text + " (" + event.seconds + " s, " + event.language + ")");
@@ -489,14 +492,15 @@ test("a speech event reaches the speech handler; ctx.voice joins, talks, stops a
   assert.equal(bot.manifest.listen, true);
   const { host, calls } = fakeHost();
   const voice: NonNullable<BotHost["voice"]> = {
-    join: async channel => (calls.push(["voice_join", channel]), { channel, guild: "g1" }),
+    join: async channel => (calls.push(["voice_join", channel]), { channel: channel ?? "v7", guild: "g1" }),
+    channelOf: async (user, guild) => (calls.push(["voice_channel_of", user, guild]), "v7"),
     leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
     say: async (guild, text, options) => (calls.push(["voice_say", guild, text, options]), { speechId: "sp_1" }),
     stop: async guild => (calls.push(["voice_stop", guild]), { stopped: true }),
   };
   const outcome = await run(bot, events.speech, { ...host, voice });
   assert.equal(outcome.ok, true, outcome.error);
-  assert.deepEqual(calls, [["voice_join", "v9"], ["voice_say", null, "heard you", { voice: "verse", interrupt: true }], ["voice_stop", null], ["reply", "speech", "ada: add milk to the list (1.8 s, en)"], ["voice_leave", null], ["voice_leave", "g2"]]);
+  assert.deepEqual(calls, [["voice_join", "v9"], ["voice_join", null], ["voice_channel_of", events.speech.user.id, null], ["voice_channel_of", "u2", "g2"], ["voice_say", null, "heard you", { voice: "verse", interrupt: true }], ["voice_stop", null], ["reply", "speech", "ada: add milk to the list (1.8 s, en)"], ["voice_leave", null], ["voice_leave", "g2"]]);
   // Where listening is off, the host has no voice.
   const off = await run(bot, events.speech, fakeHost().host);
   assert.equal(off.ok, false);

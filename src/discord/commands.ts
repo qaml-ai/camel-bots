@@ -12,7 +12,7 @@
 
 import type { BotManifest, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
 import {
-  CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
+  CHANNEL_KINDS, CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
@@ -208,6 +208,13 @@ export function manifestProblems(manifest: BotManifest): string[] {
           if (!ok) problems.push(`${cat}: the value must be of type ${option.type}${option.type === "string" ? ` of 1-${Limits.choiceValue} characters` : ""}`);
         }
       }
+      if (option?.channelTypes !== undefined) {
+        const kinds = Object.keys(CHANNEL_KINDS);
+        if (option.type !== "channel") problems.push(`${oat}: only channel options have channelTypes`);
+        else if (!Array.isArray(option.channelTypes) || !option.channelTypes.length || option.channelTypes.some((kind) => typeof kind !== "string" || !kinds.includes(kind))) {
+          problems.push(`${oat}: channelTypes must list some of ${kinds.join(", ")}`);
+        }
+      }
       if (option?.fileTypes !== undefined) {
         if (option.type !== "attachment") problems.push(`${oat}: only attachment options have fileTypes`);
         else if (!Array.isArray(option.fileTypes) || option.fileTypes.length < 1 || option.fileTypes.length > Limits.fileTypes || option.fileTypes.some((type) => typeof type !== "string" || !FILE_TYPE.test(type))) {
@@ -264,8 +271,12 @@ function optionDef(option: ManifestOption): RawCommandOptionDef {
     ...(option.required ? { required: true } : {}),
     ...(option.choices ? { choices: option.choices.map((c) => ({ name: c.name, value: c.value })) } : {}),
     ...(option.fileTypes ? { file_types: fileTypes(option.fileTypes) } : {}),
+    ...(option.channelTypes?.length ? { channel_types: channelTypes(option.channelTypes) } : {}),
   };
 }
+
+/** A channel option's channel kinds as Discord's channel types, each once, in order (a thread is three). */
+const channelTypes = (kinds: NonNullable<ManifestOption["channelTypes"]>) => [...new Set(kinds.flatMap((kind) => CHANNEL_KINDS[kind] ?? []))].sort((a, b) => a - b);
 
 /** An attachment option's file types as Discord keeps them: extensions in lowercase, each once. */
 const fileTypes = (types: string[]) => [...new Set(types.map((type) => type.toLowerCase()))];
@@ -542,6 +553,7 @@ export function canonical(def: { name: string; description: string; options?: Ra
           choices: o.choices?.length ? o.choices.map((c) => ({ name: unvaried(c.name), value: unvaried(c.value) })) : undefined,
           autocomplete: o.autocomplete || undefined,
           file_types: o.file_types?.length ? [...o.file_types].sort() : undefined,
+          channel_types: o.channel_types?.length ? [...o.channel_types].sort((a, b) => a - b) : undefined,
           options: options(o.options),
         }))
       : undefined;

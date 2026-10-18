@@ -63,6 +63,7 @@ export interface DispatcherOptions {
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
     join(bot: string, channel: string, options: { speak?: boolean }): Promise<{ channel: string; guild: string }>;
+    channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
@@ -71,6 +72,10 @@ export interface DispatcherOptions {
 }
 
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest (and a speech handler)";
+/** ctx.voice.join() without a channel, in an event without a person in a server (a schedule, a DM). */
+const JOIN_WHO = "ctx.voice.join() without a channel joins the voice channel of the person who used the command, and this event has none: pass a voice channel's id";
+/** "Join me", but they aren't in voice: said to them by the bot's reply, usually. */
+const NOT_IN_VOICE = "you're not in a voice channel in this server: join one first, or pick one";
 const SPEAK_NEEDED = "ctx.voice.say needs `speak: true` in the manifest (with `listen: true`): the bot joins unmuted then";
 
 /**
@@ -456,9 +461,22 @@ export class Dispatcher {
     return {
       join: async channel => {
         listens();
+        // "Join me": the voice channel the event's person is in now.
+        if (channel === null) {
+          const user = "user" in event && event.user ? event.user.id : null;
+          if (!user || !event.guild) throw new HostError(JOIN_WHO);
+          channel = await voice.channelOf(event.bot, event.guild, user);
+          if (!channel) throw new HostError(NOT_IN_VOICE);
+        }
         const result = await voice.join(event.bot, channel, { speak: manifest.speak === true });
         acted();
         return result;
+      },
+      channelOf: async (user, guild) => {
+        listens();
+        const where = guild ?? event.guild;
+        if (!where) throw new HostError("ctx.voice.channelOf(user, guild) needs the server's id outside a server's event");
+        return voice.channelOf(event.bot, where, user);
       },
       leave: async guild => {
         listens();
@@ -545,12 +563,18 @@ export class Dispatcher {
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {
-        join: async channel => {
+        join: async given => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+          // "Join me": in the test server everyone is in Lounge, where its speech events are.
+          const channel = given ?? PREVIEW_VOICE.lounge;
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
           const talks = request.manifest.speak === true;
           discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}; camel posted that it is transcribing${talks ? " and may speak" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
+        },
+        channelOf: async () => {
+          if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+          return PREVIEW_VOICE.lounge;
         },
         leave: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
