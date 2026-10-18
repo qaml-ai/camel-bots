@@ -102,10 +102,10 @@ voice character, a game host, an announcer. It plays no music or sound files.
 
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that
   it is transcribing (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says which
-  calls it is in (one per server, any number of servers). Write `/join` (a `channel` option) and `/leave` commands.
-  Joining another channel in the same server moves it. It throws when the id isn't a voice channel in its servers,
-  when another camel bot is in voice there (on the camel app one per server), and where listening is off: catch it
-  and say why in the reply.
+  calls it is in (one per server, any number of servers). Building one: `read_guide` voice-bots first (what to ask,
+  /join and /leave, testing). Joining another channel in the same server moves it. It throws, saying why, when the
+  id isn't a voice channel in its servers, its app lacks Connect there, or another camel bot is in voice (camel app:
+  one per server): catch it and reply with the message.
 - Join options: `voice` (alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer, verse), `style` (how it
   speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks: announcers; by default
   someone talking stops it), `pauseMs` (the pause that ends what someone said: 800 by default; 1200 for people who
@@ -137,6 +137,14 @@ voice character, a game host, an announcer. It plays no music or sound files.
 
 ## Voice bots: characters, hosts, announcers
 
+- Ask once, in one `ask_user` when the request doesn't say: which voice channel (or the caller's), the name it answers
+  to (its name, `wakeWords`), and whether it answers aloud (`speak`), in the voice chat only, or just listens.
+- Always give it `/join` and `/leave`: nobody can drag a bot into a call. `/join`'s `channel` option is optional,
+  `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts in the
+  voice chat that it is transcribing (always), and leaves by itself, saying why there.
+- Test: preview `/join` (`channel: lounge`, or none), then `speech` lines with and without its name. After
+  publishing: `/join` from a voice channel. A server that added it before it listened grants Connect (its page: Grant).
+
 A voice character (the shape for "a bot I can talk to in voice"):
 
 ```ts
@@ -144,7 +152,7 @@ export const manifest = {
   listen: true, speak: true, wakeWords: ["mochi"], speechEvents: "addressed",
   agents: { mochi: { instructions: "You are Mochi, a cheerful cat who loves fish. You are talking in a Discord voice call: answer in one or two short spoken sentences, no lists or markdown." } },
   commands: [
-    { name: "join", description: "Join a voice channel", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "join", description: "Join your voice channel, or the one you pick", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] },
     { name: "leave", description: "Leave voice" },
   ],
 } satisfies Manifest;
@@ -152,7 +160,7 @@ export default {
   async command(event, ctx) {
     if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "I'm not in voice.");
     try {
-      await ctx.voice.join(String(event.options.channel), { voice: "coral", style: "Playful and warm, a little purr in it." });
+      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { voice: "coral", style: "Playful and warm, a little purr in it." });
       await ctx.reply("Joined! Say “Mochi” to talk to me.");
     } catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
   },
