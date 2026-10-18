@@ -639,11 +639,15 @@ export class RecordingDiscordHost implements DiscordHost {
     return [...this.memberRoles.get(user) ?? []];
   }
 
-  /** The test server, as getServer gives a server: its people, no boosts. */
+  /**
+   * The test server, as getServer gives a server: its people, no boosts. Its system channel (where welcome bots post) is
+   * its first test channel, in every event: a member event has no channel of its own (#308).
+   */
   async getServer(guild: Snowflake | null): Promise<ServerInfo> {
     const id = guild === undefined || guild === null ? (this.event.guild ?? "") : snowflake(guild, "guild");
     if (!id) throw new HostError("ctx.discord.getServer: pass the server (this event has none)");
-    return { id, name: "Test server", icon: null, owner: this.people[0]?.id ?? id, members: this.people.length, online: this.people.length, boosts: 0, level: 0, systemChannel: this.event.channel ?? null, createdAt: Date.now() - 365 * 86_400_000 };
+    const systemChannel = [...this.labels.keys()].find(channel => this.testChannel(channel)) ?? this.event.channel ?? null;
+    return { id, name: "Test server", icon: null, owner: this.people[0]?.id ?? id, members: this.people.length, online: this.people.length, boosts: 0, level: 0, systemChannel, createdAt: Date.now() - 365 * 86_400_000 };
   }
 
   /** The test server's people, by id, as Discord pages them. */
