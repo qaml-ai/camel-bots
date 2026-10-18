@@ -640,8 +640,11 @@ declare module "camel-bots" {
       removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
       /** A role in the event's server (or `guild`): 50 the bot made per server at most; the same create in a retried event returns the first one's. */
       createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
-      /** Only a role the bot made. */
-      editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">>): Promise<void>;
+      /**
+       * Only a role the bot made. `position` orders it among the server's roles (higher is above; 1 is just over
+       * @everyone; listRoles gives theirs), below the bot's own role: Discord refuses a place at or above it.
+       */
+      editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">> & { position?: number }): Promise<void>;
       deleteRole(role: Snowflake): Promise<void>;
       /** The server's roles, highest first (@everyone, whose id is the server's, last). */
       listRoles(guild: Snowflake): Promise<GuildRole[]>;

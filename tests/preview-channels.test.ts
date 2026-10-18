@@ -218,10 +218,16 @@ test("a preview refuses what live refuses of channels and roles the bot didn't m
   const role = await host.createRole({ name: "Verified" });
   await host.setPermissions(made.id, { role: role.id }, { allow: ["view"] });
   await host.editRole(role.id, { name: "Checked" });
+  // Ordered among the roles it made (#302): the one made later moved below; the test server's stay under them.
+  const top = await host.createRole({ name: "Gold" });
+  await host.editRole(top.id, { position: 1 });
+  assert.deepEqual((await host.listRoles(event.guild!)).map(r => r.name), ["Checked", "Gold", "Moderator", "Member", "@everyone"]);
+  await host.deleteRole(top.id);
   await host.deleteRole(role.id);
   await host.deleteChannel(made.id);
   await host.deleteChannel("200000000000000301");
-  assert.equal(host.actions.length, 7);
+  assert.equal(host.actions.length, 10);
+  assert.match((host.actions[5] as Extract<PreviewAction, { type: "discord" }>).note, /^Edited role Gold: position 1/);
 });
 
 test("a preview's ephemeral reply to a message is a DM to its author, as live, with the warning; never in the channel", async () => {

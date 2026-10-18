@@ -596,7 +596,8 @@ export interface RoleOptions {
   /** None by default. */
   permissions?: RolePermission[];
 }
-export type RoleEdit = Partial<Omit<RoleOptions, "guild">>;
+/** `position`: its place among the server's roles (higher is above; 1 is just over @everyone). */
+export type RoleEdit = Partial<Omit<RoleOptions, "guild">> & { position?: number };
 
 /** A server's role, as listRoles gives it. */
 export interface GuildRole {

@@ -596,16 +596,31 @@ export class RecordingDiscordHost implements DiscordHost {
   async editRole(role: Snowflake, edit: RoleEdit) {
     requireCapability(this.manifest, "roles", "editRole");
     const id = this.ownRole(role, "editRole");
-    const body = checkRoleEdit(edit);
-    this.note(`Edited ${this.role(id)}: ${Object.keys(body).join(", ")}`, { id });
+    const { body, position } = checkRoleEdit(edit);
+    this.note(`Edited ${this.role(id)}: ${[...Object.keys(body), ...(position !== undefined ? [`position ${position}`] : [])].join(", ")}`, { id });
     const made = this.roles.find(role => role.id === id);
     if (made) {
       if (typeof body.name === "string") this.labels.set(id, `role ${made.name = body.name}`);
       if (typeof body.color === "number") made.color = body.color;
       if (typeof body.hoist === "boolean") made.hoist = body.hoist;
       if (typeof body.mentionable === "boolean") made.mentionable = body.mentionable;
-      await this.remember(writes => writes.role(made));
+      if (position !== undefined) this.moveRole(made, position);
+      // A move shifts the roles it made between, so each is kept.
+      for (const role of position !== undefined ? this.roles : [made]) await this.remember(writes => writes.role(role));
     }
+  }
+
+  /**
+   * A role it made, moved to `position` as Discord moves one: the roles from there to its old place shift a step to make
+   * room. The test server's own roles stay below the bot's (it can't place one above its own role either).
+   */
+  private moveRole(made: GuildRole, position: number) {
+    const others = this.roles.filter(role => role !== made);
+    const floor = PREVIEW_ROLES.length + 1, top = PREVIEW_ROLES.length + this.roles.length;
+    const to = Math.min(Math.max(position, floor), top);
+    const order = others.sort((a, b) => a.position - b.position);
+    order.splice(to - floor, 0, made);
+    order.forEach((role, index) => { role.position = floor + index; });
   }
 
   async deleteRole(role: Snowflake) {
