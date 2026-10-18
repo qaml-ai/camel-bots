@@ -3,7 +3,8 @@
 // candidates `scripts/ops.ts heal --dry` lists, with why each would not be attempted, on Postgres.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { pruneBotLogs } from "../src/ops/events.ts";
+import { forgetEventMembers, pruneBotLogs } from "../src/ops/events.ts";
+import { daily } from "../src/ops/queries.ts";
 import { capturePayload, classifyFailure, healCandidates, kindKey, prunePayloads, HEAL_RULES } from "../src/ops/heal.ts";
 import { healReport } from "../src/ops/heal-report.ts";
 import { opsHandler } from "../src/ops/api.ts";
@@ -181,4 +182,45 @@ test("pruneBotLogs drops bot logs past 7 days", async () => {
   await db.query("insert into bot_logs (bot, event_id, level, message, at) values ('b-logs', 0, 'log', 'old', now() - interval '8 days'), ('b-logs', 0, 'log', 'new', now() - interval '6 days')");
   await pruneBotLogs(db);
   assert.deepEqual((await db.query("select message from bot_logs where bot = 'b-logs'")).rows.map(row => row.message), ["new"]);
+});
+
+test("forgetEventMembers clears who bot events were for past 90 days, in batches, once", async () => {
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, name, user_id, user_name, channel, at) values
+    ('b-members', 1, 'command', true, 1, 'n', 'old-1', 'u1', 'ann', 'c1', now() - interval '91 days'),
+    ('b-members', 1, 'message', true, 1, 'n', 'old-2', 'u2', 'bob', 'c1', now() - interval '93 days'),
+    ('b-members', 1, 'button', false, 1, 'n', 'old-3', 'u3', null, 'c1', now() - interval '96 days'),
+    ('b-members', 1, 'schedule', true, 1, 'n', 'old-none', null, null, null, now() - interval '94 days'),
+    ('b-members', 1, 'command', true, 1, 'n', 'past-window', 'u4', 'dee', 'c1', now() - interval '120 days'),
+    ('b-members', 1, 'command', true, 1, 'n', 'new', 'u1', 'ann', 'c1', now() - interval '89 days')`);
+  const members = async () => (await db.query("select name, user_id, user_name, channel from bot_events where bot = 'b-members' and name is not null order by name")).rows;
+  // Two a statement: three rows take two statements. A run looks a week past the 90 days, not further.
+  assert.equal(await forgetEventMembers(db, { batch: 2 }), 3);
+  assert.deepEqual((await members()).map(row => [row.name, row.user_id, row.user_name]), [
+    ["new", "u1", "ann"], ["old-1", null, null], ["old-2", null, null], ["old-3", null, null], ["old-none", null, null], ["past-window", "u4", "dee"],
+  ]);
+  // The rest of each row stays, for the usage figures.
+  assert.deepEqual((await members()).map(row => row.channel), ["c1", "c1", "c1", "c1", null, "c1"]);
+  assert.equal(await forgetEventMembers(db), 0);
+  // After a long outage: a run with a longer look back.
+  assert.equal(await forgetEventMembers(db, { lookbackDays: 40 }), 1);
+  assert.equal((await members()).find(row => row.name === "past-window")!.user_id, null);
+  // Many at one time, two a statement: each statement goes on from the last one's time, and none is missed.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, user_name, at)
+    select 'b-members', 1, 'command', true, 1, 'n', 'u' || i, 'p' || i, date_trunc('second', now() - interval '95 days') + (i / 3) * interval '1 second'
+    from generate_series(1, 7) i`);
+  // Stops at maxBatches; the next run takes the rest.
+  assert.equal(await forgetEventMembers(db, { batch: 2, maxBatches: 1 }), 2);
+  assert.equal(await forgetEventMembers(db, { batch: 2 }), 5);
+  assert.equal((await db.query("select count(*)::int as n from bot_events where bot = 'b-members' and user_id is not null")).rows[0].n, 1);
+});
+
+test("daily: people reached counts only the days members are kept, and events without a member count no one", async () => {
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, user_name, acted, at) values
+    ('b-reach', 1, 'command', true, 1, 'n', 'u1', 'ann', true, now()), ('b-reach', 1, 'command', true, 1, 'n', null, null, true, now()),
+    ('b-reach', 1, 'command', true, 1, 'n', null, null, true, now() - interval '100 days')`);
+  const days = await daily(db, [], 120);
+  assert.equal(days.at(-1)!.people_reached, 1);
+  assert.equal(days.at(-1)!.events >= 2, true);
+  assert.equal(days[0].people_reached, null);
+  assert.equal(days.filter(day => day.people_reached === null).length, 120 - 90);
 });

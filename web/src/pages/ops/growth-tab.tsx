@@ -105,7 +105,7 @@ export function GrowthTab({ users, bots, view, setView }: {
       value: (day) => day.bots_active, perDay: true, tracked: true,
     },
     {
-      title: "People reached", note: "Different Discord users who saw outside bots do something that day. Quiet work (saved data, called an outside service or used AI without posting) reaches nobody.", name: "People reached", value: (day) => day.people_reached, perDay: true,
+      title: "People reached", note: "Different Discord users who saw outside bots do something that day. Quiet work (saved data, called an outside service or used AI without posting) reaches nobody.", name: "People reached", value: (day) => day.people_reached ?? 0, perDay: true,
       tracked: true,
     },
   ];
