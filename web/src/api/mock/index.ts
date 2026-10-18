@@ -480,6 +480,16 @@ export const mockApi: Api = {
     find(id);
     return mockRuns.since(id, after, options);
   },
+  // Live voice tests need camelRun's browser calls: mock mode has none, and says so as the server does without them.
+  async startVoiceTest(id) {
+    await latency();
+    find(id);
+    throw new ApiError(409, "voice_test_unavailable", "Live voice tests aren't available yet: type what someone says, or play a call");
+  },
+  async voiceTestHeard() {
+    throw new ApiError(404, "not_found", "That live call ended: start it again");
+  },
+  async endVoiceTest() {},
   // A simulated voice call, as the server plays one: a line naming the bot (or following up on its answer) is answered.
   async previewCall(id, lines) {
     await latency();

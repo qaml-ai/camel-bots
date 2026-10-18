@@ -35,7 +35,7 @@ import {
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { SAY_LIMITS } from "../runtime/run.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
-import { botCredit } from "./credits.ts";
+import { BUILDER_BUCKET, botCredit } from "./credits.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, followUntil, names, transcriptionPrompt, VOICE_OPTION_LIMITS, type FollowUp, type VoiceJoinOptions } from "./voice-options.ts";
 
@@ -329,6 +329,67 @@ export class VoiceCalls {
       }, () => {})] : []),
     ]);
     return names;
+  }
+
+  // Live voice tests: the owner's browser as the call (camelRun's provider "browser"), from the bot's test channel.
+
+  /**
+   * Start a live voice test of `bot` for its owner: a camelRun session their browser joins with its socket (the answer's
+   * `url`, a short-lived token in it). Its utterances come back through the browser (heard, below), never webhooks; the
+   * owner's camel-builder day pays, as previews do. One at a time per bot and owner: a new one ends the last.
+   */
+  async startTest(input: { bot: string; owner: string; name: string; speaks: boolean; options: VoiceJoinOptions; wakeWords: string[] }): Promise<{ session: string; url: string; expiresAt: number | string; speaks: boolean }> {
+    const { db } = this.#options;
+    const { rows: before } = await db.query<{ session: string }>("update preview_voice_sessions set ended_at = now() where bot = $1 and owner = $2 and ended_at is null returning session", [input.bot, input.owner]);
+    for (const { session } of before) await this.#camelRun.endVoiceSession(session).catch(() => {});
+    const { options, speaks } = input;
+    let created;
+    try {
+      created = await this.#camelRun.createBrowserVoiceSession({
+        subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot },
+        deliver: { webhooks: false }, ...(speaks ? { speak: true } : {}), emptySeconds: 300, maxMinutes: 30,
+        ...(speaks && options.voice ? { voice: options.voice } : {}), ...(speaks && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+        ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
+        prompt: transcriptionPrompt(input.name, input.wakeWords, options.vocabulary),
+      });
+    } catch (error) {
+      const { status, code } = error as CamelRunError;
+      console.error(JSON.stringify({ type: "voice_test_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
+      throw new HostError(status === 400 || status === 404 ? "Live voice tests aren't available yet: type what someone says, or play a call"
+        : status === 402 ? "Your camel-builder budget for today is used up: tests come back tomorrow (midnight UTC)" : "The live call couldn't start; try again");
+    }
+    await db.query("insert into preview_voice_sessions (session, bot, owner, options, speaks) values ($1, $2, $3, $4, $5)", [created.id, input.bot, input.owner, JSON.stringify(options), speaks]);
+    await db.query("delete from preview_voice_sessions where ended_at < now() - interval '1 day'");
+    const url = `${created.browser.url}${created.browser.url.includes("?") ? "&" : "?"}token=${encodeURIComponent(created.browser.token)}`;
+    log("voice_test_started", { bot: input.bot, session: created.id });
+    return { session: created.id, url, expiresAt: created.browser.expiresAt, speaks };
+  }
+
+  /** A live test's session, if it is the owner's for this bot and not ended. */
+  async testSession(session: string, bot: string, owner: string): Promise<{ options: VoiceJoinOptions; speaks: boolean } | null> {
+    const { rows: [row] } = await this.#options.db.query("select options, speaks from preview_voice_sessions where session = $1 and bot = $2 and owner = $3 and ended_at is null", [session, bot, owner]);
+    return row ? { options: row.options, speaks: row.speaks } : null;
+  }
+
+  /** Say `text` in a live test's call (the bot's spoken reply, or its say), in the test's style unless given one. */
+  async speakInTest(session: string, text: string, options: { voice?: string; style?: string; interrupt?: boolean }): Promise<{ speechId: string }> {
+    const { rows: [row] } = await this.#options.db.query("select options from preview_voice_sessions where session = $1 and ended_at is null", [session]);
+    if (!row) throw new HostError("The live call ended: start it again to hear the bot");
+    const style = options.style ?? (row.options as VoiceJoinOptions).style;
+    try {
+      const { speechId } = await this.#camelRun.speak(session, { text: text.slice(0, SAY_LIMITS.characters), ...(options.voice ? { voice: options.voice } : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+      return { speechId };
+    } catch (error) {
+      const { status } = error as CamelRunError;
+      throw new HostError(status === 404 || status === 409 ? "The live call ended: start it again to hear the bot" : status === 429 ? "The bot has 20 things queued to say already" : "camel couldn't speak that in the live call; try again");
+    }
+  }
+
+  /** End a live test (the browser hung up, or the person closed it). */
+  async endTest(session: string, bot: string, owner: string): Promise<{ ended: boolean }> {
+    const { rowCount } = await this.#options.db.query("update preview_voice_sessions set ended_at = now() where session = $1 and bot = $2 and owner = $3 and ended_at is null", [session, bot, owner]);
+    if (rowCount) await this.#camelRun.endVoiceSession(session).catch(() => {});
+    return { ended: !!rowCount };
   }
 
   /** The bot's live call in `guild`, or its only one. */

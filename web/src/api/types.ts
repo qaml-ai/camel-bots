@@ -774,6 +774,12 @@ export const previewCallSchema = z.object({
 });
 export type PreviewCall = z.infer<typeof previewCallSchema>;
 
+/** A live voice test: the call's socket for the browser (its token in the URL), and whether the bot talks. */
+export const voiceTestSchema = z.object({ session: z.string(), url: z.string(), expiresAt: z.union([z.number(), z.string()]), speaks: z.boolean() });
+export type VoiceTest = z.infer<typeof voiceTestSchema>;
+/** How the bot is in the live call: ctx.voice.join's options. */
+export interface VoiceTestOptions { voice?: string; style?: string; bargeIn?: boolean; pauseMs?: number; language?: string; vocabulary?: string[] }
+
 /** A file uploaded to a test channel, to attach to a message there. */
 export const previewFileSchema = z.object({
   id: z.string(),

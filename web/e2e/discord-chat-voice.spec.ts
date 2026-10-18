@@ -32,6 +32,11 @@ test("voice channel Lounge: say something in voice, and play a call with its tim
   await expect(timeline.getByRole("listitem").last()).toContainText("heard as not addressed");
   if (process.env.VOICE_SHOT) await page.screenshot({ path: process.env.VOICE_SHOT, fullPage: false });
 
+  // A live call needs camelRun's browser calls, which mock mode doesn't have: it says so, and nothing else changes.
+  await lounge.getByRole("button", { name: "Start a live call" }).click();
+  await expect(lounge.getByText("Live voice tests aren't available yet: type what someone says, or play a call")).toBeVisible();
+  await expect(lounge.getByRole("button", { name: "Start a live call" })).toBeVisible();
+
   // Closed, the channel is as before.
   await lounge.getByRole("button", { name: "Close the voice channel" }).click();
   await expect(lounge).toHaveCount(0);

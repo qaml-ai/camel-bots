@@ -598,6 +598,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const step = (await call(ana, "GET", `/api/bots/${bot.id}/preview`)).body.runs.find((run: { seq: number }) => run.seq === call1.timeline[1].run);
   assert.equal(step.outcome.logs[0].message, "camel: heard as addressed: it says “mochi”");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [] })).status, 400);
+  // A live voice test: a camelRun browser call paid from the owner's camel-builder day; what it heard runs the saved
+  // code, and the spoken answer is said in that call (in the test's style). Ended, it hears nothing more.
+  const liveTest = (await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: "coral", style: "Warm.", pauseMs: 1200 })).body;
+  assert.match(liveTest.url, /^wss:\/\/camelrun\.test\/v1\/voice\/sessions\/vs_[0-9a-f]+\/socket\?token=vt_vs_/);
+  assert.equal(liveTest.speaks, true);
+  const made = camelRun.voiceSessions.get(liveTest.session)!;
+  assert.deepEqual([made.body.provider, made.body.bucket, made.body.speak, made.body.voice, made.body.silenceMs, made.body.deliver], ["browser", "builder", true, "coral", 1200, { webhooks: false }]);
+  assert.match(made.body.prompt, /mochi/);
+  const heardLive = (await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "Mochi, what's for dinner?" })).body;
+  assert.equal(heardLive.outcome.ok, true, heardLive.outcome.error);
+  assert.deepEqual(made.said, [{ text: "You said: Mochi, what's for dinner?", instructions: "Warm." }]);
+  assert.deepEqual((await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${liveTest.session}`)).body, { ended: true });
+  assert.equal(made.ended, true);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "mochi?" })).status, 404);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

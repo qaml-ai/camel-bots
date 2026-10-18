@@ -31,7 +31,9 @@ import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discor
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
-import { namedBy, VOICE_OPTION_LIMITS } from "../app/voice-options.ts";
+import { joinOptions, namedBy, VOICE_OPTION_LIMITS } from "../app/voice-options.ts";
+import type { VoiceCalls } from "../app/voice.ts";
+import { HostError } from "../discord/index.ts";
 import { spokenText } from "../app/spoken.ts";
 
 export const ENTRY = "bot.ts";
@@ -182,6 +184,8 @@ export interface BotsDeps {
   profiles?: ServerProfiles;
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
+  /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
+  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest">;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -1034,6 +1038,38 @@ export class Bots {
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
   /**
+   * A live voice test of the saved code: a camelRun voice call the owner's browser is (its microphone in, the bot's
+   * speech out, over the socket at `url`). What it hears comes back from the browser (voiceTestHeard), each a speech
+   * preview here whose spoken answers are said in the call; `options` are ctx.voice.join's (voice, style, pauseMs…).
+   */
+  async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
+    await this.owned(user.id, bot);
+    if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
+    const bundled = await this.bundle(bot);
+    if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
+    if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
+    const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
+    const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
+    try {
+      return await this.deps.voice.startTest({ bot, owner: user.id, name, speaks: bundled.manifest.speak === true, options, wakeWords: bundled.manifest.wakeWords ?? [] });
+    } catch (error) {
+      if (error instanceof HostError) throw new ApiError(409, "voice_test_unavailable", error.message);
+      throw error;
+    }
+  }
+
+  /** What the live test's call heard (camelRun's utterance, as the browser's socket gave it): a speech preview, answered aloud there. */
+  async voiceTestHeard(user: { id: string; name: string }, bot: string, session: string, heard: { text: string; as?: keyof typeof PREVIEW_PEOPLE }) {
+    if (!this.deps.voice || !await this.deps.voice.testSession(session, bot, user.id)) throw new ApiError(404, "not_found", "That live call ended: start it again");
+    return this.preview(user, bot, { kind: "speech", content: heard.text, ...(heard.as ? { as: heard.as } : {}) }, { voiceSession: session });
+  }
+
+  async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
+    await this.owned(user.id, bot);
+    return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
+  }
+
+  /**
    * A simulated voice call: people (the owner, Alex, Sam) each say a line in voice channel Lounge, in order, and each
    * is a `speech` preview of its own (in the test channel). Follow-ups are kept as live: someone the bot just answered
    * aloud is addressed without its name for its followUpSeconds, on the call's own clock (each line after `after`
@@ -1094,7 +1130,7 @@ export class Bots {
     return { timeline, summary: `${lines.length} lines: ${addressed} addressed to the bot, ${answered} answered aloud${timeline.some(step => step.error) ? `, ${timeline.filter(step => step.error).length} failed` : ""}` };
   }
 
-  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule; followUp?: boolean } = {}): Promise<PreviewRun & { requires?: string[] }> {
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule; followUp?: boolean; voiceSession?: string } = {}): Promise<PreviewRun & { requires?: string[] }> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -1347,7 +1383,7 @@ export class Bots {
       }
       const result = await this.deps.dispatcher.preview({
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
-        preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
+        preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor, ...(options.voiceSession ? { voiceSession: options.voiceSession } : {}) },
       });
       if (decision) result.outcome.logs.unshift({ level: "info", message: `camel: ${decision}`, at: Date.now() });
       const run = await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);

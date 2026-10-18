@@ -291,6 +291,18 @@ export const PreviewCall = z.object({
   summary: z.string(),
 }).meta({ id: "PreviewCall" });
 
+export const VoiceTestRequest = z.object({
+  voice: z.string().max(32).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
+  pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
+}).meta({ id: "VoiceTestRequest" });
+export const VoiceTest = z.object({
+  session: z.string(), url: z.string().describe("The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's speech out (camelRun's protocol)"),
+  expiresAt: z.union([z.number(), z.string()]).describe("When the token stops letting a socket in"), speaks: z.boolean().describe("Whether the bot talks (its manifest's speak)"),
+}).meta({ id: "VoiceTest" });
+export const VoiceTestHeard = z.object({
+  text: z.string().min(1).max(2000).describe("What the call heard, as camelRun's utterance gave it"),
+  as: z.enum(["alex", "sam"]).optional().describe("Who said it, when not the person"),
+}).meta({ id: "VoiceTestHeard" });
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
   version: z.number().int(), createdAt: z.string().describe("ISO 8601"),
