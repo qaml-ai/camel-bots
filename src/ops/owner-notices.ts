@@ -537,7 +537,7 @@ export async function placementProblems(db: Db, options: { owner?: string; withi
   }));
 }
 
-/** The one-click fix: Discord's screen to pick a server and a channel, or (own app) its page's picker, with the app's invite. */
+/** The one-click fix: Discord's screen to pick a server (then its channel on the bot's page), or (own app) its page's picker, with the app's invite. */
 export const addUrl = (publicUrl: string, bot: string) => new URL(`/bots/${bot}/add`, publicUrl).toString();
 
 /** "A", "A and B", "A, B and 2 more". */

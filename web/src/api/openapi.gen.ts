@@ -704,8 +704,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects) */
+        /** The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects) */
         get: operations["getApiBotsBy_idInstall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/next-steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers */
+        get: operations["getApiBotsBy_idNextsteps"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1154,7 +1171,7 @@ export interface components {
             avatarUrl: string | null;
             /** @enum {string} */
             status: "ready" | "needs_token" | "disabled" | "deleted";
-            /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
+            /** @description The app has a client secret: Add to Discord picks the server on Discord's screen and comes back to the bot's page for its channel */
             oneScreenInstall: boolean;
             /**
              * @description Whether the bot hears messages now (its app's gateway connection)
@@ -1643,6 +1660,23 @@ export interface components {
         };
         InstallLink: {
             url: string;
+        };
+        NextSteps: {
+            /** @description Whether adding it asks for a text channel: false for a voice bot (listen) whose code reads no channel's messages, which goes in every channel of the server at once (its commands work everywhere) */
+            needsChannel: boolean;
+            /** @description How people use it in a voice call, from its newest version's manifest and code; null when it doesn't listen */
+            voice: {
+                /** @description The command that brings it into a call, as typed (/mochi join); null when none was found */
+                joinCommand: string | null;
+                /** @description It joins someone's voice channel by itself (a voice handler, no join command) */
+                joinsByItself: boolean;
+                /** @description What addresses it in a call: its name, a longer name's first word, its manifest's wakeWords */
+                names: string[];
+                /** @description It answers only what is said to it (its name first) */
+                addressedOnly: boolean;
+                /** @description It answers aloud */
+                speaks: boolean;
+            } | null;
         };
         CreateBinding: {
             guildId: string;
@@ -3766,7 +3800,7 @@ export interface operations {
     getApiBotsBy_idInstall: {
         parameters: {
             query?: {
-                /** @description Only this server (else Discord's picker starts on the last one used) */
+                /** @description Only this server, one the person picked (else Discord's dropdown, nothing preselected) */
                 guildId?: string;
             };
             header?: never;
@@ -3784,6 +3818,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idNextsteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextSteps"];
                 };
             };
             /** @description An error */

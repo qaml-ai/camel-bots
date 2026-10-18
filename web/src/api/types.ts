@@ -354,7 +354,7 @@ export const botAppSchema = z.object({
   name: z.string(),
   avatarUrl: z.string().nullable(),
   status: appStatusSchema,
-  /** The app has a client secret: Add to Discord picks the server and channel on Discord's screen (absent: no). */
+  /** The app has a client secret: Add to Discord picks the server on Discord's screen, then the channel here (absent: no). */
   oneScreenInstall: z.boolean().optional(),
   /** Whether the bot hears messages now (its app's gateway connection); absent from older servers. */
   messages: z.enum(["arriving", "connecting", "not arriving"]).optional(),
@@ -852,6 +852,16 @@ export const botReachSchema = z.object({
   voice: z.array(z.object({ guildId: z.string(), guildName: z.string().nullable(), missing: z.array(z.string()), grantUrl: z.string() })),
 });
 export type BotReach = z.output<typeof botReachSchema>;
+
+/**
+ * What adding it asks next (GET /api/bots/{id}/next-steps): whether it needs a text channel (a voice bot whose code
+ * reads no channel doesn't: it goes in every channel), and how people use it in a voice call (src/shared/next-steps.ts).
+ */
+export const nextStepsSchema = z.object({
+  needsChannel: z.boolean(),
+  voice: z.object({ joinCommand: z.string().nullable(), joinsByItself: z.boolean(), names: z.array(z.string()), addressedOnly: z.boolean(), speaks: z.boolean() }).nullable(),
+});
+export type NextSteps = z.output<typeof nextStepsSchema>;
 
 /** An event the bot handled. */
 export const activitySchema = z.object({

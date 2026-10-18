@@ -23,7 +23,7 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   channels made later. Private channels its app can't view stay unheard, as always. It reads every message there, and
   any AI it uses on them counts toward its daily AI budget, so a bot in all channels answers only what it must
   (`mentionsBot`, `forOtherBot`). Only when the person asks: on its own app, `add_all_channels` (they approve a card);
-  on the camel app, `request_install` with `allChannels` (Discord's screen, where they pick the server and any channel);
+  on the camel app, `request_install` with `allChannels` (Discord's screen, where they pick the server);
   or on the bot's page (Add to Discord, All channels), or `/camel add bot:<name> all_channels:True` in the server. It
   replaces the bot's channels there; channels added later change nothing. Back to some channels: `uninstall` with
   `channel` "all" (it leaves the server), then add the channels.

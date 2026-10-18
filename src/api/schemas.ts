@@ -92,7 +92,7 @@ export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 export const AppStatus = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
-  oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
+  oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server on Discord's screen and comes back to the bot's page for its channel"),
   messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
   problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
   tokenLastedMinutes: z.number().int().optional().describe("needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public"),
@@ -326,6 +326,16 @@ export const Version = z.object({
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
 
 export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
+export const NextSteps = z.object({
+  needsChannel: z.boolean().describe("Whether adding it asks for a text channel: false for a voice bot (listen) whose code reads no channel's messages, which goes in every channel of the server at once (its commands work everywhere)"),
+  voice: z.object({
+    joinCommand: z.string().nullable().describe("The command that brings it into a call, as typed (/mochi join); null when none was found"),
+    joinsByItself: z.boolean().describe("It joins someone's voice channel by itself (a voice handler, no join command)"),
+    names: z.array(z.string()).describe("What addresses it in a call: its name, a longer name's first word, its manifest's wakeWords"),
+    addressedOnly: z.boolean().describe("It answers only what is said to it (its name first)"),
+    speaks: z.boolean().describe("It answers aloud"),
+  }).nullable().describe("How people use it in a voice call, from its newest version's manifest and code; null when it doesn't listen"),
+}).meta({ id: "NextSteps" });
 export const CreateBinding = z.union([
   z.object({ guildId: snowflake, channelId: snowflake }),
   z.object({

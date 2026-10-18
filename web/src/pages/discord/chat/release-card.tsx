@@ -144,7 +144,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 
 /**
  * Add to a channel, once it's published and in no channel (it answers nobody until then): Discord's own screen, in a new
- * tab, picks the server and the channel; this card looks for the bot there meanwhile, and goes once it's in one. A bot
+ * tab, picks the server (then the bot's page there picks the channel); this card looks for the bot there meanwhile, and goes once it's in one. A bot
  * under its own app without a client secret picks on its page instead, which invites the app.
  */
 function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
@@ -180,7 +180,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to a channel?</p>
         <p className="text-[13px] text-muted-foreground">
           A bot only answers in the channels it's added to.{" "}
-          {onPage ? `Its page invites ${bot.app!.name} to your server and picks the channel.` : "Discord's own screen picks the server and the channel, in a new tab."}
+          {onPage ? `Its page invites ${bot.app!.name} to your server and picks the channel.` : "Discord's own screen picks the server, in a new tab, then its page picks the channel."}
         </p>
         {open.isError && !picksHere(open.error) ? (
           <p role="alert" className="text-sm text-dc-red-text">

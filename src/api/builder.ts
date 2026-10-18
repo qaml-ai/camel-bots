@@ -1859,7 +1859,7 @@ export class Builder {
     const app = (await this.config.bots.get(caller.owner, row.bot)).app;
     const onPage = app && !(await this.oneScreen(app)) ? app.name : null;
     const accepted = await context.requireUrl(this.installPage(row.bot, id), row.all_channels
-      ? onPage ? `Add @${row.name} to every channel of a server: invite ${onPage} to it, then choose All channels` : `Add @${row.name} to every channel of a server: pick the server (and any channel: it reads all of them)`
+      ? onPage ? `Add @${row.name} to every channel of a server: invite ${onPage} to it, then choose All channels` : `Add @${row.name} to every channel of a server: pick the server`
       : onPage ? `Add @${row.name} to Discord: invite ${onPage} to a server, then pick its channel` : `Add @${row.name} to Discord: pick a server and a channel`);
     if (row.fulfilled_at) {
       return {
@@ -1930,7 +1930,7 @@ export class Builder {
     const found = await this.botFor(owner, ref);
     const listed = await this.config.bots.get(owner, found.id);
     if (!listed.app) {
-      throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
+      throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server (then its channel on the bot's page), or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
     }
     if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
     return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings };
@@ -2455,7 +2455,7 @@ export class Builder {
         },
       }),
       request_install: tool({
-        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. `allChannels`: only when the person asks for every channel (a moderation bot, say): the bot then hears every channel and thread of the server it can view, channels made later too, not only the one picked (and reads every message there, and any AI it uses on them counts toward its daily AI budget: tell them). Again on a server it is in already, it switches it to every channel. Returns once they did: done, with the server and channel (or allChannels), or done false when they chose not to. A bot under its own Discord app without a client secret (and camel bots' redirect) goes to its page instead, which invites the app to a server with its plain invite link and picks the channel; or list_channels with add_channel add it.",
+        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server, then the bot's page, where they pick its channel (a voice bot that reads no channel skips that: it goes in every channel), and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. `allChannels`: only when the person asks for every channel (a moderation bot, say): the bot then hears every channel and thread of the server it can view, channels made later too, with no channel to pick (and reads every message there, and any AI it uses on them counts toward its daily AI budget: tell them). Again on a server it is in already, it switches it to every channel. Returns once they did: done, with the server and channel (or allChannels), or done false when they chose not to. A bot under its own Discord app without a client secret (and camel bots' redirect) goes to its page instead, which invites the app to a server with its plain invite link and picks the channel; or list_channels with add_channel add it.",
         input: schema.Object({
           bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })),
           allChannels: schema.Optional(schema.Boolean({ description: "Every channel of that server, made later too, not only the one picked" })),

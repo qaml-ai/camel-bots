@@ -1,4 +1,4 @@
-import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type TeamMessage, type TokenRequest } from "../types";
+import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
@@ -30,6 +30,8 @@ export interface MockBot {
   logs: LogLine[];
   /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
   reach?: BotReach;
+  /** What adding it asks next (`?mock=voice`: a voice bot that needs no text channel); none: a channel, no voice steps. */
+  nextSteps?: NextSteps;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
@@ -407,6 +409,12 @@ export function seedState(scenario: string | null): MockState {
   if (scenario === "not-installed") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
     penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
+  }
+  // `?mock=voice`: penny published in no channel, a voice bot whose code reads no channel (it needs no text channel).
+  if (scenario === "voice") {
+    const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
+    penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
+    penny.nextSteps = { needsChannel: false, voice: { joinCommand: "/penny join", joinsByItself: false, names: ["penny"], addressedOnly: true, speaks: true } };
   }
   // Discord apps you connected before that run no bot: one (`free-app`), or MAX_APPS, the most there can be
   // (`apps-full`), the last of them needing a new token.

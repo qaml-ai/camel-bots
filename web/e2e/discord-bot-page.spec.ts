@@ -66,7 +66,7 @@ test("published but in no channel: the page says nobody can use it yet, with Add
   await expect(page.getByText(/isn't in a Discord channel yet/)).toHaveCount(0);
 });
 
-test("Add to Discord, always in the header, picks the server and the channel on Discord's own screen", async ({ page }) => {
+test("Add to Discord, always in the header, picks the server on Discord's own screen and the channel here", async ({ page }) => {
   // A live bot has it too: for another channel, or another server.
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await expect(page.getByRole("banner").getByRole("button", { name: "Add to Discord" })).toBeVisible();
@@ -79,17 +79,31 @@ test("Add to Discord, always in the header, picks the server and the channel on 
   await expect(page.getByText("Nothing yet")).toBeVisible();
   await expect(page.getByRole("button", { name: /problem/ })).toHaveCount(0);
 
-  // Straight to Discord's screen (pretend, in mock mode): its own server and channel pickers.
+  // Straight to Discord's screen (pretend, in mock mode): it picks the server, with none preselected (no guild_id: the
+  // last one used was easy to take for another with a near-identical name), and no channel (no webhook.incoming).
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny$/);
+  await expect(page.getByRole("combobox", { name: "Server" })).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
-  await page.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#tavern" });
   await page.getByRole("button", { name: "Authorize" }).click();
 
-  // Back on its page, released and in that channel, with nothing left to pick.
+  // Back on its page, the last step: the server it went to with its picture (and a way to add it to another instead),
+  // and a channel picked already (Dice Goblins has no #general: its first), so one click adds it.
+  const pick = page.getByRole("dialog", { name: "Pick a channel for penny" });
+  await expect(pick.getByRole("status")).toContainText("Dice Goblins");
+  await expect(pick.getByRole("button", { name: "Wrong server? Add it to another" })).toBeVisible();
+  await expect(pick.getByRole("combobox", { name: "Server" })).toHaveCount(0);
+  await expect(pick.getByRole("combobox", { name: "Channel" })).toContainText("tavern");
+  await pick.getByRole("button", { name: "Add penny to #tavern" }).click();
+
+  // Released and in that channel, the server shown.
   const done = page.getByRole("dialog");
   await expect(done.getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();
   await expect(done).toContainText("On Dice Goblins.");
+  await expect(done.getByLabel("Server: Dice Goblins")).toBeVisible();
+  // Not a voice bot: no call steps.
+  await expect(done.getByText("Talk to it in a voice call")).toHaveCount(0);
   await expect(done.getByRole("link", { name: "Open in Discord" })).toHaveAttribute("href", "https://discord.com/channels/900000000000000002/920000000000000001");
   await done.getByRole("button", { name: "Back to builder" }).click();
   await expect(page).not.toHaveURL(/added|channelId/);
@@ -499,7 +513,7 @@ test("Add to a channel: when a server's channels don't load, it says why and wha
   // No text channels: says so, and that forums don't work yet.
   dialog = await pick("empty");
   await expect(dialog.getByRole("alert")).toContainText("Cozy Corner has no text channels camel bots can see");
-  await expect(dialog.getByRole("alert")).toContainText("forum and voice channels don't work with bots yet");
+  await expect(dialog.getByRole("alert")).toContainText("a voice bot joins voice channels with its /join command");
 
   // Kicked from the server since the list loaded: the server shows Install again.
   dialog = await pick("gone");
@@ -528,13 +542,16 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
   await expect(panel.getByRole("alert")).toContainText("Discord didn't accept that client secret");
   await secret.fill("the-right-secret-0123456789");
   await panel.getByRole("button", { name: "Turn on", exact: true }).click();
-  await expect(panel).toContainText("On: Discord's own screen picks the server and the channel");
+  await expect(panel).toContainText("On: Discord's own screen picks the server, then you pick the channel here");
 
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_nimbus/);
   await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
-  await page.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#dice-tower" });
   await page.getByRole("button", { name: "Authorize" }).click();
+  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  await pick.getByRole("combobox", { name: "Channel" }).click();
+  await page.getByRole("option", { name: /dice-tower/ }).click();
+  await pick.getByRole("button", { name: "Add nimbus to #dice-tower" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /nimbus is live in #dice-tower/ })).toBeVisible();
 });
 
@@ -566,4 +583,25 @@ test("All channels: picked in Add to a channel after a warning of what it reads 
   // In that server now, every channel is taken; removing All channels takes it out of the server.
   await row.getByRole("button", { name: "Remove from Cozy Corner" }).click();
   await expect(row).toHaveCount(0);
+});
+
+test("a voice bot that reads no channel: no channel to pick, every channel, and what to do next in a call", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=voice&fast");
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await page.getByRole("button", { name: "Authorize" }).click();
+
+  const done = page.getByRole("dialog");
+  await expect(done.getByRole("heading", { name: /penny is live in Dice Goblins/ })).toBeVisible();
+  await expect(done).toContainText("It's a voice bot, so it needs no text channel: its commands work in every channel there.");
+  await expect(done.getByLabel("Server: Dice Goblins")).toBeVisible();
+  // The steps, in order, from its code: join a call, unmute, its join command, its name first.
+  const steps = done.getByRole("region", { name: "Talk to it in a voice call" }).getByRole("listitem");
+  await expect(steps).toHaveCount(4);
+  await expect(steps.nth(0)).toContainText("Join a voice channel");
+  await expect(steps.nth(1)).toContainText("mic isn't muted");
+  await expect(steps.nth(2)).toContainText("Type /penny join");
+  await expect(steps.nth(3)).toContainText('Start with its name: "Penny, …"');
+  await done.getByRole("button", { name: "Back to builder" }).click();
+  await expect(page.locator("main > div").first()).toContainText("all channels");
 });

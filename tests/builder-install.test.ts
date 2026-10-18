@@ -1,5 +1,5 @@
 // Adding a bot to Discord from the chat (src/api/builder.ts, list_installs and request_install): the call waits on a url
-// input at <public url>/bots/<id>/add?request=<id>, which starts Discord's one screen; the install callback answers the
+// input at <public url>/bots/<id>/add?request=<id>, which starts Discord's screen (the server), then the bot's page (its channel); the pick answers the
 // input as the person once the bot is in a channel, and the call made again says where. Also GET /bots/:id/add on its
 // own (one click from a DM: signed out, sign in and come back) and GET /api/bots/:id/changes. A real node on Postgres,
 // with Discord faked at its HTTP boundary and camelRun at its API (tests/camelrun.ts).
@@ -38,16 +38,16 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const form = new URLSearchParams(req.body);
       if (form.get("code")!.startsWith("install-")) {
-        return { body: { access_token: "installer", guild: { id: GUILD, name: "Test server" }, webhook: { id: "700000000000000001", token: "w", channel_id: CHANNEL, guild_id: GUILD } } };
+        return { body: { access_token: "installer", guild: { id: GUILD, name: "Test server" } } };
       }
       const user = form.get("code")!.split(":")[0];
       return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
+    if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true }] };
     if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: USERS.ana };
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }] };
-    if (req.method === "DELETE" && req.path.startsWith("/webhooks/")) return { status: 204 };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
@@ -92,7 +92,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(again.next, `/bots/${bot}/add`);
   const screen = new URL(await go(`/bots/${bot}/add`, again.cookie));
   assert.equal(screen.origin + screen.pathname, "https://discord.com/oauth2/authorize");
-  assert.equal(screen.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
+  assert.equal(screen.searchParams.get("scope"), "bot applications.commands identify");
   // Only a path of this app comes back after a sign-in.
   assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent("//evil.example/x")}`)).next, "/");
   for (const away of ["/\\evil.example", "https://evil.example/", "javascript:alert(1)"]) {
@@ -132,11 +132,14 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   // Not someone else's to use.
   assert.equal((await fetch(`${base}/bots/${bot}/add?request=${request}`, { redirect: "manual", headers: { cookie: bo } })).status, 403);
 
-  // The card's page: Discord's one screen; back from it, the bot is in the channel and camel-builder's input answered.
+  // The card's page: Discord's screen, which picks the server; back from it, the bot's page picks the channel, and that
+  // answers camel-builder's input.
   const link = new URL(await go(`/bots/${bot}/add?request=${request}`, ana));
   const state = link.searchParams.get("state")!;
   const back = await go(`/auth/install/callback?code=install-1&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, ana);
-  assert.equal(back, `/bots/${bot}?added=1&guildId=${GUILD}&channelId=${CHANNEL}`);
+  assert.equal(back, `/bots/${bot}?installed=1&guildId=${GUILD}`);
+  assert.equal(input.state, "pending");
+  assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
   assert.equal(input.state, "answered");
   assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
   // Made again with the answer: where it went.
@@ -156,9 +159,9 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.deepEqual((await call("request_install", { bot: "dice", guild: GUILD }, { key: "call-2", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
   assert.match(String((await call("request_install", { bot: "dice", guild: "nope" }, { key: "call-3" })).value), /guild: a server's id/);
 
-  // Every channel: the card says so; Discord's screen still picks a channel, but the bot hears all of the server's.
+  // Every channel: the card says so; Discord's screen picks the server, with no channel to pick after.
   const everywhere = await call("request_install", { bot: "dice", guild: GUILD, allChannels: true }, { key: "call-4" });
-  assert.equal(everywhere.asked?.message, "Add @dice to every channel of a server: pick the server (and any channel: it reads all of them)");
+  assert.equal(everywhere.asked?.message, "Add @dice to every channel of a server: pick the server");
   const [, allRequest] = new RegExp(`request=([A-Za-z0-9_-]{32})$`).exec(everywhere.asked!.url) ?? [];
   const allInput = camelRun.ask(identity.agent, { kind: "url", message: everywhere.asked!.message, detail: { url: everywhere.asked!.url, origin: publicUrl }, audience: [USERS.ana.id] });
   const allState = new URL(await go(`/bots/${bot}/add?request=${allRequest}`, ana)).searchParams.get("state")!;

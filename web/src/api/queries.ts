@@ -15,6 +15,7 @@ export const keys = {
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
+  nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
@@ -65,6 +66,8 @@ export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.pre
 export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
 /** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */
 export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
+/** What adding it asks next, from its newest version (not retried: without it, a channel is asked for and no voice steps show). */
+export const useNextSteps = (id: string, enabled = true) => useQuery({ queryKey: keys.nextSteps(id), queryFn: () => api.nextSteps(id), enabled, retry: false });
 /** Its look in its servers on Camel's app; re-read every few seconds while a server's change is on its way. */
 export const useServerProfile = (id: string, enabled = true) =>
   useQuery({

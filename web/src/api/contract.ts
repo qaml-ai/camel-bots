@@ -2,7 +2,7 @@ import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type {
   OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, BotChanges, BuilderFile, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewCall, PreviewCallLine, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewCall, PreviewCallLine, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -110,8 +110,10 @@ export interface Api {
   /** Releases a new version made from `version`'s code, which becomes the builder's code too. */
   rollback(id: string, version: number): Promise<Version>;
 
-  /** Discord's screen that adds the bot to a server and channel picked there; `guildId`: only that server. */
+  /** Discord's screen that adds the bot to a server picked there (its channel is picked here after); `guildId`: only that server, one picked here. */
   installUrl(id: string, guildId?: string): Promise<string>;
+  /** What adding it asks next: whether it needs a text channel, and how people use it in a voice call. */
+  nextSteps(id: string): Promise<NextSteps>;
   /** What publishing now would release. */
   changes(id: string): Promise<BotChanges>;
   /** Where messages can't reach it (a bot under its own app). */

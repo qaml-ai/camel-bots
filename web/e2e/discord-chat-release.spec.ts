@@ -45,9 +45,10 @@ test("a save offers Publish vN with what changed; publishing a bot in no channel
   const [discord] = await Promise.all([context.waitForEvent("page"), card.getByRole("button", { name: "Add to a channel" }).click()]);
   await expect(discord).toHaveURL(/\/mock-discord\/install\?bot=bot_penny/);
   await discord.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
-  await discord.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#tavern" });
   await discord.getByRole("button", { name: "Authorize" }).click();
   await expect(page.getByText("Waiting for Discord…")).toBeVisible();
+  // That tab comes back to penny's page, which picks the channel.
+  await discord.getByRole("dialog", { name: "Pick a channel for penny" }).getByRole("button", { name: "Add penny to #tavern" }).click();
   await expect(offer).toHaveCount(0, { timeout: 10_000 });
 });
 

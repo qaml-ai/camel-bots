@@ -1,9 +1,12 @@
 /**
- * Adding a bot to a channel in one Discord screen: one OAuth redirect with the `bot` and `applications.commands` scopes
- * (plus `identify` so we know who installed it, and `webhook.incoming`, whose consent screen has Discord's own channel
- * picker), and the redirect handler that reads the guild and channel that come back. The same link works when the app
- * is in the server already: the user only picks a channel then. `webhook.incoming` makes it a full code grant, so it
- * needs the app's client secret and our redirect URI registered with the app.
+ * Adding a bot to a server: one OAuth redirect with the `bot` and `applications.commands` scopes (plus `identify`, so
+ * we know who installed it), and the redirect handler that reads the guild that comes back. Discord's screen picks the
+ * server; the channel is picked on the bot's page after, where we list the channels the app can see (a voice bot that
+ * reads no channel needs none: shared/next-steps.ts). The same link works when the app is in the server already.
+ *
+ * Until 2026-10-18 the link asked for `webhook.incoming` too, only for Discord's channel picker on its screen: people
+ * read its "pick a channel for a webhook" as adding a webhook. Without it, `identify` still needs the code grant
+ * (`response_type=code`), so the app's client secret and our redirect URI registered with the app stay required.
  *
  * The bot's permissions are the minimum the host's actions need:
  * - VIEW_CHANNEL: see the bound channels (receive their messages; reply in them).
@@ -122,14 +125,14 @@ export function grantUrl(applicationId: Snowflake, guildId?: Snowflake, permissi
   return url.toString();
 }
 
-export const INSTALL_SCOPES = ["bot", "applications.commands", "identify", "webhook.incoming"] as const;
+export const INSTALL_SCOPES = ["bot", "applications.commands", "identify"] as const;
 
 export function installUrl(options: {
   clientId: Snowflake;
   redirectUri: string;
   /** An unguessable value tied to the user's session (CSRF); checked by `readInstallRedirect`. */
   state: string;
-  /** Preselect a server in Discord's picker. */
+  /** Preselect a server in Discord's picker: only one the person picked here (else Discord's own dropdown, nothing picked). */
   guildId?: Snowflake;
   /** Keep the user from picking another server than `guildId` (else it is only a suggestion). */
   lockGuild?: boolean;
@@ -192,16 +195,20 @@ export class InstallExchangeError extends Error {
   }
 }
 
-/** The channel the user picked on Discord's screen (`webhook.incoming`); the webhook Discord made there to say so. */
-export interface InstallChannel {
-  channelId: Snowflake;
-  webhook: { id: Snowflake; token: string };
+/** The server the bot was added to, as Discord's token response says. */
+export interface InstalledGuild {
+  id: Snowflake;
+  name: string | null;
+  iconUrl: string | null;
+  /** Where Discord posts its system messages (joins, boosts): a channel to suggest. */
+  systemChannelId: Snowflake | null;
 }
 
 /**
- * Exchange the code. With the `bot` scope, Discord's token response names the guild the bot joined, which is the one to
- * trust; with `identify`, the access token tells who installed it; with `webhook.incoming`, the webhook it made names
- * the channel picked (null when the link didn't ask for one).
+ * Exchange the code. With the `bot` scope, Discord's token response names the guild the bot joined (the full guild),
+ * which is the one to trust; with `identify`, the access token tells who installed it. `legacyWebhook`: a link made
+ * before `webhook.incoming` was dropped (they live 30 minutes) still brings the webhook Discord made in the channel
+ * picked on its screen; the caller deletes it (deleteInstallWebhook) and may take that channel as picked.
  */
 export async function completeInstall(options: {
   clientId: Snowflake;
@@ -212,7 +219,7 @@ export async function completeInstall(options: {
   guildId: Snowflake;
   apiBase?: string;
   timeoutMs?: number;
-}): Promise<{ guildId: Snowflake; guildName: string | null; installer: { id: Snowflake; name: string } | null; channel: InstallChannel | null }> {
+}): Promise<{ guildId: Snowflake; guildName: string | null; guild: InstalledGuild; installer: { id: Snowflake; name: string } | null; legacyWebhook: LegacyWebhook | null }> {
   const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   const response = await fetch(`${base}/oauth2/token`, {
@@ -226,16 +233,25 @@ export async function completeInstall(options: {
     const said = await response.json().catch(() => null) as { error?: unknown } | null;
     throw new InstallExchangeError(response.status, typeof said?.error === "string" ? said.error.slice(0, 60) : null);
   }
-  const token = (await response.json()) as { access_token?: string; guild?: { id?: string; name?: string }; webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string } };
+  const token = (await response.json()) as {
+    access_token?: string;
+    guild?: { id?: string; name?: string; icon?: string | null; system_channel_id?: string | null };
+    webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string };
+  };
   const guildId = token.guild?.id;
   if (!isSnowflake(guildId)) throw new Error("Discord's token response has no guild (was the bot scope requested?)");
   if (guildId !== options.guildId) throw new Error("the server in the redirect doesn't match the server the bot was added to");
+  const icon = token.guild?.icon;
+  const system = token.guild?.system_channel_id;
+  const guild: InstalledGuild = {
+    id: guildId, name: token.guild?.name ?? null,
+    iconUrl: typeof icon === "string" && /^(a_)?[0-9a-f]{32}$/.test(icon) ? `https://cdn.discordapp.com/icons/${guildId}/${icon}.png` : null,
+    systemChannelId: isSnowflake(system) ? system : null,
+  };
   const hook = token.webhook;
-  let channel: InstallChannel | null = null;
-  if (hook) {
-    if (!isSnowflake(hook.id) || typeof hook.token !== "string" || !isSnowflake(hook.channel_id)) throw new Error("Discord's token response has a webhook without a channel");
-    if (hook.guild_id !== undefined && hook.guild_id !== guildId) throw new Error("the channel picked isn't in the server the bot was added to");
-    channel = { channelId: hook.channel_id, webhook: { id: hook.id, token: hook.token } };
+  let legacyWebhook: LegacyWebhook | null = null;
+  if (hook && isSnowflake(hook.id) && typeof hook.token === "string" && isSnowflake(hook.channel_id) && (hook.guild_id === undefined || hook.guild_id === guildId)) {
+    legacyWebhook = { channelId: hook.channel_id, webhook: { id: hook.id, token: hook.token } };
   }
   let installer: { id: Snowflake; name: string } | null = null;
   if (token.access_token) {
@@ -245,11 +261,20 @@ export async function completeInstall(options: {
       installer = { id: user.id, name: user.global_name || user.username };
     }
   }
-  return { guildId, guildName: token.guild?.name ?? null, installer, channel };
+  return { guildId, guildName: guild.name, guild, installer, legacyWebhook };
 }
 
 /**
- * Delete the webhook that picking a channel made. Nothing posts through it (bots answer as their bot user), so keeping
+ * The webhook an install link made before 2026-10-18 brings (`webhook.incoming`), in the channel picked on Discord's
+ * screen. Remove with deleteInstallWebhook once no such link can come back (they lived 30 minutes).
+ */
+export interface LegacyWebhook {
+  channelId: Snowflake;
+  webhook: { id: Snowflake; token: string };
+}
+
+/**
+ * Delete a legacy link's webhook (LegacyWebhook). Nothing posts through it (bots answer as their bot user), so keeping
  * it would only leave a credential to guard and an extra entry in the channel's Integrations. Its token authorizes the
  * delete; a failure is the caller's to log.
  */

@@ -21,6 +21,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
+import { needsChannel, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
@@ -1876,13 +1877,35 @@ export class Bots {
     return rows.map(row => ({ id: row.bot, name: row.name, app: row.app ?? null, ...(row.all_channels ? { all: true as const } : {}) }));
   }
 
-  /** The server the user last added one of their bots to, to start Discord's picker on. */
-  async lastGuild(user: string): Promise<string | null> {
+  /**
+   * What a shared-app link with no server picked asks for: the bot's permissions and every shared-app camel bot's in
+   * the servers the user's own shared-app bots are in (where camel is, so where Discord sets its role to what is
+   * ticked: the bot's alone would take away what the others there need). A server picked on Discord's screen instead
+   * isn't known until it comes back.
+   */
+  async unpickedPermissions(user: string, bot: string): Promise<bigint> {
     const { rows } = await this.deps.db.query(`
-      select c.guild from bot_channels c
-      where exists (select 1 from discord_bindings g join app_bots b using (bot) where b.owner = $1 and g.guild = c.guild and c.channel = any(g.channels))
-      order by c.updated_at desc limit 1`, [user]);
-    return rows[0]?.guild ?? null;
+      select distinct g.guild from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
+      where b.owner = $1 and d.app is null limit 50`, [user]);
+    let permissions = await this.permissions(bot, "shared");
+    for (const row of rows) permissions |= await sharedAppPermissions(this.deps.db, row.guild, [bot]);
+    return permissions;
+  }
+
+  /**
+   * What adding the bot to a server asks next, from its newest version (the one an install releases, or has): whether it
+   * needs a text channel picked (a voice bot whose code reads no channel's messages doesn't: shared/next-steps.ts), and
+   * how people use it in a call (null: it doesn't listen).
+   */
+  async nextSteps(bot: string): Promise<{ needsChannel: boolean; voice: VoiceUse | null }> {
+    const { rows: [row] } = await this.deps.db.query<{ manifest: StepsManifest | null; script: string; handlers: string[] | null }>(
+      "select manifest, script, handlers from bot_versions where bot = $1 order by version desc limit 1", [bot]);
+    const profile = await this.deps.admin.directory.bot(bot);
+    if (!row || !profile) return { needsChannel: true, voice: null };
+    return {
+      needsChannel: needsChannel(row.manifest, row.handlers),
+      voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, row.script ?? "", row.handlers),
+    };
   }
 
   /**

@@ -556,8 +556,8 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
       </p>
       <p className="text-[13px] text-muted-foreground">
         {every
-          ? "Discord's own screen picks the server (and a channel, any one: it hears all of them), in a new tab. This updates once it's in."
-          : "Discord's own screen picks the server and the channel, in a new tab. This updates once it's in."}
+          ? "Discord's own screen picks the server, in a new tab: it hears all of its channels. This updates once it's in."
+          : "Discord's own screen picks the server, in a new tab, then its page picks the channel. This updates once it's in."}
       </p>
       {every ? (
         <p role="note" className="text-[13px] text-dc-strong">

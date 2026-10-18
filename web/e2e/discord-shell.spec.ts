@@ -166,7 +166,7 @@ test("signed out, its own sign-in page, with why the last sign-in didn't finish"
 
 test("back from adding to a server, the bot's page opens Add to Discord inside the shell", async ({ page }) => {
   await page.goto("/bots/bot_penny?mock=seeded&fast&installed=1&guildId=900000000000000001");
-  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  const dialog = page.getByRole("dialog", { name: "Pick a channel for penny" });
   await expect(dialog.getByRole("status")).toContainText("Cozy Corner");
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page).not.toHaveURL(/installed|guildId/);

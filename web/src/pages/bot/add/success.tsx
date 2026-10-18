@@ -1,19 +1,47 @@
+import { voiceChecklist } from "@shared/next-steps";
 import { ExternalLink } from "lucide-react";
-import type { Bot, Channel, Guild } from "@/api";
+import type { Bot, Channel, Guild, NextSteps } from "@/api";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { GuildIcon } from "./pickers";
 
-/** It's in: in `channel`, or (null) in every channel of `guild`. */
-export function Success({ bot, guild, channel, onClose, onDashboard }: { bot: Bot; guild: Guild; channel: Channel | null; onClose: () => void; onDashboard: () => void }) {
+/**
+ * It's in: in `channel`, or (null) in every channel of `guild`. The server shows with its picture, so a pick of another
+ * server with a near-identical name is plain, with a way to add it to the right one (`onElsewhere`). A voice bot gets
+ * what to do next in a call (`steps.voice`: its join command and name, from its code); one that needs no text channel
+ * (`steps.needsChannel` false) says why it's in every channel.
+ */
+export function Success({ bot, guild, channel, steps, onClose, onDashboard, onElsewhere }: {
+  bot: Bot; guild: Guild; channel: Channel | null; steps?: NextSteps | undefined; onClose: () => void; onDashboard: () => void; onElsewhere?: (() => void) | undefined;
+}) {
+  const voiceOnly = !channel && steps?.needsChannel === false;
+  const checklist = steps?.voice ? voiceChecklist(steps.voice) : null;
   return (
     <div className="py-4 text-center">
       <div aria-hidden className="mx-auto text-6xl motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:duration-500">🎉</div>
       <DialogTitle className="mt-4 text-2xl">
-        {bot.avatarEmoji} {bot.name} is live in {channel ? `#${channel.name}` : "all channels"}
+        {bot.avatarEmoji} {bot.name} is live in {channel ? `#${channel.name}` : voiceOnly ? guild.name : "all channels"}
       </DialogTitle>
       <DialogDescription className="mt-2">
-        {channel ? `On ${guild.name}. Go say hi — type / in that channel to use its commands.` : `Of ${guild.name}, new ones too. Go say hi — type / in any channel to use its commands.`}
+        {channel ? `On ${guild.name}. Go say hi — type / in that channel to use its commands.`
+          : voiceOnly ? "It's a voice bot, so it needs no text channel: its commands work in every channel there."
+          : `Of ${guild.name}, new ones too. Go say hi — type / in any channel to use its commands.`}
       </DialogDescription>
+      <div className="mx-auto mt-4 flex w-fit max-w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left" aria-label={`Server: ${guild.name}`}>
+        <GuildIcon guild={guild} className="size-8" />
+        <span className="grid min-w-0">
+          <b className="truncate text-sm text-dc-strong">{guild.name}</b>
+          <span className="text-xs text-muted-foreground">Server</span>
+        </span>
+      </div>
+      {checklist ? (
+        <section aria-labelledby="voice-next" className="mt-4 rounded-xl border bg-muted/50 p-4 text-left text-sm">
+          <h3 id="voice-next" className="font-semibold text-dc-strong">Talk to it in a voice call</h3>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-muted-foreground">
+            {checklist.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+        </section>
+      ) : null}
       <div className="mt-6 grid gap-2">
         <Button asChild size="lg" className="gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]">
           <a href={`https://discord.com/channels/${guild.id}${channel ? `/${channel.id}` : ""}`} target="_blank" rel="noreferrer">
@@ -23,6 +51,9 @@ export function Success({ bot, guild, channel, onClose, onDashboard }: { bot: Bo
         </Button>
         <Button size="lg" variant="outline" onClick={onClose}>Back to builder</Button>
         <Button variant="link" className="text-muted-foreground" onClick={onDashboard}>See its activity</Button>
+        {onElsewhere ? (
+          <Button variant="link" className="h-auto py-0 text-xs text-muted-foreground" onClick={onElsewhere}>Wrong server? Add it to another</Button>
+        ) : null}
       </div>
     </div>
   );

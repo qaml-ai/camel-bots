@@ -388,7 +388,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link",
-    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage and a channel. Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added.`,
+    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then the bot's page in camel bots, where they pick its channel. Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added.`,
     input: z.object({ bot: botArg, serverId: z.string().regex(/^\d{15,21}$/).optional().describe("Only this Discord server's id, when the person named one") }),
     annotations: READ,
     async run(owner, args) {

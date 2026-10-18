@@ -3,7 +3,7 @@ import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
-import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds } from "@/api/queries";
+import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds, useNextSteps } from "@/api/queries";
 import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
@@ -11,19 +11,22 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
-import { ChannelPicker, GuildPicker } from "./pickers";
+import { ChannelPicker, GuildIcon, GuildPicker } from "./pickers";
 import { Success } from "./success";
 
 /**
  * What Discord's install screen sent back: the channel the bot was added to (ALL_CHANNELS: every channel of that
- * server); or the server the app was added to (and why the bot isn't in a channel there yet, when that failed); or why
- * nothing happened.
+ * server); or the server the app was added to, to pick the bot's channel there (`suggest`: its system channel; `error`:
+ * why the bot isn't in a channel there yet, when that failed); or why nothing happened.
  */
-export type Returned = { added: { guildId: string; channelId: string } } | { guildId: string; error?: string } | { error: string } | null;
+export type Returned = { added: { guildId: string; channelId: string } } | { guildId: string; suggest?: string; error?: string } | { error: string } | null;
 
 /**
  * Pick a server, pick a channel (or All channels: every one the app can view there, new ones too, after a warning of
- * what that reads and costs), confirm: releases the newest version and binds it in one go.
+ * what that reads and costs), confirm: releases the newest version and binds it in one go. Back from Discord's screen
+ * (which picks only the server), the server shows with its picture and a way to add it to another, and a channel is
+ * picked already (named after the bot, the last used, #general, the server's system channel, else the first): one click
+ * adds it. A voice bot whose code reads no channel starts on All channels: it needs no text channel.
  */
 export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }: {
   bot: Bot;
@@ -55,6 +58,8 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   const guild = picked && (guilds.data?.find((entry) => entry.id === picked.id) ?? adjust(picked));
   const channels = useChannels(guild?.botInstalled ? guild.id : null, bot.app ? bot.id : undefined);
   const pending = usePending(bot);
+  const steps = useNextSteps(bot.id, open);
+  const voiceOnly = steps.data?.needsChannel === false;
   const client = useQueryClient();
   // The app left that server since the list was loaded: fetch the list again, which shows its Install button.
   const gone = channels.error instanceof ApiError && channels.error.code === "app_not_installed";
@@ -64,6 +69,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
 
   // Back from installing the app: that server is picked already. Else the server last used, when it's in the list.
   const installedIn = returned && "guildId" in returned ? returned.guildId : null;
+  const system = returned && "suggest" in returned ? (returned.suggest ?? null) : null;
   // Read as it opens: a bot added since the page loaded counts.
   const last = useMemo(() => (open ? lastPlace() : null), [open]);
   const startOn = installedIn ?? last?.guildId ?? null;
@@ -85,22 +91,35 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     if (!binding) return;
     if (binding.channelId) rememberPlace({ guildId: added.guildId, channelId: binding.channelId });
     setDone({
-      guild: { id: binding.guildId, name: binding.guildName ?? "your server", iconUrl: null, canManage: true, botInstalled: true },
+      guild: { id: binding.guildId, name: binding.guildName ?? "your server", iconUrl: shared.data?.find((entry) => entry.id === binding.guildId)?.iconUrl ?? null, canManage: true, botInstalled: true },
       channel: binding.channelId ? { id: binding.channelId, name: binding.channelName ?? "your channel", category: null } : null,
     });
-  }, [open, added, done, bot.bindings]);
+  }, [open, added, done, bot.bindings, shared.data]);
   // It hears every channel of that server already: every channel there is taken.
   const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels);
   const taken = new Set([
     ...bot.bindings.flatMap((binding) => (binding.channelId ? [binding.channelId] : [])),
     ...(allHere ? (channels.data ?? []).map((entry) => entry.id) : []),
   ]);
-  // A channel to start with, once the server's channels are in: one named after the bot, the last one used, or #general.
-  const suggested = channels.data && !channel && !all ? suggestChannel(channels.data, bot.name, taken, last) : null;
+  // A channel to start with, once the server's channels are in: one named after the bot, the last one used, #general,
+  // its system channel; back from installing there, else the first. A voice bot that reads no channel: All channels.
+  const fresh = !!installedIn && guild?.id === installedIn;
+  const startAll = voiceOnly && !allHere && !channel && !all && !!channels.data;
+  const suggested = channels.data && !channel && !all && !voiceOnly ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
   useEffect(() => {
     if (suggested) setChannel(suggested);
   }, [suggested]);
+  useEffect(() => {
+    if (startAll) pick(null, true);
+  }, [startAll]);
 
+  // Wrong server: Discord's screen again, with nothing preselected.
+  const elsewhere = useMutation({
+    mutationFn: () => api.installUrl(bot.id),
+    onSuccess: (url) => window.location.assign(url),
+    onError: (error) => toast.error(errorText(error)),
+  });
+  const canGoElsewhere = !bot.app || !!bot.app.oneScreenInstall;
   const install = useMutation({
     mutationFn: async (target: Guild) => (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id)),
     // The shared app's install comes back here through its redirect; an own app's opens beside this, which watches for it.
@@ -134,7 +153,16 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         {done ? (
-          <Success bot={bot} guild={done.guild} channel={done.channel} onClose={() => onOpenChange(false)} onDashboard={onDashboard} />
+          <Success
+            bot={bot}
+            // Its picture, once the servers' list is in (back from Discord, the bot can be in before it is).
+            guild={done.guild.iconUrl ? done.guild : { ...done.guild, iconUrl: shared.data?.find((entry) => entry.id === done.guild.id)?.iconUrl ?? null }}
+            channel={done.channel}
+            steps={steps.data}
+            onClose={() => onOpenChange(false)}
+            onDashboard={onDashboard}
+            onElsewhere={canGoElsewhere ? () => elsewhere.mutate() : undefined}
+          />
         ) : (
           <>
             <DialogHeader>
@@ -142,8 +170,11 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                 <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} size="sm" />
                 <DiscordIcon className="size-5 text-[#5865f2]" />
               </div>
-              <DialogTitle>{bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
-              <DialogDescription>Pick where it should live. You can add more channels later.</DialogDescription>
+              <DialogTitle>{fresh && !problem ? `Pick a channel for ${bot.name}` : bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
+              <DialogDescription>
+                {fresh && !problem ? (voiceOnly ? "Last step. It's a voice bot, so it needs no text channel: All channels is picked." : "Last step: where it reads messages and answers. You can add more channels later.")
+                  : "Pick where it should live. You can add more channels later."}
+              </DialogDescription>
             </DialogHeader>
             {problem ? (
               <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
@@ -152,16 +183,28 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                   : `Adding ${bot.name} didn't finish: ${problem.replace(/\.$/, "")}. Try again.`}
               </p>
             ) : null}
-            {installedIn && !problem && guild?.id === installedIn && guild.botInstalled ? (
-              <p role="status" className="rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
-                {appName} is in <strong>{guild.name}</strong> now. Pick a channel for {bot.name}.
-              </p>
+            {guild && fresh && !problem && guild.botInstalled ? (
+              // Which server it went to, with its picture: two servers can have near-identical names.
+              <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
+                <GuildIcon guild={guild} className="size-9" />
+                <span className="grid min-w-0 flex-1">
+                  <span className="text-xs text-muted-foreground">{appName} is in</span>
+                  <strong className="truncate text-dc-strong">{guild.name}</strong>
+                </span>
+                {canGoElsewhere ? (
+                  <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>
+                    Wrong server? Add it to another
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="pick-server" className="text-sm font-medium">Server</label>
-                <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); pick(null); }} />
-              </div>
+              {guild && fresh && !problem && guild.botInstalled ? null : (
+                <div className="space-y-1.5">
+                  <label htmlFor="pick-server" className="text-sm font-medium">Server</label>
+                  <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); pick(null); }} />
+                </div>
+              )}
               {guild && !guild.botInstalled ? (
                 <div className="rounded-xl border bg-muted/50 p-4 text-sm">
                   <p>
@@ -200,7 +243,11 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                       onAll={() => pick(null, true)}
                     />
                   )}
-                  {all ? (
+                  {all && voiceOnly ? (
+                    <p role="note" className="rounded-xl border bg-muted/50 px-3 py-2.5 text-sm">
+                      {bot.name} reads no channel&apos;s messages, so this costs nothing: its commands, like the one that brings it into a voice call, work in every channel of {guild.name}.
+                    </p>
+                  ) : all ? (
                     <p role="note" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
                       {allChannelsWarning(bot.name, appName, guild.name)} It takes the place of the channels it's in there.
                     </p>

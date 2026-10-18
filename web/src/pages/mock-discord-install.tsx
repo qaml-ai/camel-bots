@@ -1,25 +1,24 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useState } from "react";
-import { announceMockAdd, mockAdd, mockInstall } from "@/api/mock";
+import { announceMockAdd, mockAdd, mockApi, mockInstall, mockSignedIn } from "@/api/mock";
 import { mockInstallApp } from "@/api/mock/apps";
-import { CHANNELS, GUILDS } from "@/api/mock/db";
+import { GUILDS } from "@/api/mock/db";
+import { ALL_CHANNELS } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { DiscordIcon } from "@/components/discord-icon";
 
 /**
- * Mock mode only: stands in for Discord's "Add app to server" page with `webhook.incoming`, which has its own server and
- * channel pickers, then does what the install callback does and redirects back like it would.
+ * Mock mode only: stands in for Discord's "Add app to server" page, which picks the server (nothing preselected unless
+ * the link names one), then does what the install callback does and redirects back like it would: to the bot's page to
+ * pick its channel, or (a voice bot that needs none) into every channel.
  */
 export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?: string }) {
   const navigate = useNavigate();
   const servers = GUILDS.filter((candidate) => candidate.canManage);
-  const [chosen, setChosen] = useState(guildId ?? servers[0]?.id ?? "");
-  const channels = CHANNELS[chosen] ?? [];
-  const [channel, setChannel] = useState("");
+  const [chosen, setChosen] = useState(guildId ?? "");
   const [busy, setBusy] = useState(false);
   const guild = GUILDS.find((candidate) => candidate.id === chosen);
-  const picked = channels.some((candidate) => candidate.id === channel) ? channel : (channels[0]?.id ?? "");
   return (
     <div className="grid min-h-dvh place-items-center bg-[#313338] p-4 text-[#dbdee1]">
       <div className="w-full max-w-sm rounded-lg bg-[#2b2d31] p-6 shadow-2xl">
@@ -29,14 +28,9 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
         <h1 className="mt-4 text-lg font-semibold text-white">Add camel bots to {guild?.name ?? "your server"}?</h1>
         <label className="mt-4 block text-xs font-semibold uppercase text-[#b5bac1]">
           Add to server
-          <select aria-label="Server" value={chosen} disabled={!!guildId} onChange={(event) => { setChosen(event.target.value); setChannel(""); }} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
+          <select aria-label="Server" value={chosen} disabled={!!guildId} onChange={(event) => setChosen(event.target.value)} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
+            {guildId ? null : <option value="">Select a server</option>}
             {servers.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-          </select>
-        </label>
-        <label className="mt-3 block text-xs font-semibold uppercase text-[#b5bac1]">
-          Post to channel
-          <select aria-label="Channel" value={picked} onChange={(event) => setChannel(event.target.value)} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
-            {channels.map((candidate) => <option key={candidate.id} value={candidate.id}>#{candidate.name}</option>)}
           </select>
         </label>
         <ul className="mt-4 space-y-2 text-sm">
@@ -48,17 +42,23 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
           <Button variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={() => navigate({ to: "/bots/$botId", params: { botId }, search: { installError: "The install was cancelled." } })}>Cancel</Button>
           <Button
             className="bg-[#5865f2] text-white hover:bg-[#4752c4]"
-            disabled={!picked || busy}
+            disabled={!chosen || busy}
             onClick={async () => {
               setBusy(true);
-              // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the chat's tab hears it too.
-              announceMockAdd(botId, chosen, picked);
+              // Back to the bot's page as Discord's redirect would: a page load, signed in as in this browser.
+              const back = (search: Record<string, string>) => window.location.assign(`/bots/${encodeURIComponent(botId)}?${new URLSearchParams(search)}`);
+              // The tab that opened this one hears it first (this tab's mock may not have the bot: a page of its own).
+              announceMockAdd(botId, chosen);
+              mockSignedIn();
               mockInstall(chosen, botId);
+              // A voice bot that reads no channel goes in every channel; anything else picks its channel on its page.
+              if ((await mockApi.nextSteps(botId)).needsChannel) return back({ installed: "1", guildId: chosen });
               try {
-                await mockAdd(botId, chosen, picked);
-                void navigate({ to: "/bots/$botId", params: { botId }, search: { added: "1", guildId: chosen, channelId: picked } });
+                // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the bind tells the chat's tab.
+                await mockAdd(botId, chosen, ALL_CHANNELS);
+                back({ added: "1", guildId: chosen, allChannels: "1" });
               } catch (error) {
-                void navigate({ to: "/bots/$botId", params: { botId }, search: { installed: "1", guildId: chosen, installError: (error as Error).message } });
+                back({ installed: "1", guildId: chosen, installError: (error as Error).message });
               }
             }}
           >

@@ -26,11 +26,13 @@ export function rememberPlace(place: LastPlace) {
 }
 
 /**
- * The channel to suggest for a bot in a server: one named after it, else the one last used there, else #general; never
- * one it's in already.
+ * The channel to suggest for a bot in a server: one named after it, else the one last used there, else #general, else
+ * the server's system channel (`system`: where Discord posts joins, from the install); never one it's in already.
+ * `fallback`: else the first one it can be in (back from installing, so one click adds it).
  */
-export function suggestChannel(channels: Channel[], botName: string, taken: Set<string>, last: LastPlace | null): Channel | null {
+export function suggestChannel(channels: Channel[], botName: string, taken: Set<string>, last: LastPlace | null, options: { system?: string | null; fallback?: boolean } = {}): Channel | null {
   const free = channels.filter((channel) => !taken.has(channel.id));
   const named = (name: string) => free.find((channel) => channel.name.toLowerCase() === name.toLowerCase());
-  return named(botName) ?? free.find((channel) => channel.id === last?.channelId) ?? named("general") ?? null;
+  return named(botName) ?? free.find((channel) => channel.id === last?.channelId) ?? named("general")
+    ?? free.find((channel) => channel.id === options.system) ?? (options.fallback ? (free[0] ?? null) : null);
 }

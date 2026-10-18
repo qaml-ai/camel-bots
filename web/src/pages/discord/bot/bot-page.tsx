@@ -80,7 +80,7 @@ function Page({ bot }: { bot: Bot }) {
   // what went wrong).
   const returned: Returned =
     search.added && search.guildId && (search.channelId || search.allChannels) ? { added: { guildId: search.guildId, channelId: search.channelId ?? ALL_CHANNELS } }
-    : search.installed && search.guildId ? { guildId: search.guildId, ...(search.installError ? { error: search.installError } : {}) }
+    : search.installed && search.guildId ? { guildId: search.guildId, ...(search.suggest ? { suggest: search.suggest } : {}), ...(search.installError ? { error: search.installError } : {}) }
     : search.installError ? { error: search.installError }
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
@@ -181,7 +181,7 @@ function Page({ bot }: { bot: Bot }) {
         onOpenChange={(open) => {
           setAdding(open);
           if (!open && (search.installed || search.added || search.installError || search.pick)) {
-            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
+            void navigate({ search: (prev) => ({ ...prev, installed: undefined, suggest: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
         onDashboard={() => {
@@ -198,7 +198,7 @@ function Page({ bot }: { bot: Bot }) {
  * The header's actions, as the classic header had them: Add to Discord always (disabled, saying why, until the bot has a
  * command or a release), Publish changes with their count whenever it's published and its saved code is ahead (in a
  * channel or not: "saved but not published" was the trap nearly everyone hit), and once it's in Discord, Up to date. Add to Discord goes
- * straight to Discord's own screen, which picks the server and the channel; a bot under its own Discord app picks here
+ * straight to Discord's own screen, which picks the server (none preselected), then back here for the channel; a bot under its own Discord app picks here
  * unless its app has a client secret (we need it for that screen's code grant).
  */
 function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
