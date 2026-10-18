@@ -239,7 +239,7 @@ function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: st
  * Who or what a preview's value names in the test server: an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name (you,
  * alex, sam; its roles; try, general). Its id, recorded in `resolved`; an id it doesn't know is passed on unresolved.
  */
-function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE): Snowflake {
+function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE, channelTypes?: readonly string[]): Snowflake {
   const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
   const text = String(raw).trim();
   const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
@@ -247,14 +247,20 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
   const roles = [...PREVIEW_ROLES, ...made.roles];
   const role = kind === "role" || kind === "mentionable" ? roles.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
-  const channel = kind === "channel" ? [...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name })), ...made.channels].find(c => c.id === id || c.name.toLowerCase() === key) : undefined;
+  // The test server's channels: its text ones and those the bot made, and its voice channels; only the kinds an
+  // option's channelTypes offer, as Discord's picker.
+  const channels = [
+    ...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name, kind: "text" })), ...made.channels.map(c => ({ ...c, kind: "text" })),
+    ...Object.entries(PREVIEW_VOICE).map(([name, cid]) => ({ id: cid, name, kind: "voice" })),
+  ].filter(c => !channelTypes?.length || channelTypes.includes(c.kind));
+  const channel = kind === "channel" ? channels.find(c => c.id === id || c.name.toLowerCase() === key) : undefined;
   if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
   else if (!/^\d{15,21}$/.test(id)) {
     const names = (list: string[]) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
     const roleNames = names(roles.map(r => r.name));
-    const known = { user: "you, alex or sam", role: roleNames, mentionable: `you, alex, sam, ${roleNames}`, channel: names(["try", "general", ...made.channels.map(c => c.name)]) }[kind];
+    const known = { user: "you, alex or sam", role: roleNames, mentionable: `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
     throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of the test server's (${known}): give one of those, or a Discord id`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
@@ -279,7 +285,7 @@ export function previewMentions(
   const resolved = picked();
   for (const option of spec?.options ?? []) {
     const kind = PICK_KINDS[option.type];
-    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved, made);
+    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved, made, option.channelTypes);
   }
   return { options, ...found(resolved) };
 }

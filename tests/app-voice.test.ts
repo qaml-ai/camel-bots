@@ -434,7 +434,7 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // In a preview nothing is spoken: the test channel shows the words it would say aloud.
   const { script, manifest } = await bundleBot({ "bot.ts": TALKER }, "bot.ts", { pool: w.v8 });
-  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en", addressed: true };
+  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: "100000000000000003", user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en", addressed: true };
   const spokenBefore = spoken().length;
   const previewed = await a.dispatcher.preview({ bot: "mochi", store: "mochi--preview-0", script, manifest, event });
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
@@ -592,6 +592,66 @@ test("voice options: a session made as the bot asked, only addressed speech hear
   assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, 1, "no new session");
   assert.equal(await w.command("talky", "leave"), "left");
   void rest;
+});
+
+test("previews do voice as live: only voice channels join, say needs a call and names its channel, and a channel option picks Lounge", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  const source = `
+export const manifest = { listen: true, speak: true };
+export default {
+  async schedule(event, ctx) {
+    for (const step of event.data.steps) {
+      try {
+        if (step.join !== undefined) ctx.log("joined " + (await ctx.voice.join(step.join ?? undefined)).channel);
+        if (step.say) await ctx.voice.say(step.say);
+        if (step.leave) ctx.log("left " + (await ctx.voice.leave()).left);
+      } catch (error) { ctx.log("no: " + error.message); }
+    }
+  },
+  async speech(event, ctx) { await ctx.voice.say("hi " + event.text); },
+};`;
+  const { script, manifest } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: w.v8 });
+  await w.a.directory.upsertBot({ id: "vp", name: "vp", description: "Voice preview" });
+  const run = async (steps: Array<Record<string, string | boolean | null>>) => {
+    const event = { kind: "schedule" as const, bot: "vp", name: "go", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now(), data: { steps } };
+    const previewed = await w.a.dispatcher.preview({ bot: "vp", store: "vp--preview-0", script, manifest, event });
+    assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
+    return { logs: previewed.outcome.logs.map(line => line.message), notes: previewed.actions.map(action => action.type === "discord" ? action.note : action.type) };
+  };
+  const { PREVIEW_CHANNELS, PREVIEW_VOICE } = await import("../src/api/bots.ts");
+  // Say before any join: refused as live.
+  assert.deepEqual((await run([{ say: "hello" }])).logs, ["no: The bot isn't in a voice channel there: ctx.voice.join first"]);
+  // A text channel isn't joined; Games is, and say then names it; leave leaves.
+  const games = await run([{ join: PREVIEW_CHANNELS.general }, { join: PREVIEW_VOICE.games }, { say: "hello" }, { leave: true }, { leave: true }, { say: "again" }]);
+  assert.deepEqual(games.logs, [
+    `no: channel ${PREVIEW_CHANNELS.general} (#general) isn't a voice channel: ctx.voice.join takes a voice channel's id (the test server's are Lounge and Games)`,
+    `joined ${PREVIEW_VOICE.games}`, "left true", "left false", "no: The bot isn't in a voice channel there: ctx.voice.join first",
+  ]);
+  assert.deepEqual(games.notes, [
+    "Joined voice channel Games to listen and talk; live, camel posts in its chat that it is transcribing and may speak. Nothing is heard in a preview: try a speech event (a preview changes nothing in Discord)",
+    "🔊 Said aloud in voice channel Games: “hello” (a preview changes nothing in Discord)",
+    "Left voice (a preview changes nothing in Discord)",
+  ]);
+  // "Join me" joins Lounge, where the test server's people are; an unknown id isn't a voice channel there.
+  assert.deepEqual((await run([{ join: null }, { join: "123456789012345678" }])).logs, [
+    `joined ${PREVIEW_VOICE.lounge}`, `no: channel 123456789012345678 isn't a voice channel in the test server: its voice channels are Lounge (${PREVIEW_VOICE.lounge}) and Games (${PREVIEW_VOICE.games})`,
+  ]);
+  // A speech event is in its call already.
+  const speech = { kind: "speech" as const, bot: "vp", guild: GUILD, channel: PREVIEW_VOICE.lounge, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "there", seconds: 1, language: "en", addressed: true };
+  const spoke = await w.a.dispatcher.preview({ bot: "vp", store: "vp--preview-0", script, manifest, event: speech });
+  assert.ok(spoke.outcome.ok, JSON.stringify(spoke.outcome));
+  assert.deepEqual(spoke.actions.map(action => action.type === "discord" ? action.note : action.type), ["🔊 Said aloud in voice channel Lounge: “hi there” (a preview changes nothing in Discord)"]);
+});
+
+test("a preview command's channel option takes the test server's voice channels by name, and only the kinds its channelTypes offer", async () => {
+  const { previewMentions, PREVIEW_CHANNELS, PREVIEW_VOICE } = await import("../src/api/bots.ts");
+  const owner = { id: USER.id, name: "Ana" };
+  const join = (channelTypes?: Array<"voice" | "text">) => ({ name: "join", description: "d", options: [{ name: "channel", description: "d", type: "channel" as const, ...(channelTypes ? { channelTypes } : {}) }] });
+  assert.deepEqual(previewMentions(join(["voice"]), { channel: "lounge" }, owner), { options: { channel: PREVIEW_VOICE.lounge }, resolved: { channels: { [PREVIEW_VOICE.lounge]: { id: PREVIEW_VOICE.lounge, name: "lounge" } } } });
+  assert.equal(previewMentions(join(), { channel: "#games" }, owner).options.channel, PREVIEW_VOICE.games);
+  assert.equal(previewMentions(join(), { channel: "general" }, owner).options.channel, PREVIEW_CHANNELS.general);
+  assert.throws(() => previewMentions(join(["voice"]), { channel: "general" }, owner), /"general" isn't one of the test server's \(lounge or games\)/);
+  assert.throws(() => previewMentions(join(["text"]), { channel: "lounge" }, owner), /"lounge" isn't one of the test server's \(try or general\)/);
 });
 
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {

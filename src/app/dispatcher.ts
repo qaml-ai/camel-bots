@@ -105,6 +105,8 @@ function followUp(event: BotEvent, manifest: BotManifest): { answering?: { user:
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest (and a speech handler)";
 /** ctx.voice.join() without a channel, in an event without a person in a server (a schedule, a DM). */
 const JOIN_WHO = "ctx.voice.join() without a channel joins the voice channel of the person who used the command, and this event has none: pass a voice channel's id";
+/** ctx.voice.say or stop outside a call: as live (src/app/voice.ts). */
+const NOT_IN_CALL = "The bot isn't in a voice channel there: ctx.voice.join first";
 /** "Join me", but they aren't in voice: said to them by the bot's reply, usually. */
 const NOT_IN_VOICE = "you're not in a voice channel in this server: join one first, or pick one";
 const SPEAK_NEEDED = "ctx.voice.say needs `speak: true` in the manifest (with `listen: true`): the bot joins unmuted then";
@@ -596,6 +598,10 @@ export class Dispatcher {
     const generation = request.preview?.generation;
     const kept = new PreviewServer(this.options.db);
     const server = generation !== undefined ? { state: await kept.read(bot, generation, PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
+    // The test server's voice channels (Lounge, Games), and those the bot made; and the call it is in, as live: a
+    // speech event's, else the one an earlier run since the last reset joined.
+    const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
+    let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
     const discord = new RecordingDiscordHost(event, {
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
@@ -629,10 +635,17 @@ export class Dispatcher {
           // "Join me": in the test server everyone is in Lounge, where its speech events are.
           const channel = asked ?? PREVIEW_VOICE.lounge;
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
+          // As live: only a voice channel (the test server's are Lounge and Games).
+          if (!voiceChannels.includes(channel)) {
+            const label = (labels as Record<string, string>)[channel];
+            throw new HostError(label ? `channel ${channel} (${label}) isn't a voice channel: ctx.voice.join takes a voice channel's id (the test server's are Lounge and Games)`
+              : `channel ${channel} isn't a voice channel in the test server: its voice channels are Lounge (${PREVIEW_VOICE.lounge}) and Games (${PREVIEW_VOICE.games})`);
+          }
           const options = joinOptions(given);
           const talks = request.manifest.speak === true;
           const how = previewVoiceOptions(options, talks);
-          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}${how ? ` (${how})` : ""}; camel posted that it is transcribing${talks ? " and may speak" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
+          inVoice = channel;
+          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}${how ? ` (${how})` : ""}; live, camel posts in its chat that it is transcribing${talks ? " and may speak" : ""}. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
         },
         channelOf: async () => {
@@ -641,10 +654,12 @@ export class Dispatcher {
         },
         list: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
-          return [];
+          return inVoice ? [{ guild: PREVIEW_GUILD, channel: inVoice, speaks: request.manifest.speak === true, since: Date.now() }] : [];
         },
         leave: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+          if (!inVoice) return { left: false };
+          inVoice = null;
           discord.voiceNote("Left voice");
           return { left: true };
         },
@@ -652,11 +667,15 @@ export class Dispatcher {
         say: async (_guild, text, options) => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
-          discord.voiceNote(`🔊 Said aloud in voice channel Lounge${options.voice ? ` (voice ${options.voice})` : ""}${options.style ? ` (style: ${options.style.slice(0, 80)})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, PREVIEW_VOICE.lounge);
+          // As live: it talks only in a call it is in.
+          if (!inVoice) throw new HostError(NOT_IN_CALL);
+          const where = (labels as Record<string, string>)[inVoice] ?? `voice channel ${inVoice}`;
+          discord.voiceNote(`🔊 Said aloud in ${where}${options.voice ? ` (voice ${options.voice})` : ""}${options.style ? ` (style: ${options.style.slice(0, 80)})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, inVoice);
           return { speechId: "preview" };
         },
         stop: async () => {
           if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
+          if (!inVoice) throw new HostError(NOT_IN_CALL);
           discord.voiceNote("Stopped talking in voice");
           return { stopped: true };
         },
@@ -694,6 +713,25 @@ export class Dispatcher {
       await discord.keep(async file => (await previewFiles.put(bot, generation, file)).url);
     }
     return { outcome, actions: discord.actions, costUsd };
+  }
+
+  /**
+   * The voice channel a bot's previews left it in: the newest join or leave note of its runs since the last reset
+   * (a join's note names its channel), or null. So a /say after a /join in an earlier run talks, as live.
+   */
+  private async previewCall(bot: string, voice: string[]): Promise<string | null> {
+    const { rows } = await this.options.db.query<{ actions: PreviewAction[] | null }>(`
+      select actions from preview_runs where bot = $1 and kind = 'run'
+        and seq > coalesce((select max(seq) from preview_runs where bot = $1 and kind = 'reset'), 0)
+      order by seq desc limit 20`, [bot]);
+    for (const { actions } of rows) {
+      for (const action of [...actions ?? []].reverse()) {
+        if (action.type !== "discord" || typeof action.note !== "string") continue;
+        if (action.note.startsWith("Left voice")) return null;
+        if (action.note.startsWith("Joined ") && action.channel && voice.includes(action.channel)) return action.channel;
+      }
+    }
+    return null;
   }
 
   /** A preview's `fetchMessages`: the test channel's messages, from its kept runs. */
