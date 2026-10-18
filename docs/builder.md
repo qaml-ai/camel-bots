@@ -105,7 +105,7 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no npm packages, no Node or browser APIs
 (`setTimeout`, `process`; to act later, `ctx.schedule.at`). At most 200 files, 256 KB each, 2 MB in all, bundled to
 512 KB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
-read it before writing code. Import them with `import type`; type the manifest and handlers with `satisfies`:
+read all its parts before writing code. Import them with `import type`; type the manifest and handlers with `satisfies`:
 
 ```ts
 import type { Bot, Manifest, Tools } from "camel-bots";
