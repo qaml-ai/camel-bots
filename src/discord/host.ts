@@ -26,6 +26,7 @@ import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } f
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { recordUnknownWebhook } from "../ops/metrics.ts";
 
 export { HostError };
 
@@ -255,6 +256,7 @@ export class DiscordBotHost implements DiscordHost {
       return await send();
     } catch (error) {
       if (isUnknownWebhook(error) && (e.kind === "command" || e.kind === "interaction")) {
+        recordUnknownWebhook();
         this.#report({
           type: "interaction_unknown_webhook", bot: this.#bot, app: this.#app, interaction: e.interaction.id, kind: e.kind,
           name: e.kind === "command" ? e.name : e.customId, call, ageMs: startedAt - snowflakeTime(e.interaction.id), attempts: error.attempts,

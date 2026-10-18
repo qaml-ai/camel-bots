@@ -17,6 +17,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
 import type { Dispatched } from "./dispatcher.ts";
 import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
+import { recordTurnEnd } from "../ops/metrics.ts";
 
 export interface TurnsOptions {
   db: pg.Pool;
@@ -368,6 +369,7 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
+    recordTurnEnd(end);
     // An answer to something said in voice, also said aloud there once written (a failure only logged: it was written).
     if (row.speak && !row.preview && row.guild && end.phase === "done" && end.text && this.options.speak) {
       await this.options.speak(row.bot, row.guild, end.text)

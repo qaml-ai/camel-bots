@@ -19,6 +19,7 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
+//   scripts/ops.ts capacity                    every known limit and its share used (warn at 70%, critical at 85%)
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
 //   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
@@ -253,6 +254,14 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`\ncamelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of $${spend.capUsd} (${Math.round((100 * spend.spentUsd) / spend.capUsd)}%), read ${ago(spend.at)}` : "not read yet"}`);
     console.log(`camel app servers: ${body.guilds ? `${body.guilds.count}, read ${ago(body.guilds.at)}` : "not read yet"}`);
     console.log(`open findings: ${body.openFindings}`);
+  },
+  async capacity() {
+    const { capacity, thresholds } = await get("capacity");
+    if (asJson) return void console.log(JSON.stringify(capacity, null, 2));
+    const level = (share: number) => share >= thresholds.critical ? "CRITICAL" : share >= thresholds.warn ? "warn" : "ok";
+    table(`limits (warn at ${thresholds.warn * 100}%, critical at ${thresholds.critical * 100}%)`, [...capacity].sort((a: any, b: any) => b.share - a.share).map((reading: any) => ({
+      limit: reading.label, used: `${reading.used} of ${reading.max} ${reading.unit}`, pct: `${Math.round(reading.share * 100)}%`, level: level(reading.share), alerted_by: reading.checked ?? "capacity",
+    })), 60);
   },
   async findings() {
     const { findings } = await get("findings");

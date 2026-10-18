@@ -1,4 +1,6 @@
-# Alarms, to an SNS topic that emails alert_email (confirm the subscription from the first email).
+# Alarms on the load balancer, the services and the database. Each goes to the warning topic (`alerts`) or the critical
+# one (alerting.tf); the SLOs' burn-rate alarms are in slo.tf. The warning topic emails alert_email (confirm the
+# subscription from the first email).
 
 resource "aws_sns_topic" "alerts" {
   name = "${var.name}-alerts"
@@ -11,7 +13,8 @@ resource "aws_sns_topic_subscription" "alerts_email" {
 }
 
 locals {
-  alarm_topics = [aws_sns_topic.alerts.arn]
+  alarm_topics    = [aws_sns_topic.alerts.arn]
+  critical_topics = [aws_sns_topic.alerts_critical.arn]
   alb_dimensions = {
     LoadBalancer = aws_lb.main.arn_suffix
     TargetGroup  = aws_lb_target_group.main.arn_suffix
@@ -30,65 +33,12 @@ resource "aws_cloudwatch_metric_alarm" "unhealthy_hosts" {
   threshold           = 0
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
+  alarm_actions       = local.critical_topics
+  ok_actions          = local.critical_topics
 }
 
-# 5xx the ALB generates itself (no healthy target, target reset or timeout).
-resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
-  alarm_name          = "${var.name}-alb-5xx"
-  alarm_description   = "The load balancer returned 5xx (502/503/504) to clients"
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_ELB_5XX_Count"
-  dimensions          = { LoadBalancer = aws_lb.main.arn_suffix }
-  statistic           = "Sum"
-  period              = 300
-  evaluation_periods  = 1
-  threshold           = 10
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
-}
-
-# The nodes' 5xx as a share of requests: over 5% in each of two 5-minute periods, once there are at least 20 requests.
-resource "aws_cloudwatch_metric_alarm" "target_5xx_rate" {
-  alarm_name          = "${var.name}-target-5xx-rate"
-  alarm_description   = "Over 5% of requests to camel-bots nodes returned 5xx"
-  evaluation_periods  = 2
-  threshold           = 5
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
-
-  metric_query {
-    id          = "rate"
-    expression  = "IF(requests >= 20, 100 * errors / requests, 0)"
-    label       = "5xx %"
-    return_data = true
-  }
-  metric_query {
-    id = "errors"
-    metric {
-      namespace   = "AWS/ApplicationELB"
-      metric_name = "HTTPCode_Target_5XX_Count"
-      dimensions  = local.alb_dimensions
-      stat        = "Sum"
-      period      = 300
-    }
-  }
-  metric_query {
-    id = "requests"
-    metric {
-      namespace   = "AWS/ApplicationELB"
-      metric_name = "RequestCount"
-      dimensions  = local.alb_dimensions
-      stat        = "Sum"
-      period      = 300
-    }
-  }
-}
+# The ALB's and the nodes' 5xx are the API SLO's (slo.tf), which replaced the raw-count alarms alb-5xx (10 in 5
+# minutes) and target-5xx-rate (5% for 10 minutes).
 
 resource "aws_cloudwatch_metric_alarm" "memory" {
   for_each            = aws_ecs_service.app
@@ -153,8 +103,8 @@ resource "aws_cloudwatch_metric_alarm" "database_storage" {
   threshold           = 5 * 1024 * 1024 * 1024
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = local.alarm_topics
-  ok_actions          = local.alarm_topics
+  alarm_actions       = local.critical_topics
+  ok_actions          = local.critical_topics
 }
 
 # Postgres keeps its working set in memory: as the data outgrows the instance, it swaps and every query slows.

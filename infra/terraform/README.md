@@ -16,7 +16,9 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `ecr.tf` | image repository |
 | `secrets.tf` | Secrets Manager entries the tasks get as environment variables |
 | `kms.tf` | the key that seals bring-your-own Discord apps' bot tokens, and the task's statement for it |
-| `alarms.tf` | alarms and their SNS topic |
+| `alarms.tf` | alarms on the ALB, services and database; the warning SNS topic |
+| `alerting.tf` | the critical SNS topics (us-west-2, us-east-1), the pager and Slack subscriptions |
+| `slo.tf` | the SLOs' burn-rate alarms, the watcher's alarms, the public health check, the `camel-bots-slo` dashboard |
 | `mail.tf` | the nodes' email: the task's SES send permission and its settings, and the route of its bounces and complaints to support |
 | `github-deploy.tf` | the role GitHub Actions deploys with |
 
@@ -339,19 +341,16 @@ drop a script's last lines: write its output to a file and `cat` it, in one `sh 
 
 ## Alarms
 
-These go to the SNS topic `camel-bots-alerts`, which emails `alert_email` (variables.tf; the CTO). Confirm the
-subscription from its first email. They notify when they fire and again when they recover.
+What each alarm means and what to do first: docs/operations/slos.md (the SLOs, the watcher's alarms, routing) and
+docs/operations/README.md (the full list). Critical alarms go to `camel-bots-alerts-critical` (alerting.tf; a twin in
+us-east-1 for the Route 53 health check), warnings to `camel-bots-alerts` (alarms.tf). Both email `alert_email`
+(variables.tf; the CTO): confirm each subscription from its first email. `alerts_pager_url` adds a pager to the
+critical topics (PagerDuty's CloudWatch integration URL, which confirms itself); `alerts_slack_team_id` and
+`alerts_slack_channel_id` post both to Slack through AWS Chatbot.
 
-- `camel-bots-unhealthy-hosts`: a node has failed `/healthz` for 3 minutes.
-- `camel-bots-alb-5xx`: more than 10 ALB-generated 5xx in 5 minutes.
-- `camel-bots-target-5xx-rate`: over 5% of requests returned 5xx in each of two 5-minute periods, with at least 20
-  requests.
-- `camel-bots-memory`, `camel-bots-gateway-memory`: a service's tasks are above 85% memory.
-- `camel-bots-database-cpu`: above 80% for 15 minutes.
-- `camel-bots-database-cpu-credits`: the burstable instance is running out of credits.
-- `camel-bots-database-storage`: under 5 GB free.
-- `camel-bots-database-memory`: under 256 MB freeable for 15 minutes (about to swap: a larger `database_instance_class`).
-- `camel-bots-database-swap`: over 256 MB of swap in use for 15 minutes.
+The SLO alarms read the nodes' EMF metrics (namespace `CamelBots`), which they write once `METRICS=emf` (ecs.tf) is
+in the running task definition: apply, then deploy the running tag. Until then `camel-bots-watcher-heartbeat` is in
+ALARM (its missing data counts), so apply before setting `alerts_pager_url`, or expect one page.
 
 ## Issue reports' email
 

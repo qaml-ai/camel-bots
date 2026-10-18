@@ -39,6 +39,11 @@ locals {
     AWS_REGION     = var.region
     # Seals bring-your-own Discord apps' bot tokens (kms.tf).
     TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
+    # The SLIs as EMF log lines (src/ops/metrics.ts; slo.tf alarms on them), and what the capacity watcher reads from
+    # CloudWatch (src/ops/capacity.ts): this service's and camelRun's databases and services.
+    METRICS            = "emf"
+    CAPACITY_DATABASES = join(",", concat([aws_db_instance.main.identifier], var.capacity_databases))
+    CAPACITY_SERVICES  = join(",", concat([for service in local.services : "${local.cluster_name}/${service.name}"], var.capacity_services))
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
     },
@@ -129,6 +134,14 @@ resource "aws_iam_role_policy" "task" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(local.snapshot_statements, local.app_token_statements, local.mail_statements, local.triage_alarm_statements, [
+      # The capacity watcher's reads (src/ops/capacity.ts): metrics and the databases' classes. Neither takes a
+      # resource narrower than "*" for these calls; both only read.
+      {
+        Sid      = "CapacityRead"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:GetMetricData", "rds:DescribeDBInstances"]
+        Resource = "*"
+      },
       {
         Sid    = "EcsExec"
         Effect = "Allow"

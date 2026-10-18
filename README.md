@@ -69,6 +69,9 @@ npm start
 | `OWNER_NOTICES` | Owners are told when their own app's bot goes offline, or Discord refuses a bot's sends for Missing Permissions (a DM from camel, and an email through the issue reports' SES settings); `off` stops it. `scripts/ops.ts notices` shows who would be told. See docs/operations/owner-notices.md. |
 | `MODERATION_BREAKER_MEMBERS`, `_CHANNELS`, `_MESSAGES`, `_COOLOFF_MIN` | The moderation breaker's limits: the most members banned or kicked (20), channels deleted (5) and messages deleted (500) by one bot in 10 minutes, and how long it is stopped past one (30 minutes). See docs/operations/moderation-breaker.md. |
 | `CAMELRUN_MONTHLY_CAP_USD` | The camelRun tenant's monthly cap (its `maxMonthlyCost`; default 10000), which the watcher compares this month's spend with. |
+| `METRICS` | `emf` writes the SLIs as CloudWatch Embedded Metric Format log lines (src/ops/metrics.ts, namespace `CamelBots`); unset, none. Production sets it. See docs/operations/slos.md. |
+| `CAPACITY_DATABASES`, `CAPACITY_SERVICES` | What the capacity watcher reads from CloudWatch (src/ops/capacity.ts): RDS instance ids (`id,id`) and ECS services (`cluster/service,...`). Unset, only Discord's and camelRun's limits are in the table. |
+| `SMOKE_PERIODIC` | `off` stops the watcher running the smoke (`SMOKE_BOT`) every 30 minutes between deploys. |
 
 The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its own (`/oauth/*` and the
 `/.well-known/` metadata; keys derived from `SESSION_SECRET`): the ChatGPT app ([plugins/chatgpt](plugins/chatgpt/README.md))

@@ -8,6 +8,7 @@ import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withT
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
+import { recordTurnStart, type TurnStart } from "../ops/metrics.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { DATA_POLICY } from "./camelrun.ts";
@@ -68,6 +69,18 @@ export class DefinitionLimitError extends AgentRefusedError {
 /** camelRun's refusal at the limit: 409 DEFINITIONS_LIMIT, or (before qaml-ai/run#187) a 400 in these words. */
 const DEFINITION_LIMIT = /at most (\d+) definitions/;
 const definitionLimit = (error: unknown) => (error as { code?: string }).code === "DEFINITIONS_LIMIT" || DEFINITION_LIMIT.test((error as Error).message);
+
+/**
+ * camelRun refused to start a turn: what the bot is told (a HostError, by that name, as before), and why for the metrics
+ * (src/ops/metrics.ts TurnStart).
+ */
+export class TurnNotStarted extends HostError {
+  readonly outcome: TurnStart;
+  constructor(message: string, outcome: TurnStart) {
+    super(message);
+    this.outcome = outcome;
+  }
+}
 
 /** Where a turn's answer streams in Discord (src/app/stream.ts). */
 export interface StreamTarget {
@@ -531,12 +544,12 @@ export class BotAgents {
       console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
-      if (creditRefused(error)) throw new HostError(turn.credit.used);
-      if (status === 402) throw new HostError(SERVICE_LIMIT);
-      if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
+      if (creditRefused(error)) throw new TurnNotStarted(turn.credit.used, "budget");
+      if (status === 402) throw new TurnNotStarted(SERVICE_LIMIT, "platform_limit");
+      if (status === 429) throw new TurnNotStarted("The AI service is busy; try again in a moment", "platform_limit");
       // camelRun's own words for images it won't take: a link it can't fetch (400), files over its size limits (413).
-      if (files.length && (status === 400 || status === 413 || status === 415)) throw new HostError(`The agent could not start: ${maskModel((error as Error).message, this.model)}`);
-      throw new HostError(status === 404 ? "The agent was gone; send again to start it over" : "The agent could not start; try again");
+      if (files.length && (status === 400 || status === 413 || status === 415)) throw new TurnNotStarted(`The agent could not start: ${maskModel((error as Error).message, this.model)}`, "invalid");
+      throw new TurnNotStarted(status === 404 ? "The agent was gone; send again to start it over" : "The agent could not start; try again", "error");
     }
     this.options.onStarted?.(id);
     return id;
@@ -582,6 +595,20 @@ export class BotAgents {
    * node) before camelRun is asked, so whatever happens next some node finds it and ends it.
    */
   async send(request: {
+    bot: string; event: BotEvent; name: string | null; key: string; text: string; options: AgentSendOptions; stream?: StreamHost;
+  }): Promise<{ turn: string }> {
+    try {
+      const sent = await this.sendTurn(request);
+      recordTurnStart("started");
+      return sent;
+    } catch (error) {
+      recordTurnStart(error instanceof TurnNotStarted ? error.outcome : error instanceof DefinitionLimitError ? "platform_limit"
+        : error instanceof AgentRefusedError ? "refused" : error instanceof HostError ? "invalid" : "error");
+      throw error;
+    }
+  }
+
+  private async sendTurn(request: {
     bot: string; event: BotEvent; name: string | null; key: string; text: string; options: AgentSendOptions; stream?: StreamHost;
   }): Promise<{ turn: string }> {
     const { db } = this.options;

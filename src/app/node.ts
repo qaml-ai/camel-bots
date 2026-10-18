@@ -25,6 +25,7 @@ import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun, retryHandoffs } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
+import { databaseClasses, discordReadings, readCloudWatch, type CapacityTargets } from "../ops/capacity.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
@@ -169,14 +170,16 @@ export interface NodeConfig {
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  /** `capacity`: the databases and services the capacity watcher reads from CloudWatch (src/ops/capacity.ts); none without it. */
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number; capacity?: CapacityTargets };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
    * of it starts, one real agent turn and ctx.ai call of the team's bot `bot` (SMOKE_BOT) on camelRun. Its result is at
-   * /healthz/smoke, which infra/ecs-deploy.sh waits for. Off without it, or without a release.
+   * /healthz/smoke, which infra/ecs-deploy.sh waits for. Off without it, or without a release. `periodic`: the watcher
+   * runs it every PERIODIC_SMOKE_MS too (main.ts sets it unless SMOKE_PERIODIC=off).
    */
-  smoke?: { bot: string; delayMs?: number; release?: string };
+  smoke?: { bot: string; delayMs?: number; release?: string; periodic?: boolean };
   /**
    * What published bots do, for the team's dashboard (src/ops/profiler.ts): every 15 minutes on the node holding
    * `ops:profiler`, a model run per changed live bot on the node's camelRun key, under `monthlyUsd` (PROFILER_MONTHLY_USD,
@@ -846,8 +849,26 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
       definitions: async () => (await agents.runtime.definitions()).length,
       ...(config.ops?.camelRunDefinitionsLimit ? { definitionsLimit: config.ops.camelRunDefinitionsLimit } : {}),
+      // Every known limit's share used (src/ops/capacity.ts): CloudWatch's, and the shared app's gateway.
+      capacity: async () => {
+        const targets = config.ops?.capacity;
+        const [cloudWatch, gateway, guildCount] = await Promise.all([
+          targets && (targets.databases.length || targets.services.length) ? databaseClasses(targets.databases).then(classes => readCloudWatch(targets, classes)).catch(error => {
+            console.error(JSON.stringify({ type: "ops_capacity_cloudwatch_failed", error: (error as Error).message }));
+            return [];
+          }) : Promise.resolve([]),
+          // A failed read leaves its limits out of this round's table, not the others.
+          rest.get<{ shards: number; session_start_limit: { total: number; remaining: number } }>("/gateway/bot").catch(error => {
+            console.error(JSON.stringify({ type: "ops_capacity_gateway_failed", error: (error as Error).message }));
+            return null;
+          }),
+          db.query("select value from ops_state where key = 'guild_count'").then(({ rows }) => rows[0] ? (JSON.parse(rows[0].value).count as number) ?? null : null),
+        ]);
+        return [...cloudWatch, ...(gateway ? discordReadings(gateway, guildCount) : [])];
+      },
     },
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
+    ...(config.smoke?.periodic ? { smoke: (release: string) => runSmoke({ db, agents, ai, bot: config.smoke!.bot, release, node: config.node }) } : {}),
   });
   if (config.ops?.watch !== false) watcher.start();
   // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.

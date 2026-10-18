@@ -197,3 +197,17 @@ variable "github_subjects" {
   type        = list(string)
   default     = ["qaml-ai@151090534/camel-bots@1407593551"]
 }
+
+# --- Capacity watcher (src/ops/capacity.ts) ---
+
+variable "capacity_databases" {
+  description = "RDS instances the capacity watcher reads besides this service's own (camelRun's control database is in this account and region)."
+  type        = list(string)
+  default     = ["camelai-agent-runtime-control"]
+}
+
+variable "capacity_services" {
+  description = "ECS services (cluster/service) the capacity watcher reads besides this service's own two."
+  type        = list(string)
+  default     = ["camelai-agent-runtime/camelai-agent-runtime"]
+}

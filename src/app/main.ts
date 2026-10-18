@@ -12,6 +12,7 @@ import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
+import { capacityTargets } from "../ops/capacity.ts";
 import { createNode } from "./node.ts";
 
 const env = process.env;
@@ -146,13 +147,17 @@ const node = await createNode({
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
     ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),
+    // CAPACITY_DATABASES ("id,id": RDS instance ids) and CAPACITY_SERVICES ("cluster/service,..."): what the capacity
+    // watcher reads from CloudWatch (src/ops/capacity.ts); infra/terraform/ecs.tf sets both.
+    capacity: capacityTargets(env),
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts,
   // which infra/ecs-deploy.sh waits for (src/ops/smoke.ts). Unset: no smoke.
   // Its key is the image's tag and the task definition's family and revision (an app_env change is a new revision of the
   // same image, and needs its own smoke): what infra/ecs-deploy.sh asks /healthz/smoke for.
-  ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
+  // The watcher runs it every 30 minutes too, unless SMOKE_PERIODIC=off.
+  ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), periodic: env.SMOKE_PERIODIC !== "off", ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
