@@ -49,7 +49,7 @@ export interface FakeInput {
   createdAt: number; expiresAt: number;
 }
 export interface FakePrompt {
-  text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
+  text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string; model?: string;
   files?: Array<{ url?: string; data?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */

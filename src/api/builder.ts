@@ -80,6 +80,13 @@ export interface BuilderConfig {
   publicAliases?: string[];
   model?: string;
   /**
+   * A faster model for each person's first messages to camel-builder (BUILDER_FIRST_MODEL, of `model`'s provider), for
+   * their first `messages` (BUILDER_FIRST_MESSAGES, default 10) counted from the web, Discord DMs and the ChatGPT app
+   * alike (builder_daily). Their turns run on it (a prompt's own model in camelRun), on the same agent and history; the
+   * agent's model stays `model`. Unset: every turn is on `model`.
+   */
+  first?: { model: string; messages: number };
+  /**
    * How hard its model thinks (BUILDER_THINKING), its workers' too; unset, no level is sent and the model's own
    * default applies.
    */
@@ -128,6 +135,9 @@ export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-build
 export const CHAT_PATH = "/api/builder/chat";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
+
+/** camelRun refused a prompt for its own model (Builder.turnModel): unknown there, of another provider, a steer's. */
+export const modelRefused = (error: unknown) => /\bmodel\b/i.test((error as Error | undefined)?.message ?? "");
 
 /** The person's message as camel-builder gets it: what leads it (Builder.lead), then their own words. */
 export const led = (lead: { text: string | null }, text: string) => lead.text ? `${lead.text}\n\n${text}` : text;
@@ -426,7 +436,8 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_token_refused", owner: auth.userId, via: "web" }));
       throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
     }
-    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
+    const model = await this.turnModel(auth.userId, "web");
+    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web", model);
     if (refused) throw refuse(429, "builder_limit", refused);
     // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
     // client): the agent's history never holds them.
@@ -439,7 +450,7 @@ export class Builder {
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
     const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
-    return { ...(lead.text || words !== text ? { text: led(lead, words) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+    return { ...(lead.text || words !== text ? { text: led(lead, words) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}), ...(model ? { model } : {}) };
   }
 
   /**
@@ -942,7 +953,7 @@ export class Builder {
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
    * fails lets the message through (camelRun still refuses it if it must).
    */
-  async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
+  async admit(owner: string, agent: string, source: BuilderSource, model?: string): Promise<string | null> {
     const { db } = this.config;
     const { messages, windowMs } = this.limits;
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
@@ -955,7 +966,7 @@ export class Builder {
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_credit_read_failed", owner, status: (error as { status?: number }).status ?? null, error: clipError(error, 200) }));
-      return this.counted(owner, source);
+      return this.counted(owner, source, model);
     }
     const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
     // The day and agent the dashboard's reading is for (recordBuilderSpend keeps it only while they are these).
@@ -968,16 +979,38 @@ export class Builder {
       void previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined);
     }
     if (exhausted(user, BUILDER_BUCKET)) return this.overBudget(owner, dailyUsd);
-    return this.counted(owner, source);
+    return this.counted(owner, source, model);
   }
 
-  /** A message let through: it counts towards the rate. */
-  private async counted(owner: string, source: BuilderSource): Promise<null> {
+  /**
+   * The model the owner's next message runs on: `first.model` while they have sent camel-builder fewer than
+   * `first.messages` (every message admit let through, ever: builder_daily), else undefined (the agent's own). Asked
+   * before admit counts the message. A count that can't be read is the agent's model. Logged (builder_turn_model), with
+   * `via`, for comparing first turns' speed by model.
+   */
+  async turnModel(owner: string, via: BuilderSource): Promise<string | undefined> {
+    const first = this.config.first;
+    if (!first) return undefined;
+    let sent: number;
+    try {
+      const { rows: [row] } = await this.config.db.query("select coalesce(sum(messages), 0)::int as n from builder_daily where owner = $1", [owner]);
+      sent = row.n;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_turn_model_failed", owner, error: clipError(error, 200) }));
+      return undefined;
+    }
+    const model = sent < first.messages ? first.model : undefined;
+    console.log(JSON.stringify({ type: "builder_turn_model", owner, via, sent, model: model ?? this.config.model ?? null, first: !!model }));
+    return model;
+  }
+
+  /** A message let through: it counts towards the rate. `model`: the turn's own (turnModel), on its builder_send. */
+  private async counted(owner: string, source: BuilderSource, model?: string): Promise<null> {
     const { db } = this.config;
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
     // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends; and by UTC day and source for good
     // (builder_daily, src/ops/activity.ts). Neither is waited for.
-    void opsEvent(db, "builder_send", owner);
+    void opsEvent(db, "builder_send", owner, model ? { model } : null);
     void recordBuilderMessage(db, owner, source);
     this.pruneSends();
     return null;

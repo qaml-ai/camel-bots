@@ -176,8 +176,11 @@ variable "app_env" {
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
     BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash"
     BUILDER_THINKING   = "high"
-    VOICE              = "on"
-    SMOKE_BOT          = "b994232c8b6635fdf"
+    # Each person's first 10 camel-builder messages: OpenRouter's throughput-first routing of DeepSeek V4.1 Flash 1017.
+    BUILDER_FIRST_MODEL    = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
+    BUILDER_FIRST_MESSAGES = "10"
+    VOICE                  = "on"
+    SMOKE_BOT              = "b994232c8b6635fdf"
   }
 }
 

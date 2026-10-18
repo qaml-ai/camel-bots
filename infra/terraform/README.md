@@ -222,6 +222,13 @@ unset op
   `high` and `max`). Unset, no level is sent and the model's own default
   applies. Either changes like `BOT_MODEL` (a PR, an apply, a roll): then the first node up makes a new
   revision of the builder's definition, which camelRun applies to everyone's live builder at once.
+- **camel-builder's model for someone's first messages**: `BUILDER_FIRST_MODEL` (set in `var.app_env`'s default:
+  `openrouter/deepseek/deepseek-v4.1-flash-1017:nitro`), a camelRun model id of `BUILDER_MODEL`'s provider, for each
+  person's first `BUILDER_FIRST_MESSAGES` (default `10`) messages to camel-builder, from the web, Discord DMs and the
+  ChatGPT app together (`builder_daily`). Each such turn runs on it as a prompt's own model, on the same agent and history
+  (the definition keeps `BUILDER_MODEL`), so nothing is applied to live builders: the next message after the
+  roll uses the new value. Unset (or `BUILDER_FIRST_MESSAGES` `0`): every turn on `BUILDER_MODEL`. Logged per message
+  as `builder_turn_model`; camelRun's `turn_metrics` are by the model each turn ran on.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.

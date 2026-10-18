@@ -25,7 +25,7 @@ import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, modelRefused, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
@@ -418,7 +418,9 @@ export class BuilderDm {
     const text = masked.text;
     await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
-    const refused = await builder.admit(author.id, agent, "dm");
+    // A person's first messages go to a faster model (Builder.turnModel), on the same agent.
+    let model = await builder.turnModel(author.id, "dm");
+    const refused = await builder.admit(author.id, agent, "dm", model);
     if (refused) return void await this.say(channel, refused);
     if (masked.hidden.length) {
       console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
@@ -463,15 +465,21 @@ export class BuilderDm {
     const prompt = (to: string) => this.options.camelRun.prompt(to, {
       text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
       requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
-      ...(sending.length ? { files: sending } : {}),
+      ...(sending.length ? { files: sending } : {}), ...(model ? { model } : {}),
     });
     try {
       try { await prompt(agent); }
       catch (error) {
         const status = (error as { status?: number }).status;
+        // camelRun refused the turn's own model (unknown there, say): it goes on the agent's.
+        if (status === 400 && model && modelRefused(error)) {
+          console.error(JSON.stringify({ type: "builder_turn_model_refused", owner: author.id, via: "dm", model, error: (error as Error).message }));
+          model = undefined;
+          await prompt(agent);
+        }
         // Files camelRun couldn't fetch (a link Discord no longer serves, one too big): the words go without them, and
         // the person hears so. Files alone have nothing left to send.
-        if ((status === 400 || status === 413) && sending.length && said) {
+        else if ((status === 400 || status === 413) && sending.length && said) {
           console.error(JSON.stringify({ type: "builder_dm_files_failed", owner: author.id, status, error: (error as Error).message }));
           sending = [];
           await this.say(channel, `-# ${files.length === 1 ? "Your file" : "Your files"} couldn't be passed on to camel-builder, only your words. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`);

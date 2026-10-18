@@ -98,6 +98,8 @@ export interface NodeConfig {
     url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
     /** Says what pictures show for a camel-builder model that can't see them (BUILDER_VISION_MODEL; Builder's default otherwise). */
     builderVisionModel?: string;
+    /** Each person's first camel-builder messages on a faster model (BUILDER_FIRST_MODEL, BUILDER_FIRST_MESSAGES): BuilderConfig.first. */
+    builderFirst?: { model: string; messages: number };
     /** How hard camel-builder's model thinks (BUILDER_THINKING); the model's own default without it. */
     builderThinking?: BuilderThinking;
     /** What camel-builder and its workers are told (BUILDER_PROMPT): `full` by default. */
@@ -502,6 +504,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+      ...(config.camelRun.builderFirst ? { first: config.camelRun.builderFirst } : {}),
       ...(config.camelRun.builderVisionModel ? { visionModel: config.camelRun.builderVisionModel } : {}),
       outbound,
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),

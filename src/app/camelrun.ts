@@ -149,6 +149,8 @@ export class CamelRun {
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
     /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
     history?: "none";
+    /** This turn's model instead of the agent's (one of its provider), on the same history: kept for the whole turn. */
+    model?: string;
     /**
      * Speak the reply in a voice session (src/app/voice.ts) sentence by sentence as the agent writes it. Checked before
      * the run: 404 (no such session), 409 VOICE_SPEAK_DISABLED or VOICE_SESSION_ENDED.

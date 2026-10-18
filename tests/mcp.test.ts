@@ -45,7 +45,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   node = await createNode({
     node: "mcp-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    // The person's first message on a faster model (BUILDER_FIRST_MODEL), then the agent's.
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderFirst: { model: "openrouter/test/fast:nitro", messages: 1 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", mcpTurnWaitMs: 2500 },
   });
   const base = node.url;
@@ -190,13 +191,18 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const bot = created.structuredContent.bot;
   assert.deepEqual([bot.name, bot.emoji, bot.status, created.structuredContent.builder.status, created.structuredContent.builder.reply], ["dice-roller", "🎲", "draft", "done", "Built @dice-roller: try /dice-roller roll 2d6."]);
   const firstPrompt = camelRun.agent(agentKey)!.prompts[0];
-  assert.deepEqual([firstPrompt.from?.id, firstPrompt.metadata], [REVIEWER.user, { via: "app" }]);
+  assert.deepEqual([firstPrompt.from?.id, firstPrompt.metadata, firstPrompt.model], [REVIEWER.user, { via: "app" }, "openrouter/test/fast:nitro"]);
+  // Counted (builder_daily, not waited for) before the next message is read.
+  for (let at = Date.now(); !(await db.query("select 1 from builder_daily where owner = $1", [REVIEWER.user])).rowCount; await new Promise(resolve => setTimeout(resolve, 20))) {
+    if (Date.now() - at > 5000) throw new Error("the first message was never counted");
+  }
 
   // A turn longer than the tool waits: working, then get_builder_reply.
   const working = await call("message_builder", { bot: "dice-roller", message: "Add a /flip command too" });
   assert.equal(working.structuredContent.builder.status, "working");
   const requestId = working.structuredContent.builder.requestId;
   assert.match(camelRun.agent(agentKey)!.prompts.at(-1)!.text, /^@dice-roller Add a \/flip command too$/);
+  assert.equal(camelRun.agent(agentKey)!.prompts.at(-1)!.model, undefined, "past the first, the agent's own model");
   camelRun.end(camelRun.agent(agentKey)!.id, requestId, { reply: "Added /dice-roller flip." });
   assert.deepEqual((await call("get_builder_reply", { requestId })).structuredContent.builder, { requestId, status: "done", reply: "Added /dice-roller flip." });
 

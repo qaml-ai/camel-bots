@@ -6,7 +6,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, modelRefused, type Builder } from "./builder.ts";
 import { creditRefused } from "../app/credits.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
@@ -198,7 +198,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     // A bot token never goes to the model (it keeps what it's sent).
     if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE);
     let agent = await builder.ensureAgent(owner.id);
-    const refused = await builder.admit(owner.id, agent, "mcp");
+    // A person's first messages go to a faster model (Builder.turnModel), on the same agent.
+    let model = await builder.turnModel(owner.id, "mcp");
+    const refused = await builder.admit(owner.id, agent, "mcp", model);
     if (refused) throw new ToolError(refused);
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
@@ -210,15 +212,23 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     if (answering) return { agent, requestId: answering, team: [] as TeamMessage[], secrets };
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
     const lead = await builder.lead(owner.id, text);
-    const prompt = (to: string) => camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
+    const prompt = (to: string) => camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" }, ...(model ? { model } : {}) });
     try {
       try { await prompt(agent); }
       catch (error) {
-        if ((error as { status?: number }).status !== 404) throw error;
-        // camelRun no longer has the agent (deleted, say): made again, and sent once more.
-        await builder.forgetAgent(owner.id, agent);
-        agent = await builder.ensureAgent(owner.id);
-        await prompt(agent);
+        const status = (error as { status?: number }).status;
+        // camelRun refused the turn's own model (unknown there, say): it goes on the agent's.
+        if (status === 400 && model && modelRefused(error)) {
+          console.error(JSON.stringify({ type: "builder_turn_model_refused", owner: owner.id, via: "mcp", model, error: (error as Error).message }));
+          model = undefined;
+          await prompt(agent);
+        } else {
+          if (status !== 404) throw error;
+          // camelRun no longer has the agent (deleted, say): made again, and sent once more.
+          await builder.forgetAgent(owner.id, agent);
+          agent = await builder.ensureAgent(owner.id);
+          await prompt(agent);
+        }
       }
     } catch (error) {
       // Not given to camel-builder after all: they go with the next message.

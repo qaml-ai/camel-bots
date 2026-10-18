@@ -28,11 +28,15 @@ const USERS = {
   gu: { id: "300000000000000007", username: "gu", global_name: "Gu", avatar: null },
   hy: { id: "300000000000000008", username: "hy", global_name: "Hy", avatar: null },
   iz: { id: "300000000000000009", username: "iz", global_name: "Iz", avatar: null },
+  jo: { id: "300000000000000010", username: "jo", global_name: "Jo", avatar: null },
+  ki: { id: "300000000000000011", username: "ki", global_name: "Ki", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009" };
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009", jo: "700000000000000010", ki: "700000000000000011" };
 const publicUrl = "https://bots.example";
+/** Each person's first message's model here (BUILDER_FIRST_MODEL, for one message). */
+const FIRST_MODEL = "openrouter/test/fast:nitro";
 
 const rest = await new FakeRest().start();
 const gateway = await new FakeGateway().start();
@@ -73,7 +77,7 @@ const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => 
   const node = await createNode({
     node: name, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
-    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 }, builderFirst: { model: FIRST_MODEL, messages: 1 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     turnsTickMs: 100, builderDmGather: gather,
   });
@@ -203,6 +207,35 @@ test("a turn the model provider refused says plainly that camel-builder can't he
   assert.ok(shown.some(content => content === "-# camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words."), JSON.stringify(shown));
   assert.ok(!shown.some(content => content.includes("violative") || content.includes("went wrong")));
   assert.equal(agentOf("fy")!.prompts.filter(entry => entry.text === "write me something nasty").length, 1);
+});
+
+test("a person's first DM goes to camel-builder on BUILDER_FIRST_MODEL, and their next on the agent's own model", async () => {
+  dm("jo", "make me a coin flip bot");
+  const first = await prompted("jo", "make me a coin flip bot");
+  assert.equal(first.model, FIRST_MODEL);
+  camelRun.end(agentOf("jo")!.id, first.requestId, { reply: "Made @coin." });
+  await eventually(async () => (await turnOf(first.requestId))?.state === "ended", 8000);
+  // Counted (builder_daily, not waited for) before the next one is read.
+  await eventually(async () => (await db.query("select 1 from builder_daily where owner = $1", [USERS.jo.id])).rowCount === 1);
+  const sends = await db.query("select detail from ops_events where kind = 'builder_send' and subject = $1", [USERS.jo.id]);
+  assert.deepEqual(sends.rows.map(row => row.detail), [{ model: FIRST_MODEL }], "the dashboard's builder_send says which");
+  dm("jo", "now add heads or tails art");
+  const next = await prompted("jo", "now add heads or tails art");
+  assert.equal(next.model, undefined);
+  camelRun.end(agentOf("jo")!.id, next.requestId, { reply: "Done." });
+  await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
+});
+
+test("a person's first message from the web chat goes on BUILDER_FIRST_MODEL too", async () => {
+  const ki = await signIn("ki");
+  const sent = await call(ki, "POST", CHAT_PATH, { action: "send", text: "a trivia bot please", clientId: `client-${randomBytes(6).toString("hex")}` });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const prompt = await prompted("ki", "a trivia bot please");
+  // The chat handler sends onSend's model with an @camelai/run that takes it (after 0.21.0); the dashboard's
+  // builder_send says which either way.
+  assert.ok(prompt.model === undefined || prompt.model === FIRST_MODEL, prompt.model);
+  const sends = await db.query("select detail from ops_events where kind = 'builder_send' and subject = $1", [USERS.ki.id]);
+  assert.deepEqual(sends.rows.map(row => row.detail), [{ model: FIRST_MODEL }]);
 });
 
 test("a DM from someone who never signed in: they become a user, and their camel-builder answers in the DM, streamed", async () => {
