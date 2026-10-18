@@ -99,6 +99,12 @@ test("files go up as multipart: files[n] and their attachments in payload_json; 
   await bad([{ name: "a.png", data: png }, { name: "a.png", data: png }], /used twice/);
   await bad([{ name: "../a.png", data: png }], /files\[0\]\.name must be/);
   await bad([{ name: "run.exe", data: png }], /a \.exe file; files are png/);
+  for (const name of ["setup.bat", "a.zip", "page.html", "x.js"]) await bad([{ name, data: png }], /file; files are png/);
+  // Text and data files people paste into a game or config (#291): by extension, or with their own type.
+  assert.deepEqual(checkFiles([
+    { name: "Sword.rbxmx", data: png }, { name: "Sword2.rbxmx", data: png, contentType: "application/xml" }, { name: "init.lua", data: png },
+    { name: "config.yml", data: png }, { name: "clip.webm", data: png },
+  ]).map(file => file.contentType), ["application/x-roblox-rbxmx", "application/xml", "text/x-lua", "application/yaml", "video/webm"]);
   await bad([{ name: "a.png", data: png, contentType: "text/html" }], /is text\/html/);
   await bad([{ name: "a.png", data: new Uint8Array() }], /is empty/);
   await bad([{ name: "a.png", data: new Uint8Array(20 * 1024 * 1024 + 1) }], /the limit is 20 MiB a file/);

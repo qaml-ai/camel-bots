@@ -387,9 +387,10 @@ declare module "camel-bots" {
      */
     ephemeral?: boolean;
     /**
-     * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
-     * or mp4, by the name's extension. An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace
-     * the message's files.
+     * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, log, md, csv, tsv, json, xml, yaml,
+     * yml, toml, pdf, lua, luau, rbxmx, rbxlx, mp3, ogg, wav, m4a, flac, mp4 or webm, by the name's extension (no
+     * programs, archives or HTML). An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace the
+     * message's files.
      */
     files?: BotFile[];
   }
