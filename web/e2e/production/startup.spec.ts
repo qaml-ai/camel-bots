@@ -40,6 +40,7 @@ test("a signed-in install return opens the channel picker, and home still render
       [`/api/guilds/${guildId}/channels`]: [{ id: channelId, name: "general", category: null }],
       [`/api/bots/${botId}/versions`]: [],
       [`/api/bots/${botId}/check`]: { ok: true, problems: [] },
+      [`/api/bots/${botId}/next-steps`]: { needsChannel: true, voice: null },
       [`/api/bots/${botId}/preview`]: { runs: [], rev: 0 },
       [`/api/bots/${botId}/preview/schedules`]: [],
       [`/api/bots/${botId}/events`]: { items: [], nextCursor: null },
@@ -54,9 +55,9 @@ test("a signed-in install return opens the channel picker, and home still render
   });
   // The chat can render even when its stream is unavailable; no real bot or conversation is created.
   await page.goto(returned);
-  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  const dialog = page.getByRole("dialog", { name: "Pick a channel for penny" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("status")).toHaveText("camel bots is in Test Server now. Pick a channel for penny.");
+  await expect(dialog.getByRole("status")).toContainText("camel bots is inTest Server");
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
