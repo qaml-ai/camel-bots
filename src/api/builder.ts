@@ -2356,7 +2356,7 @@ export class Builder {
         },
       }),
       list_channels: tool({
-        description: "For a bot under the person's own Discord app: the servers that app is in (with `invite`, the link that adds the app to another server), and with `guild`, that server's text channels, each with whether the bot is in it. Then add_channel.",
+        description: "For a bot under the person's own Discord app: the servers that app is in (with `invite`, the link that adds the app to another server), and with `guild`, that server's text channels, then its voice channels (`voice: true`: in one, the bot is in its text chat), each with whether the bot is in it. Then add_channel.",
         input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id (from this tool without it)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2369,7 +2369,7 @@ export class Builder {
           const all = here.some(binding => binding.allChannels);
           const bound = new Set(here.map(binding => binding.channelId));
           let channels: Awaited<ReturnType<Bots["channels"]>>;
-          try { channels = await this.config.bots.channels(args.guild, found.id); }
+          try { channels = await this.config.bots.channels(args.guild, found.id, { voice: true }); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, permissions)} with the person to add it, then call this again`);
             throw error;
@@ -2381,7 +2381,7 @@ export class Builder {
         },
       }),
       add_channel: tool({
-        description: "Put a bot under the person's own Discord app in channels they named (list_channels gives the ids), all of one server in one call (`channels`): it then reads every message there and its commands work there. Call it only for channels the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. Every channel of a server: add_all_channels. A bot on the camel app is added with request_install instead.",
+        description: "Put a bot under the person's own Discord app in channels they named (list_channels gives the ids), all of one server in one call (`channels`): it then reads every message there and its commands work there. A voice channel's is its text chat (sends and scheduled posts go there). Call it only for channels the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. Every channel of a server: add_all_channels. A bot on the camel app is added with request_install instead.",
         input: schema.Object({
           bot, guild: schema.String({ description: "The server's id" }),
           channels: schema.Optional(schema.Array(schema.String(), { description: "The channels' ids, all of that server's to add at once" })),
@@ -2395,7 +2395,7 @@ export class Builder {
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
           if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
           let after: Awaited<ReturnType<Bots["bind"]>>;
-          try { after = await this.config.bots.bind(found.id, args.guild, channels); }
+          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true }); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;

@@ -1612,13 +1612,13 @@ export class Bots {
    * Changes to one bot's channels go one at a time on a node, each adding to what the last left; calls at once
    * (camel-builder adds channels in parallel) share one listing, which Discord limits per server.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean } = {}) {
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
     // Every channel, too, is checked against the listing: it fails as a channel would where the app isn't.
     const listing = await this.guildChannels(guild, bot);
-    const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing)));
+    const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing, options)));
     const previous = this.binding.get(bot) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
@@ -1719,8 +1719,10 @@ export class Bots {
    * shared one. Private channels it can't view are left out (`guildChannels`): picking one would add the bot where it
    * hears nothing.
    */
-  async channels(guild: string, bot?: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
-    return (await this.guildChannels(guild, bot)).channels;
+  async channels(guild: string, bot?: string, options: { voice?: boolean } = {}): Promise<Array<{ id: string; name: string; category: string | null; voice?: true }>> {
+    const listing = await this.guildChannels(guild, bot);
+    // `voice`: its voice and stage channels too, after the text ones, whose text chat the bot can be in.
+    return options.voice ? [...listing.channels, ...listing.voice.map(channel => ({ ...channel, voice: true as const }))] : listing.channels;
   }
 
   /**
@@ -1759,15 +1761,15 @@ export class Bots {
     }
     const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
     const text = channels.filter(channel => channel.type === 0 || channel.type === 5);
-    const hidden = await unviewable(guild, rest, client?.botUserId, text);
-    // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
+    // Voice and stage channels have a text chat too: camel-builder's list_channels and add_channel offer them (#304).
+    const voice = channels.filter(channel => channel.type === 2 || channel.type === 13);
+    const hidden = await unviewable(guild, rest, client?.botUserId, [...text, ...voice]);
+    // Under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
-    return {
-      channels: text.filter(channel => !hidden.has(channel.id))
-        .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
-        .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null })),
-      hidden, rest, app: app ?? null,
-    };
+    const listed = (list: RawGuildChannel[]) => list.filter(channel => !hidden.has(channel.id))
+      .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
+      .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null }));
+    return { channels: listed(text), voice: listed(voice), hidden, rest, app: app ?? null };
   }
 
   /**
@@ -1823,9 +1825,9 @@ export class Bots {
     return { blocked, unheard };
   }
 
-  private async channel(guild: string, channel: string, bot: string, listing?: Awaited<ReturnType<Bots["guildChannels"]>>) {
-    const { channels, hidden, rest, app } = listing ?? await this.guildChannels(guild, bot);
-    const found = channels.find(entry => entry.id === channel);
+  private async channel(guild: string, channel: string, bot: string, listing?: Awaited<ReturnType<Bots["guildChannels"]>>, options: { voice?: boolean } = {}) {
+    const { channels, voice, hidden, rest, app } = listing ?? await this.guildChannels(guild, bot);
+    const found = channels.find(entry => entry.id === channel) ?? (options.voice ? voice.find(entry => entry.id === channel) : undefined);
     if (found) return found;
     if (hidden.has(channel) || await hiddenFrom(rest, channel)) {
       const named = app ? (await this.deps.db.query("select name from discord_apps where application_id = $1", [app])).rows[0]?.name as string | undefined : undefined;
