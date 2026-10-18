@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
+import { SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -301,13 +302,18 @@ test("tools refuse per-bot agents, another agent than the user's, and bots the u
   assert.deepEqual(mountsOf(boAgent).map(([path]) => path), ["/workspace"]);
 });
 
-test("the bot SDK's types are read_sdk_reference's answer, as they are (not in the prompt), to the person's own agent only", async () => {
+test("the bot SDK's types are read_sdk_reference's answer, in parts that fit camelRun's result (not in the prompt), to the person's own agent only", async () => {
   const listed = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna()))).json();
   const reference = listed.result.tools.find((entry: { name: string }) => entry.name === "read_sdk_reference");
   assert.match(reference.description, /"camel-bots" module/);
+  assert.match(reference.description, new RegExp(`in ${SDK_PARTS} parts.*Read every part \\(part: 1 to ${SDK_PARTS}\\)`));
   assert.deepEqual(reference.inputSchema.required ?? [], []);
   const read = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", {}, asAna());
-  assert.deepEqual(read, { content: [{ type: "text", text: BOT_SDK }] });
+  assert.deepEqual(read, { content: [{ type: "text", text: sdkReference(1) }] });
+  const parts: Array<{ content: Array<Record<string, unknown>> }> = [];
+  for (let part = 1; part <= SDK_PARTS; part++) parts.push(await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", { part }, asAna()));
+  assert.deepEqual(parts.map(answer => answer.content[0]!.text), Array.from({ length: SDK_PARTS }, (_, i) => sdkReference(i + 1)));
+  assert.ok(parts.every(answer => String(answer.content[0]!.text).length < 32_000), "each fits camelRun's cut");
   assert.match(BOT_SDK, /declare module "camel-bots"/);
   assert.doesNotMatch(camelRun.definitions.get(definitionKey(publicUrl))!.fields.systemPrompt, /declare module "camel-bots"/);
   // Only a camel-builder's, and only its person's own.

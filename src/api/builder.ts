@@ -6,7 +6,7 @@ import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
-import { BOT_SDK } from "../runtime/typecheck.ts";
+import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
@@ -1991,14 +1991,15 @@ export class Builder {
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
+      // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
-        description: `The bot SDK's types in full: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx), which check typechecks the draft against. Read it before writing a bot's code.`,
-        input: schema.Object({}),
-        // The .d.ts as it is, not a JSON string of it.
+        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx and ctx.voice), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
+        input: schema.Object({ part: schema.Optional(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
+        // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
-        execute: async (_args, context) => {
+        execute: async (args, context) => {
           await this.actor(context.identity);
-          return { content: [{ type: "text", text: BOT_SDK }] };
+          return { content: [{ type: "text", text: sdkReference(args.part ?? 1) }] };
         },
       }),
       // BUILDER_PROMPT lean: the guides its prompt lists instead of holding them (src/api/guides.ts).
