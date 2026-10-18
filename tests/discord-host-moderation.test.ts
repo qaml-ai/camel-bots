@@ -76,6 +76,14 @@ beforeEach(() => {
     }
     if (/^\/guilds\/\d+\/roles$/.test(path)) {
       if (req.method === "GET") return { body: [...roles.values()] };
+      // Positions: Discord refuses one at or above the bot's own role.
+      if (req.method === "PATCH") {
+        for (const { id, position } of req.body as Array<{ id: string; position: number }>) {
+          if (position >= roles.get(BOT_ROLE)!.position) return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
+          roles.get(id)!.position = position;
+        }
+        return { body: [...roles.values()] };
+      }
       const id = fake.nextId();
       roles.set(id, { id, name: req.body.name, position: 1, color: req.body.color });
       return { body: { id } };
@@ -261,6 +269,13 @@ test("roles: given and taken; made once per key; only the bot's own edited and d
   await assert.rejects(h.editRole(STAFF, { name: "mine" }), refused(/takes a role the bot made \(createRole\)/));
   await assert.rejects(h.deleteRole(STAFF), refused(/takes a role the bot made/));
   await assert.rejects(h.editRole(id, {}), refused(/editRole takes name, color/));
+  // Its place among the roles (#302): Discord's own call; one at or above the bot's role is refused.
+  await h.editRole(id, { position: 2 });
+  assert.deepEqual(fake.find("PATCH", `/guilds/${GUILD}/roles`).map((r) => r.body), [[{ id, position: 2 }]]);
+  assert.equal(fake.find("PATCH", `/guilds/${GUILD}/roles/${id}`).length, 1, "a move alone edits nothing else");
+  await assert.rejects(h.editRole(id, { position: 3 }), HostError);
+  await assert.rejects(h.editRole(id, { position: 0 }), refused(/position must be a whole number from 1/));
+  await assert.rejects(h.editRole(id, { position: 1.5 }), refused(/position must be a whole number/));
   // Another bot (same app, same server) can't touch it; a role id is never a channel.
   const rex = host(messageEvent({ bot: "rex1", channel: "200000000000000003" }));
   await assert.rejects(rex.deleteRole(id), refused(/takes a role the bot made/));
@@ -274,7 +289,7 @@ test("roles: given and taken; made once per key; only the bot's own edited and d
   assert.equal(roles.has(id), false);
   assert.equal(await directory.createdChannel("mod1", id), null);
   await assert.rejects(h.deleteRole(id), refused(/takes a role the bot made/));
-  assert.deepEqual(logs.map((l) => l.split(" ").slice(0, 2).join(" ")), ["made role", "gave role", "took role", "gave role", "edited role", "deleted role"]);
+  assert.deepEqual(logs.map((l) => l.split(" ").slice(0, 2).join(" ")), ["made role", "gave role", "took role", "gave role", "edited role", "edited role", "deleted role"]);
 });
 
 test("a role deleted in Discord already is as good as deleted; 50 live roles per server", async () => {

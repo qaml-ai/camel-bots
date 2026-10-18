@@ -1281,9 +1281,14 @@ export class DiscordBotHost implements DiscordHost {
 
   async editRole(role: Snowflake, edit: RoleEdit): Promise<void> {
     const made = await this.#ownRole(role, "editRole");
-    const body = checkRoleEdit(edit);
-    await this.#act({ guild: made.guild, action: "editRole", target: made.channel, reason: null }, `edited role ${made.channel} in server ${made.guild}`,
-      async () => this.#call("Manage Roles", made.guild, async () => this.#rest.patch(`/guilds/${made.guild}/roles/${made.channel}`, { body, reason: await this.#reason() }), undefined, DOES.editRole));
+    const { body, position } = checkRoleEdit(edit);
+    await this.#act({ guild: made.guild, action: "editRole", target: made.channel, reason: null }, `edited role ${made.channel} in server ${made.guild}${position !== undefined ? ` (position ${position})` : ""}`,
+      async () => this.#call("Manage Roles", made.guild, async () => {
+        const reason = await this.#reason();
+        if (Object.keys(body).length) await this.#rest.patch(`/guilds/${made.guild}/roles/${made.channel}`, { body, reason });
+        // Its place among the server's roles: Discord's own call, which moves the others to make room.
+        if (position !== undefined) await this.#rest.patch(`/guilds/${made.guild}/roles`, { body: [{ id: made.channel, position }], reason });
+      }, undefined, DOES.editRole));
   }
 
   async deleteRole(role: Snowflake): Promise<void> {

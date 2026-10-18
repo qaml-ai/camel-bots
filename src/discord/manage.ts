@@ -482,10 +482,20 @@ export function checkRoleOptions(value: RoleOptions | unknown): { guild?: Snowfl
   return { ...(guild ? { guild } : {}), name: body.name!, body };
 }
 
-export function checkRoleEdit(value: RoleEdit | unknown): RoleBody {
-  const body = roleFields(record(value, "edit"), false);
-  if (!Object.keys(body).length) throw new HostError("editRole takes name, color, hoist, mentionable or permissions");
-  return body;
+/**
+ * An edit's fields as Discord takes them, and its `position` (higher is above; 1 is just over @everyone), which is a call
+ * of its own (PATCH /guilds/{guild}/roles). Discord refuses a position at or above the bot's own highest role.
+ */
+export function checkRoleEdit(value: RoleEdit | unknown): { body: RoleBody; position?: number } {
+  const given = record(value, "edit");
+  const body = roleFields(given, false);
+  let position: number | undefined;
+  if (given.position !== undefined && given.position !== null) {
+    if (typeof given.position !== "number" || !Number.isInteger(given.position) || given.position < 1 || given.position > 250) throw new HostError("position must be a whole number from 1 (just above @everyone) up; higher is above");
+    position = given.position;
+  }
+  if (!Object.keys(body).length && position === undefined) throw new HostError("editRole takes name, color, hoist, mentionable, permissions or position");
+  return { body, ...(position !== undefined ? { position } : {}) };
 }
 
 /** A role from Discord's REST API as `listRoles` gives it. */
