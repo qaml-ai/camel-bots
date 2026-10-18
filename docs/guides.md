@@ -129,8 +129,8 @@ voice character, a game host, an announcer. It plays no music or sound files.
 - `ctx.voice.say(text, { style?, interrupt? })` speaks without writing: something unasked (a round starting, a
   timer), or cutting itself off (`interrupt: true`); `ctx.voice.stop()` stops it.
 - Previews: kind `speech` with `content` (what was said; `as`: who); `addressed` is worked out as live (no
-  follow-ups). Nothing joins voice from the test channel, and `say` shows the words it would speak. Try both a line
-  that names the bot and one that doesn't.
+  follow-ups). Nothing joins voice from the test channel, and `say` shows the words it would speak. `preview_call`
+  plays a whole call (lines by you, alex, sam; follow-ups as live) and returns its timeline: use it before saving.
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
   up, or someone disconnecting it; the bot's logs and the voice chat say which. Hearing costs about $0.0045 a minute of speech (silence is
   free); talking about $0.015 a minute spoken, from the same budget.

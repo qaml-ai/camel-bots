@@ -229,6 +229,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "check": return "🔍 checking the code";
     case "save": return "💾 saving";
     case "preview": return "▶️ trying it out";
+    case "preview_call": return "🎙 trying a voice call";
     case "preview_transcript": return "📋 reading the test channel";
     case "preview_data": return "🗃 looking at its test data";
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");

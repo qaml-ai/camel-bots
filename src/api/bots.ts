@@ -31,7 +31,8 @@ import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discor
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
-import { addressNames, names } from "../app/voice-options.ts";
+import { namedBy, VOICE_OPTION_LIMITS } from "../app/voice-options.ts";
+import { spokenText } from "../app/spoken.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -47,6 +48,39 @@ export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
+
+/** A line of a simulated voice call (previewCall): who says it (the person by default), what, and after how many seconds of quiet. */
+export interface PreviewCallLine { as?: keyof typeof PREVIEW_PEOPLE; says: string; after?: number }
+/** A simulated call's line, as it went. */
+export interface PreviewCallStep {
+  /** Seconds into the call when they started. */
+  at: number;
+  who: string; says: string;
+  /** Meant for the bot, and why (its name, a wake word, a follow-up), or why not. */
+  addressed: boolean; decision?: string;
+  /** False when live it would not reach the bot's code (speechEvents "addressed"). */
+  delivered: boolean;
+  run: number; ok: boolean; error?: string;
+  /** What the bot said aloud, and wrote in the voice channel's chat. */
+  spoken: string[]; written: string[];
+  stillAnswering?: boolean;
+  /** How long after they stopped it would start talking live, roughly (ms): see previewCall. */
+  estimate?: { pipelineMs: number; handlerMs: number; firstAudioMs?: number; agent?: boolean };
+}
+export interface PreviewCall { timeline: PreviewCallStep[]; summary: string }
+
+export const CALL_LIMITS = Object.freeze({
+  lines: 10,
+  /** How long a line's agent turn is waited for. */
+  agentWaitMs: 20_000,
+  /**
+   * Live, from the speaker stopping to the bot's code running: the 800 ms pause that ends it, a client's 200 ms of
+   * trailing audio, transcription (~500 ms) and delivery (~150 ms), as camelRun's voice eval measures (tests/voice-eval).
+   */
+  heardMs: 1_650,
+  /** Speech made to its first audio. */
+  speechStartMs: 450,
+});
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
@@ -993,7 +1027,68 @@ export class Bots {
    * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
-  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
+  /**
+   * A simulated voice call: people (the owner, Alex, Sam) each say a line in voice channel Lounge, in order, and each
+   * is a `speech` preview of its own (in the test channel). Follow-ups are kept as live: someone the bot just answered
+   * aloud is addressed without its name for its followUpSeconds, on the call's own clock (each line after `after`
+   * seconds of quiet, taking as long as its words, and after the bot has said its answer). An agent turn a line started
+   * is waited for (up to CALL_LIMITS.agentWaitMs), as its answer is what the bot says. Answers the call's timeline: per
+   * line who spoke, what camel made of it (addressed and why), what the bot said aloud and wrote, and an estimate of how
+   * long after the speaker stopped the bot would start talking live.
+   */
+  async previewCall(user: { id: string; name: string }, bot: string, lines: PreviewCallLine[], options: { draft?: Draft; actor?: PreviewActor; clientId?: string } = {}): Promise<PreviewCall> {
+    if (!Array.isArray(lines) || !lines.length || lines.length > CALL_LIMITS.lines) throw badRequest(`lines: 1 to ${CALL_LIMITS.lines} things people say`);
+    for (const line of lines) {
+      if (typeof line?.says !== "string" || !line.says.trim() || line.says.length > 500) throw badRequest("each line's says: what they say, 500 characters at most");
+      if (line.as !== undefined && !Object.hasOwn(PREVIEW_PEOPLE, line.as)) throw badRequest("as: alex or sam (the person when left out)");
+      if (line.after !== undefined && (typeof line.after !== "number" || !(line.after >= 0 && line.after <= 600))) throw badRequest("after: seconds of quiet before the line, 0 to 600");
+    }
+    const { draft } = options;
+    const bundled = draft?.problems.length ? null : await this.bundle(bot, draft && codeOf(draft.files));
+    const manifest = bundled?.ok ? bundled.manifest : null;
+    const followUpSeconds = manifest?.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default;
+    const speaks = manifest?.speak === true && manifest.voiceReplies !== "text";
+    const timeline: PreviewCallStep[] = [];
+    let clock = 0, follow: { who: string; until: number } | null = null;
+    for (const line of lines) {
+      clock += line.after ?? 1;
+      const who = line.as ?? "you";
+      const at = Math.round(clock * 10) / 10;
+      const followUp = !!follow && follow.who === who && clock <= follow.until;
+      const run = await this.preview(user, bot, { kind: "speech", content: line.says, ...(line.as ? { as: line.as } : {}) }, { ...options, followUp });
+      clock += Math.max(1, line.says.trim().split(/\s+/).length / 2.5);
+      const actions = run.actions ?? [];
+      const turns = actions.filter((action): action is Extract<PreviewAction, { type: "agent" }> => action.type === "agent");
+      const answers = await Promise.all(turns.map(turn => this.runs.agentAnswer(bot, turn.turn, CALL_LIMITS.agentWaitMs)));
+      // What the bot said aloud: its `say`s and spoken replies (the test channel's notes), and its agents' answers.
+      const said = actions.flatMap(action => action.type === "discord" && action.note.startsWith("🔊") ? [/“([\s\S]*)”/.exec(action.note)?.[1] ?? ""] : []).filter(Boolean);
+      const agentSaid = speaks ? answers.flatMap(answer => answer?.text ? [spokenText(answer.text)] : []).filter(Boolean) : [];
+      const spoken = [...said, ...agentSaid];
+      const written = actions.flatMap(action => (action.type === "reply" || action.type === "send") && action.message.content ? [action.message.content] : []);
+      const decision = run.outcome?.logs.find(entry => entry.message.startsWith("camel: heard as"))?.message.slice("camel: ".length);
+      const delivered = run.outcome?.reason !== "not_delivered";
+      const handlerMs = run.outcome?.wallMs ?? 0;
+      timeline.push({
+        at, who: who === "you" ? user.name : PREVIEW_PEOPLE[who as keyof typeof PREVIEW_PEOPLE].name, says: line.says,
+        addressed: decision?.startsWith("heard as addressed") ?? false, ...(decision ? { decision } : {}), delivered, run: run.seq,
+        ok: run.outcome?.ok ?? false, ...(run.outcome?.ok === false && delivered && run.outcome.error ? { error: run.outcome.error } : {}),
+        spoken, written, ...(answers.some(answer => answer && !answer.done) ? { stillAnswering: true } : {}),
+        // Live, the bot would start talking this long after the speaker stopped (the eval's figures: the pause that ends
+        // what they said, transcription, delivery; the handler as it ran here; speech to its first audio). An agent's
+        // answer starts as its first sentence is written, which a preview does not time.
+        ...(spoken.length ? { estimate: turns.length ? { pipelineMs: CALL_LIMITS.heardMs, handlerMs, agent: true } : { pipelineMs: CALL_LIMITS.heardMs, handlerMs, firstAudioMs: CALL_LIMITS.heardMs + handlerMs + CALL_LIMITS.speechStartMs } } : {}),
+      });
+      if (spoken.length) {
+        const seconds = Math.ceil(spoken.join(" ").length / 14);
+        clock += seconds;
+        if (followUpSeconds > 0) follow = { who, until: clock + followUpSeconds };
+      }
+    }
+    const addressed = timeline.filter(step => step.addressed).length, answered = timeline.filter(step => step.spoken.length).length;
+    return { timeline, summary: `${lines.length} lines: ${addressed} addressed to the bot, ${answered} answered aloud${timeline.some(step => step.error) ? `, ${timeline.filter(step => step.error).length} failed` : ""}` };
+  }
+
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule; followUp?: boolean } = {}): Promise<PreviewRun & { requires?: string[] }> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -1021,6 +1116,8 @@ export class Bots {
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;
     let request: PreviewRunRequest;
+    /** What camel made of a speech event (addressed or not, and why): the first line of its logs, as the bot's turn decision. */
+    let decision: string | undefined;
     // A command's `requires`, as Discord names them: what Alex and Sam (no permissions) lack, and the run says (#227).
     let restricted: string[] = [];
     if (input.kind === "message") {
@@ -1134,8 +1231,14 @@ export class Bots {
         if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
         // About two and a half words a second, as people speak.
         const seconds = Math.max(1, Math.round(text.split(/\s+/).length / 2.5 * 10) / 10);
-        // Addressed as live: its name or a wake word (a test channel has no follow-ups: each try stands alone).
-        const addressed = names(text, addressNames(name, bundled.manifest.wakeWords ?? []));
+        // Addressed as live: its name or a wake word, or a follow-up (a simulated call's: previewCall keeps who it answered).
+        const named = namedBy(text, name, bundled.manifest.wakeWords ?? []);
+        const addressed = !!named || options.followUp === true;
+        decision = named ? `heard as addressed: it says “${named}”` : addressed ? "heard as addressed: a follow-up (the bot just answered them aloud)" : "heard as not addressed: it says neither the bot's name nor a wake word";
+        // As live, a bot hearing only what is addressed to it gets nothing else.
+        if (!addressed && bundled.manifest.speechEvents === "addressed") {
+          throw new ApiError(400, "not_delivered", "Live, this wouldn't reach the bot: its manifest's speechEvents is \"addressed\" and this names neither it nor a wake word. The bot didn't run (not an error)");
+        }
         const now = Date.now();
         return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
       };
@@ -1240,12 +1343,15 @@ export class Bots {
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
+      if (decision) result.outcome.logs.unshift({ level: "info", message: `camel: ${decision}`, at: Date.now() });
       const run = await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
       return restricted.length ? { ...run, requires: restricted } : run;
     } catch (error) {
       // Discord refusing someone a command is what the run shows, not an error of the request's.
       // So is a bot's message live routing wouldn't deliver (no hearBots, the chain's depth, the breaker).
-      if (error instanceof ApiError && (error.code === "refused" || error.code === "not_delivered")) return await runs.finish(bot, seq, { ok: false, reason: error.code, error: error.message, wallMs: 0, logs: [] }, []);
+      if (error instanceof ApiError && (error.code === "refused" || error.code === "not_delivered")) {
+        return await runs.finish(bot, seq, { ok: false, reason: error.code, error: error.message, wallMs: 0, logs: decision ? [{ level: "info", message: `camel: ${decision}`, at: Date.now() }] : [] }, []);
+      }
       // What was asked can't run (no such schedule): say so; anything else, that it couldn't run.
       const asked = error instanceof ApiError && error.status < 500;
       await runs.finish(bot, seq, { ok: false, reason: asked ? "request" : "service", error: asked ? error.message : "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])

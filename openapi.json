@@ -1572,6 +1572,54 @@
         }
       }
     },
+    "/api/bots/{id}/preview/call": {
+      "post": {
+        "summary": "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)",
+        "operationId": "postApiBotsBy_idPreviewCall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewCallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewCall"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/preview/data": {
       "get": {
         "summary": "The bot's test data: its tables, their columns and how many rows",
@@ -4452,6 +4500,150 @@
         "required": [
           "runs",
           "rev"
+        ]
+      },
+      "PreviewCallRequest": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "says": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "What they say, as the bot would get it transcribed"
+                },
+                "as": {
+                  "description": "Who says it: Alex or Sam (the person when left out)",
+                  "type": "string",
+                  "enum": [
+                    "alex",
+                    "sam"
+                  ]
+                },
+                "after": {
+                  "description": "Seconds of quiet before it (1 by default)",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 600
+                }
+              },
+              "required": [
+                "says"
+              ]
+            }
+          }
+        },
+        "required": [
+          "lines"
+        ]
+      },
+      "PreviewCall": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "number",
+                  "description": "Seconds into the call when they started"
+                },
+                "who": {
+                  "type": "string"
+                },
+                "says": {
+                  "type": "string"
+                },
+                "addressed": {
+                  "type": "boolean"
+                },
+                "decision": {
+                  "description": "What camel made of it: addressed and why, or why not",
+                  "type": "string"
+                },
+                "delivered": {
+                  "type": "boolean",
+                  "description": "False when live it would not reach the bot's code (speechEvents \"addressed\")"
+                },
+                "run": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Its run in the test channel"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "spoken": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What the bot said aloud"
+                },
+                "written": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What it wrote in the voice channel's chat"
+                },
+                "stillAnswering": {
+                  "type": "boolean"
+                },
+                "estimate": {
+                  "description": "Roughly how long after they stopped the bot would start talking live (ms)",
+                  "type": "object",
+                  "properties": {
+                    "pipelineMs": {
+                      "type": "number"
+                    },
+                    "handlerMs": {
+                      "type": "number"
+                    },
+                    "firstAudioMs": {
+                      "type": "number"
+                    },
+                    "agent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "pipelineMs",
+                    "handlerMs"
+                  ]
+                }
+              },
+              "required": [
+                "at",
+                "who",
+                "says",
+                "addressed",
+                "delivered",
+                "run",
+                "ok",
+                "spoken",
+                "written"
+              ]
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeline",
+          "summary"
         ]
       },
       "Version": {

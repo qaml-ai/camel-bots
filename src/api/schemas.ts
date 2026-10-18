@@ -269,6 +269,27 @@ export const PreviewSchedule = z.object({
   auto: z.boolean().optional().describe("at: it goes off by itself when due (it was set to go off within 15 minutes)"),
 }).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
+export const PreviewCallRequest = z.object({
+  lines: z.array(z.object({
+    says: z.string().min(1).max(500).describe("What they say, as the bot would get it transcribed"),
+    as: z.enum(["alex", "sam"]).optional().describe("Who says it: Alex or Sam (the person when left out)"),
+    after: z.number().min(0).max(600).optional().describe("Seconds of quiet before it (1 by default)"),
+  })).min(1).max(10),
+}).meta({ id: "PreviewCallRequest" });
+export const PreviewCall = z.object({
+  timeline: z.array(z.object({
+    at: z.number().describe("Seconds into the call when they started"),
+    who: z.string(), says: z.string(),
+    addressed: z.boolean(), decision: z.string().optional().describe("What camel made of it: addressed and why, or why not"),
+    delivered: z.boolean().describe("False when live it would not reach the bot's code (speechEvents \"addressed\")"),
+    run: z.number().int().describe("Its run in the test channel"), ok: z.boolean(), error: z.string().optional(),
+    spoken: z.array(z.string()).describe("What the bot said aloud"), written: z.array(z.string()).describe("What it wrote in the voice channel's chat"),
+    stillAnswering: z.boolean().optional(),
+    estimate: z.object({ pipelineMs: z.number(), handlerMs: z.number(), firstAudioMs: z.number().optional(), agent: z.boolean().optional() }).optional()
+      .describe("Roughly how long after they stopped the bot would start talking live (ms)"),
+  })),
+  summary: z.string(),
+}).meta({ id: "PreviewCall" });
 
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({

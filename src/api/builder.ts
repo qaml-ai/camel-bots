@@ -19,7 +19,7 @@ import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, un
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { crowdWarnings, type Bots } from "./bots.ts";
+import { CALL_LIMITS, crowdWarnings, type Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
@@ -2097,6 +2097,24 @@ export class Builder {
             // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
             ...(run.requires && !event.as ? { permissions: `/${event.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
           };
+        },
+      }),
+      preview_call: tool({
+        description: "Try a voice bot (listen) in a simulated call against the open bot's draft: people say lines in voice channel Lounge, in order, each a speech preview in the test channel. Follow-ups work as live (someone the bot just answered aloud is addressed without its name). Returns the timeline: per line who spoke, whether it was addressed and why (decision), whether live would deliver it (speechEvents), what the bot said aloud (spoken) and wrote, errors, and a rough live latency (estimate). Use it before saving a voice bot: a line that names it, one that doesn't, a follow-up, and someone else talking.",
+        input: schema.Object({
+          bot,
+          lines: schema.Array(schema.Object({
+            says: schema.String({ description: "What they say, as the bot would get it transcribed" }),
+            as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Who says it: Alex or Sam (the person when left out)" })),
+            after: schema.Optional(schema.Number({ description: "Seconds of quiet before it (1 by default; after the bot's answer)" })),
+          }), { description: `1 to ${CALL_LIMITS.lines} lines` }),
+        }),
+        timeoutMs: 240_000,
+        execute: async ({ bot: ref, lines }, context) => {
+          const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { rows } = await db.query("select id, name from users where id = $1", [owner]);
+          const call = await bots.previewCall({ id: rows[0].id, name: rows[0].name }, found.id, lines, { draft: await this.drafts.read(found.id), actor: "builder" });
+          return { bot: found, ...call };
         },
       }),
       preview_data: tool({
