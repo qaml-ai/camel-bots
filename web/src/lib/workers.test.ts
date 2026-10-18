@@ -39,7 +39,7 @@ describe("workers in the chat", () => {
       subagent: { agentId: "w1", name: "bot-mochi", messages: [{ role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bot__preview", arguments: { bot: "mochi", kind: "command", command: "roll" } }] } as never] },
     });
     expect(workerAgent(part)).toBe("w1");
-    expect(workerLine(part, null, "🎲 mochi", { plain: true, command: (name) => `/mochi ${name}` })).toMatchObject({ state: "live", text: "Updating 🎲 mochi… Trying /mochi roll" });
+    expect(workerLine(part, null, "🎲 mochi", { command: (name) => `/mochi ${name}` })).toMatchObject({ state: "live", text: "Updating 🎲 mochi… Trying /mochi roll" });
     expect(workerLine(handed("t1", "mochi", "w1"), null, "mochi")).toMatchObject({ state: "live", text: "Updating mochi…" });
     const done = notice("n1", "w1", "completed", { summary: "Added /roll", checks: "passed", saved: true, questions: ["Which dice?"] }, at);
     expect(workerLine(part, done, "🎲 mochi")).toMatchObject({ state: "done", text: "Updated 🎲 mochi · checks passed · saved" });
@@ -50,7 +50,7 @@ describe("workers in the chat", () => {
     // Its own stream, watched: its newest step in this task, never an earlier task's.
     const call = (name: string, args: Record<string, unknown>) => ({ role: "assistant", content: [{ type: "toolCall", id: name, name, arguments: args }] });
     const watched = [call("bot__save", {}), { role: "user", content: "Add /roll" }, call("bot__check", { bot: "mochi" })];
-    expect(workerLine(part, null, "mochi", {}, watched).text).toBe("Updating mochi… Running checks");
+    expect(workerLine(part, null, "mochi", {}, watched).text).toBe("Updating mochi… Testing your bot");
     expect(stepOf([call("bot__save", {}), { role: "user", content: "next task" }])).toBeNull();
     // The sub-agent's end seen live, before the notification is in the history.
     expect(workerLine({ ...part, subagent: { ...part.subagent!, status: "completed" } }, null, "mochi")).toMatchObject({ state: "done", text: "Updated mochi" });

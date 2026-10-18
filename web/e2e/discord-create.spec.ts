@@ -118,7 +118,7 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await expect(asked).toContainText("@mochi Roll dice for our D&D group, with a button to roll again");
   await expect(page.getByRole("region", { name: "mochi's test channel" })).toBeVisible();
   await expect(page.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("button", { name: "Built mochi · checks passed" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Built mochi · checks passed/ })).toBeVisible();
   await expect(rail(page).getByRole("link", { name: /^mochi,/ })).toHaveText("🎲");
   // Made with its look: its emoji as its picture.
   const made = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("camel-bots:mock") ?? "{}"));

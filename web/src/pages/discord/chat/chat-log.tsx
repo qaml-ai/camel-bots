@@ -1,5 +1,5 @@
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
-import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, Square, Users, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
@@ -11,7 +11,7 @@ import { type Block, chatRows, type Row } from "@/lib/chat-rows";
 import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
 import { splitPreviewNews, type TeamNote } from "@/lib/preview-news";
-import { stepLabel, workLine } from "@/lib/steps";
+import { liveLine, rowStepLabel, workLine } from "@/lib/steps";
 import { workerLine } from "@/lib/workers";
 import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -85,19 +85,31 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
   );
 }
 
+/** How long each run of steps this page watched took (by its row's key): from its start to when it stopped being live. */
+const WORK_TIMES = new Map<string, { start: number; ms?: number }>();
+
 /**
- * camel-builder's work, folded into one line ("Updated mochi · checks passed"), live while it works; its steps inside,
- * with what it wrote on its way to them.
+ * camel-builder's work, folded into one line ("Updated mochi · checks passed", "Worked for 12s · 5 steps"), live while
+ * it works ("Testing your bot…"); its steps inside, in plain words, with what it wrote on its way to them. A step that
+ * failed and was followed by more is a snag it got past, not a failure; the line fails only when its last step did.
  */
 function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: readonly Bot[] }) {
   const [open, setOpen] = useState(false);
   const bot = bots.find((candidate) => candidate.name === row.bot);
-  const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
-  const running = [...row.parts].reverse().find((part) => part.state === "running");
-  const live = row.live || !!running;
-  const failed = !live && row.parts.some((part) => part.state === "error");
-  // Live, it says what it's doing now ("Changing its code…"), even between two steps.
-  const summary = live ? `${stepLabel({ ...(running ?? row.parts.at(-1)!), state: "running" }, words)}…` : workLine(row.parts, words);
+  const words = { command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
+  const live = row.live || row.parts.some((part) => part.state === "running" || part.state === "input_streaming");
+  const failed = !live && row.parts.at(-1)?.state === "error";
+  const [ms, setMs] = useState(() => WORK_TIMES.get(row.key)?.ms ?? null);
+  useEffect(() => {
+    const entry = WORK_TIMES.get(row.key);
+    if (live) {
+      if (!entry) WORK_TIMES.set(row.key, { start: row.startedAt ?? Date.now() });
+    } else if (entry && entry.ms === undefined) {
+      entry.ms = Date.now() - entry.start;
+      setMs(entry.ms);
+    }
+  }, [live, row.key, row.startedAt]);
+  const line = live ? { lead: liveLine(row.parts, words), detail: null } : workLine(row.parts, { ...words, ms });
   return (
     <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground hover:bg-white/[0.025] max-md:pr-4 [&+&]:mt-0">
       <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
@@ -107,7 +119,10 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
           <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
           {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
-          <span className="min-w-0">{summary}</span>
+          <span className="min-w-0">
+            <span>{line.lead}</span>
+            {line.detail ? <span className="text-muted-foreground/70"> · {line.detail}</span> : null}
+          </span>
           {live ? null : failed ? <X aria-hidden className="size-3.5 flex-none" /> : <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />}
         </button>
         {open ? (
@@ -120,14 +135,16 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
                 </li>
               )),
               <li key={part.id} className="flex items-center gap-1.5">
-                {part.state === "running" ? (
+                {part.state === "running" || part.state === "input_streaming" ? (
                   <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin text-muted-foreground" />
+                ) : part.state === "error" && (live || index < row.parts.length - 1) ? (
+                  <RotateCw aria-hidden className="size-3.5 flex-none text-muted-foreground" />
                 ) : part.state === "error" ? (
                   <X aria-hidden className="size-3.5 flex-none text-muted-foreground" />
                 ) : (
                   <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />
                 )}
-                {stepLabel(part, words)}
+                {rowStepLabel(row.parts, index, live, words)}
               </li>,
             ])}
           </ul>
@@ -177,7 +194,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
   const bot = bots.find((candidate) => candidate.name === row.bot);
-  const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
+  const words = { command: (name: string) => (bot ? commandText(bot, name) : `/${name}`) };
   const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
   const settled = workerLine(row.part, row.notice, name, words).state !== "live";
   const watched = useWorkerMessages(row.agentId, !settled);

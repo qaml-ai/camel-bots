@@ -79,9 +79,10 @@ export type Row =
   | { kind: "builder"; key: string; at: number; grouped: boolean; blocks: Block[] }
   /**
    * A run of the builder's steps: `bot`, the one they're about (its name); `live` while it's the newest thing still
-   * going; `notes`, what it wrote while working ("Let me check the SDK…"), each before the step at `before`.
+   * going; `notes`, what it wrote while working ("Let me check the SDK…"), each before the step at `before`;
+   * `startedAt`, when it started, when its message says (its turn's first call: the turn's start), else null.
    */
-  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean; notes: Array<{ before: number; text: string }> }
+  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean; notes: Array<{ before: number; text: string }>; startedAt: number | null }
   /**
    * A bot handed to its worker (work_on_bot): `bot`, its name; `agentId`, the worker; `notice`, its notification once it
    * ended (folded in here, not a row of its own).
@@ -209,7 +210,8 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
         const last = rows.at(-1);
         if (last?.kind === "work") work = last;
         else {
-          work = { kind: "work", key: part.id, at, parts: [], bot: null, live: false, notes: [] };
+          const first = message.parts.find((entry) => entry.type === "tool") === part;
+          work = { kind: "work", key: part.id, at, parts: [], bot: null, live: false, notes: [], startedAt: first ? at : null };
           rows.push(work);
         }
       }
