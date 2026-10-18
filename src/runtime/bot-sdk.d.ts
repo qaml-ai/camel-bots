@@ -994,6 +994,11 @@ declare module "camel-bots" {
     group?: string;
     /** Answer privately: only the user who ran it sees the replies. */
     ephemeral?: boolean;
+    /**
+     * Usable in DMs with the bot too (`event.guild` null there), on its own Discord app only: the camel app's commands
+     * work in servers only. Not with `requires`. In a group, the group is in DMs when all of its commands are.
+     */
+    dms?: boolean;
     /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
     requires?: CommandPermission[];
     /** Open this form instead (no options then): its own, or one of `modals` by name; its submit is an interaction with customId the command's name. */

@@ -216,6 +216,9 @@ export function manifestProblems(manifest: BotManifest): string[] {
       }
     }
     if (command?.ephemeral !== undefined && typeof command.ephemeral !== "boolean") problems.push(`${at}: ephemeral must be a boolean`);
+    if (command?.dms !== undefined && typeof command.dms !== "boolean") problems.push(`${at}: dms must be a boolean`);
+    // In a DM there are no permissions to check: a command for some members only stays in servers.
+    if (command?.dms === true && command.requires !== undefined) problems.push(`${at}: a command with requires can't be used in DMs (dms)`);
     if (command?.requires !== undefined) {
       const known = Object.keys(COMMAND_PERMISSION_BITS);
       if (!Array.isArray(command.requires) || !command.requires.length || command.requires.some((name) => !known.includes(name))) {
@@ -353,20 +356,22 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
 
 /**
  * A bring-your-own app's commands: the manifest's commands, top-level (`/roll sides:20`, not `/mochi roll`), and each
- * group one command with its commands under it (`/mod ban`), as global commands used in servers only, like the shared
- * app's guild commands. Throws `ManifestError`.
+ * group one command with its commands under it (`/mod ban`), as global commands used in servers, like the shared app's
+ * guild commands; and in DMs with its bot too, a command with `dms: true` (a group: when all of its are). The shared
+ * app's are guild commands, which Discord never shows in DMs (#292). Throws `ManifestError`.
  */
 export function appCommands(profile: BotProfile, manifest: BotManifest): AppCommandDef[] {
   // The same checks as the shared app's single command, so a bot that moves between them fits both.
   botCommand(profile, manifest);
+  const contexts = (members: ManifestCommand[]) => members.every((command) => command.dms === true) ? [0, 1] : [0];
   return grouped(manifest.commands ?? []).map(([group, members]) => group === null
-    ? { type: 1, name: members[0]!.name, description: members[0]!.description, options: subcommandDef(members[0]!).options!, default_member_permissions: requiredPermissions(members[0]!), contexts: [0], integration_types: [0] }
+    ? { type: 1, name: members[0]!.name, description: members[0]!.description, options: subcommandDef(members[0]!).options!, default_member_permissions: requiredPermissions(members[0]!), contexts: contexts(members), integration_types: [0] }
     // A group is a command of its own, its commands its subcommands (`/mod ban`), hidden as the shared app's is.
-    : { type: 1, name: group, description: groupDescription(group, members), options: members.map(subcommandDef), default_member_permissions: sharedPermissions(members), contexts: [0], integration_types: [0] });
+    : { type: 1, name: group, description: groupDescription(group, members), options: members.map(subcommandDef), default_member_permissions: sharedPermissions(members), contexts: contexts(members), integration_types: [0] });
 }
 
 export interface AppCommandDef extends CommandDef {
-  /** Where it can be used: 0, servers. */
+  /** Where it can be used: 0, servers; 1, DMs with the app's bot. */
   contexts: number[];
   /** How it is installed: 0, to a server. */
   integration_types: number[];
