@@ -133,23 +133,38 @@ export async function pruneBotLogs(db: Db): Promise<void> {
 export const MEMBER_RETENTION_DAYS = 90;
 /** Rows a statement clears: short statements, each its own transaction, so inserts are never held up for long. */
 export const MEMBER_FORGET_BATCH = 5_000;
+/**
+ * How far past the 90 days a run looks: the job runs daily, so a week covers a watcher down for days. Older rows are
+ * not looked at again; after a longer outage, run it once with a bigger `lookbackDays`.
+ */
+export const MEMBER_FORGET_LOOKBACK_DAYS = 7;
 
 /**
- * Clear user_id and user_name on bot events past MEMBER_RETENTION_DAYS, MEMBER_FORGET_BATCH rows at a time until none
- * are left (or `maxBatches`: the rest wait for the next run). Idempotent: a cleared row leaves the partial index
- * (migrations/094) and is never touched again. Returns the rows cleared.
+ * Clear user_id and user_name on bot events that turned MEMBER_RETENTION_DAYS old in the last `lookbackDays`,
+ * MEMBER_FORGET_BATCH rows at a time until none are left (or `maxBatches`: the rest wait for the next run). Each
+ * statement walks bot_events_at (migrations/035) forward from where the last one stopped, so a run reads its window
+ * once and needs no index of its own (building one would hold up event writes). Idempotent: a cleared row matches no
+ * statement again. Returns the rows cleared.
  */
-export async function forgetEventMembers(db: Db, options: { batch?: number; maxBatches?: number } = {}): Promise<number> {
+export async function forgetEventMembers(db: Db, options: { batch?: number; maxBatches?: number; lookbackDays?: number } = {}): Promise<number> {
   const batch = options.batch ?? MEMBER_FORGET_BATCH;
   const maxBatches = options.maxBatches ?? 200;
+  const lookbackDays = options.lookbackDays ?? MEMBER_FORGET_LOOKBACK_DAYS;
+  const { rows: [range] } = await db.query<{ cutoff: Date; from: Date }>(`
+    select now() - interval '${MEMBER_RETENTION_DAYS} days' as cutoff, now() - make_interval(days => ${MEMBER_RETENTION_DAYS} + $1::int) as from`, [lookbackDays]);
+  let from = range.from;
   let cleared = 0;
   for (let round = 0; round < maxBatches; round++) {
-    const { rowCount } = await db.query(`
-      update bot_events set user_id = null, user_name = null where id in (
-        select id from bot_events where (user_id is not null or user_name is not null)
-          and at < now() - interval '${MEMBER_RETENTION_DAYS} days' limit $1)`, [batch]);
-    cleared += rowCount ?? 0;
-    if ((rowCount ?? 0) < batch) break;
+    // Found on bot_events_at, then cleared by primary key: one statement joining the two plans a scan of the table.
+    const { rows } = await db.query<{ id: string; at: Date }>(`
+      select id, at from bot_events where at >= $1 and at < $2 and (user_id is not null or user_name is not null)
+      order by at limit $3`, [from, range.cutoff, batch]);
+    if (rows.length) {
+      const { rowCount } = await db.query("update bot_events set user_id = null, user_name = null where id = any($1::bigint[])", [rows.map(row => row.id)]);
+      cleared += rowCount ?? 0;
+    }
+    if (rows.length < batch) break;
+    from = new Date(Math.max(...rows.map(row => row.at.getTime())));
   }
   return cleared;
 }
