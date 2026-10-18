@@ -475,6 +475,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/preview/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud) */
+        post: operations["postApiBotsBy_idPreviewCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/preview/data": {
         parameters: {
             query?: never;
@@ -1451,6 +1468,49 @@ export interface components {
             runs: components["schemas"]["PreviewRun"][];
             /** @description Ask for runs after this next */
             rev: number;
+        };
+        PreviewCallRequest: {
+            lines: {
+                /** @description What they say, as the bot would get it transcribed */
+                says: string;
+                /**
+                 * @description Who says it: Alex or Sam (the person when left out)
+                 * @enum {string}
+                 */
+                as?: "alex" | "sam";
+                /** @description Seconds of quiet before it (1 by default) */
+                after?: number;
+            }[];
+        };
+        PreviewCall: {
+            timeline: {
+                /** @description Seconds into the call when they started */
+                at: number;
+                who: string;
+                says: string;
+                addressed: boolean;
+                /** @description What camel made of it: addressed and why, or why not */
+                decision?: string;
+                /** @description False when live it would not reach the bot's code (speechEvents "addressed") */
+                delivered: boolean;
+                /** @description Its run in the test channel */
+                run: number;
+                ok: boolean;
+                error?: string;
+                /** @description What the bot said aloud */
+                spoken: string[];
+                /** @description What it wrote in the voice channel's chat */
+                written: string[];
+                stillAnswering?: boolean;
+                /** @description Roughly how long after they stopped the bot would start talking live (ms) */
+                estimate?: {
+                    pipelineMs: number;
+                    handlerMs: number;
+                    firstAudioMs?: number;
+                    agent?: boolean;
+                };
+            }[];
+            summary: string;
         };
         Version: {
             version: number;
@@ -3121,6 +3181,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewFile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPreviewCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewCallRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewCall"];
                 };
             };
             /** @description An error */

@@ -99,6 +99,11 @@ export function names(text: string, addressed: string[]): boolean {
   });
 }
 
+/** Which of the bot's names `text` says (its name, a longer name's first word, a wake word), if any. */
+export function namedBy(text: string, name: string, wakeWords: string[] = []): string | undefined {
+  return addressNames(name, wakeWords).find(candidate => names(text, [candidate]));
+}
+
 /** A call's follow-up: who the bot last answered aloud there, and until when their next words count as addressed. */
 export type FollowUp = { user: Snowflake; until: number };
 
