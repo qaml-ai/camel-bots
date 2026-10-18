@@ -434,7 +434,7 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // In a preview nothing is spoken: the test channel shows the words it would say aloud.
   const { script, manifest } = await bundleBot({ "bot.ts": TALKER }, "bot.ts", { pool: w.v8 });
-  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en" };
+  const event = { kind: "speech" as const, bot: "mochi", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "mochi hi", seconds: 1, language: "en", addressed: true };
   const spokenBefore = spoken().length;
   const previewed = await a.dispatcher.preview({ bot: "mochi", store: "mochi--preview-0", script, manifest, event });
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
@@ -512,6 +512,86 @@ test("a release that turns speak on or listen off: the bot in a call joins again
   await w.eventually(async () => (await w.calls()).length === 0, 20_000);
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   await w.eventually(async () => (await logs()).includes(`camel: left voice channel ${VOICE}: its new version doesn't listen`));
+});
+
+/** A voice character: it answers only what is addressed to it (its wake word, or a follow-up), in its own voice and style. */
+const CHARACTER = `
+export const manifest = {
+  listen: true, speak: true, wakeWords: ["mochi"], speechEvents: "addressed", followUpSeconds: 20,
+  commands: [
+    { name: "join", description: "Listen", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "only", description: "Hear only a role", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "where", description: "Calls" },
+    { name: "leave", description: "Stop listening" },
+  ],
+};
+export default {
+  async command(event, ctx) {
+    try {
+      if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "left" : "not in voice");
+      if (event.name === "where") return ctx.reply(JSON.stringify((await ctx.voice.list()).map(call => [call.guild, call.channel, call.speaks])));
+      const options = event.name === "only" ? { only: ["700000000000000001"], style: "Whisper." }
+        : { voice: "coral", style: "Warm and brief.", bargeIn: false, pauseMs: 1200, language: "es", vocabulary: ["Canberra"], ignore: ["300000000000000077"] };
+      await ctx.voice.join(String(event.options.channel), options);
+      await ctx.reply("listening");
+    } catch (error) { await ctx.reply("no: " + error.message); }
+  },
+  async speech(event, ctx) { await ctx.reply("heard " + event.text + (event.addressed ? " (addressed)" : "")); },
+};`;
+
+test("voice options: a session made as the bot asked, only addressed speech heard, follow-ups without the wake word, only whom it listens to", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  const { rest, camelRun, a, b } = w;
+  await w.release("talky", CHARACTER);
+
+  // The session is made as join asked: its voice, barge-in off, a longer pause, the language, and the words to expect
+  // (the bot's name and wake words too); the member it ignores is never transcribed.
+  assert.equal(await w.join("talky"), "listening");
+  const created = camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!;
+  assert.equal(created.body.voice, "coral");
+  assert.equal(created.body.bargeIn, false);
+  assert.equal(created.body.silenceMs, 1200);
+  assert.equal(created.body.language, "es");
+  assert.equal(created.body.prompt, "talky, mochi, Canberra");
+  assert.deepEqual(created.body.ignoreUserIds, ["300000000000000077"]);
+  assert.equal(await w.command("talky", "where"), JSON.stringify([[GUILD, VOICE, true]]));
+
+  const utterance = (id: string, text: string, speakerId = USER.id) => ({
+    id, type: "voice.utterance", created: 1,
+    data: { session: "vs_1", provider: "discord", guildId: GUILD, channelId: VOICE, botUserId: APP_USER, speakerId, seq: 1, text, language: "es", seconds: 1, startedAt: 1_000, endedAt: 2_000, ended: "silence", costUsd: 0.001, subject: "bot:talky", metadata: { botId: "talky" } },
+  });
+  const spoken = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/speak")).map(call => call.body);
+  const speech = async () => (await a.db.query("select count(*)::int as n from bot_events where bot = 'talky' and kind = 'speech'")).rows[0].n;
+  const spent = async () => Number((await a.db.query("select coalesce(sum(usd), 0) as usd from bot_ai_spend where bot = 'talky'")).rows[0].usd);
+
+  // Chatter not meant for it never reaches its code (speechEvents: "addressed"), but its transcription is still its cost, once.
+  assert.equal((await w.webhook(b, utterance("evt_1", "hola a todos"))).status, 204);
+  assert.equal((await w.webhook(a, utterance("evt_1", "hola a todos"))).status, 204);
+  assert.equal(await speech(), 0);
+  assert.ok(Math.abs(await spent() - 0.001) < 1e-9);
+
+  // Its wake word: heard, addressed, answered aloud in its style.
+  assert.equal((await w.webhook(b, utterance("evt_2", "Mochi, ¿qué hora es?"))).status, 204);
+  await until(() => spoken().length === 1, 20_000);
+  assert.deepEqual(spoken()[0], { text: "heard Mochi, ¿qué hora es? (addressed)", instructions: "Warm and brief." });
+  // The same person goes on without the wake word: a follow-up. Someone else without it is not addressed.
+  assert.equal((await w.webhook(b, utterance("evt_3", "y en Lima?"))).status, 204);
+  await until(() => spoken().length === 2, 20_000);
+  assert.equal(spoken()[1]!.text, "heard y en Lima? (addressed)");
+  assert.equal((await w.webhook(b, utterance("evt_4", "y yo?", "300000000000000055"))).status, 204);
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.equal(spoken().length, 2);
+  assert.equal(await speech(), 2);
+
+  // Joined again with `only`: speech from members outside it is not heard, wake word or not; its style changes at once.
+  assert.equal(await w.command("talky", "only", [{ name: "channel", type: 7, value: VOICE }]), "listening");
+  assert.deepEqual((await a.db.query("select options from voice_calls where bot = 'talky'")).rows[0].options, { only: ["700000000000000001"], style: "Whisper." });
+  assert.equal((await w.webhook(b, utterance("evt_5", "mochi, hola"))).status, 204);
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.equal(await speech(), 2);
+  assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, 1, "no new session");
+  assert.equal(await w.command("talky", "leave"), "left");
+  void rest;
 });
 
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {

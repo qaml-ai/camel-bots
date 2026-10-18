@@ -372,6 +372,12 @@ export interface VoiceSessionInput {
   /** The session talks too (POST …/speak); `voice` its default voice ("alloy" by default). */
   speak?: boolean;
   voice?: string;
+  /** With speak: a person starting to talk stops the bot (camelRun's default: true). */
+  bargeIn?: boolean;
+  /** Silence that ends an utterance (200-5,000 ms; 800 by default), the language spoken, and words to expect. */
+  silenceMs?: number;
+  language?: string;
+  prompt?: string;
 }
 
 /** Its answer, the fields read here. */

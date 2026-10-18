@@ -7,6 +7,7 @@ import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
+import { followUntil, VOICE_OPTION_LIMITS } from "./voice-options.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -599,6 +600,11 @@ export class BotAgents {
     // Something said in voice, answered as the bot's reply (streamed): said aloud too, as its replies are (voiceReplies).
     const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel
       ? await this.voiceSession(bot, event.guild) : null;
+    // Answering them aloud: their next words follow up (as a spoken ctx.reply does), for an answer of a few sentences.
+    const followUpSeconds = manifest.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default;
+    if (speak && event.kind === "speech" && event.user && followUpSeconds > 0) {
+      await db.query("update voice_calls set follow = $3 where bot = $1 and guild = $2", [bot, event.guild, JSON.stringify({ user: event.user.id, until: followUntil(300, followUpSeconds) })]);
+    }
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
       credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, ...(speak ? { speak } : {}), chain: sendDepth(event),

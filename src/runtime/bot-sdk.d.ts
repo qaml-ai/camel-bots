@@ -225,7 +225,38 @@ declare module "camel-bots" {
     text: string;
     seconds: number;
     language: string | null;
+    /**
+     * Meant for the bot: it says the bot's name (or the first word of a longer one) or a manifest `wakeWords` entry, as
+     * a whole word (case and accents aside), or the same person speaks within `followUpSeconds` of the bot answering
+     * them aloud. Answer only what is addressed: a bot that answers every line talks over everyone.
+     */
+    addressed: boolean;
+    /** When they started speaking (ms); `at` is when they stopped. */
+    startedAt?: number;
   }
+
+  /** How the bot is in a call: ctx.voice.join's options. */
+  export interface VoiceJoinOptions {
+    /** The voice it speaks in: alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer or verse (alloy by default). */
+    voice?: string;
+    /** How it speaks, for ctx.reply and ctx.voice.say in this call: tone, pace, accent, character (1,000 characters). */
+    style?: string;
+    /** Someone starting to talk stops what it is saying (true, the default); false talks on (an announcer). */
+    bargeIn?: boolean;
+    /** The pause that ends what someone said, in ms (200-5,000; 800 by default): longer for people who think aloud, shorter for quick answers. */
+    pauseMs?: number;
+    /** The language spoken (en, es, pt-BR…); detected for each thing said by default. */
+    language?: string;
+    /** Names and words to expect (50 at most), so they are heard right; its name and wake words always are. */
+    vocabulary?: string[];
+    /** Only these members (or members with these roles) are heard: other speech never comes as events (it is still transcribed). */
+    only?: Snowflake[];
+    /** These members are never transcribed (50 at most): nothing they say is heard, or billed. */
+    ignore?: Snowflake[];
+  }
+
+  /** A call the bot is in (ctx.voice.list). */
+  export interface VoiceCall { guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }
 
   /** What an audit log entry did; "other" for the rest (`type` is Discord's number). */
   export type AuditAction =
@@ -733,30 +764,46 @@ declare module "camel-bots" {
      *     try { await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined); await ctx.reply("Joined!"); }
      *     catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
      *
+     * `join(channel?, options?)` takes how it is in the call (VoiceJoinOptions: voice, style, bargeIn, pauseMs,
+     * language, vocabulary, only, ignore). `voice`, `bargeIn`, `pauseMs`, `language` and `vocabulary` are set as it
+     * joins: change them by leaving and joining again; `style`, `only` and `ignore` change with a join while it is in.
+     * It is in one call per server (Discord's rule), in as many servers as it likes: `list()` says which.
+     *
      * Talking (`speak: true`): reply as usual. In a `speech` handler `ctx.reply(text)` is said aloud in the call and
      * written in its chat (the manifest's `voiceReplies`: "both" by default, "speak" or "text"), and so is an agent's
      * answer streamed as the reply. What is spoken is the words: markdown, links, code and custom emoji are left out,
      * mentions are said as names, an embed is its title and description, and only its first sentences (about 400
-     * characters) are said; the rest is in the written message. Answer only what is meant for the bot (its name, a
-     * wake word): a bot that answers every line talks over everyone.
+     * characters) are said; the rest is in the written message. Answer only what is `event.addressed` (its name, a
+     * wake word, a follow-up): a bot that answers every line talks over everyone.
      *
      *     async speech(event, ctx) {
-     *       if (!/\bmochi\b/i.test(event.text)) return;
+     *       if (!event.addressed) return;
      *       const { text } = await ctx.ai(`Answer in one or two spoken sentences: ${event.text}`);
      *       await ctx.reply(text);
      *     }
      *
-     * `say(text, { voice?, interrupt?, guild? })` speaks without writing (2,000 characters at most): something unasked
-     * (a timer going off), other words than the written reply, or cutting itself off (`interrupt: true`; otherwise it
-     * waits for what it is saying). It returns as soon as it is queued. `stop(guild?)` stops it, and what it queued.
-     * Talking is billed per second spoken to the AI budget (about $0.015 a minute).
+     * `converse(event, { agent?, key?, always? })`: a voice character in one line. What is addressed goes to the bot's
+     * agent (`agent`: a manifest agent's name, optional with one) as the speaker's words, in one conversation per
+     * server's call (`key`, "voice-<server>" by default); its answer streams into the call's chat and is spoken as it is
+     * written, which starts talking sooner than ctx.ai then ctx.reply. Resolves `{ answered }` (and the agent's `turn`)
+     * once the turn started; `always: true` sends what is not addressed too.
+     *
+     *     speech: (event, ctx) => ctx.voice.converse(event),
+     *
+     * `say(text, { voice?, style?, interrupt?, guild? })` speaks without writing (2,000 characters at most): something
+     * unasked (a timer going off), other words than the written reply, or cutting itself off (`interrupt: true`;
+     * otherwise it waits for what it is saying). `style` says how to say this one (the call's `style` otherwise). It
+     * returns as soon as it is queued. `stop(guild?)` stops it, and what it queued. Talking is billed per second spoken
+     * to the AI budget (about $0.015 a minute).
      */
     voice: {
-      join(channel?: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+      join(channel?: Snowflake, options?: VoiceJoinOptions): Promise<{ channel: Snowflake; guild: Snowflake }>;
       channelOf(user: Snowflake, guild?: Snowflake): Promise<Snowflake | null>;
       leave(guild?: Snowflake): Promise<{ left: boolean }>;
-      say(text: string, options?: { voice?: string; interrupt?: boolean; guild?: Snowflake }): Promise<{ speechId: string }>;
+      say(text: string, options?: { voice?: string; style?: string; interrupt?: boolean; guild?: Snowflake }): Promise<{ speechId: string }>;
       stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
+      list(): Promise<VoiceCall[]>;
+      converse(event: SpeechEvent, options?: { agent?: string; key?: string; always?: boolean }): Promise<{ answered: boolean; turn?: string }>;
     };
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
@@ -1100,6 +1147,12 @@ declare module "camel-bots" {
     speak?: boolean;
     /** With `speak`: `ctx.reply` to a speech event is spoken and written ("both", the default), spoken only, or written only. */
     voiceReplies?: "both" | "speak" | "text";
+    /** With `listen`: words that address it besides its name (10 at most, 40 characters each): a speech event's `addressed`. */
+    wakeWords?: string[];
+    /** With `listen`: which speech comes as events: everything said ("all", the default: a transcriber) or only what is addressed to it. */
+    speechEvents?: "all" | "addressed";
+    /** With `listen`: seconds after it answers someone aloud in which their next words are addressed without its name (0-120; 15 by default). */
+    followUpSeconds?: number;
     /**
      * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its
      * servers are asked for View Audit Log, and its owner sees that when publishing it.

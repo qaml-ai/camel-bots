@@ -248,7 +248,7 @@ test("an agent answering something said in voice: its streamed answer is written
     await turn.say(answer);
     return { reply: answer, costUsd: 0.001 };
   };
-  const event = { kind: "speech" as const, bot: "voicey", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "voicey what time is it", seconds: 2, language: "en" };
+  const event = { kind: "speech" as const, bot: "voicey", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "voicey what time is it", seconds: 2, language: "en", addressed: true };
   // camelRun speaks the answer as the agent writes it (the prompt names the call's session); camel-bots says nothing more.
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
@@ -267,6 +267,39 @@ test("an agent answering something said in voice: its streamed answer is written
   assert.deepEqual(prompts().slice(1).map(call => call.body.speak ?? null), [{ session: "vs_t" }, null]);
   await until(() => speak().length === 1, 20_000);
   assert.deepEqual(speak()[0]!.body, { text: "Sure. It is noon in Lima. Anything else?" });
+});
+
+test("ctx.voice.converse: what is addressed goes to the bot's agent, one conversation per call, answered aloud as written; the rest is not", { skip, timeout: 120_000 }, async () => {
+  const env = await setup({ voice: true });
+  after(env.cleanup);
+  const { camelRun, a, v8 } = env;
+  const VOICE = "200000000000000009";
+  const source = `
+    export const manifest = { listen: true, speak: true, agents: { mochi: { instructions: "You are Mochi, a cheerful cat. Answer in one or two short spoken sentences." } } };
+    export default { speech: (event, ctx) => ctx.voice.converse(event).then(result => ctx.log(JSON.stringify(result))) };`;
+  const { script, manifest } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: v8 });
+  await a.directory.upsertBot({ id: "kitty", name: "mochi", description: "A voice character" });
+  await a.directory.bind("kitty", GUILD, [CHANNEL]);
+  await a.release("kitty", (await a.versions.create("kitty", script, manifest)).version);
+  await a.db.query("insert into voice_calls (app, guild, bot, channel, state, session, speak) values ($1, $2, 'kitty', $3, 'live', 'vs_k', true)", [APP, GUILD, VOICE]);
+  camelRun.state.script = async turn => { await turn.say("Meow, it's noon."); return { reply: "Meow, it's noon.", costUsd: 0.001 }; };
+  const event = (text: string, addressed: boolean) => ({ kind: "speech" as const, bot: "kitty", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text, seconds: 2, language: "en", addressed });
+  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/prompt"));
+
+  const chatter = await a.dispatcher.dispatch(event("nice weather today", false));
+  assert.ok(chatter.ran && chatter.outcome.ok, JSON.stringify(chatter));
+  assert.equal(prompts().length, 0, "not addressed: no turn");
+  const asked = await a.dispatcher.dispatch(event("Mochi, what time is it?", true));
+  assert.ok(asked.ran && asked.outcome.ok, JSON.stringify(asked));
+  assert.equal(prompts().length, 1);
+  assert.deepEqual(prompts()[0]!.body.speak, { session: "vs_k" });
+  assert.match(prompts()[0]!.body.text, /Mochi, what time is it\?/);
+  // One conversation per server's call: the agent's key.
+  assert.deepEqual((await a.db.query("select name, key from bot_agents where bot = 'kitty'")).rows, [{ name: "mochi", key: `voice-${GUILD}` }]);
+  // Answering Ana aloud: her next words follow up.
+  const { follow } = (await a.db.query("select follow from voice_calls where bot = 'kitty'")).rows[0];
+  assert.equal(follow.user, USER.id);
+  assert.ok(follow.until > Date.now() + 15_000);
 });
 
 test("a voice message: camelRun transcribes it, its transcript leads the turn's text, and its cost counts on the bot's day", { skip, timeout: 120_000 }, async () => {

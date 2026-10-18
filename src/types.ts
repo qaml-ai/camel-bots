@@ -211,6 +211,13 @@ export interface SpeechEvent extends Omit<EventBase, "guild"> {
   text: string;
   seconds: number;
   language: string | null;
+  /**
+   * Meant for the bot: it says the bot's name (or the first word of a longer one) or one of the manifest's `wakeWords`,
+   * or it follows up: the same person, within `followUpSeconds` of the bot answering them aloud.
+   */
+  addressed: boolean;
+  /** When they started speaking (ms); `at` is when they stopped. */
+  startedAt?: number;
 }
 
 /** What an audit log entry did, by Discord's action type (AUDIT_ACTIONS); "other" for the rest (its `type` says which). */
@@ -491,14 +498,19 @@ export interface BotHost {
    * and leave (the event's server, or the bot's only one in voice, when null). Absent where listening is off (VOICE).
    */
   voice?: {
-    /** `channel` null: the voice channel the event's person is in (a command's caller: "join me"). */
-    join(channel: Snowflake | null): Promise<{ channel: Snowflake; guild: Snowflake }>;
+    /**
+     * `channel` null: the voice channel the event's person is in (a command's caller: "join me"). `options` as bot code
+     * gave them, checked by the host (src/app/voice-options.ts).
+     */
+    join(channel: Snowflake | null, options?: unknown): Promise<{ channel: Snowflake; guild: Snowflake }>;
     /** The voice channel `user` is in now, in `guild` (the event's when null); null when they aren't in one. */
     channelOf(user: Snowflake, guild: Snowflake | null): Promise<Snowflake | null>;
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
     /** Speak in the call (the manifest's `speak`): `guild` the event's, or the bot's only call, when null. */
-    say(guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
+    say(guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string }): Promise<{ speechId: string }>;
     stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
+    /** The calls the bot is in now. */
+    list(): Promise<Array<{ guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }>>;
   };
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
@@ -831,6 +843,12 @@ export interface BotManifest {
    * written in its chat (`both`, the default), spoken only (`speak`), or written only (`text`).
    */
   voiceReplies?: "both" | "speak" | "text";
+  /** With `listen`: words that address it in a call besides its name (10 at most, 40 characters each): speech's `addressed`. */
+  wakeWords?: string[];
+  /** With `listen`: which speech comes as events: everything (`all`, the default) or only what is `addressed` to it. */
+  speechEvents?: "all" | "addressed";
+  /** With `listen`: how long after it answers someone aloud their next words count as addressed (0-120 s; 15 by default). */
+  followUpSeconds?: number;
   /**
    * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers
    * are asked for View Audit Log, and the owner sees that when publishing and adding it.
