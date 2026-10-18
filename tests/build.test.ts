@@ -33,7 +33,9 @@ async function longestStall(work: Promise<unknown>) {
 
 test("a typecheck past its time is stopped, and the event loop keeps serving meanwhile", async () => {
   const builds = new Builds({ workers: 1, wallMs: 1_500, memoryMb: 8_192 });
-  const server = createServer((_, response) => response.end("ok")).listen(0, "127.0.0.1");
+  // Connection: close, so fetch keeps no socket to it: one left open past the test, its server gone, threw in undici
+  // after the test ended ("Cannot destructure property 'socket' of 'parser.deref(...)'").
+  const server = createServer((_, response) => { response.setHeader("connection", "close"); response.end("ok"); }).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
   try {
@@ -58,7 +60,8 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
     assert.ok(stall < 1_000, `the event loop stalled for ${Math.round(stall)} ms`);
     assert.ok(served.length >= 3 && Math.max(...served) < 1_000, `requests took ${served.map(Math.round).join(", ")} ms`);
   } finally {
-    server.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
     await builds.close();
   }
 });
