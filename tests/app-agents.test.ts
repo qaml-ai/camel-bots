@@ -802,7 +802,7 @@ test("a turn whose agent is deleted under it ends failed (agent_gone) and is del
 });
 
 test("a turn still running long past the longest time limit ends failed (overdue), freeing its place", { skip, timeout: 120_000 }, async () => {
-  // Ticks by hand (none of its own for an hour), so where a tick falls against the row's changes is the test's.
+  // Ticks by hand (none of its own for an hour), so a tick never falls between the row's changes.
   const env = await setup({ turnsTickMs: 3_600_000 });
   after(env.cleanup);
   const { camelRun, rest, a } = env;
@@ -818,7 +818,13 @@ test("a turn still running long past the longest time limit ends failed (overdue
     // stops its own watch (the turn is node-gone's) and takes it straight back while that watch is still finishing; the
     // fresh row is followed once it has (Turns.follow), not left leased and unwatched, nor watched from the stale row.
     await a.db.query("update bot_agent_turns set created_at = now() - interval '41 minutes', lease_node = 'node-gone', lease_until = now() - interval '1 second' where state = 'running'");
-    await a.turns.tick();
+    // Ticked until it is delivered: a tick's takeover skips a row locked at that moment (its old watch saving its
+    // stream), as the next tick wouldn't.
+    for (const deadline = Date.now() + 15_000; Date.now() < deadline;) {
+      await a.turns.tick();
+      if ((await env.turnRows()).some(turn => turn.state === "delivered")) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     const [row] = await env.delivered(1);
     assert.equal(row.outcome.phase, "error");
     assert.deepEqual(row.outcome.error, { code: "failed", message: "The agent took too long to answer" });
