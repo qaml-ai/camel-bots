@@ -365,6 +365,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
     restOf: bot => restOf(bot), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
+    ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
   }) : undefined;
   const dispatcher = new Dispatcher({

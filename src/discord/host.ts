@@ -1454,6 +1454,16 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
+   * While a command still shows "thinking…": what it is doing instead, for a wait of seconds ("Joining voice channel
+   * …", as ctx.voice.join waits for Discord). Its reply still replaces it, and `finalize` still removes it when there is
+   * none. Best effort: a failed edit leaves "thinking…".
+   */
+  async progress(text: string): Promise<void> {
+    if (!this.#deferredMessage || this.#originalUsed) return;
+    await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: { content: text, allowed_mentions: { parse: [] } } }).catch(() => undefined);
+  }
+
+  /**
    * After the handler: a command (or modal) the bot never replied to still shows "thinking…"; remove it, or say the
    * bot failed. The runtime calls this with the event's outcome.
    */

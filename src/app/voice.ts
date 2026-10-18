@@ -28,7 +28,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import type { BotEvent, Snowflake, SpeechEvent } from "../types.ts";
-import { DiscordApiError, GatewayOp, HostError, isSnowflake, person, shardOf, type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser } from "../discord/index.ts";
+import {
+  DiscordApiError, GatewayOp, HostError, Permissions, botPermissions, grantUrl, isSnowflake, person, shardOf, sharedAppPermissions,
+  type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser,
+} from "../discord/index.ts";
+import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { SAY_LIMITS } from "../runtime/run.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { botCredit } from "./credits.ts";
@@ -58,6 +62,8 @@ export interface VoiceOptions {
   speakRetryMs?: number;
   /** How long Discord has to answer a join (10 s). */
   joinTimeoutMs?: number;
+  /** The web app's address, for the link to a bot's own Discord app in the shared app's one-bot-per-server refusal. */
+  publicUrl?: string;
   /** For forwarding to other nodes (tests). */
   fetch?: typeof globalThis.fetch;
 }
@@ -89,6 +95,15 @@ const ENDED: Record<string, string> = {
 
 /** Discord's voice channel type (stage channels aren't joined: their audience can't speak). */
 const VOICE_CHANNEL = 2;
+/**
+ * How long camelRun has to start a session (10 s). With Discord's 10 s to answer and the notice, a join fits a command
+ * handler's 30 s with time left to reply (a handler cut off at 30 s says "Something went wrong" instead).
+ */
+const SESSION_TIMEOUT_MS = 10_000;
+/** What a bot's app needs in a voice channel to join it (and to post the notice in its chat), by Discord's names. */
+const VOICE_NEEDS: ReadonlyArray<readonly [bigint, string]> = [
+  [Permissions.VIEW_CHANNEL, "View Channel"], [Permissions.CONNECT, "Connect"], [Permissions.SEND_MESSAGES, "Send Messages"],
+];
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 const leaveOp = (guild: Snowflake) => ({ guild_id: guild, channel_id: null, self_mute: true, self_deaf: false });
 /** OP 4 into a channel: muted unless the bot speaks (`speak` in its manifest), never deafened (it listens). */
@@ -142,13 +157,22 @@ export class VoiceCalls {
     const profile = await directory.bot(bot);
     if (!profile) throw new HostError("This bot has no Discord profile");
     const rest = await this.#options.restOf(bot);
-    const raw = await rest.get<{ id: string; type?: number; guild_id?: string }>(`/channels/${channel}`).catch(() => null);
+    const raw = await rest.get<VoiceChannel>(`/channels/${channel}`).catch(() => null);
     if (!raw?.guild_id || !(await directory.botGuilds(bot)).includes(raw.guild_id)) {
       throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
     }
     if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
-    const credit = await botCredit(this.#options.db, bot);
     const app = profile.app ?? this.#options.sharedAppId;
+    // What Discord would refuse without saying why (the join would wait 10 s, then fail): said now, with the grant link.
+    const lacking = await this.#lacking(rest, raw.guild_id, raw, speak);
+    if (lacking.length) {
+      const shared = app === this.#options.sharedAppId;
+      const permissions = shared ? await sharedAppPermissions(this.#options.db, raw.guild_id, [bot]) : botPermissions(await this.#manifest(bot));
+      const where = raw.name ? `voice channel ${raw.name}` : "that voice channel";
+      throw new HostError(`${shared ? "camel's app" : "The bot's Discord app"} lacks ${listed(lacking)} in ${where}, so it can't join. ` +
+        `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | (speak ? Permissions.SPEAK : 0n))}`);
+    }
+    const credit = await botCredit(this.#options.db, bot);
     return await this.#toGateway(app, raw.guild_id, {
       op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
@@ -171,6 +195,28 @@ export class VoiceCalls {
       if (error instanceof DiscordApiError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  /**
+   * What the bot's app lacks in a voice channel of `guild` to join it (View Channel, Connect, Send Messages for the
+   * notice, and Speak when it talks), from the server's roles, its member and the channel's overwrites. None when
+   * Discord can't say (the check is a courtesy: the join itself still decides).
+   */
+  async #lacking(rest: Rest, guild: Snowflake, channel: VoiceChannel, speak: boolean): Promise<string[]> {
+    try {
+      const me = await rest.get<{ id: Snowflake }>("/users/@me");
+      const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: Snowflake[] }>(`/guilds/${guild}/members/${me.id}`)]);
+      const allowed = channelPermissions(guild, roles, { id: me.id, roles: member.roles }, channel.permission_overwrites ?? []);
+      return [...VOICE_NEEDS, ...(speak ? [[Permissions.SPEAK, "Speak"] as const] : [])].filter(([bit]) => !(allowed & bit)).map(([, name]) => name);
+    } catch {
+      return [];
+    }
+  }
+
+  /** The bot's newest version's manifest (what its grant link asks for). */
+  async #manifest(bot: string): Promise<Parameters<typeof botPermissions>[0]> {
+    const { rows } = await this.#options.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
+    return rows[0]?.manifest ?? null;
   }
 
   /** ctx.voice.leave: leave `guild`'s voice (the event's server, or the one server the bot listens in, when null). */
@@ -324,7 +370,7 @@ export class VoiceCalls {
       if (!call) throw new HostError("The bot's voice call there just ended; try again");
       if (call.bot !== bot) {
         const other = await this.#options.directory.bot(call.bot);
-        throw new HostError(`${other?.name ?? "Another camel bot"} is listening in voice in this server, and on camel's app one bot can be in voice per server: it has to leave first`);
+        throw new HostError(sharedAppBusy(other?.name ?? null, request.name, this.#options.publicUrl));
       }
       if (call.state === "joining") throw new HostError("The bot is joining voice in this server already");
       // Already in: a move. Discord answers with the bot's new channel, which is forwarded to camelRun (`#self`).
@@ -356,7 +402,10 @@ export class VoiceCalls {
     this.#pending.delete(key);
     if (timedOut || !pending.sessionId || !pending.server) {
       log("voice_join_unanswered", { bot, app, guild, channel });
-      return fail("Discord didn't let the bot into that voice channel: it needs View Channel and Connect there, and the channel may be full");
+      // Its permissions were checked before: a full channel is the usual reason left.
+      const raw = await link.rest.get<VoiceChannel>(`/channels/${channel}`).catch(() => null);
+      const full = raw?.user_limit ? ` It may be full (it holds ${raw.user_limit}).` : "";
+      return fail(`Discord didn't let the bot into ${raw?.name ? `voice channel ${raw.name}` : "that voice channel"} within ${Math.round((this.#options.joinTimeoutMs ?? 10_000) / 1000)} seconds.${full} Try again in a minute`);
     }
     const ignore = [...this.#bots.get(guild) ?? []].filter(user => user !== link.botUserId).slice(0, 50);
     const body: VoiceSessionInput = {
@@ -367,7 +416,7 @@ export class VoiceCalls {
     };
     let session;
     try {
-      session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(15_000));
+      session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS));
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
@@ -600,6 +649,24 @@ export class VoiceCalls {
     this.running.add(tracked);
     void tracked.finally(() => this.running.delete(tracked));
   }
+}
+
+/** A voice channel as GET /channels/{id} gives it, the fields read here. */
+interface VoiceChannel { id: string; type?: number; guild_id?: string; name?: string; user_limit?: number; permission_overwrites?: RawOverwrite[] }
+
+/** "A", "A and B", "A, B and C". */
+const listed = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+
+/**
+ * Another bot is in voice in the server on the shared app, which holds one voice connection per server: who, how to
+ * free it, and that an own app has no such limit (its link, when the web app's address is known).
+ */
+export function sharedAppBusy(other: string | null, bot: string, publicUrl?: string): string {
+  const own = publicUrl ? `: ${new URL(`/apps/new?name=${encodeURIComponent(bot)}`, publicUrl)}` : "";
+  return other
+    ? `${other} is in voice in this server already, and on camel's shared app one bot at a time can be. Free it with /${other} leave (or wait for it to leave), ` +
+      `or give ${bot} its own Discord app, which has no such limit${own}`
+    : `Another camel bot is in voice in this server already, and on camel's shared app one bot at a time can be. Wait for it to leave, or give ${bot} its own Discord app, which has no such limit${own}`;
 }
 
 /** What a gateway answered, as the caller gets it: its result, or its refusal as a HostError. */
