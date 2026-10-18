@@ -70,6 +70,18 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
   for (const line of guideIndex("builder").split("\n")) assert.ok(!readGuide(/^- `([^`]+)`/.exec(line)![1]).startsWith("No guide"), line);
 });
 
+test("full: every `read_guide <topic>` its prompts name is a guide, and voice bots are sent to the voice guide", () => {
+  // read_guide is a tool in both modes; the full prompt holds no docs/guides.md section, so it names the guide instead.
+  for (const prompt of [BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS]) {
+    const named = [...prompt.matchAll(/`read_guide` ([a-z-]+)/g)].map(match => match[1]!);
+    assert.ok(named.includes("voice"), named.join());
+    for (const topic of named) assert.ok(Object.hasOwn(TOPICS, topic), topic);
+  }
+  assert.match(BUILDER_INSTRUCTIONS, /Before building or changing a voice bot, `read_guide` voice/);
+  assert.doesNotMatch(BUILDER_INSTRUCTIONS, /## Listening in voice/);
+  assert.match(readGuide("voice"), /^# voice\n\n## Listening in voice\n/);
+});
+
 test("every part of the full prompt is in some guide: lean leaves nothing out", () => {
   const all = Object.values(GUIDES).join("\n");
   for (const name of ["builder.md", "bot-authoring.md"]) {

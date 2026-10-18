@@ -2002,18 +2002,18 @@ export class Builder {
           return { content: [{ type: "text", text: sdkReference(args.part ?? 1) }] };
         },
       }),
-      // BUILDER_PROMPT lean: the guides its prompt lists instead of holding them (src/api/guides.ts).
-      ...(this.config.prompt === "lean" ? {
-        read_guide: tool({
-          description: `One of the guides your instructions index, by topic (${Object.keys(TOPICS).join(", ")}): how a part of a bot or of camel-bots works, and its rules. Read one when its moment comes; an unknown topic answers with the index.`,
-          input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
-          resultFormat: "content",
-          execute: async (args, context) => {
-            const { bot: worker } = await this.actor(context.identity);
-            return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder") }] };
-          },
-        }),
-      } : {}),
+      // The guides (src/api/guides.ts), in both prompt modes: `lean`'s prompt indexes them instead of holding them;
+      // `full`'s holds docs/builder.md and docs/bot-authoring.md but not docs/guides.md (voice, limits, messages…),
+      // and names the guide where it matters ("`read_guide` voice").
+      read_guide: tool({
+        description: `One of camel-bots' guides, by topic (${Object.keys(TOPICS).join(", ")}): how a part of a bot or of camel-bots works, and its rules. Read one when its moment comes, and always when your instructions name it (voice before building a voice bot); an unknown topic answers with the index.`,
+        input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
+        resultFormat: "content",
+        execute: async (args, context) => {
+          const { bot: worker } = await this.actor(context.identity);
+          return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder") }] };
+        },
+      }),
       check: tool({
         description: "Bundle and typecheck the open bot's draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({ bot }),
