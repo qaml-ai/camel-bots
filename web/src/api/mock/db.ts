@@ -440,8 +440,8 @@ export function seedState(scenario: string | null): MockState {
       true,
     );
     nimbus.bot.reach = scenario === "reach"
-      ? { blocked: [{ guildId: GUILDS[1].id, channelId: "920000000000000001", channelName: "tavern", missing: ["View Channel", "Send Messages", "Read Message History"] }], unheard: [] }
-      : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }] };
+      ? { blocked: [{ guildId: GUILDS[1].id, channelId: "920000000000000001", channelName: "tavern", missing: ["View Channel", "Send Messages", "Read Message History"] }], unheard: [], voice: [] }
+      : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }], voice: [] };
     add(nimbus);
   }
   if (scenario === "apps" || scenario === "book-club") {

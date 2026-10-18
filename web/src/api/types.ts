@@ -820,6 +820,8 @@ export type BotChanges = z.output<typeof botChangesSchema>;
 export const botReachSchema = z.object({
   blocked: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), missing: z.array(z.string()) })),
   unheard: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), lastAt: z.string() })),
+  /** A voice bot's servers where its app lacks Connect or Speak, with the link that grants them. */
+  voice: z.array(z.object({ guildId: z.string(), guildName: z.string().nullable(), missing: z.array(z.string()), grantUrl: z.string() })),
 });
 export type BotReach = z.output<typeof botReachSchema>;
 

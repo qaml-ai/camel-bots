@@ -916,7 +916,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // role can't see or read the history of, and the channels its owner wrote in today that it isn't added to.
   const toGeneral = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
   assert.equal(toGeneral.status, 201, JSON.stringify(toGeneral.body));
-  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body, { blocked: [], unheard: [] });
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body, { blocked: [], unheard: [], voice: [] });
   general = "hidden";
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked, [
     { guildId: GUILD, channelId: CHANNEL, channelName: "general", missing: ["View Channel", "Send Messages", "Read Message History"] },

@@ -1677,7 +1677,7 @@ export interface components {
                 removed: string[];
             };
         };
-        /** @description Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready */
+        /** @description Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot */
         BotReach: {
             /** @description Channels it's added to where its own app's role lacks what it needs, as Discord says now */
             blocked: {
@@ -1695,6 +1695,15 @@ export interface components {
                 channelName: string | null;
                 /** @description ISO 8601: its owner's latest message there */
                 lastAt: string;
+            }[];
+            /** @description For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels */
+            voice: {
+                guildId: string;
+                guildName: string | null;
+                /** @description What its app lacks in that server to join voice: Connect (it listens), Speak (it talks) */
+                missing: string[];
+                /** @description Discord's screen that grants them, for someone who manages the server */
+                grantUrl: string;
             }[];
         };
         AppClientSecret: {

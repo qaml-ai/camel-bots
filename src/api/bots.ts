@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -26,7 +26,7 @@ import { zip } from "./zip.ts";
 import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
 import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
-import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
+import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -145,6 +145,8 @@ export interface BotsDeps {
   drafts: Drafts;
   /** Per-server profiles on the shared app (the node's worker applies them); made here when not given. */
   profiles?: ServerProfiles;
+  /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
+  sharedAppId?: string;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -1780,9 +1782,10 @@ export class Bots {
    */
   async reach(user: string, bot: string) {
     const listed = await this.get(user, bot);
+    const voice = await this.voiceReach(bot, listed);
     const blocked: Array<{ guildId: string; channelId: string; channelName: string | null; missing: string[] }> = [];
     const unheard: Array<{ guildId: string; channelId: string; channelName: string | null; lastAt: string }> = [];
-    if (!listed.app || listed.app.status !== "ready" || !this.deps.admin.apps) return { blocked, unheard };
+    if (!listed.app || listed.app.status !== "ready" || !this.deps.admin.apps) return { blocked, unheard, voice };
     const { rows } = await this.deps.db.query(`
       select u.guild, u.channel, u.last_at from bot_unheard_channels u
       where u.bot = $1 and u.last_at > now() - interval '1 day'
@@ -1790,7 +1793,7 @@ export class Bots {
       order by u.last_at desc limit 5`, [bot]);
     let client: AppClient;
     try { client = await this.deps.admin.apps.client(listed.app.id); }
-    catch { return { blocked, unheard }; }
+    catch { return { blocked, unheard, voice }; }
     const guilds = new Set([...listed.bindings.map(binding => binding.guildId), ...rows.map(row => row.guild as string)]);
     for (const guild of guilds) {
       let channels: Array<{ id: string; name: string; permission_overwrites?: RawOverwrite[] }> = [];
@@ -1822,7 +1825,42 @@ export class Bots {
         unheard.push({ guildId: guild, channelId: row.channel, channelName: channels.find(entry => entry.id === row.channel)?.name ?? null, lastAt: iso(row.last_at) });
       }
     }
-    return { blocked, unheard };
+    return { blocked, unheard, voice };
+  }
+
+  /**
+   * For a released bot that listens (or speaks): its servers where its app lacks Connect (or Speak), so it can't join
+   * voice there, each with the link that grants it (on the shared app, every camel bot's permissions there: Discord sets
+   * its role to what is ticked). A server added before its version asked for them is the usual one.
+   */
+  private async voiceReach(bot: string, listed: Awaited<ReturnType<Bots["get"]>>) {
+    const voice: Array<{ guildId: string; guildName: string | null; missing: string[]; grantUrl: string }> = [];
+    if (listed.releasedVersion === null) return voice;
+    const { rows: [released] } = await this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, listed.releasedVersion]);
+    const manifest = released?.manifest as BotManifest | undefined;
+    if (manifest?.listen !== true) return voice;
+    let rest = this.deps.rest, app = this.deps.sharedAppId, me: string;
+    try {
+      if (listed.app) {
+        if (listed.app.status !== "ready" || !this.deps.admin.apps) return voice;
+        const client = await this.deps.admin.apps.client(listed.app.id);
+        rest = client.rest; app = listed.app.id; me = client.botUserId;
+      } else me = (await rest.get<{ id: string }>("/users/@me")).id;
+    } catch { return voice; }
+    if (!app) return voice;
+    const guilds = new Map(listed.bindings.map(binding => [binding.guildId, binding.guildName ?? null]));
+    for (const [guild, guildName] of guilds) {
+      try {
+        const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${me}`)]);
+        const missing = voiceMissing(guild, roles, { id: me, roles: member.roles }, manifest);
+        if (!missing.length) continue;
+        const permissions = listed.app ? botPermissions(manifest) : await this.serverPermissions(guild, bot);
+        voice.push({ guildId: guild, guildName, missing, grantUrl: grantUrl(app, guild, permissions) });
+      } catch (error) {
+        console.error(JSON.stringify({ type: "reach_voice_failed", bot, guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
+      }
+    }
+    return voice;
   }
 
   private async channel(guild: string, channel: string, bot: string, listing?: Awaited<ReturnType<Bots["guildChannels"]>>, options: { voice?: boolean } = {}) {
