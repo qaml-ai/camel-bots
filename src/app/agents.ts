@@ -10,6 +10,7 @@ import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
+import { DATA_POLICY } from "./camelrun.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
@@ -222,8 +223,9 @@ export class BotAgents {
     return {
       name: `${botName}: ${name}`.slice(0, 100),
       systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`,
-      // The bots' model, never the manifest's (config.model is ignored).
+      // The bots' model, never the manifest's (config.model is ignored), on OpenRouter hosts that may not train on it.
       ...(this.model ? { model: this.model } : {}),
+      ...DATA_POLICY,
       ...(config.thinking ? { thinkingLevel: config.thinking } : {}),
       builtins: [...builtins.has("web") ? BUILTINS.web : [], ...builtins.has("images") ? BUILTINS.images : []],
       codeMode: builtins.has("code"),
@@ -711,6 +713,8 @@ export class BotAgents {
       const status = (error as { status?: number }).status ?? 0;
       throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
     });
+    // @camelai/run's upsert does not carry dataCollection yet: set it on the agent as camelRun has it (DATA_POLICY).
+    if ((session as { dataCollection?: string | null }).dataCollection !== DATA_POLICY.dataCollection) await this.camelRun.configure(session.id, DATA_POLICY);
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (bot, generation, code, name, key) do update set agent_id = excluded.agent_id, tools = excluded.tools, last_used_at = now()`,

@@ -30,6 +30,13 @@ function retryAfter(header: string | null): number | undefined {
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 }
 
+/**
+ * What every agent, definition and run camel-bots makes on camelRun asks of its model calls' data: OpenRouter hosts that
+ * do not collect it (camelRun's `dataCollection: "deny"`, OpenRouter's `provider.data_collection`: no provider whose data
+ * policy says it may train on it). docs/operations/data-handling.md, "Who can read it".
+ */
+export const DATA_POLICY = { dataCollection: "deny" } as const;
+
 /** A request's record (GET /v1/agents/:id/requests/:id): `state` running or completed, and its outcome once settled. */
 export interface RequestRecord {
   id: string;

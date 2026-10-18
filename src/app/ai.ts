@@ -5,6 +5,7 @@ import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCredit, creditRefused, creditStopped, type Credit } from "./credits.ts";
+import { DATA_POLICY } from "./camelrun.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -387,6 +388,8 @@ export class CamelRunAi implements Ai {
           // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
           // the least it allows, a minute, not its default day (docs/operations/data-handling.md).
           retentionSeconds: AI_RUN_RETENTION_S,
+          // Its OpenRouter hosts: none that may train on what the bot sends (DATA_POLICY).
+          ...DATA_POLICY,
           // camelRun holds the bot's (or preview's) credit itself.
           ...wallet.credit,
           ...(request.system ? { instructions: request.system } : {}),

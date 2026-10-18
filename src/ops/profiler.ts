@@ -9,6 +9,7 @@ import { CamelRun, type CamelRunModel } from "../app/camelrun.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent } from "./events.ts";
 import { TEAM_SQL } from "./queries.ts";
+import { DATA_POLICY } from "../app/camelrun.ts";
 
 /**
  * The bot profiler (docs/operations/observability.md, "What bots do"): what the bots people publish actually do, for the
@@ -705,7 +706,7 @@ export class BotProfiler {
         codeMode: false, fileTools: false, thinkingLevel: model.reasoning === false ? "off" : "low",
         maxOutputTokens: Math.min(maxOutputTokens, model.maxTokens ?? maxOutputTokens), spendLimit: { usd: plan.spendUsd }, runLimits: { maxSeconds: runSeconds },
         // camelRun's run ids are [A-Za-z0-9_-]{1,80}: the same bot and inputs are the same run, never a second one.
-        idempotencyKey: `profile-${due.bot}-${due.hash.slice(0, 48)}`, retentionSeconds, name: "camelBots bot profiler",
+        idempotencyKey: `profile-${due.bot}-${due.hash.slice(0, 48)}`, retentionSeconds, name: "camelBots bot profiler", ...DATA_POLICY,
         throwOnError: false, signal: AbortSignal.any([signal, AbortSignal.timeout((runSeconds + 20) * 1000)]),
       });
     } catch (error) {

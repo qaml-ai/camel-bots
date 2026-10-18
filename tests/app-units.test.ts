@@ -382,7 +382,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming it
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
     // A bot nobody owns is its own end user; camelRun holds its day (no spend limit of the run's own).
     assert.deepEqual(runs[0].body, {
-      input: "how are you?", codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, systemPrompt: "Be brief",
+      input: "how are you?", codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, dataCollection: "deny", systemPrompt: "Be brief",
       output: { schema: { type: "object", additionalProperties: true } }, wait: true,
     });
     assert.equal(runs[0].auth, "Bearer k");
@@ -762,7 +762,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
         { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
         { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
       ],
-      codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, wait: true,
+      codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, dataCollection: "deny", wait: true,
     } });
     // Their tokens are the run's: its cost on the day.
     assert.equal(await spent("b"), 0.004);

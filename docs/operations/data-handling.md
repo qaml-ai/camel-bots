@@ -38,9 +38,17 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   `bot_event_payloads` are read by hand, by an operator, only to diagnose a failure.
 - **Operators** (production AWS access): the database, through IAM only. RDS is not public; storage is encrypted at
   rest (RDS, S3 AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
-- **Model providers**, only when a bot uses `ctx.ai` or agents: the bots' model (`BOT_MODEL`) through OpenRouter, which
-  camelRun asks to use only providers that don't store or train on prompts (`provider.data_collection: "deny"`), and
-  the fallback on Azure OpenAI with `store: false`.
+- **Model providers**, only when a bot uses `ctx.ai` or agents, and camel-builder's conversations: the bots' model
+  (`BOT_MODEL`) and camel-builder's (`BUILDER_MODEL`) through OpenRouter, and the bots' fallback on Azure OpenAI with
+  `store: false`. Every definition, agent and run camel-bots makes on camelRun sets `dataCollection: "deny"`
+  (`DATA_POLICY`, src/app/camelrun.ts; camelRun's opt-in, qaml-ai/run#228): bots, their agents and previews,
+  camel-builder and its workers, the picture describer, the profiler and triage. camelRun then asks OpenRouter for hosts
+  that don't collect the data (`provider.data_collection: "deny"`), so OpenRouter skips the providers whose data policy it
+  lists as "may train" (for DeepSeek V4.1 Flash 1017, DeepSeek's own endpoint). It does not exclude providers that retain
+  prompts for a time (abuse monitoring, say): that is each provider's policy, shown on OpenRouter's
+  [provider data policies](https://openrouter.ai/docs/features/privacy-and-logging), and OpenRouter calls its tags its
+  best knowledge, not a definitive source. Each model's hosts are also limited to camelRun's list for it
+  (`provider.only`, its OPENROUTER_HOSTS).
 - **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
 
 ## Deletion
