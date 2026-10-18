@@ -8,6 +8,7 @@ import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withT
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
 import { followUntil, VOICE_OPTION_LIMITS } from "./voice-options.ts";
+import { voiceTurn } from "./voice.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -598,6 +599,7 @@ export class BotAgents {
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
     // Something said in voice, answered as the bot's reply (streamed): said aloud too, as its replies are (voiceReplies).
+    const askedAt = Date.now();
     const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel
       ? await this.voiceSession(bot, event.guild) : null;
     // Answering them aloud: their next words follow up (as a spoken ctx.reply does), for an answer of a few sentences.
@@ -610,6 +612,8 @@ export class BotAgents {
       credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, ...(speak ? { speak } : {}), chain: sendDepth(event),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
+    // An answer camelRun speaks as it is written: timed from when they stopped talking (ops' voice latency).
+    if (speak && event.kind === "speech") await voiceTurn(db, { id: `turn:${turn}`, bot, session: speak.session, speechEndAt: event.at, askedAt });
     return { turn };
   }
 

@@ -590,7 +590,19 @@ test("voice options: a session made as the bot asked, only addressed speech hear
   await new Promise(resolve => setTimeout(resolve, 1_000));
   assert.equal(await speech(), 2);
   assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, 1, "no new session");
+
+  // For ops: each answer said aloud is timed from when its speaker stopped (endedAt) to its first audio (camelRun's
+  // voice.speech.started: the request plus latencyMs); a call camelRun ended is recorded with why, even after a leave.
+  const turns = async () => (await a.db.query("select id, extract(epoch from speech_end_at) * 1000 as end_ms, first_audio_at is not null as played from voice_turns order by asked_at")).rows;
+  assert.deepEqual((await turns()).map(row => [Number(row.end_ms), row.played]), [[2_000, false], [2_000, false]]);
+  const speechId = (await turns())[0].id as string;
+  const started = { id: "evt_s1", type: "voice.speech.started", created: Math.floor(Date.now() / 1000), data: { session: "vs_1", speechId, latencyMs: 400, metadata: { botId: "talky" } } };
+  assert.equal((await w.webhook(b, started)).status, 204);
+  assert.equal((await turns())[0].played, true);
   assert.equal(await w.command("talky", "leave"), "left");
+  const end = { id: "evt_e1", type: "voice.session.ended", created: 1, data: { session: "vs_1", guildId: GUILD, reason: "requested", startedAt: Date.now() - 60_000, endedAt: Date.now(), utterances: 5, speechSeconds: 12, costUsd: 0.004, metadata: { botId: "talky" } } };
+  assert.equal((await w.webhook(b, end)).status, 204);
+  assert.deepEqual((await a.db.query("select bot, reason, utterances from voice_sessions_ended")).rows, [{ bot: "talky", reason: "requested", utterances: 5 }]);
   void rest;
 });
 

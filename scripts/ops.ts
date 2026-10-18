@@ -18,6 +18,7 @@
 //                                              camelRun's count, their balance and ledger
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
+//   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
@@ -240,6 +241,17 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
     kv({ pending: body.pending, "over 2 min": body.stale, retrying: body.retrying, "max attempts": body.maxAttempts, oldest: ago(body.oldestAt), "done 1h": body.done1h, "dropped 24h": body.dropped24h });
     table("oldest pending", body.oldest.map((row: any) => ({ key: row.key, attempts: row.attempts, node: row.node, events: row.events, due: ago(row.dueAt), created: ago(row.createdAt) })), 70);
+  },
+  async voice() {
+    const body = await get(`voice?since=${encodeURIComponent(since || "24h")}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    const ms = (value: number | null) => value === null ? "-" : `${value} ms`;
+    console.log(`Voice in the last ${since || "24h"}`);
+    kv({ bots: body.total.bots, "in calls now": body.total.live, calls: body.total.calls, failed: body.total.failed, minutes: body.total.minutes, "speech minutes": body.total.speech_minutes, "speech events": body.total.speech_events, answers: body.total.answers, "latency p50": ms(body.total.latency_p50_ms), "latency p95": ms(body.total.latency_p95_ms) });
+    table("bots", body.bots.map((row: any) => ({
+      bot: row.name ?? row.bot, live: row.live, calls: row.calls, failed: row.failed, min: row.minutes, speech: row.speech_minutes, heard: row.speech_events,
+      answers: row.answers, unplayed: row.unplayed, p50: ms(row.latency_p50_ms), p95: ms(row.latency_p95_ms), usd: row.cost_usd,
+    })));
   },
   async health() {
     const body = await get("health");

@@ -788,3 +788,50 @@ export async function blockers(db: Db, team: string[], days: number, text: (valu
     bots_below: (bots.rows[0]?.below ?? 0) as number,
   };
 }
+
+/**
+ * Bots in voice calls over the last `seconds` (voice_sessions_ended, voice_turns, bot_events' speech): per bot, its
+ * calls ended (and how many failed: camelRun's `error` or `credentials`), their minutes and minutes of speech heard,
+ * speech events, answers it said aloud and how soon (ms from the person stopping to its first audio: p50, p95; and how
+ * many never played), and its calls live now. The totals across bots are in `total`.
+ */
+export async function voice(db: Db, seconds: number) {
+  const [sessions, turns, heard, live] = await Promise.all([
+    db.query(`
+      select bot, count(*)::int as calls, count(*) filter (where reason in ('error', 'credentials'))::int as failed,
+        round(sum(extract(epoch from ended_at - coalesce(started_at, ended_at))) / 60, 1)::float as minutes,
+        round(sum(speech_seconds) / 60, 1)::float as speech_minutes, round(sum(cost_usd), 4)::float as cost_usd,
+        jsonb_object_agg(reason, n) as reasons
+      from (select *, count(*) over (partition by bot, reason) as n from voice_sessions_ended where ended_at > now() - make_interval(secs => $1)) s
+      group by bot`, [seconds]),
+    db.query(`
+      select bot, count(*)::int as answers, count(*) filter (where first_audio_at is null and asked_at < now() - interval '1 minute')::int as unplayed,
+        percentile_cont(0.5) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p50,
+        percentile_cont(0.95) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p95
+      from voice_turns where asked_at > now() - make_interval(secs => $1) group by bot`, [seconds]),
+    db.query("select bot, count(*)::int as speech from bot_events where kind = 'speech' and at > now() - make_interval(secs => $1) group by bot", [seconds]),
+    db.query("select bot, count(*)::int as live from voice_calls where state = 'live' group by bot"),
+  ]);
+  const bots = new Set([...sessions.rows, ...turns.rows, ...heard.rows, ...live.rows].map(row => row.bot as string));
+  const names = new Map((await db.query("select bot, name from discord_bots where bot = any($1)", [[...bots]])).rows.map(row => [row.bot as string, row.name as string]));
+  const by = <T extends { bot: string }>(rows: T[]) => new Map(rows.map(row => [row.bot, row]));
+  const [s, t, h, l] = [by(sessions.rows), by(turns.rows), by(heard.rows), by(live.rows)];
+  const ms = (value: unknown) => value === null || value === undefined ? null : Math.round(Number(value));
+  const rows = [...bots].map(bot => ({
+    bot, name: names.get(bot) ?? null, live: l.get(bot)?.live ?? 0,
+    calls: s.get(bot)?.calls ?? 0, failed: s.get(bot)?.failed ?? 0, reasons: s.get(bot)?.reasons ?? {},
+    minutes: s.get(bot)?.minutes ?? 0, speech_minutes: s.get(bot)?.speech_minutes ?? 0, cost_usd: s.get(bot)?.cost_usd ?? 0,
+    speech_events: h.get(bot)?.speech ?? 0, answers: t.get(bot)?.answers ?? 0, unplayed: t.get(bot)?.unplayed ?? 0,
+    latency_p50_ms: ms(t.get(bot)?.p50), latency_p95_ms: ms(t.get(bot)?.p95),
+  })).sort((a, b) => b.calls - a.calls || b.answers - a.answers);
+  const { rows: [all] } = await db.query(`
+    select count(*)::int as answers,
+      percentile_cont(0.5) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p50,
+      percentile_cont(0.95) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p95
+    from voice_turns where asked_at > now() - make_interval(secs => $1)`, [seconds]);
+  const sum = (key: "live" | "calls" | "failed" | "minutes" | "speech_minutes" | "speech_events") => Math.round(rows.reduce((total, row) => total + row[key], 0) * 10) / 10;
+  return {
+    total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95) },
+    bots: rows,
+  };
+}

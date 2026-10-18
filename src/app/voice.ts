@@ -264,7 +264,7 @@ export class VoiceCalls {
    * It returns once camelRun took it (it plays after what the bot is saying, or at once with `interrupt`). Billed per
    * second spoken to the bot's day (its bucket), like transcription.
    */
-  async say(bot: string, guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: Snowflake; followUpSeconds: number } } = {}): Promise<{ speechId: string }> {
+  async say(bot: string, guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: Snowflake; followUpSeconds: number; speechEndAt?: number } } = {}): Promise<{ speechId: string }> {
     if (typeof text !== "string" || !text.trim()) throw new HostError("ctx.voice.say takes the text to speak");
     if (text.length > SAY_LIMITS.characters) throw new HostError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
     if (options.voice !== undefined && (typeof options.voice !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/i.test(options.voice))) throw new HostError("voice is a voice's name (alloy, verse…)");
@@ -277,6 +277,7 @@ export class VoiceCalls {
     const style = options.style ?? call.options?.style;
     const body = { text, ...(options.voice ? { voice: options.voice } : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) };
     if (options.answering) await this.answered(bot, call.guild, options.answering.user, text.length, options.answering.followUpSeconds);
+    const askedAt = Date.now();
     try {
       // A 503 is the session moving between camelRun's nodes: once more, shortly after.
       const { speechId } = await this.#camelRun.speak(call.session!, body).catch(async error => {
@@ -284,6 +285,9 @@ export class VoiceCalls {
         await new Promise(resolve => setTimeout(resolve, this.#options.speakRetryMs ?? 1_000));
         return this.#camelRun.speak(call.session!, body);
       });
+      // An answer to someone's speech: timed from when they stopped talking (ops' voice latency).
+      const speechEndAt = options.answering?.speechEndAt;
+      if (speechEndAt) await voiceTurn(this.#options.db, { id: speechId, bot, session: call.session, speechEndAt, askedAt });
       return { speechId };
     } catch (error) {
       const { status, code } = error as CamelRunError;
@@ -614,12 +618,12 @@ export class VoiceCalls {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     const body = await request.text();
     if (!verifyWebhook(body, request.headers, this.#options.webhookSecret)) return new Response("bad signature", { status: 400 });
-    const event = JSON.parse(body) as { id: string; type: string; data: Record<string, any> };
+    const event = JSON.parse(body) as { id: string; type: string; created?: number; data: Record<string, any> };
     const data = event.data ?? {};
     if (event.type === "voice.utterance") await this.#utterance(event.id, data);
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
     else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
-    else if (event.type === "voice.speech.started") log("voice_speaking", { session: data.session, speech: data.speechId ?? null, bot: data.metadata?.botId ?? null, latencyMs: data.latencyMs ?? null });
+    else if (event.type === "voice.speech.started") await this.#speechStarted(data, Number(event.created) * 1000 || Date.now());
     else if (event.type === "voice.session.started") log("voice_live", { session: data.session, bot: data.metadata?.botId ?? null });
     return new Response(null, { status: 204 });
   }
@@ -678,6 +682,24 @@ export class VoiceCalls {
       on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
   }
 
+  /**
+   * Something the bot says started playing: an answer's first audio (voice_turns). A say's is its request plus camelRun's
+   * `latencyMs`; an agent's answer (`reply.requestId`, its turn) its first sentence's start (`startedAt`, else the event's
+   * second), once.
+   */
+  async #speechStarted(data: Record<string, any>, created: number): Promise<void> {
+    const latencyMs = Number(data.latencyMs);
+    log("voice_speaking", { session: data.session, speech: data.speechId ?? null, bot: data.metadata?.botId ?? null, latencyMs: Number.isFinite(latencyMs) ? latencyMs : null });
+    const { db } = this.#options;
+    const update = (sql: string, params: unknown[]) => db.query(sql, params).catch(error => console.error(JSON.stringify({ type: "voice_turn_failed", error: (error as Error).message })));
+    if (typeof data.reply?.requestId === "string") {
+      const at = Number(data.startedAt) || created;
+      await update("update voice_turns set first_audio_at = to_timestamp($2 / 1000.0) where id = $1 and first_audio_at is null", [`turn:${data.reply.requestId}`, at]);
+    } else if (typeof data.speechId === "string" && Number.isFinite(latencyMs)) {
+      await update("update voice_turns set first_audio_at = asked_at + make_interval(secs => $2 / 1000.0) where id = $1 and first_audio_at is null", [data.speechId, latencyMs]);
+    }
+  }
+
   /** Who spoke, by their member in the server (name, avatar) and their roles; just the id when Discord doesn't say. */
   async #speaker(bot: string, guild: Snowflake, user: Snowflake): Promise<{ user: SpeechEvent["user"]; roles: Snowflake[] }> {
     try {
@@ -701,8 +723,20 @@ export class VoiceCalls {
   /** camelRun ended a session: the bot leaves the channel (on the node holding its connection), and its logs say why. */
   async #sessionEnded(data: Record<string, any>): Promise<void> {
     const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1", [data.session]);
-    if (!call) return;
     const reason = typeof data.reason === "string" ? data.reason : "error";
+    // For ops: the call, why it ended and its totals (once), whether or not it is still the bot's call here (a bot that
+    // left asked for the end, and its row went first). A month of calls and answers is kept.
+    const bot = call?.bot ?? (data.metadata?.botId === undefined ? null : String(data.metadata.botId));
+    if (bot && typeof data.session === "string") {
+      await this.#options.db.query(`
+        insert into voice_sessions_ended (session, bot, guild, reason, started_at, ended_at, utterances, speech_seconds, cost_usd)
+        values ($1, $2, $3, $4, to_timestamp($5 / 1000.0), to_timestamp($6 / 1000.0), $7, $8, $9) on conflict do nothing`,
+      [data.session, bot, String(data.guildId ?? call?.guild ?? ""), reason, Number(data.startedAt) || null, Number(data.endedAt) || Date.now(), Number(data.utterances) || 0, Number(data.speechSeconds) || 0, Number(data.costUsd) || 0])
+        .then(() => this.#options.db.query("delete from voice_turns where asked_at < now() - interval '30 days'"))
+        .then(() => this.#options.db.query("delete from voice_sessions_ended where ended_at < now() - interval '30 days'"))
+        .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
+    }
+    if (!call) return;
     log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
     await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session! });
     if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
@@ -781,6 +815,15 @@ export function sharedAppBusy(other: string | null, bot: string, publicUrl?: str
     ? `${other} is in voice in this server already, and on camel's shared app one bot at a time can be. Free it with /${other} leave (or wait for it to leave), ` +
       `or give ${bot} its own Discord app, which has no such limit${own}`
     : `Another camel bot is in voice in this server already, and on camel's shared app one bot at a time can be. Wait for it to leave, or give ${bot} its own Discord app, which has no such limit${own}`;
+}
+
+/**
+ * An answer the bot is saying to someone's speech (voice_turns): when they stopped talking and when it asked to say it;
+ * its first audio comes with camelRun's voice.speech.started. Never fails its caller: it is only ops' measure.
+ */
+export async function voiceTurn(db: Pick<pg.Pool, "query">, turn: { id: string; bot: string; session: string | null; speechEndAt: number; askedAt: number }): Promise<void> {
+  await db.query("insert into voice_turns (id, bot, session, speech_end_at, asked_at) values ($1, $2, $3, to_timestamp($4 / 1000.0), to_timestamp($5 / 1000.0)) on conflict do nothing",
+    [turn.id, turn.bot, turn.session, turn.speechEndAt, turn.askedAt]).catch(error => console.error(JSON.stringify({ type: "voice_turn_failed", bot: turn.bot, error: (error as Error).message })));
 }
 
 /** What a gateway answered, as the caller gets it: its result, or its refusal as a HostError. */
