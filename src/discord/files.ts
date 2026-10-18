@@ -15,11 +15,17 @@ export const FILE_LIMITS = Object.freeze({
   name: 100,
 });
 
-/** The types a bot may upload, by extension. */
+/**
+ * The types a bot may upload, by extension: pictures, sound, video, documents, and text and data files (code people
+ * paste into a game or config, such as Roblox's XML models, .rbxmx: #291). Nothing a computer runs when opened
+ * (executables, scripts Windows runs, installers), nor archives or HTML, which could carry them.
+ */
 export const FILE_TYPES: Readonly<Record<string, string>> = Object.freeze({
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-  txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", pdf: "application/pdf",
-  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", mp4: "video/mp4",
+  txt: "text/plain", log: "text/plain", md: "text/markdown", csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json",
+  xml: "application/xml", yaml: "application/yaml", yml: "application/yaml", toml: "application/toml", pdf: "application/pdf",
+  lua: "text/x-lua", luau: "text/x-luau", rbxmx: "application/x-roblox-rbxmx", rbxlx: "application/x-roblox-rbxlx",
+  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", mp4: "video/mp4", webm: "video/webm",
 });
 const ALLOWED = new Set(Object.values(FILE_TYPES));
 
