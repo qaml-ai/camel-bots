@@ -1752,10 +1752,19 @@ export class Builder {
    * (in no channel; under its own app, in no server of its channels), what to tell the person. Nothing when it can't
    * be told (never fails the call).
    */
-  private async placement(owner: string, bot: string): Promise<{ channels?: number; nowhere?: string }> {
+  private async placement(owner: string, bot: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
     const listed = await this.config.bots.get(owner, bot).catch(() => null);
     if (!listed) return {};
     const channels = listed.bindings.length;
+    // Every channel by the install, as a voice bot that read none (Binding.auto), and now code that reads them: it hears
+    // no channel there until the person picks, so it never starts reading every channel unnoticed.
+    const unpicked = listed.bindings.filter(binding => binding.pickChannels);
+    if (unpicked.length) {
+      const links = unpicked.map(binding => `${binding.guildName ?? binding.guildId}: ${new URL(`/bots/${bot}?installed=1&guildId=${binding.guildId}`, this.config.publicUrl)}`).join("; ");
+      return {
+        channels, pickChannels: `It went into ${unpicked.length === 1 ? "a server" : "servers"} as a voice bot, with no channel picked. This version reads messages, reactions or edits, which it gets in no channel there until the person picks its channels (it never reads every channel unless they choose All channels). Tell them in one line, with the link to pick: ${links}`,
+      };
+    }
     if (!channels) {
       return {
         channels, nowhere: "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. " +

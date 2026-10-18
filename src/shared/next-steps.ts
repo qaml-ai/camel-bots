@@ -35,7 +35,10 @@ export interface VoiceUse {
 }
 
 /** Handlers that read what is said in a bot's channels: a bot with any of them needs channels picked. */
-const CHANNEL_HANDLERS = ["message", "reaction", "messageEdited", "messageDeleted"];
+export const CHANNEL_HANDLERS = ["message", "reaction", "messageEdited", "messageDeleted"];
+
+/** Whether code with these handlers reads channels (CHANNEL_HANDLERS): unknown (null) doesn't say it does. */
+export const readsChannels = (handlers: readonly string[] | null | undefined) => !!handlers?.some(handler => CHANNEL_HANDLERS.includes(handler));
 
 /**
  * Whether adding the bot asks for a text channel. Only a voice bot whose code is known (`handlers`) to read no
@@ -43,7 +46,7 @@ const CHANNEL_HANDLERS = ["message", "reaction", "messageEdited", "messageDelete
  */
 export function needsChannel(manifest: StepsManifest | null | undefined, handlers: readonly string[] | null | undefined): boolean {
   if (!manifest?.listen || !handlers) return true;
-  return handlers.some(handler => CHANNEL_HANDLERS.includes(handler));
+  return readsChannels(handlers);
 }
 
 /** A command as typed: under the bot's name on the shared app (`/mochi join`), top-level on its own app (`/join`). */

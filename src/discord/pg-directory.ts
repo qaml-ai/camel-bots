@@ -10,7 +10,7 @@
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
-import { ALL_CHANNELS, BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
 import type { BreakerTrip } from "./breaker.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 import { retryRefusedWebhooks } from "./personas.ts";
@@ -136,8 +136,8 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
-    const { rows } = await this.#db.query<{ channels: string[]; all_channels: boolean }>("select channels, all_channels from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
-    return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels } : null;
+    const { rows } = await this.#db.query<{ channels: string[]; all_channels: boolean; all_auto: boolean }>("select channels, all_channels, all_auto from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+    return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}) } : null;
   }
 
   async allChannelGuilds(bot: string): Promise<Snowflake[]> {
@@ -166,13 +166,13 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
-      `select ${BOT_COLUMNS}, g.channels, g.all_channels, b.manifest, v.handlers from discord_bindings g join discord_bots b using (bot) ${RELEASED}
+    const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
+      `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers from discord_bindings g join discord_bots b using (bot) ${RELEASED}
        where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
     return rows.map((row) => ({
-      bot: profile(row), channels: row.channels, ...(row.all_channels ? { all: true as const } : {}), manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}),
+      bot: profile(row), channels: row.channels, ...(row.all_channels ? { all: true as const } : {}), ...(row.all_channels && row.all_auto ? { auto: true as const } : {}), manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}),
     }));
   }
 
@@ -191,7 +191,7 @@ export class PgBotDirectory implements BotDirectory {
     return rows[0]?.manifest ?? null;
   }
 
-  async bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS): Promise<void> {
+  async bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<void> {
     const all = channels === ALL_CHANNELS;
     const unique = all ? [] : validateChannels(channels);
     await transaction(this.#db, async (sql) => {
@@ -202,9 +202,9 @@ export class PgBotDirectory implements BotDirectory {
       if (rows[0].app) validateProfile(profile(rows[0]));
       else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
       await sql.query(
-        `insert into discord_bindings (guild, bot, channels, all_channels) values ($1, $2, $3, $4)
-         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels`,
-        [guild, bot, unique, all],
+        `insert into discord_bindings (guild, bot, channels, all_channels, all_auto) values ($1, $2, $3, $4, $5)
+         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto`,
+        [guild, bot, unique, all, all && options.auto === true],
       );
       await queueGuilds(sql, [guild]);
     });

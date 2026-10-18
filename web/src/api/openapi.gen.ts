@@ -1162,6 +1162,16 @@ export interface components {
              * @enum {boolean}
              */
             allChannels?: true;
+            /**
+             * @description With allChannels: the install put it in every channel (a voice bot whose code read no channel), not its owner. It gets no message, reaction, edit or delete events there until its owner picks channels (or All channels)
+             * @enum {boolean}
+             */
+            auto?: true;
+            /**
+             * @description With auto: its live code now reads channels (message, reaction, messageEdited or messageDeleted handlers), so its owner should pick its channels there
+             * @enum {boolean}
+             */
+            pickChannels?: true;
             /** @description Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead */
             camelInstalled: boolean;
         };

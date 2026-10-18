@@ -372,6 +372,25 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   } finally {
     for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
   }
+  // In a server as a voice bot (every channel by the install), a version that reads channels: the result asks the
+  // person to pick its channels there, with the page's picker; one that reads none says nothing of it.
+  await db.query("update discord_bindings set channels = '{}', all_channels = true, all_auto = true where bot = $1", [dice]);
+  try {
+    const voice = await node.versions.create(dice, "export default {}", { commands: [], listen: true }, { handlers: ["command", "speech"] });
+    const quiet = (await tool("publish_bot", { bot: dice, version: voice.version }, { key: "pub-v1", approvedBy: byAna })).value;
+    assert.equal(quiet.pickChannels, undefined, JSON.stringify(quiet));
+    const reads = await node.versions.create(dice, "export default {}", { commands: [], listen: true }, { handlers: ["command", "speech", "message"] });
+    const asks = (await tool("publish_bot", { bot: dice, version: reads.version }, { key: "pub-v2", approvedBy: byAna })).value;
+    assert.match(asks.pickChannels, /went into a server as a voice bot, with no channel picked\. This version reads messages, reactions or edits/);
+    assert.ok(asks.pickChannels.includes(`/bots/${dice}?installed=1&guildId=${bindings[0]!.guild}`), asks.pickChannels);
+    // The page says so too, on the binding.
+    const listed = (await api(ana, "GET", `/api/bots/${dice}`)).body.bindings;
+    assert.deepEqual(listed.map((binding: { allChannels?: true; auto?: true; pickChannels?: true }) => [binding.allChannels, binding.auto, binding.pickChannels]), [[true, true, true]]);
+  } finally {
+    await db.query("delete from discord_bindings where bot = $1", [dice]);
+    for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
+    await node.versions.release(dice, version.version);
+  }
   assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
   // Kept once, and small: the bot and the version's number.
   assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);

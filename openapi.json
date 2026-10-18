@@ -3470,6 +3470,20 @@
               true
             ]
           },
+          "auto": {
+            "description": "With allChannels: the install put it in every channel (a voice bot whose code read no channel), not its owner. It gets no message, reaction, edit or delete events there until its owner picks channels (or All channels)",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "pickChannels": {
+            "description": "With auto: its live code now reads channels (message, reaction, messageEdited or messageDeleted handlers), so its owner should pick its channels there",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "camelInstalled": {
             "type": "boolean",
             "description": "Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"

@@ -676,6 +676,8 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     const guild = GUILDS.find((candidate) => candidate.id === guildId);
+    // A channel picked where the install put it in every channel (a voice bot's) takes its place.
+    entry.bot.bindings = entry.bot.bindings.filter((binding) => !(binding.guildId === guildId && binding.auto));
     if (guild && channelId === ALL_CHANNELS) {
       // Every channel, in place of its channels there.
       entry.bot.bindings = [...entry.bot.bindings.filter((binding) => binding.guildId !== guildId), { guildId, guildName: guild.name, channelId: null, channelName: "a channel", allChannels: true }];
@@ -843,13 +845,18 @@ export function mockInstall(guildId: string, botId?: string) {
 }
 
 /** What the install callback does with a channel (every channel, for a voice bot that needs none): release when needed, then bind. */
-export async function mockAdd(botId: string, guildId: string, channelId: string) {
+export async function mockAdd(botId: string, guildId: string, channelId: string, options: { auto?: boolean } = {}) {
   const entry = find(botId);
   const live = entry.bot.releasedVersion !== null;
   if (!entry.bot.bindings.some((binding) => binding.channelId === channelId) && (!live || (!entry.bot.bindings.length && entry.bot.draftChanged))) {
     await mockApi.release(botId);
   }
   await mockApi.bind(botId, guildId, channelId);
+  if (options.auto) {
+    const binding = entry.bot.bindings.find((candidate) => candidate.guildId === guildId && candidate.allChannels);
+    if (binding) binding.auto = true;
+    save(state);
+  }
 }
 
 /**

@@ -416,6 +416,12 @@ export function seedState(scenario: string | null): MockState {
     penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
     penny.nextSteps = { needsChannel: false, voice: { joinCommand: "/penny join", joinsByItself: false, names: ["penny"], addressedOnly: true, speaks: true } };
   }
+  // `?mock=voice-reads`: penny went into Dice Goblins as a voice bot (every channel, by the install), and its live code
+  // reads messages now: its owner picks its channels there.
+  if (scenario === "voice-reads") {
+    const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
+    penny.bot = { ...penny.bot, status: "live", releasedVersion: 1, bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: null, channelName: "a channel", allChannels: true, auto: true, pickChannels: true }] };
+  }
   // Discord apps you connected before that run no bot: one (`free-app`), or MAX_APPS, the most there can be
   // (`apps-full`), the last of them needing a new token.
   if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));

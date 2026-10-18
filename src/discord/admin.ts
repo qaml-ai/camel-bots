@@ -10,7 +10,7 @@ import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
 import { DiscordTimeoutError } from "./rest.ts";
 import { botPermissions } from "./install.ts";
-import type { ALL_CHANNELS, BotDirectory, BotProfile } from "./directory.ts";
+import type { ALL_CHANNELS, BindOptions, BotDirectory, BotProfile } from "./directory.ts";
 
 export interface DiscordAdmin {
   directory: BotDirectory;
@@ -130,8 +130,8 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
  * Add a bot to a guild (or change its channels there: some, or every one, ALL_CHANNELS), and sync that guild's
  * shared-app commands (null for a bot under its own app). Throws `BindingConflict` when its name or prefix collides.
  */
-export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS): Promise<SyncResult | null> {
-  await admin.directory.bind(bot, guild, channels);
+export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<SyncResult | null> {
+  await admin.directory.bind(bot, guild, channels, options);
   return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
 }
 

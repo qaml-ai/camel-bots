@@ -275,7 +275,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const target = all ? ALL_CHANNELS : legacyWebhook!.channelId;
     let added: Awaited<ReturnType<typeof bots.add>>;
     try {
-      added = await bots.add(claim.u, bot, guildId, target);
+      // A voice bot's every channel is the install's (GuildBot.auto): no messages there until its owner picks channels.
+      added = await bots.add(claim.u, bot, guildId, target, { auto: all && claim.c !== 1 });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
       failed(code === "draft_invalid" ? "release" : "bind", { guild: guildId, channel: target, code, status: error instanceof ApiError ? error.status : null, ...(error instanceof ApiError ? {} : { error: (error as Error).message }) });

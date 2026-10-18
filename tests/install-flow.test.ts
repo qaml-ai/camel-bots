@@ -309,7 +309,9 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const voiceLink = new URL((await call(ana, "GET", `/api/bots/${echo.id}/install`)).body.url);
   install = { guild: GUILD, system: GENERAL };
   assert.equal(await back(ana, voiceLink.searchParams.get("state")!), `/bots/${echo.id}?added=1&guildId=${GUILD}&allChannels=1`);
-  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: null, channelName: null, allChannels: true, camelInstalled: true }]);
+  // Every channel by the install, not its owner (auto): kept as such, so it reads no channel there.
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: null, channelName: null, allChannels: true, auto: true, camelInstalled: true }]);
+  assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: true }]);
   // In another browser: its own page, with the steps.
   const voicePage = await fetch(`${base}/auth/install/callback?code=install-3&state=${encodeURIComponent(voiceLink.searchParams.get("state")!)}&guild_id=${GUILD}`, { redirect: "manual" });
   const voiceText = await voicePage.text();
@@ -322,4 +324,15 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // A bot that reads messages too picks its channel, voice or not.
   await pool().query("update bot_versions set handlers = '{command,speech,message}' where bot = $1", [echo.id]);
   assert.equal((await call(ana, "GET", `/api/bots/${echo.id}/next-steps`)).body.needsChannel, true);
+  // Its live code reads messages now: the page asks its owner to pick channels there (it reads none meanwhile).
+  assert.equal((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings[0].pickChannels, true);
+  // Installed again: it reads channels now, so the picker; the owner's pick takes the install's place, that channel only.
+  assert.equal(await back(ana, voiceLink.searchParams.get("state")!, "install-4"), `/bots/${echo.id}?installed=1&guildId=${GUILD}&suggest=${GENERAL}`);
+  assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: GENERAL, channelName: "general", camelInstalled: true }]);
+  // All channels picked by the owner: every channel, not the install's, and an install later leaves it so.
+  assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/bindings`, { guildId: GUILD, allChannels: true })).status, 201);
+  await pool().query("update bot_versions set handlers = '{command,speech}' where bot = $1", [echo.id]);
+  assert.match(await back(ana, voiceLink.searchParams.get("state")!, "install-5"), /added=1&guildId=\d+&allChannels=1$/);
+  assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: false }]);
 });

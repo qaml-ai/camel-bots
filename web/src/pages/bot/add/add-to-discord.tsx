@@ -96,7 +96,10 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     });
   }, [open, added, done, bot.bindings, shared.data]);
   // It hears every channel of that server already: every channel there is taken.
-  const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels);
+  // Every channel by its owner: every channel there is taken. The install's (a voice bot's, `auto`) takes none: a channel
+  // picked takes its place.
+  const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels && !binding.auto);
+  const autoHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.auto);
   const taken = new Set([
     ...bot.bindings.flatMap((binding) => (binding.channelId ? [binding.channelId] : [])),
     ...(allHere ? (channels.data ?? []).map((entry) => entry.id) : []),
@@ -104,8 +107,8 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   // A channel to start with, once the server's channels are in: one named after the bot, the last one used, #general,
   // its system channel; back from installing there, else the first. A voice bot that reads no channel: All channels.
   const fresh = !!installedIn && guild?.id === installedIn;
-  const startAll = voiceOnly && !allHere && !channel && !all && !!channels.data;
-  const suggested = channels.data && !channel && !all && !voiceOnly ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
+  const startAll = voiceOnly && !allHere && !autoHere && !channel && !all && !!channels.data;
+  const suggested = channels.data && !channel && !all && (!voiceOnly || autoHere) ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
   useEffect(() => {
     if (suggested) setChannel(suggested);
   }, [suggested]);
@@ -172,7 +175,8 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               </div>
               <DialogTitle>{fresh && !problem ? `Pick a channel for ${bot.name}` : bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
               <DialogDescription>
-                {fresh && !problem ? (voiceOnly ? "Last step. It's a voice bot, so it needs no text channel: All channels is picked." : "Last step: where it reads messages and answers. You can add more channels later.")
+                {fresh && !problem && autoHere ? `${bot.name} went in as a voice bot, reading no channel. Pick where it reads messages and answers now. You can add more channels later.`
+                  : fresh && !problem ? (voiceOnly ? "Last step. It's a voice bot, so it needs no text channel: All channels is picked." : "Last step: where it reads messages and answers. You can add more channels later.")
                   : "Pick where it should live. You can add more channels later."}
               </DialogDescription>
             </DialogHeader>

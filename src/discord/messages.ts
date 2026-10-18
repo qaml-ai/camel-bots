@@ -154,7 +154,9 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     return bot && bot !== BUILDER ? [event(bot, true)] : [];
   }
 
-  const bots = await directory.guildBots(message.guild_id);
+  // Not one in every channel by the install (GuildBot.auto, a voice bot): no messages there, addressed or not, until its
+  // owner picks channels.
+  const bots = (await directory.guildBots(message.guild_id)).filter((guildBot) => !guildBot.auto);
   if (!bots.some(hearsMessages)) return [];
   if (fromBot) {
     // Only when some bot here hears bots is its author looked up.
@@ -235,11 +237,13 @@ export async function routeAppMessage(
 /** Whether a bring-your-own app's bot sees a message: null if not, else whether it addresses the bot (`mentionsBot`). */
 async function appMessageFor(directory: BotDirectory, bot: BotProfile, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, rest?: DiscordRest, appName?: string): Promise<boolean | null> {
   if (!message.guild_id) return true;
+  const binding = await directory.binding(bot.id, message.guild_id);
+  // Every channel by the install (a voice bot), not its owner: no messages until its owner picks channels.
+  if (binding?.auto) return null;
   const mentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   const replied = message.referenced_message?.author?.id === appUserId;
   if (mentioned || replied || addressesOwnBot(bot, message.content, appName)) return true;
-  const binding = await directory.binding(bot.id, message.guild_id);
   if (!binding) return null;
   if (hears(binding, message.channel_id)) return false;
   if (!binding.channels.length) return null;

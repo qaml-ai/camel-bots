@@ -604,4 +604,25 @@ test("a voice bot that reads no channel: no channel to pick, every channel, and 
   await expect(steps.nth(3)).toContainText('Start with its name: "Penny, …"');
   await done.getByRole("button", { name: "Back to builder" }).click();
   await expect(page.locator("main > div").first()).toContainText("all channels");
+  // The install's every channel, not the owner's: its Channels row says it reads none.
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("Dice Goblins: its commands work everywhere; it reads no channel");
+});
+
+test("a voice bot in every channel by the install whose code reads messages now: the page asks to pick its channels, with the same picker", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=voice-reads&fast");
+  const notice = page.getByRole("status").filter({ hasText: "penny went into Dice Goblins as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels." });
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Pick channels" }).click();
+  const pick = page.getByRole("dialog", { name: "Pick a channel for penny" });
+  await expect(pick).toContainText("penny went in as a voice bot, reading no channel.");
+  // Every channel is free to pick (the install's All channels takes none), and one is picked already.
+  await expect(pick.getByRole("combobox", { name: "Channel" })).toContainText("tavern");
+  await pick.getByRole("button", { name: "Add penny to #tavern" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Back to builder" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("#tavern");
+  await expect(page.getByRole("tabpanel")).not.toContainText("it reads no channel");
 });

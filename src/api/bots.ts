@@ -21,7 +21,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
-import { needsChannel, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
+import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
@@ -477,13 +477,14 @@ export class Bots {
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
-        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
+        v.handlers as released_handlers
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto
       -- A server where it hears every channel is one binding, without a channel.
       from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
@@ -502,6 +503,8 @@ export class Bots {
         .map(binding => ({
           guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed,
           ...(binding.all_channels ? { allChannels: true as const } : {}),
+          // Every channel by the install (a voice bot): it reads none of them; once its live code would, its owner picks.
+          ...(binding.all_channels && binding.all_auto ? { auto: true as const, ...(readsChannels(row.released_handlers) ? { pickChannels: true as const } : {}) } : {}),
         })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
@@ -1803,7 +1806,11 @@ export class Bots {
    * Changes to one bot's channels go one at a time on a node, each adding to what the last left; calls at once
    * (camel-builder adds channels in parallel) share one listing, which Discord limits per server.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean } = {}) {
+  /**
+   * `auto`: every channel picked by the install (a voice bot that reads none, GuildBot.auto), not by its owner. A
+   * channel picked into a server where it has one of those takes its place; every channel picked by its owner stays.
+   */
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean } = {}) {
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -1813,8 +1820,8 @@ export class Bots {
     const previous = this.binding.get(bot) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
-      if (!all && current?.all) return;
-      try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])]); }
+      if (!all && current?.all && !current.auto) return;
+      try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true }); }
       catch (error) { throw this.conflict(error); }
     });
     this.binding.set(bot, run);
@@ -1836,13 +1843,16 @@ export class Bots {
    * Add the bot to a channel the way "Add to Discord" does: release the draft first when nothing is released yet, or
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
-  async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS) {
+  async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
     const current = await this.get(user, bot);
-    if (!current.bindings.some(binding => binding.guildId === guild && (binding.allChannels || binding.channelId === channel))) {
+    const there = current.bindings.find(binding => binding.guildId === guild && (binding.allChannels || binding.channelId === channel));
+    // In channels there its owner picked already (or every one): the install changes nothing, never turning them into its own.
+    if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto)) return current;
+    if (!there) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
-    return this.bind(bot, guild, channel);
+    return this.bind(bot, guild, channel, options);
   }
 
   /**

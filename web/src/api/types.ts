@@ -336,6 +336,10 @@ export const bindingSchema = z.object({
   channelName: z.string().nullable().transform((name) => name ?? "a channel"),
   /** It hears every channel (and thread) of the server its app can view, channels made later too. */
   allChannels: z.literal(true).optional(),
+  /** With allChannels: the install put it there (a voice bot that read no channel), not its owner: it reads no channel's messages there. */
+  auto: z.literal(true).optional(),
+  /** With auto: its live code reads channels now, so its owner picks its channels there (Add to Discord's picker). */
+  pickChannels: z.literal(true).optional(),
   /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
   camelInstalled: z.boolean().optional(),
 });

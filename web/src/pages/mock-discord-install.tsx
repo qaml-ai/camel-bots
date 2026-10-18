@@ -55,7 +55,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
               if ((await mockApi.nextSteps(botId)).needsChannel) return back({ installed: "1", guildId: chosen });
               try {
                 // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the bind tells the chat's tab.
-                await mockAdd(botId, chosen, ALL_CHANNELS);
+                await mockAdd(botId, chosen, ALL_CHANNELS, { auto: true });
                 back({ added: "1", guildId: chosen, allChannels: "1" });
               } catch (error) {
                 back({ installed: "1", guildId: chosen, installError: (error as Error).message });

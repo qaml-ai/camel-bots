@@ -84,7 +84,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
               <div className="grid min-w-0 flex-1">
                 <b className="truncate font-semibold text-dc-strong">{binding.allChannels ? "All channels" : `#${binding.channelName}`}</b>
                 <span className="truncate text-[13px] text-muted-foreground">
-                  {leaving ? "Removing…" : binding.allChannels ? `${binding.guildName}: every channel it can view, new ones too` : binding.guildName}
+                  {leaving ? "Removing…" : binding.auto ? `${binding.guildName}: its commands work everywhere; it reads no channel` : binding.allChannels ? `${binding.guildName}: every channel it can view, new ones too` : binding.guildName}
                 </span>
               </div>
               <Button asChild variant="grey" className={small}>
