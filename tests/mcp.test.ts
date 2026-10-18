@@ -200,6 +200,22 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   camelRun.end(camelRun.agent(agentKey)!.id, requestId, { reply: "Added /dice-roller flip." });
   assert.deepEqual((await call("get_builder_reply", { requestId })).structuredContent.builder, { requestId, status: "done", reply: "Added /dice-roller flip." });
 
+  // The files a turn presented come with links the client can open (#349); one camelRun has no file for, without.
+  const drawing = await call("message_builder", { bot: "dice-roller", message: "Draw it a picture" });
+  const drawn = drawing.structuredContent.builder.requestId;
+  const builderAgent = camelRun.agent(agentKey)!.id;
+  camelRun.workspace(builderAgent).put("/pictures/dice.png", Buffer.from("png!"));
+  camelRun.end(builderAgent, drawn, { reply: "Here it is.", presented: [
+    { type: "file", path: "/workspace/pictures/dice.png", contentType: "image/png", size: 4, caption: "The dice" },
+    { type: "file", path: "/workspace/pictures/gone.png", contentType: "image/png", size: 9 },
+  ] });
+  const shown = (await call("get_builder_reply", { requestId: drawn })).structuredContent.builder;
+  assert.deepEqual([shown.status, shown.reply, shown.files.length], ["done", "Here it is.", 2]);
+  const [picture, gone] = shown.files;
+  assert.deepEqual([picture.name, picture.contentType, picture.size, picture.caption, typeof picture.expiresAt], ["dice.png", "image/png", 4, "The dice", "string"]);
+  assert.equal(await (await fetch(picture.url)).text(), "png!");
+  assert.deepEqual([gone.name, gone.url, typeof gone.note], ["gone.png", undefined, "string"]);
+
   // A turn the model provider refused: said plainly, not in the provider's words.
   const refusing = await call("message_builder", { message: "Something it won't do" });
   const refused = refusing.structuredContent.builder.requestId;
