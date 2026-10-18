@@ -84,6 +84,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "signups": return json(await Q.signups(db, Q.sinceSeconds(query.get("since"), "24h")));
         case "inbox": return json(await Q.inbox(db));
         case "health": return json(await Q.health(db));
+        case "voice": return json(await Q.voice(db, Q.sinceSeconds(query.get("since"), "24h")));
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
         case "builder": return await builder(arg, query);
         case "budget": return await budget(arg);
@@ -91,7 +92,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
         case "heal": return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "findings", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

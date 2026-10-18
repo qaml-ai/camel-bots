@@ -37,7 +37,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -158,6 +158,16 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open or resolved), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
     input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)") }),
     async run(args) { return { rows: (await Q.findings(db, args.days)).map(findingRow) }; },
+  });
+
+  define({
+    name: "voice", title: "Voice calls",
+    description: "Bots in voice calls over the last hours: one row per bot (bot, name) with live (calls it is in now), calls (calls that ended), failed (ended by camelRun's error or credentials), reasons (calls by why they ended: requested, empty, idle, max_duration, budget, kicked, credentials, error), minutes (the calls' length) and speech_minutes (speech heard), cost_usd (hearing and talking), speech_events (things said that reached its code), answers (said aloud in answer to someone), unplayed (answers whose audio never started) and latency_p50_ms and latency_p95_ms (from the person stopping to the bot's first audio). Beside the rows, total: the same across bots.",
+    input: z.object({ hours: z.number().int().min(1).max(720).default(24).describe("How many hours back (1 to 720; 24 by default)") }),
+    async run(args) {
+      const voice = await Q.voice(db, args.hours * 3600);
+      return { rows: voice.bots, total: voice.total };
+    },
   });
 
   define({

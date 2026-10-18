@@ -71,6 +71,10 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   moderation_breaker: "user_fault",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
+  /** Bots' spoken answers slow across bots (speech end to first audio): the pipeline's, not one bot's. */
+  voice_latency: "platform_fault",
+  /** Calls camelRun ended with an error or lost credentials, across bots. */
+  voice_errors: "platform_fault",
   funnel_drop: "product_signal",
   builder_budget: "product_signal",
   builder_tool: "product_signal",
@@ -168,6 +172,15 @@ export const THRESHOLDS = Object.freeze({
    * intents (Message Content, Server Members) from `review` (changelog 2026-06-10); apply before it.
    */
   reach: { warn: 7_500, critical: 9_000, review: Q.PRIVILEGED_REVIEW_USERS },
+  /**
+   * Voice: answers said aloud in `windowMin` (at least `answers`, from `bots` bots) whose p95 from the person stopping to
+   * the bot's first audio is over `p95Ms` (`criticalMs`: critical); or answers whose audio never started over `unplayed`
+   * of them. The voice eval's baseline (camelRun's tests/voice-eval) is about 3 s at p50 and 7 s at p95 for camel-bots'
+   * bots before voice events were pushed at once.
+   */
+  voiceLatency: { windowMin: 60, answers: 10, bots: 2, p95Ms: 8_000, criticalMs: 15_000, unplayed: 0.3 },
+  /** Calls ended by camelRun's error or lost credentials in `windowMin`: at least `calls`, on `bots` bots. */
+  voiceErrors: { windowMin: 60, calls: 3, bots: 2 },
 });
 
 /**
@@ -318,7 +331,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db)]);
   return results.flat();
 }
 
@@ -439,6 +452,43 @@ async function botsFailingWide(db: Db): Promise<Finding[]> {
  * src/app/ai.ts AiCallStats): calls refused by camelRun or failed there (not a budget used, a timeout of the handler's
  * own, or images it would not take). The detail names the failures' kinds.
  */
+/** Bots' spoken answers too slow, or never starting, across bots (voice_turns): THRESHOLDS.voiceLatency. */
+async function voiceLatency(db: Db): Promise<Finding[]> {
+  const { windowMin, answers, bots, p95Ms, criticalMs, unplayed } = THRESHOLDS.voiceLatency;
+  const { rows: [row] } = await db.query(`
+    select count(*)::int as answers, count(distinct bot)::int as bots,
+      count(*) filter (where first_audio_at is null and asked_at < now() - interval '1 minute')::int as unplayed,
+      percentile_cont(0.5) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p50,
+      percentile_cont(0.95) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p95
+    from voice_turns where asked_at > now() - make_interval(mins => $1)`, [windowMin]);
+  if (row.answers < answers || row.bots < bots) return [];
+  const p95 = row.p95 === null ? null : Math.round(Number(row.p95)), p50 = row.p50 === null ? null : Math.round(Number(row.p50));
+  const slow = p95 !== null && p95 > p95Ms, silent = row.unplayed > unplayed * row.answers;
+  if (!slow && !silent) return [];
+  return [{
+    key: "voice_latency", check: "voice_latency", severity: (p95 ?? 0) > criticalMs || silent ? "critical" : "warn",
+    summary: silent
+      ? `Voice: ${row.unplayed} of ${row.answers} spoken answers in ${windowMin} min never started playing, on ${row.bots} bots`
+      : `Voice: bots answer slowly: ${p95} ms at p95 (p50 ${p50} ms) from the person stopping to the first audio, ${row.answers} answers on ${row.bots} bots in ${windowMin} min`,
+    detail: { answers: row.answers, bots: row.bots, unplayed: row.unplayed, p50Ms: p50, p95Ms: p95 },
+  }];
+}
+
+/** Calls camelRun ended with an error or lost credentials, across bots (voice_sessions_ended): THRESHOLDS.voiceErrors. */
+async function voiceErrors(db: Db): Promise<Finding[]> {
+  const { windowMin, calls, bots } = THRESHOLDS.voiceErrors;
+  const { rows: [row] } = await db.query(`
+    select count(*)::int as failed, count(distinct bot)::int as bots, count(*) filter (where reason = 'credentials')::int as credentials,
+      (select count(*)::int from voice_sessions_ended where ended_at > now() - make_interval(mins => $1)) as calls
+    from voice_sessions_ended where reason in ('error', 'credentials') and ended_at > now() - make_interval(mins => $1)`, [windowMin]);
+  if (row.failed < calls || row.bots < bots) return [];
+  return [{
+    key: "voice_errors", check: "voice_errors", severity: row.failed >= row.calls / 2 ? "critical" : "warn",
+    summary: `Voice: ${row.failed} of ${row.calls} calls in ${windowMin} min ended by a failure (${row.credentials} lost Discord's credentials), on ${row.bots} bots`,
+    detail: { failed: row.failed, calls: row.calls, bots: row.bots, credentials: row.credentials },
+  }];
+}
+
 async function aiCallsFailing(db: Db): Promise<Finding[]> {
   const { windowMin, failures, bots, owners, rate } = THRESHOLDS.platformWide;
   const { rows } = await db.query(`
@@ -1096,6 +1146,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
+    case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }

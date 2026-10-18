@@ -78,7 +78,7 @@ export interface DispatcherOptions {
     join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
-    say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: string; followUpSeconds: number } }): Promise<{ speechId: string }>;
+    say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: string; followUpSeconds: number; speechEndAt?: number } }): Promise<{ speechId: string }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
     names(bot: string, guild: string | null, ids: { users: string[]; channels: string[]; roles: string[] }): Promise<Map<string, string>>;
@@ -97,9 +97,9 @@ function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string 
 }
 
 /** What a say answering a speech event carries: who it answers, so their next words follow up (the manifest's followUpSeconds). */
-function followUp(event: BotEvent, manifest: BotManifest): { answering?: { user: string; followUpSeconds: number } } {
+function followUp(event: BotEvent, manifest: BotManifest): { answering?: { user: string; followUpSeconds: number; speechEndAt: number } } {
   if (event.kind !== "speech" || !event.user) return {};
-  return { answering: { user: event.user.id, followUpSeconds: manifest.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default } };
+  return { answering: { user: event.user.id, followUpSeconds: manifest.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default, speechEndAt: event.at } };
 }
 
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest (and a speech handler)";
