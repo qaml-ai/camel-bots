@@ -108,6 +108,7 @@ export const STEPS: Record<string, Step> = {
     return same("Trying it in the test channel", "Tried it in the test channel");
   },
   preview_data: same("Looking at its test data", "Looked at its test data"),
+  preview_call: same("Trying a test call", "Tried a test call"),
   preview_transcript: same("Reading the test channel", "Read the test channel"),
   reset_test_data: same("Clearing its test data", "Cleared its test data"),
   logs: same("Checking what it's been doing", "Checked what it's been doing"),
