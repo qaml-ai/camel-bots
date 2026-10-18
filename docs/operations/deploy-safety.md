@@ -71,6 +71,12 @@ before the bot runs:
 
 - `/internal/events` keeps answering 503 while draining. The sender now lets the row go, and the retry lands once the
   draining node has released the bot, which the new owner then takes.
+- Since 2026-10-18 the forward itself waits (Dispatcher `onOwner`, FORWARD_WAIT_MS = 30 s): an owner that answers 503
+  or doesn't answer at all (refused, reset) is asked about again after 100 ms, doubling to 2 s, until the bot has a new
+  owner (or none: this node takes it). The 18:09 deploy that day had 18 message events fail `forwarding to … failed:
+  fetch failed` and wait out the inbox's backoff; now they run when the bot is let go, in one attempt (logged once as
+  `forward_waiting`). A draining node doesn't wait (it would take the bot as it closes), and a timeout isn't retried
+  here (the event may have run). Past 30 s, the inbox's retry is the fallback as before.
 - The bring-your-own apps' gateways are handed off like the shared app's: closed with 4000, their sessions saved under
   `app:<id>:<token generation>`, and resumed by the next node that connects the app with that token within 2 min.
 - The drain logs `drained` with its duration.

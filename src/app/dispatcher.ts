@@ -33,6 +33,16 @@ export const LOGS_TRIM_EVERY = 100;
 export const INTERNAL_SECRET_HEADER = "x-camel-internal";
 /** A forwarded event is forwarded at most this many times more (ownership can move while it is in flight). */
 const MAX_HOPS = 2;
+/**
+ * How long a forward waits for an owner that is going away (draining: its 503 "draining"; or gone: its connection
+ * refused) before giving up to its sender's retry. A draining node keeps its bots until its databases are snapshotted,
+ * then lets them go, so asking where the bot is again shortly after finds the new owner (or this node), mostly within
+ * seconds. Before (2026-10-18's deploy), each such event failed at once and waited out the inbox's backoff.
+ */
+export const FORWARD_WAIT_MS = 30_000;
+
+/** The owner a forward went to is draining or gone: worth asking again where the bot is. */
+class OwnerAway extends Error {}
 
 export interface DispatcherOptions {
   node: string;
@@ -57,6 +67,8 @@ export interface DispatcherOptions {
     personas?: Personas;
   };
   internalSecret: string;
+  /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
+  forwardWaitMs?: number;
   pool?: CodeExecutor;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
@@ -137,6 +149,8 @@ export function sameSecret(given: string | null, secret: string) {
  * ok, else roll back; finalize the interaction; and record the outcome and its logs.
  */
 export class Dispatcher {
+  /** This node is draining (Node.drain): its forwards don't wait for another owner to let a bot go. */
+  draining = false;
   private readonly options: DispatcherOptions;
   /** Events running here, for drain. */
   readonly running = new Set<Promise<unknown>>();
@@ -246,12 +260,23 @@ export class Dispatcher {
    * internal HTTP, which goes through this again there with one more hop.
    */
   private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>): Promise<T> {
-    const route = await this.options.store.route(id);
-    if (route === "self") {
-      try { return await here(); }
-      catch (error) { if (!(error instanceof NotOwner)) throw error; return this.remote(error.owner, path, payload, hops, read); }
+    const deadline = Date.now() + (this.options.forwardWaitMs ?? FORWARD_WAIT_MS);
+    for (let wait = 100, tries = 1; ; wait = Math.min(wait * 2, 2_000), tries++) {
+      try {
+        const route = await this.options.store.route(id);
+        if (route === "self") {
+          try { return await here(); }
+          catch (error) { if (!(error instanceof NotOwner)) throw error; return await this.remote(error.owner, path, payload, hops, read); }
+        }
+        return await this.remote(route.node, path, payload, hops, read);
+      } catch (error) {
+        // Its owner is draining or gone: ask again where the bot is, shortly, until it has let it go.
+        // A draining node doesn't wait: it would take the bot itself once the other lets it go, as it closes.
+        if (!(error instanceof OwnerAway) || this.draining || Date.now() + wait > deadline) throw error;
+        if (tries === 1) console.log(JSON.stringify({ type: "forward_waiting", id, path, reason: error.message.slice(0, 200) }));
+        await new Promise(resolve => setTimeout(resolve, wait));
+      }
     }
-    return this.remote(route.node, path, payload, hops, read);
   }
 
   private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>): Promise<T> {
@@ -266,8 +291,16 @@ export class Dispatcher {
         body: JSON.stringify({ ...payload, hops: hops + 1 }),
         signal: AbortSignal.timeout(150_000),
       });
-    } catch (error) { throw new Error(`forwarding to ${node} failed: ${(error as Error).message}`); }
-    if (!response.ok) throw new Error(`forwarding to ${node} failed: ${response.status} ${(await response.text()).slice(0, 200)}`);
+    } catch (error) {
+      // Not answered at all (refused, reset: the node is gone or going) is worth trying again; a timeout may have run.
+      const away = (error as Error).name !== "TimeoutError" && (error as Error).name !== "AbortError";
+      throw new (away ? OwnerAway : Error)(`forwarding to ${node} failed: ${(error as Error).message}`);
+    }
+    if (!response.ok) {
+      const text = (await response.text()).slice(0, 200);
+      // A draining node answers 503 "draining" until it lets its bots go.
+      throw new (response.status === 503 ? OwnerAway : Error)(`forwarding to ${node} failed: ${response.status} ${text}`);
+    }
     return read(response);
   }
 
