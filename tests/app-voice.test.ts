@@ -268,6 +268,10 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   assert.deepEqual(await w.calls(), []);
   const logs = async () => (await a.db.query("select level, message from bot_logs where bot = 'listener' and event_id = 0 order by id")).rows;
   assert.deepEqual(await logs(), [{ level: "info", message: `camel: stopped listening in voice channel ${VOICE}: nobody else was in the channel` }]);
+  // And the voice channel's chat says why it went, as camel's line.
+  await until(() => rest.find("POST", `/channels/${VOICE}/messages`).some(post => /left the voice channel/.test(post.body.content)), 10_000);
+  const note = rest.find("POST", `/channels/${VOICE}/messages`).filter(post => /left the voice channel/.test(post.body.content));
+  assert.deepEqual(note.map(post => [post.body.content, post.body.allowed_mentions]), [["**listener** left the voice channel: nobody else was here for a minute.", { parse: [] }]]);
 
   // Someone disconnects the bot: its own voice state without a channel ends the session.
   assert.equal(await w.join("listener", VOICE, "vsess-3"), "listening");
@@ -275,6 +279,8 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   await until(() => camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_3"), 10_000);
   await eventually(async () => (await logs()).length === 2);
   assert.deepEqual((await logs()).at(-1), { level: "info", message: `camel: stopped listening in voice channel ${VOICE}: the bot was disconnected from the channel` });
+  // Someone disconnected it: they know why, so no line in the chat.
+  assert.equal(rest.find("POST", `/channels/${VOICE}/messages`).filter(post => /left the voice channel/.test(post.body.content)).length, 1);
   assert.deepEqual(await w.calls(), []);
 
   // camelRun refuses (a session for this app and server already): the bot hears why, and the shard leaves.
@@ -449,6 +455,39 @@ test("join me: /join without a channel joins the caller's voice channel, and say
   assert.equal(await w.join("joiner", LOUNGE, "vsess-1", { me: true }), `joined ${LOUNGE}`);
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: LOUNGE, self_mute: true, self_deaf: false });
   assert.deepEqual((await w.calls()).map(call => [call.bot, call.channel, call.state]), [["joiner", LOUNGE, "live"]]);
+});
+
+test("a release that turns speak on or listen off: the bot in a call joins again unmuted (a new session that talks), or leaves", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  const { rest, camelRun } = w;
+  await w.release("mochi");
+  assert.equal(await w.join("mochi"), "listening");
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+
+  // Version 2 speaks: its listening session ends, and it joins again unmuted in one that talks, with a notice saying so.
+  const ops = w.voiceOps().length;
+  await w.release("mochi", TALKER);
+  await until(() => w.voiceOps().slice(ops).some(d => d.channel_id === VOICE && d.self_mute === false), 20_000);
+  w.answer(VOICE, "vsess-2", "vtoken-2");
+  await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_2" && call.state === "live"), 20_000);
+  assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1"));
+  assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body.speak, true);
+  assert.match(rest.find("POST", `/channels/${VOICE}/messages`).at(-1)!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak/);
+  assert.deepEqual((await w.a.db.query("select speak from voice_calls where bot = 'mochi'")).rows, [{ speak: true }]);
+  const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message);
+  await w.eventually(async () => (await logs()).includes(`camel: joined voice channel ${VOICE} again to talk: its new version speaks`));
+
+  // The same manifest again: nothing changes.
+  const sessions = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length;
+  await w.release("mochi", TALKER);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, sessions);
+
+  // Version 4 doesn't listen: it leaves.
+  await w.release("mochi", "export default { async message() {} };");
+  await w.eventually(async () => (await w.calls()).length === 0, 20_000);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  await w.eventually(async () => (await logs()).includes(`camel: left voice channel ${VOICE}: its new version doesn't listen`));
 });
 
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {

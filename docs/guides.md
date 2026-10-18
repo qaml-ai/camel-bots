@@ -120,7 +120,7 @@ Speak), so it can be a voice assistant. It plays no music or sound files.
 - Previews: kind `speech` with `content` (what was said; `as`: who). Nothing joins voice from the test channel, and
   `say` shows the words it would speak.
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
-  up, or someone disconnecting it; the bot's logs say which. Hearing costs about $0.0045 a minute of speech (silence is
+  up, or someone disconnecting it; the bot's logs and the voice chat say which. Hearing costs about $0.0045 a minute of speech (silence is
   free); talking about $0.015 a minute spoken, from the same budget.
 
 ```ts

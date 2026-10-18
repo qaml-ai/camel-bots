@@ -413,6 +413,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     });
     await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
+    // Its calls follow the new manifest (a bot given `speak` talks now): in the background, as the release is done.
+    if (voice) voice.track(voice.released(bot, stored.manifest));
   };
 
   // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web

@@ -87,6 +87,19 @@ const ENDED: Record<string, string> = {
   error: "the voice connection failed",
 };
 
+/**
+ * What camel says in the voice channel's chat when it ends a call itself, so the people there know why the bot went
+ * (the bot's logs say it too). Not for a leave someone asked for or a disconnect someone did: they know.
+ */
+const ENDED_NOTE: Record<string, string> = {
+  empty: "nobody else was here for a minute",
+  idle: "nobody spoke for 30 minutes",
+  max_duration: "the call reached 4 hours, the longest camel stays",
+  budget: "it used today's AI budget; it can join again tomorrow (midnight UTC)",
+  credentials: "Discord stopped taking its voice connection",
+  error: "its voice connection failed",
+};
+
 /** Discord's voice channel type (stage channels aren't joined: their audience can't speak). */
 const VOICE_CHANNEL = 2;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
@@ -587,12 +600,55 @@ export class VoiceCalls {
     log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
     await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session! });
     if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
+    if (ENDED_NOTE[reason]) await this.#endedNote(call, reason);
+  }
+
+  /** camel ended the call: a line in the voice channel's chat saying why, best effort (the logs say why the line failed). */
+  async #endedNote(call: Call, reason: string): Promise<void> {
+    try {
+      const name = (await this.#options.directory.bot(call.bot))?.name ?? "The bot";
+      const rest = await this.#options.restOf(call.bot);
+      await rest.post(`/channels/${call.channel}/messages`, { body: { content: `**${plainName(name)}** left the voice channel: ${ENDED_NOTE[reason]}.`, allowed_mentions: { parse: [] } } });
+    } catch (error) {
+      console.error(JSON.stringify({ type: "voice_ended_note_failed", bot: call.bot, guild: call.guild, reason, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+
+  /**
+   * A new version of `bot` is live: its calls follow its manifest. One that no longer listens leaves; one whose `speak`
+   * changed joins again, unmuted or muted, in a new camelRun session that talks or doesn't (camelRun fixes that as a
+   * session starts), with camel's notice saying so again. Without this a bot given `speak` stayed muted until it left
+   * and joined again.
+   */
+  async released(bot: string, manifest: { listen?: boolean; speak?: boolean }): Promise<void> {
+    const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and state = 'live'", [bot]);
+    for (const call of rows) {
+      const speak = manifest.speak === true;
+      if (manifest.listen === true && call.speak === speak) continue;
+      try {
+        await this.leave(bot, call.guild);
+        if (manifest.listen !== true) {
+          await this.#botLog(bot, "info", `camel: left voice channel ${call.channel}: its new version doesn't listen`);
+          continue;
+        }
+        await this.join(bot, call.channel, { speak });
+        await this.#botLog(bot, "info", `camel: joined voice channel ${call.channel} again ${speak ? "to talk" : "muted"}: its new version ${speak ? "speaks" : "doesn't speak"}`);
+        log("voice_rejoined", { bot, guild: call.guild, channel: call.channel, speak });
+      } catch (error) {
+        await this.#botLog(bot, "warn", `camel: couldn't join voice channel ${call.channel} again for its new version: ${(error as Error).message}`);
+      }
+    }
   }
 
   /** A line in the bot's logs from camel itself, outside any event (event 0). */
   async #botLog(bot: string, level: "info" | "warn", message: string): Promise<void> {
     await this.#options.db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now())", [bot, level, message])
       .catch(error => console.error(JSON.stringify({ type: "voice_log_failed", bot, error: (error as Error).message })));
+  }
+
+  /** Work started outside an event (a release's), for tests and drain. */
+  track(work: Promise<unknown>): void {
+    this.#track(work);
   }
 
   #track(work: Promise<unknown>): void {
