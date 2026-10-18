@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { AgentRuntime, schema, tool } from "@camelai/run";
 import { createAgentHandler, serveTools } from "@camelai/run/server";
 import { fakeCamelRun } from "./camelrun.ts";
+import { DATA_POLICY } from "../src/app/camelrun.ts";
 
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
@@ -18,20 +19,20 @@ const api = (path: string, method = "GET", body?: unknown) => fetch(`${camelRun.
 });
 
 test("definitions: an upsert by key, a new revision only when it changes, every update a revision; a name, and a system prompt of at most 32,000 characters", async () => {
-  const first = await runtime.upsertDefinition("fake-def", { name: "d", systemPrompt: "You help." });
+  const first = await runtime.upsertDefinition("fake-def", { ...DATA_POLICY, name: "d", systemPrompt: "You help." });
   assert.equal(first.revision, 1);
-  assert.equal((await runtime.upsertDefinition("fake-def", { name: "d", systemPrompt: "You help." })).revision, 1);
-  const changed = await runtime.upsertDefinition("fake-def", { name: "d", systemPrompt: "You help more." });
+  assert.equal((await runtime.upsertDefinition("fake-def", { ...DATA_POLICY, name: "d", systemPrompt: "You help." })).revision, 1);
+  const changed = await runtime.upsertDefinition("fake-def", { ...DATA_POLICY, name: "d", systemPrompt: "You help more." });
   assert.deepEqual([changed.id, changed.revision], [first.id, 2]);
   assert.equal((await runtime.definition(first.id)).systemPrompt, "You help more.");
   assert.equal((await runtime.updateDefinition(first.id, { systemPrompt: "You help more." })).revision, 3);
   assert.equal((await runtime.updateDefinition(first.id, { revision: 3, apply: "all" })).revision, 3);
-  await assert.rejects(runtime.upsertDefinition("fake-def", { name: "d", systemPrompt: "x".repeat(32_001) }), refusal(400));
-  await assert.rejects(runtime.upsertDefinition("fake-def", { systemPrompt: "x" } as never), refusal(400));
+  await assert.rejects(runtime.upsertDefinition("fake-def", { ...DATA_POLICY, name: "d", systemPrompt: "x".repeat(32_001) }), refusal(400));
+  await assert.rejects(runtime.upsertDefinition("fake-def", { ...DATA_POLICY, systemPrompt: "x" } as never), refusal(400));
 });
 
 test("definitions list the live agents made from them", async () => {
-  const definition = await runtime.upsertDefinition("fake-made", { name: "m", systemPrompt: "You help." });
+  const definition = await runtime.upsertDefinition("fake-made", { ...DATA_POLICY, name: "m", systemPrompt: "You help." });
   const { session } = await runtime.upsertAgent("fake-made-agent", { definition: definition.id, subject: "u1" });
   const made = async () => (await (await api(`/v1/definitions/${definition.id}/agents`)).json()).map((agent: { id: string }) => agent.id);
   assert.deepEqual(await made(), [session.id]);

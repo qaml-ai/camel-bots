@@ -5,6 +5,7 @@ import type { Db } from "../db.ts";
 import { BUILDER_BUCKET } from "../app/credits.ts";
 import { mountDraft } from "./drafts.ts";
 import { LEAN_WORKER_INSTRUCTIONS, type PromptMode } from "./guides.ts";
+import { DATA_POLICY } from "../app/camelrun.ts";
 
 /**
  * camel-builder's workers: one camelRun agent per bot (`bot-worker-<bot>`), which camel-builder hands a task with
@@ -127,6 +128,7 @@ export class BotWorkers {
       description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
       systemPrompt: prompt === "lean" ? LEAN_WORKER_INSTRUCTIONS : WORKER_INSTRUCTIONS,
       fileTools: true,
+      ...DATA_POLICY,
       ...(model ? { model } : {}),
       ...(thinking ? { thinkingLevel: thinking } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, exposure: "direct", audience: workerAudience(await this.config.tenantId(), publicUrl) }],

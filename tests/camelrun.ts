@@ -69,6 +69,8 @@ export interface FakeAgent {
   aborts?: number;
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
+  /** Its OpenRouter data policy, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
+  dataCollection?: string;
   /** Its end-user credit bucket, as its create (or an upsert) or PATCH /v1/agents/:id/configuration set it. */
   bucket?: string;
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
@@ -266,7 +268,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
   }
   const refuse = (status: number, code: string, message: string): never => { throw new Refused(status, code, message); };
+  // camel-bots asks every definition, run and agent of its own for OpenRouter hosts that do not collect their data
+  // (src/app/camelrun.ts DATA_POLICY): the fake refuses one that does not, so no path of the app can leave it out.
+  const checkDataPolicy = (fields: Record<string, any>, what: string) => {
+    if (fields.dataCollection !== "deny") refuse(400, "invalid_request", `camel-bots sends dataCollection: "deny" on every ${what} (DATA_POLICY)`);
+  };
   const checkDefinition = (fields: Record<string, any>) => {
+    checkDataPolicy(fields, "definition");
     if (typeof fields.name !== "string" || !fields.name.trim() || fields.name.trim().length > 120) refuse(400, "invalid_request", "name: 1 to 120 characters");
     const prompt = fields.systemPrompt;
     if (prompt !== undefined && prompt !== null && (typeof prompt !== "string" || !prompt.trim() || prompt.trim().length > MAX_SYSTEM_PROMPT)) {
@@ -366,6 +374,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     }
     // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
+      checkDataPolicy(body, "run");
       runs.push(body);
       const bucket = body.bucket ?? "default";
       const left = creditLeft(body.subject, bucket);
@@ -500,6 +509,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       if (rest === "configuration" && method === "PATCH") {
         if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
         if (body?.bucket !== undefined) agent.bucket = body.bucket ?? undefined;
+        if (body?.dataCollection !== undefined) agent.dataCollection = body.dataCollection ?? undefined;
         return [200, { id: agent.id }];
       }
       if (rest === "events" && method === "GET") {

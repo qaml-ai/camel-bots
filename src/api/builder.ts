@@ -33,6 +33,7 @@ import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
+import { DATA_POLICY } from "../app/camelrun.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -551,6 +552,8 @@ export class Builder {
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS, maxSeconds: BUILDER_TURN_SECONDS },
+      // Its OpenRouter hosts: none that may train on the conversation (DATA_POLICY).
+      ...DATA_POLICY,
       ...(this.config.model ? { model: this.config.model } : {}),
       ...(this.config.thinking ? { thinkingLevel: this.config.thinking } : {}),
       mcpServers: [{
@@ -1122,7 +1125,7 @@ export class Builder {
     try {
       const run = await this.agents.run({
         input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
-        model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false,
+        model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
         subject: owner, bucket: BUILDER_BUCKET,
         signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
       });
