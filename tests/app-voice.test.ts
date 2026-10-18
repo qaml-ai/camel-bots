@@ -4,6 +4,7 @@
 // the notice; later answers are forwarded, an utterance becomes a speech event, and every way a call ends leaves.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { createHmac } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -77,6 +78,15 @@ async function fakeCamelRun() {
 }
 
 /** Resolve once `check` holds (Postgres rows written after a dispatch). */
+/**
+ * The last voice state update (OP 4) the bot's connection sent, once it is `expected`: it reaches the fake gateway a
+ * moment after the command that sent it returns. Asserted as it is at the deadline otherwise.
+ */
+async function lastVoiceOp(w: { voiceOps(): unknown[] }, expected: unknown): Promise<void> {
+  await eventually(async () => isDeepStrictEqual(w.voiceOps().at(-1), expected)).catch(() => {});
+  assert.deepEqual(w.voiceOps().at(-1), expected);
+}
+
 async function eventually(check: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
@@ -185,7 +195,7 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
 
   // /join on node B: the join goes to node A's shard, Discord's answers to camelRun, and camel posts the notice.
   assert.equal(await w.join("listener"), "listening");
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
   // The command ran on node B, which holds no gateway: its join went to node A (/internal/voice).
   // (Its row is recorded just after the reply goes out.)
   const ranOn = async () => (await a.db.query("select node from bot_events where bot = 'listener' and kind = 'command' order by id")).rows.map(row => row.node);
@@ -239,7 +249,7 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   // /leave: camelRun's session ends and the shard sends the leave.
   assert.equal(await w.command("listener", "leave"), "left");
   assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1"));
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   assert.deepEqual(await w.calls(), []);
   assert.equal(await w.command("listener", "leave"), "not in voice");
 
@@ -265,12 +275,13 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   // camelRun refuses (a session for this app and server already): the bot hears why, and the shard leaves.
   camelRun.state.refuse = { status: 409, code: "VOICE_SESSION_EXISTS" };
   assert.match(await w.join("listener", VOICE, "vsess-4"), /^no: Another voice session is open/);
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   assert.deepEqual(await w.calls(), []);
 
   // Discord never answers: the join gives up, and the shard leaves.
   const sent = w.voiceOps().length;
   assert.match(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), /^no: Discord didn't let the bot into that voice channel/);
+  await eventually(async () => w.voiceOps().length >= sent + 2).catch(() => {});
   assert.deepEqual(w.voiceOps().slice(sent).map(d => d.channel_id), [VOICE, null]);
 
   // A fresh IDENTIFY drops the app from voice on Discord's side: the call joins again, and the new session is forwarded.
@@ -279,7 +290,7 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   const connections = gateway.connections.length;
   w.gateway.connections.at(-1)!.send({ op: 9, d: false });
   await gateway.until(() => gateway.connections.length > connections && w.voiceOps().length > live, 20_000);
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
   w.answer(VOICE, "vsess-6", "vtoken-6");
   await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.sessionId === "vsess-6"), 10_000);
   await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.token === "vtoken-6"), 10_000);
@@ -322,7 +333,7 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // Joined to talk: not muted, a session that speaks, and a notice that says it may speak.
   assert.equal(await w.join("mochi"), "listening");
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: false, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: false, self_deaf: false });
   const created = camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!;
   assert.equal(created.body.speak, true);
   assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak in this channel\./);
@@ -373,7 +384,7 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
 
   // A bot that only listens joins muted.
   assert.equal(await w.join("listener"), "listening");
-  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
   assert.equal(await w.command("listener", "leave"), "left");
 
   // camelRun decides how the bot is in the channel: a session that won't speak has it muted again, and say says so.
