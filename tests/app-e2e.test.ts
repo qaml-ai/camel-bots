@@ -106,7 +106,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   const edits = (token: string) => rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`);
   // Recorded just after the reply goes out: wait for `count` of them.
   const events = async (count: number) => {
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 600; i++) {
       const { rows } = await a.db.query("select kind, ok, reason, node from bot_events where bot = 'counter' order by id");
       if (rows.length >= count) return rows;
       await new Promise(resolve => setTimeout(resolve, 25));
@@ -121,6 +121,8 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   const reply = edits(add.token)[0].body;
   assert.equal(reply.content, "The count is **2**.");
   assert.equal(reply.components[0].components[0].custom_id, "b:counter:add-one");
+  // Each event is recorded just after its reply: waited for before the next, so bot_events is in the order they ran.
+  await events(1);
 
   // The button, sent to node B: node A owns the bot, so B forwards the event to it.
   const click = {
@@ -156,6 +158,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.match(camelRun.runs[0].body.input, /ana says: .* how high can you count\?/i);
   assert.match(camelRun.runs[0].body.systemPrompt, /now 3/);
   assert.deepEqual((await a.db.query("select usd from bot_ai_spend where bot = 'counter'")).rows.map(row => Number(row.usd)), [0.002]);
+  await events(3);
 
   // The daily schedule, made due now: whichever node's scheduler claims it, it runs once, on the owner.
   await a.db.query("update bot_schedules set next_at = now() where bot = 'counter' and name = 'daily'");
@@ -163,6 +166,8 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.equal(rest.find("POST", `/channels/${CHANNEL}/messages`)[1].body.content, "Daily count: **3**.");
   const next = (await a.db.query("select next_at from bot_schedules where bot = 'counter' and name = 'daily'")).rows[0].next_at as Date;
   assert.ok(next.getTime() > Date.now() && next.getUTCHours() === 9 && next.getUTCMinutes() === 0);
+  // Recorded before node A dies, which would take an unrecorded one with it.
+  await events(4);
 
   // A preview database on node A, destroyed from node B: B forwards the destroy to A, which deletes its file too.
   const store = "counter--preview-0";
