@@ -502,6 +502,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         if (failed) throw failed.reason;
       },
       drafts,
+      ...(voice ? { voice } : {}),
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),

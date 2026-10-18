@@ -80,6 +80,8 @@ export interface DispatcherOptions {
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: string; followUpSeconds: number; speechEndAt?: number } }): Promise<{ speechId: string }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
+    /** Speak in a live voice test's call (the test channel's voice channel, the owner's browser as the call). */
+    speakInTest(session: string, text: string, options: { voice?: string; style?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
     names(bot: string, guild: string | null, ids: { users: string[]; channels: string[]; roles: string[] }): Promise<Map<string, string>>;
   };
@@ -124,7 +126,7 @@ export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?
 export interface PreviewRequest {
   bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent;
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
-  preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
+  preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder"; voiceSession?: string };
 }
 /** A read of a preview's database: its columns, and rows of values (capped), `more` when there were more rows. */
 export interface PreviewQueryResult { columns: string[]; rows: Array<Array<string | number | null>>; more?: number }
@@ -671,6 +673,9 @@ export class Dispatcher {
           if (!inVoice) throw new HostError(NOT_IN_CALL);
           const where = (labels as Record<string, string>)[inVoice] ?? `voice channel ${inVoice}`;
           discord.voiceNote(`🔊 Said aloud in ${where}${options.voice ? ` (voice ${options.voice})` : ""}${options.style ? ` (style: ${options.style.slice(0, 80)})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, inVoice);
+          // In a live voice test, it is said aloud there too: the owner hears it in their browser.
+          const live = request.preview?.voiceSession;
+          if (live) return this.options.voice!.speakInTest(live, text, options);
           return { speechId: "preview" };
         },
         stop: async () => {

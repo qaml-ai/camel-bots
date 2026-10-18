@@ -156,6 +156,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
    * as camelRun would end it: its fields override the default answer's (`output`, `error`, `usage`, ...).
    */
   const runs: any[] = [];
+  /** Browser voice sessions (live voice tests): how each was made, what was said in it, and whether it ended. */
+  const voiceSessions = new Map<string, { body: any; said: any[]; ended: boolean }>();
   /**
    * A model of the catalog GET /v1/models answers (`available`: the tenant has a key for it). No prices unless a test
    * gives them (USD per million tokens): what models really cost is camelRun's to say.
@@ -600,6 +602,23 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       }
     }
 
+    // Voice sessions a browser is the call of (provider "browser"): made, spoken in, ended. Discord's are app-voice's fake.
+    if (method === "POST" && path === "/v1/voice/sessions" && body?.provider === "browser") {
+      const id = `vs_${randomBytes(12).toString("hex")}`;
+      voiceSessions.set(id, { body, said: [], ended: false });
+      return [201, { id, state: "connecting", browser: { url: `wss://camelrun.test/v1/voice/sessions/${id}/socket`, token: `vt_${id}`, expiresAt: Date.now() + 600_000 } }];
+    }
+    const voiceSession = /^\/v1\/voice\/sessions\/(vs_[0-9a-f]+)(\/speak)?$/.exec(path);
+    if (voiceSession && voiceSessions.has(voiceSession[1]!)) {
+      const held = voiceSessions.get(voiceSession[1]!)!;
+      if (method === "DELETE" && !voiceSession[2]) { held.ended = true; return [200, { id: voiceSession[1], state: "ended" }]; }
+      if (method === "POST" && voiceSession[2]) {
+        if (held.ended) return [409, { error: "This voice session ended", code: "VOICE_SESSION_ENDED" }];
+        held.said.push(body);
+        return [202, { speechId: `sp_${held.said.length}`, state: "queued", position: 0 }];
+      }
+    }
+
     // Volumes: files by path, each write a new change number.
     if (method === "POST" && path === "/v1/volumes") {
       const key = typeof body?.key === "string" ? body.key : undefined;
@@ -735,7 +754,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, images, settings, model, credits, endUser,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, settings, model, credits, endUser,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

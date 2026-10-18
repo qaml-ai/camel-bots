@@ -328,7 +328,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         </div>
       </div>
       {listens && voiceOpen ? (
-        <VoicePanel me={me.name} entries={preview.entries} place={place} onSay={(text, at) => void preview.say(text, at)} onCall={preview.call} onClose={() => setVoiceOpen(false)} />
+        <VoicePanel botId={bot.id} me={me.name} meId={me.id} entries={preview.entries} place={place} onSay={(text, at) => void preview.say(text, at)} onCall={preview.call} onHeard={preview.heard} onClose={() => setVoiceOpen(false)} />
       ) : null}
       <SlashInput
         commands={commands}

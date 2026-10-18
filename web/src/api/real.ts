@@ -7,7 +7,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewCallSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewCallSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -83,6 +83,11 @@ export const realApi: Api = {
 
   preview: (id, body) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
   previewCall: (id, lines) => json(previewCallSchema, "POST", `/api/bots/${enc(id)}/preview/call`, { lines }),
+  startVoiceTest: (id, options) => json(voiceTestSchema, "POST", `/api/bots/${enc(id)}/preview/voice`, options),
+  voiceTestHeard: (id, session, heard) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview/voice/${enc(session)}/heard`, heard),
+  async endVoiceTest(id, session) {
+    await request("DELETE", `/api/bots/${enc(id)}/preview/voice/${enc(session)}`);
+  },
   async previewRuns(id, after, options = {}) {
     const response = await request("GET", `/api/bots/${enc(id)}/preview?after=${after}${options.wait ? "&wait=1" : ""}`, undefined, options.signal);
     return previewRunsSchema.parse(await response.json());

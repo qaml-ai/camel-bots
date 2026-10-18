@@ -358,7 +358,23 @@ export class CamelRun {
   async endVoiceSession(id: string): Promise<void> {
     await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}`, { ok404: true });
   }
+
+  /**
+   * A voice session a browser joins as the call (camelRun's provider "browser": its socket carries the person's
+   * microphone in and the bot's speech out, and mirrors each utterance): for testing a voice bot without Discord.
+   */
+  async createBrowserVoiceSession(body: BrowserVoiceSessionInput): Promise<BrowserVoiceSession> {
+    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, signal: AbortSignal.timeout(15_000) }))!;
+  }
 }
+
+/** A browser call's session settings (camelRun's docs/guides/voice-calls.md, "From a browser"). */
+export interface BrowserVoiceSessionInput {
+  subject?: string; bucket?: string; context?: Record<string, unknown>; metadata?: Record<string, unknown>;
+  deliver: { webhooks: false }; speak?: boolean; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
+  emptySeconds?: number; maxMinutes?: number;
+}
+export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
 
 /** POST /v1/voice/sessions's body, as camel-bots sends it. */
 export interface VoiceSessionInput {

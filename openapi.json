@@ -1572,6 +1572,154 @@
         }
       }
     },
+    "/api/bots/{id}/preview/voice": {
+      "post": {
+        "summary": "Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one",
+        "operationId": "postApiBotsBy_idPreviewVoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/preview/voice/{session}/heard": {
+      "post": {
+        "summary": "What the live test's call heard (camelRun's utterance from the socket): a speech preview, whose spoken answers are said in the call",
+        "operationId": "postApiBotsBy_idPreviewVoiceBy_sessionHeard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceTestHeard"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/preview/voice/{session}": {
+      "delete": {
+        "summary": "End a live voice test",
+        "operationId": "deleteApiBotsBy_idPreviewVoiceBy_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/preview/call": {
       "post": {
         "summary": "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)",
@@ -4644,6 +4792,94 @@
         "required": [
           "timeline",
           "summary"
+        ]
+      },
+      "VoiceTestRequest": {
+        "type": "object",
+        "properties": {
+          "voice": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "style": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "bargeIn": {
+            "type": "boolean"
+          },
+          "pauseMs": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 5000
+          },
+          "language": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "vocabulary": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        }
+      },
+      "VoiceTest": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's speech out (camelRun's protocol)"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "When the token stops letting a socket in"
+          },
+          "speaks": {
+            "type": "boolean",
+            "description": "Whether the bot talks (its manifest's speak)"
+          }
+        },
+        "required": [
+          "session",
+          "url",
+          "expiresAt",
+          "speaks"
+        ]
+      },
+      "VoiceTestHeard": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What the call heard, as camelRun's utterance gave it"
+          },
+          "as": {
+            "description": "Who said it, when not the person",
+            "type": "string",
+            "enum": [
+              "alex",
+              "sam"
+            ]
+          }
+        },
+        "required": [
+          "text"
         ]
       },
       "Version": {

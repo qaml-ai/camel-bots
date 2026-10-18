@@ -129,6 +129,8 @@ export interface PreviewTurn {
   actor: "person" | "builder";
   /** The test channel's run its answer streams into. */
   run: number;
+  /** A live voice test's session (camelRun's browser call): an answer to speech there is spoken in it as written. */
+  voiceSession?: string;
 }
 
 /** Production's public URL: its definitions and agents have the plain keys. */
@@ -684,6 +686,8 @@ export class BotAgents {
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
         credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) },
+        // In a live voice test, an answer to speech is spoken in the owner's browser call as it is written, as live.
+        ...(preview.voiceSession && event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel ? { speak: { session: preview.voiceSession } } : {}),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);
