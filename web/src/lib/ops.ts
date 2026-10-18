@@ -344,7 +344,7 @@ export function growthTiles(users: OpsUser[], bots: OpsBot[], days: OpsDay[] | u
       noun: "a day", definition: "Outside bots used at least once in the last 7 days: a command or button, or something they did with a message, schedule or join, quietly too. Below: bots used each day, on average.",
     },
     {
-      key: "reached", label: "People reached, 7 days (added up)", value: total(people, (user) => user.people_reached_7d), change: week((day) => day.people_reached, "average", true),
+      key: "reached", label: "People reached, 7 days (added up)", value: total(people, (user) => user.people_reached_7d), change: week((day) => day.people_reached ?? 0, "average", true),
       how: "average", noun: "a day", definition: "Different Discord users who saw each builder's bots do something in the last 7 days (quiet work reaches nobody), added up across builders: someone two builders' bots reached counts twice. Below: different people reached each day, on average.",
     },
   ];

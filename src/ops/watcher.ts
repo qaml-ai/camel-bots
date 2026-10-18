@@ -3,7 +3,7 @@ import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
-import { clip, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
+import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
 import { prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
@@ -1270,6 +1270,7 @@ export class OpsWatcher {
   private running?: Promise<unknown>;
   private refreshing?: Promise<boolean>;
   private prunedAt = 0;
+  private forgotAt = 0;
   /**
    * The backfills from camelRun's histories, in turn: builder_daily's (backfillBuilderHistory), then camel-builder's spend
    * (backfillBuilderSpend). The one running, and how many are over on this node.
@@ -1360,6 +1361,13 @@ export class OpsWatcher {
         .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
         .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
+    }
+    // Daily (and once after a node takes the lease): bot events past 90 days lose the member they were for.
+    if (Date.now() - this.forgotAt > 24 * 3600_000) {
+      this.forgotAt = Date.now();
+      await forgetEventMembers(db)
+        .then(cleared => console.log(JSON.stringify({ type: "metric", name: "bot_event_members_cleared", cleared })))
+        .catch(error => console.error(JSON.stringify({ type: "bot_event_members_clear_failed", error: (error as Error).message })));
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };

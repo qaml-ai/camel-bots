@@ -1,7 +1,7 @@
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
-import { clip } from "./events.ts";
+import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 
 /**
@@ -580,7 +580,9 @@ export async function daily(db: Db, team: string[], days: number) {
     )
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
-      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events, ev.people_reached,
+      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events,
+      -- Members are kept 90 days (forgetEventMembers): a day before that has no people reached to count.
+      case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else ev.people_reached end as people_reached,
       ev.quiet, ev.heard, ev.ai, ev.untracked_events
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
@@ -605,7 +607,7 @@ export async function daily(db: Db, team: string[], days: number) {
     day: row.day as string, signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
     active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
     versions_published: row.versions_published as number, bots_active: row.bots_active as number, events: row.events as number,
-    failed_events: row.failed_events as number, people_reached: row.people_reached as number, quiet: row.quiet as number, heard: row.heard as number,
+    failed_events: row.failed_events as number, people_reached: row.people_reached as number | null, quiet: row.quiet as number, heard: row.heard as number,
     ai: row.ai as number, untracked_events: row.untracked_events as number,
   }));
 }

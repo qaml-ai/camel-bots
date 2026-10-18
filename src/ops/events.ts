@@ -125,6 +125,35 @@ export async function pruneBotLogs(db: Db): Promise<void> {
   await db.query(`delete from bot_logs where at < now() - interval '${BOT_LOGS_RETENTION_DAYS} days'`);
 }
 
+/**
+ * How long a bot event keeps who it was for (bot_events.user_id, user_name: a Discord member's id and name). After it,
+ * the row stays for the usage figures without them (docs/operations/data-handling.md); people_reached is null for
+ * days older than this (Q.daily).
+ */
+export const MEMBER_RETENTION_DAYS = 90;
+/** Rows a statement clears: short statements, each its own transaction, so inserts are never held up for long. */
+export const MEMBER_FORGET_BATCH = 5_000;
+
+/**
+ * Clear user_id and user_name on bot events past MEMBER_RETENTION_DAYS, MEMBER_FORGET_BATCH rows at a time until none
+ * are left (or `maxBatches`: the rest wait for the next run). Idempotent: a cleared row leaves the partial index
+ * (migrations/094) and is never touched again. Returns the rows cleared.
+ */
+export async function forgetEventMembers(db: Db, options: { batch?: number; maxBatches?: number } = {}): Promise<number> {
+  const batch = options.batch ?? MEMBER_FORGET_BATCH;
+  const maxBatches = options.maxBatches ?? 200;
+  let cleared = 0;
+  for (let round = 0; round < maxBatches; round++) {
+    const { rowCount } = await db.query(`
+      update bot_events set user_id = null, user_name = null where id in (
+        select id from bot_events where (user_id is not null or user_name is not null)
+          and at < now() - interval '${MEMBER_RETENTION_DAYS} days' limit $1)`, [batch]);
+    cleared += rowCount ?? 0;
+    if ((rowCount ?? 0) < batch) break;
+  }
+  return cleared;
+}
+
 /** A request path as a route: ids and numbers become `:id`, so 5xx group by route. */
 export function routeOf(path: string): string {
   return path.split("?")[0].split("/").map(part =>
