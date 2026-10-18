@@ -72,6 +72,6 @@ test("a picture drawn for a bot on Camel's app shows in the chat the same way", 
   await box(page).fill("@mochi draw it a banner");
   await box(page).press("Enter");
   await expect(page.getByRole("article", { name: "camel-builder" }).getByRole("img", { name: "Image from camel-builder" })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText("Drew an image", { exact: true })).toBeVisible();
+  await expect(page.getByText("Drew a banner", { exact: true })).toBeVisible();
   await shot(page, "04-drawn-banner-camel-app");
 });

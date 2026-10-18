@@ -1,104 +1,192 @@
 import type { ToolPart } from "@camelai/run/chat";
 
+/**
+ * camel-builder's tool calls in plain words, for people who make Discord bots, not code (docs/discord-ui.md): what it
+ * is doing ("Testing your bot"), what it did ("Tested your bot"), never a tool's own name, a file name or JSON. Every
+ * tool it can call has its words here (STEPS); one without them is "Working on it", not its name.
+ */
+
 export interface StepWords {
-  /** Plain words with no file names ("Changed its code"), for the Discord-style chat; else "Edited bot.ts". */
-  plain?: boolean;
-  /** A command as people type it for this bot (`/mochi roll`), for "Tried …"; else `/roll`. */
+  /** A command as people type it for this bot (`/mochi roll`), for "Trying …"; else `/roll`. */
   command?: (name: string) => string;
 }
 
 /** camel-builder's own tools reach the chat as `bot__<tool>`; camelRun's file tools and ask_user are bare. */
 export const toolName = (name: string) => name.replace(/^bot__/, "").toLowerCase();
 
-/** A builder tool call in plain words: "Wrote bot.ts", "Ran 3 checks", "Tried /roll". */
-export function stepLabel(part: ToolPart, words: StepWords = {}): string {
-  const done = part.state === "done";
-  const failed = part.state === "error";
-  const args = part.args ?? {};
-  const raw = typeof args.path === "string" ? args.path : typeof args.file === "string" ? args.file : null;
-  // camelRun's file tools see the draft at /bot.
-  const path = words.plain ? null : raw?.replace(/^\/bot(\/|$)/, "") || null;
-  const name = toolName(part.name);
-  const bot = typeof args.bot === "string" && !/^b[0-9a-f]{16}$/.test(args.bot) ? args.bot.replace(/^@/, "") : null;
-  const data = (part.result?.data ?? safeJson(part.result?.text)) as Record<string, unknown> | undefined;
-  const code = words.plain ? "its code" : (path ?? "your bot");
-  // camel-builder's tools (docs/builder.md): one bot at a time, open at /bot.
-  if (name === "open_bot") return `${done ? "Opened" : "Opening"} ${bot ?? "the bot"}`;
-  if (name === "list_bots") return done || failed ? "Looked at your bots" : "Looking at your bots";
-  if (name === "list_apps") return done || failed ? "Looked at your Discord apps" : "Looking at your Discord apps";
-  if (name === "ask_user") return part.state === "input_required" ? "Asking you" : failed ? "Didn't get an answer" : "Asked you";
-  if (name === "create_bot") return `${done ? "Made" : "Making"} ${typeof args.name === "string" ? args.name : "a bot"}`;
-  if (name === "update_bot") return done ? "Changed its settings" : "Changing its settings";
-  if (name === "switch_app") return done ? "Switched its Discord app" : "Switching its Discord app";
-  if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
-  if (name === "enable_server_members") return part.state === "input_required" ? "Waiting for you to turn on Server Members" : failed ? "Didn't turn on Server Members" : done ? "Turned on Server Members" : "Turning on Server Members";
-  if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
-  if (name === "set_bot_profile") {
+type Args = Record<string, unknown>;
+/** A tool's words: doing (live), done, and, when it has its own, failed and waiting (for the person). */
+interface Words {
+  doing: string;
+  done: string;
+  failed?: string;
+  waiting?: string;
+}
+type Step = Words | ((args: Args, part: ToolPart, words: StepWords) => Words);
+
+const same = (doing: string, done: string, failed?: string): Words => ({ doing, done, ...(failed ? { failed } : {}) });
+/** A call the person approves (or answers) first: waiting on them, then done, or didn't happen (declined, closed). */
+const asks = (waiting: string, doing: string, done: string, failed: string): Words => ({ waiting, doing, done, failed });
+
+/** A bot named in a call's args (`mochi`, `@mochi`); not one by its id (b + 16 hex), which means nothing to people. */
+const botOf = (args: Args) => (typeof args.bot === "string" && !/^b[0-9a-f]{16}$/.test(args.bot) ? args.bot.replace(/^@/, "") : null);
+/** camelRun's file tools see the open bot's draft at /bot; the builder's own workspace (scratch, drawings) is /workspace. */
+const scratch = (args: Args) => typeof args.path === "string" && /^\/workspace(\/|$)/.test(args.path);
+const problems = (part: ToolPart) => {
+  const data = (part.result?.data ?? safeJson(part.result?.text)) as { problems?: unknown } | undefined;
+  return Array.isArray(data?.problems) ? data.problems.length : 0;
+};
+const toFix = (count: number) => `Found ${count} ${count === 1 ? "thing" : "things"} to fix`;
+
+/** What looks something up: camelRun's tool search, and the SDK's types. */
+const LOOKUP = same("Looking up how to do this", "Looked up how to do this");
+
+/**
+ * Every tool camel-builder can call, with its words. camelRun's: its file tools on the draft (read, write, edit, ls,
+ * glob, grep, present_file), js_exec (code mode, which calls the other tools as `tools.<name>`), its builtins
+ * (ask_user, web_search, web_fetch; and the rest of camelRun's, which the builder doesn't have today). camel-bots' own:
+ * src/api/builder.ts `toolset()`, as `bot__<tool>` (steps.test.ts keeps the two lists the same).
+ */
+export const STEPS: Record<string, Step> = {
+  // camelRun's file tools, on the open bot's draft.
+  read: (args) => (scratch(args) ? same("Reading its notes", "Read its notes") : same("Reading its code", "Read its code")),
+  write: (args) => (scratch(args) ? same("Making notes", "Made notes") : same("Writing its code", "Wrote its code")),
+  edit: (args) => (scratch(args) ? same("Updating its notes", "Updated its notes") : same("Changing its code", "Changed its code")),
+  ls: same("Looking through its files", "Looked through its files"),
+  glob: same("Looking through its files", "Looked through its files"),
+  grep: same("Searching its code", "Searched its code"),
+  present_file: (args) => {
+    const what = /\.(png|jpe?g|gif|webp)$/i.test(String(args.path ?? "")) ? "the image" : "a file";
+    return same(`Showing you ${what}`, `Showed you ${what}`, `Didn't show you ${what}`);
+  },
+  // Code mode: what it is for, from the tools its code calls.
+  js_exec: (args) => {
+    const code = String(args.code ?? "");
+    if (/\btools\s*\.\s*(search|describe|namespaces)\b/.test(code)) return LOOKUP;
+    if (/\bbot__preview\b/.test(code)) return same("Trying it in the test channel", "Tried it in the test channel");
+    if (/\bbot__(check|save)\b/.test(code)) return same("Testing your bot", "Tested your bot");
+    return same("Working something out", "Worked something out");
+  },
+  tool_search: LOOKUP,
+  ask_user: asks("Asking you", "Asking you", "Asked you", "Didn't get an answer"),
+  web_search: same("Searching the web", "Searched the web"),
+  web_fetch: same("Reading a web page", "Read a web page"),
+  generate_image: same("Drawing an image", "Drew an image", "Didn't draw an image"),
+  schedule: same("Setting a reminder", "Set a reminder"),
+  list_schedules: same("Checking its reminders", "Checked its reminders"),
+  cancel_schedule: same("Cancelling a reminder", "Cancelled a reminder"),
+  delegate: same("Handing off part of the work", "Handed off part of the work"),
+
+  // camel-builder's own (src/api/builder.ts, docs/builder.md): one bot at a time, open at /bot.
+  list_bots: same("Looking at your bots", "Looked at your bots"),
+  open_bot: (args) => same(`Opening ${botOf(args) ?? "the bot"}`, `Opened ${botOf(args) ?? "the bot"}`),
+  work_on_bot: (args) => same(`Updating ${botOf(args) ?? "the bot"}`, `Updated ${botOf(args) ?? "the bot"}`, `Couldn't update ${botOf(args) ?? "the bot"}`),
+  read_sdk_reference: LOOKUP,
+  read_guide: same("Reading up on how bots work", "Read up on how bots work"),
+  check: (_args, part) => {
+    const found = problems(part);
+    return same("Testing your bot", found ? toFix(found) : "Tested your bot");
+  },
+  save: (_args, part) => {
+    // Not saved: the problems follow its first line, one a line ("bot.ts:3: …").
+    const found = (part.result?.text ?? "").split("\n").slice(1).filter(Boolean).length;
+    return same("Saving your bot", "Saved your bot", found ? toFix(found) : "Didn't save");
+  },
+  preview: (args, _part, words) => {
+    const command = typeof args.command === "string" ? args.command.replace(/^\//, "") : null;
+    if (command) {
+      const typed = words.command?.(command) ?? `/${command}`;
+      return same(`Trying ${typed}`, `Tried ${typed}`);
+    }
+    const content = typeof args.content === "string" ? args.content.trim() : "";
+    if (args.kind === "message" && content) {
+      const said = content.length > 24 ? `${content.slice(0, 24)}…` : content;
+      return same(`Trying “${said}”`, `Tried “${said}”`);
+    }
+    if (args.kind === "interaction" || typeof args.customId === "string") return same("Pressing a button in the test channel", "Pressed a button in the test channel");
+    if (args.kind === "schedule") return same("Trying a scheduled post", "Tried a scheduled post");
+    return same("Trying it in the test channel", "Tried it in the test channel");
+  },
+  preview_data: same("Looking at its test data", "Looked at its test data"),
+  preview_transcript: same("Reading the test channel", "Read the test channel"),
+  reset_test_data: same("Clearing its test data", "Cleared its test data"),
+  logs: same("Checking what it's been doing", "Checked what it's been doing"),
+  versions: same("Looking at its versions", "Looked at its versions"),
+  read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
+  create_bot: (args) => {
+    const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : "a bot";
+    return same(`Making ${name}`, `Made ${name}`, `Couldn't make ${name}`);
+  },
+  update_bot: same("Changing its settings", "Changed its settings"),
+  save_file: same("Saving a file", "Saved a file", "Couldn't save a file"),
+  draw_picture: (args) => (args.kind === "banner" ? same("Drawing a banner", "Drew a banner", "Didn't draw a banner") : same("Drawing an image", "Drew an image", "Didn't draw an image")),
+  set_bot_profile: (args) => {
     // Its look in Discord (Camel's app), changed or removed (`clear`), once the person approves it.
     const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
-    return part.state === "input_required" ? `Waiting for you to ${verb} its look` : failed ? `Didn't ${verb} its look` : done ? `${did} its look in Discord` : `${doing} its look in Discord`;
-  }
-  // Its drawing tool, and how it shows what it drew (the image then shows in its message).
-  if (name === "draw_picture") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
-  if (name === "save_file") return failed ? "Couldn't save a file" : done ? "Saved a file" : "Saving a file";
-  if (name === "present_file") {
-    const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
-    return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;
-  }
-  if (name === "set_app_pictures") {
+    return asks(`Waiting for you to ${verb} its look`, `${doing} its look in Discord`, `${did} its look in Discord`, `Didn't ${verb} its look`);
+  },
+  list_apps: same("Looking at your Discord apps", "Looked at your Discord apps"),
+  request_bot_token: asks("Asking for a bot token", "Asking for a bot token", "Asked for a bot token", "Didn't get a bot token"),
+  list_installs: same("Checking which servers it's in", "Checked which servers it's in"),
+  list_channels: (args) => (typeof args.guild === "string" ? same("Looking at the server's channels", "Looked at the server's channels") : same("Looking at your servers", "Looked at your servers")),
+  add_channel: (args) => {
+    const many = Array.isArray(args.channels) && args.channels.length > 1;
+    return same(`Adding it to ${many ? "channels" : "a channel"}`, `Added it to ${many ? "channels" : "a channel"}`, "Didn't add it to a channel");
+  },
+  add_all_channels: asks("Waiting for you to add it everywhere", "Adding it to every channel", "Added it to every channel", "Didn't add it to every channel"),
+  request_install: asks("Waiting for you to add it to a server", "Adding it to a server", "Added it to a server", "Didn't add it to a server"),
+  request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
+  switch_app: same("Switching its Discord app", "Switched its Discord app"),
+  enable_message_content: same("Turning on Message Content", "Turned on Message Content"),
+  enable_server_members: asks("Waiting for you to turn on Server Members", "Turning on Server Members", "Turned on Server Members", "Didn't turn on Server Members"),
+  update_app_profile: same("Changing its profile", "Changed its profile"),
+  set_app_pictures: (args) => {
     // Its own app's picture, banner or both, as its card says (approval.ts, pictureWords); "none" removes.
     const { what, removes } = pictureWords(args);
     const [verb, doing, did] = removes ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
-    return part.state === "input_required" ? `Waiting for you to ${verb} its ${what}` : failed ? `Didn't ${verb} its ${what}` : done ? `${did} its ${what}` : `${doing} its ${what}`;
-  }
-  if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
-  if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
-  if (name === "preview_data") return done ? "Looked at its test data" : "Looking at its test data";
-  if (name === "request_bot_token") return part.state === "input_required" ? "Asking for a bot token" : failed ? "Didn't get a bot token" : "Asked for a bot token";
+    return asks(`Waiting for you to ${verb} its ${what}`, `${doing} its ${what}`, `${did} its ${what}`, `Didn't ${verb} its ${what}`);
+  },
+  report_issue: same("Telling the camel team", "Told the camel team"),
   // Closed without running (not now, a new message) or failed: it didn't happen.
-  if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : failed ? "Didn't publish" : done ? "Published" : "Publishing";
-  if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : failed ? "Didn't roll back" : done ? "Rolled back" : "Rolling back";
-  if (name === "remove_app") return part.state === "input_required" ? "Waiting for you to remove the app" : failed ? "Didn't remove the app" : done ? "Removed the Discord app" : "Removing the Discord app";
-  if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : failed ? "Didn't delete" : done ? "Deleted" : "Deleting";
-  if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
-  // The bot SDK's types, which it reads before writing code: not the bot's code.
-  if (name === "read_sdk_reference") return done ? "Looked up how bots work" : "Looking up how bots work";
-  // One of its guides (BUILDER_PROMPT lean): the same, a part at a time.
-  if (name === "read_guide") return done ? "Read up on how bots work" : "Reading up on how bots work";
-  if (name === "save") {
-    if (done) return "Saved";
-    if (!failed) return "Saving";
-    // Not saved: the problems follow its first line, one a line ("bot.ts:3: …").
-    const problems = (part.result?.text ?? "").split("\n").slice(1).filter(Boolean).length;
-    return problems ? `Found ${problems} ${problems === 1 ? "problem" : "problems"}` : "Didn't save";
-  }
-  if (/delete|remove/.test(name)) return `${done ? "Removed" : "Removing"} ${words.plain ? "a file" : (path ?? "a file")}`;
-  if (name === "edit") return words.plain ? `${done ? "Changed" : "Changing"} its code` : `${done ? "Edited" : "Editing"} ${code}`;
-  if (/write|edit|create|patch/.test(name)) return words.plain ? `${done ? "Changed" : "Changing"} its code` : `${done ? "Wrote" : "Writing"} ${code}`;
-  if (name === "grep") {
-    if (words.plain) return done ? "Searched its code" : "Searching its code";
-    const pattern = typeof args.pattern === "string" ? `“${args.pattern.slice(0, 24)}”` : "the code";
-    return `${done ? "Searched for" : "Searching for"} ${pattern}`;
-  }
-  if (/(^|_)list(_|$)|^ls$|^glob$/.test(name)) return done ? (words.plain ? "Looked through its files" : "Looked through the files") : words.plain ? "Looking through its files" : "Looking through the files";
-  if (/(^|_)(read|view|open|cat)(_|$)/.test(name)) return `${done ? "Read" : "Reading"} ${code}`;
-  if (/check|test|lint|typecheck/.test(name)) {
-    const count = typeof data?.checks === "number" ? data.checks : null;
-    const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
-    if (!done) return "Running checks";
-    if (problems) return `Found ${problems} ${problems === 1 ? "problem" : "problems"}`;
-    return count ? `Ran ${count} checks` : "Checks passed";
-  }
-  if (/preview|try|simulate/.test(name)) {
-    const command = typeof args.command === "string" ? args.command.replace(/^\//, "") : null;
-    const what = command ? (words.command?.(command) ?? `/${command}`)
-      : typeof args.content === "string" ? `“${args.content.slice(0, 24)}”`
-      : typeof args.customId === "string" ? "a button" : "it out";
-    return `${done ? "Tried" : "Trying"} ${what}`;
-  }
-  if (/log/.test(name)) return done ? "Read the live logs" : "Reading the live logs";
-  const plain = name.replace(/[_-]+/g, " ").trim();
-  return plain.charAt(0).toUpperCase() + plain.slice(1);
+  publish_bot: asks("Waiting for you to publish", "Publishing your bot", "Published your bot", "Didn't publish"),
+  rollback_bot: asks("Waiting for you to roll back", "Rolling back", "Rolled back to an earlier version", "Didn't roll back"),
+  uninstall: asks("Waiting for you to remove it", "Removing it from a channel", "Removed it from a channel", "Didn't remove it"),
+  remove_app: asks("Waiting for you to remove the app", "Removing the Discord app", "Removed the Discord app", "Didn't remove the app"),
+  delete_bot: asks("Waiting for you to delete", "Deleting the bot", "Deleted the bot", "Didn't delete"),
+};
+
+/** A tool these words don't know (a new one): what it does is unknown, so it says only that it's working. */
+const UNKNOWN: Words = same("Working on it", "Did a step");
+
+/** The words for one call. */
+export function stepWords(part: ToolPart, words: StepWords = {}): Words {
+  const name = toolName(part.name);
+  const step = Object.hasOwn(STEPS, name) ? STEPS[name]! : UNKNOWN;
+  return typeof step === "function" ? step(part.args ?? {}, part, words) : step;
+}
+
+/** What failed without words of its own ("Didn't publish" has them): gently, as it usually goes on. */
+export const SNAG = "Hit a snag";
+
+/** A builder tool call in plain words: "Changing its code", "Tested your bot", "Tried /mochi roll". */
+export function stepLabel(part: ToolPart, words: StepWords = {}): string {
+  const said = stepWords(part, words);
+  if (part.state === "input_required") return said.waiting ?? said.doing;
+  if (part.state === "error") return said.failed ?? SNAG;
+  return part.state === "done" ? said.done : said.doing;
+}
+
+/**
+ * A step among its row's: as stepLabel, and a failure without words of its own said by what came after it: "Hit a
+ * snag, kept going" once more steps followed, "Hit a snag, fixing it" while it works on, plain "Hit a snag" when
+ * nothing did.
+ */
+export function rowStepLabel(parts: readonly ToolPart[], index: number, live: boolean, words: StepWords = {}): string {
+  const part = parts[index]!;
+  const label = stepLabel(part, words);
+  if (part.state !== "error" || label !== SNAG) return label;
+  if (index < parts.length - 1) return `${SNAG}, kept going`;
+  return live ? `${SNAG}, fixing it` : SNAG;
 }
 
 function safeJson(text?: string): unknown {
@@ -110,36 +198,65 @@ function safeJson(text?: string): unknown {
   }
 }
 
-/** Steps that only look (read, list, search, open): left out of a summary when there's anything else. */
-const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$|^present_file$/i;
-
-/** The steps that changed or tried something, in a line: "Wrote bot.ts · Ran 3 checks · Tried /roll". */
-export function stepsSummary(parts: ToolPart[], words: StepWords = {}): string {
-  const labels = [...new Set(parts.filter((part) => !LOOKS.test(toolName(part.name))).map((part) => stepLabel(part, words)))];
-  const shown = labels.length ? labels : [...new Set(parts.map((part) => stepLabel(part, words)))];
-  return shown.length > 3 ? `${shown.slice(0, 3).join(" · ")} +${shown.length - 3}` : shown.join(" · ");
-}
-
 /** Steps that change the bot's code. */
-const CHANGES = /^(write|edit|patch|create|save)$|(^|_)(write|edit|patch)(_|$)/;
+const CHANGES = new Set(["write", "edit", "save", "create_bot"]);
+const writesCode = (part: ToolPart) => CHANGES.has(toolName(part.name)) && !scratch(part.args ?? {});
 
 /**
- * A run of steps folded into one line (docs/discord-ui.md): "Built mochi · checks passed" when it made the bot (or
- * wrote its code anew), "Updated mochi · 2 problems" when it changed it, else the steps that changed or tried something.
+ * What a run of steps came to, when it built or changed a bot (docs/discord-ui.md): "Built mochi · checks passed" when
+ * it made the bot (or wrote its code anew), "Updated mochi · 2 things to fix" when it changed it. Null otherwise.
  * `bot`: the name of the bot they're about.
  */
-export function workLine(parts: ToolPart[], words: StepWords & { bot?: string | null } = {}): string {
+export function workOutcome(parts: readonly ToolPart[], bot: string | null | undefined): string | null {
   const finished = parts.filter((part) => part.state === "done");
-  const changed = finished.some((part) => CHANGES.test(toolName(part.name)) || toolName(part.name) === "create_bot");
-  if (!changed || !words.bot) return stepsSummary(parts, words);
+  if (!bot || !finished.some(writesCode)) return null;
   const built = finished.some((part) => toolName(part.name) === "create_bot" || (toolName(part.name) === "write" && /(^|\/)bot\.ts$/.test(String(part.args?.path ?? ""))));
   // The newest check (or save) says how it stands.
-  const checked = [...finished].reverse().find((part) => /check|test|lint|typecheck|^save$/.test(toolName(part.name)) && (part.result?.data ?? safeJson(part.result?.text)));
-  const data = (checked?.result?.data ?? safeJson(checked?.result?.text)) as Record<string, unknown> | undefined;
-  const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
-  const ran = finished.some((part) => /check|test|lint|typecheck/.test(toolName(part.name)));
-  const tail = problems ? `${problems} ${problems === 1 ? "problem" : "problems"}` : ran ? "checks passed" : null;
-  return `${built ? "Built" : "Updated"} ${words.bot}${tail ? ` · ${tail}` : ""}`;
+  const checked = [...finished].reverse().find((part) => /^(check|save)$/.test(toolName(part.name)) && (part.result?.data ?? safeJson(part.result?.text)));
+  const found = checked ? problems(checked) : 0;
+  const ran = finished.some((part) => toolName(part.name) === "check");
+  const tail = found ? `${found} ${found === 1 ? "thing" : "things"} to fix` : ran ? "checks passed" : null;
+  return `${built ? "Built" : "Updated"} ${bot}${tail ? ` · ${tail}` : ""}`;
+}
+
+/** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
+const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "versions", "read_version_file", "logs", "web_search", "web_fetch", "present_file"]);
+
+/** How long it worked, in words: "12s", "2m 5s"; null under a second (or not known). */
+export function workTime(ms: number | null | undefined): string | null {
+  if (ms == null || !Number.isFinite(ms) || ms < 1000) return null;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
+}
+
+/**
+ * A finished run of steps folded into one line: `lead`, what it came to ("Updated mochi · checks passed"), else
+ * the one thing it did besides looking around ("Drew an image"), else "Worked for 12s" ("Worked", when how long isn't
+ * known); `detail`, quieter, how long and how many steps. `ms`: how long it worked, when the chat saw it.
+ */
+export function workLine(parts: readonly ToolPart[], options: StepWords & { bot?: string | null; ms?: number | null } = {}): { lead: string; detail: string | null } {
+  const outcome = workOutcome(parts, options.bot);
+  const time = workTime(options.ms);
+  const steps = `${parts.length} ${parts.length === 1 ? "step" : "steps"}`;
+  if (outcome) return { lead: outcome, detail: [time, steps].filter(Boolean).join(" · ") };
+  // One thing done besides looking around ("Drew an image" after opening the bot): that thing.
+  const did = [...new Set(parts.map((part, index) => (LOOKS.has(toolName(part.name)) ? null : rowStepLabel(parts, index, false, options))).filter(Boolean))];
+  const only = parts.length === 1 ? rowStepLabel(parts, 0, false, options) : did.length === 1 ? did[0]! : null;
+  if (only) return { lead: only, detail: [time, parts.length > 1 ? steps : null].filter(Boolean).join(" · ") || null };
+  return { lead: time ? `Worked for ${time}` : "Worked", detail: steps };
+}
+
+/**
+ * The line while it works: the step it's on ("Testing your bot…"), even between two steps (the last one's); "Hit a
+ * snag, fixing it…" after one that failed.
+ */
+export function liveLine(parts: readonly ToolPart[], words: StepWords = {}): string {
+  const running = [...parts].reverse().find((part) => part.state === "running" || part.state === "input_streaming");
+  const part = running ?? parts.at(-1)!;
+  if (!running && part.state === "error" && stepLabel(part, words) === SNAG) return `${SNAG}, fixing it…`;
+  return `${stepWords(part, words).doing}…`;
 }
 
 /**

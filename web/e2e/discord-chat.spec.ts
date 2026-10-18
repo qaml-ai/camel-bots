@@ -53,7 +53,7 @@ test("sends a message, works on the bot it mentions, and folds the work into one
   await expect(working(page)).toBeVisible();
   await expect(working(page)).toBeHidden();
   // The newest of them (camel-builder changed quizzy before).
-  const line = page.getByRole("button", { name: "Updated quizzy · checks passed" }).last();
+  const line = page.getByRole("button", { name: /^Updated quizzy · checks passed · .*steps$/ }).last();
   await expect(line).toBeVisible();
   await expect(page.getByText('Updated @quizzy as you asked ("add a leaderboard")')).toBeVisible();
   // Its steps, in plain words, one click away.
@@ -197,7 +197,7 @@ test("its look in Discord waits for the person's click on a card that says what 
   await expect(card.getByRole("button", { name: "Not now" })).toBeVisible();
   await card.getByRole("button", { name: "Change it" }).click();
   // Done, it folds into the turn's work line; camel-builder names the server that shows another bot's look, now known.
-  await expect(page.getByRole("button", { name: "Changed its look in Discord" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Changed its look in Discord/ })).toBeVisible();
   await expect(page.getByText("look is set. In its servers it shows as “Mochi”, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.")).toBeVisible();
 });
 
