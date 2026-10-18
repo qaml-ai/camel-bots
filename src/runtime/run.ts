@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
-import { FILE_LIMITS } from "../discord/files.ts";
+import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
@@ -213,6 +213,21 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
 /**
+ * A fetched file's name, as a message's files take one: the link's last segment (letters, digits, `.`, `_`, `-`) with
+ * an extension for its type, or `file` with one.
+ */
+export function fetchedName(url: string, contentType: string): string {
+  let last = "";
+  try { last = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? ""); } catch { /* a link it fetched parses */ }
+  const base = last.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+/, "").slice(0, 80);
+  const own = /\.([A-Za-z0-9]+)$/.exec(base)?.[1]?.toLowerCase();
+  const extension = Object.entries(FILE_TYPES).find(([, type]) => type === contentType)?.[0];
+  if (own && (!extension || FILE_TYPES[own] === contentType)) return base;
+  const stem = (own ? base.slice(0, -own.length - 1) : base) || "file";
+  return `${stem}.${extension ?? "bin"}`;
+}
+
+/**
  * The files a bot uses in one event, by handle: the bytes it uploads (`file_put`, in chunks small enough for the
  * bridge), and the images it makes. Its messages and image edits name them by handle, so their bytes cross the bridge
  * once, or (an image made) never.
@@ -401,12 +416,18 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open = true; }),
     sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open = false; }),
     sql_rollback: () => serial(async () => { transaction.open = false; await host.sql.rollback(); }),
-    fetch: args => {
+    fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);
       if (headers && !Object.values(headers).every(value => typeof value === "string")) throw new TypeError("headers must be strings");
       const method = optional(init.method, "method", string), body = optional(init.body, "body", string);
-      return host.fetch(string(args.url, "url"), { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}) });
+      const url = string(args.url, "url");
+      const response = await host.fetch(url, { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}) });
+      if (!response.bytes) return { status: response.status, headers: response.headers, body: response.body };
+      // A picture or other file stays here, as a file of the event: the bot sends it, or gives it to ctx.ai, by handle.
+      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+      const name = fetchedName(url, contentType);
+      return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(response.bytes, name, contentType), name, contentType, size: response.bytes.byteLength } };
     },
     ai: args => {
       const messages = optional(args.messages, "messages", value => {

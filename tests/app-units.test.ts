@@ -8,7 +8,7 @@ import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
-import { Outbound } from "../src/app/outbound.ts";
+import { Outbound, textBody } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
 import { alarmTime, SCHEDULE_LIMITS, scheduleData, Scheduler, Schedules } from "../src/app/schedules.ts";
 import type { ScheduleEvent } from "../src/types.ts";
@@ -82,6 +82,31 @@ test("outbound: connects to the address it checked, caps time, size and rate, an
     // The rate is per bot.
     assert.equal((await direct.fetch("other", `${base}/`)).status, 200);
   } finally { server.close(); }
+});
+
+test("outbound: a body that isn't text comes as bytes, untouched; text by its type, or UTF-8 without one (#362)", async () => {
+  // A 500 KB picture: read as UTF-8 text, its bytes became replacement characters, past the sandbox's 1 MiB result.
+  const picture = Buffer.alloc(500_000, 0xff);
+  picture.set([0x89, 0x50, 0x4e, 0x47], 0);
+  const server = await serve((req, res) => {
+    if (req.url === "/score.png") return res.writeHead(200, { "content-type": "image/png" }).end(picture);
+    if (req.url === "/untyped") return res.end(Buffer.from([0xc3, 0x28]));
+    if (req.url === "/untyped-text") return res.end("héllo");
+    res.writeHead(200, { "content-type": "application/vnd.api+json; charset=utf-8" }).end('{"a":"é"}');
+  });
+  try {
+    const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"] });
+    const base = `http://127.0.0.1:${server.port}`;
+    const image = await outbound.fetch("bot", `${base}/score.png`);
+    assert.equal(image.body, "");
+    assert.deepEqual(Buffer.from(image.bytes!), picture);
+    assert.equal(Buffer.from((await outbound.fetch("bot", `${base}/untyped`)).bytes!).toString("hex"), "c328");
+    assert.deepEqual([(await outbound.fetch("bot", `${base}/untyped-text`)).body, (await outbound.fetch("bot", `${base}/json`)).body], ["héllo", '{"a":"é"}']);
+  } finally { server.close(); }
+  assert.equal(textBody("text/html; charset=utf-8", Buffer.from("<p>")), "<p>");
+  for (const type of ["application/json", "application/ld+json", "application/xml", "application/atom+xml", "text/csv", "image/svg+xml", "application/javascript"]) assert.equal(textBody(type, Buffer.from("x")), "x", type);
+  for (const type of ["image/jpeg", "application/pdf", "application/octet-stream", "audio/mpeg", "application/zip"]) assert.equal(textBody(type, Buffer.from("x")), null, type);
+  assert.equal(textBody(undefined, Buffer.from([]))!, "");
 });
 
 test("schedules: manifest ones sync on release, bots set their own, and due ones are claimed once", async () => {

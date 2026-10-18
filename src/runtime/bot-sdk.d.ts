@@ -436,8 +436,16 @@ declare module "camel-bots" {
   export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | Row;
   export type Message = string | OutgoingMessage;
 
-  /** A file to attach: its bytes (a Uint8Array, or base64), or an image the bot made. */
-  export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image;
+  /** A file to attach: its bytes (a Uint8Array, or base64), an image the bot made, or a file it fetched. */
+  export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image | FetchedFile;
+
+  /** A picture or other file ctx.fetch got (`response.file`): attach it, or pass it to ctx.ai's `images`, in the same event. */
+  export interface FetchedFile {
+    handle: string;
+    name: string;
+    contentType: string;
+    size: number;
+  }
 
   /** An image `ctx.images.generate` made: attach it (rename it with `{ ...image, name }`) or edit it again, in the same event. */
   export interface Image {
@@ -485,7 +493,10 @@ declare module "camel-bots" {
     status: number;
     ok: boolean;
     headers: Record<string, string>;
+    /** The body as text; "" when it isn't text (then it is `file`). */
     body: string;
+    /** A body that isn't text (a picture, a PDF, by its content type): kept as a file of the event, never as text. */
+    file?: FetchedFile;
     text(): Promise<string>;
     json<T = unknown>(): Promise<T>;
   }
@@ -658,7 +669,10 @@ declare module "camel-bots" {
     sql: Sql;
     /** JSON values by key, in a `kv` table of the same database. */
     kv: Kv;
-    /** https only, to the public internet; 10 s and 1 MB at most. */
+    /**
+     * https only, to the public internet; 10 s and 1 MB at most. A picture or other file comes as `file`, not text:
+     * attach it (`files: [res.file]`) or show it to ctx.ai (`images: [res.file]`).
+     */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
