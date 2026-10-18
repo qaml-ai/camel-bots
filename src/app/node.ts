@@ -367,6 +367,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
+    manifest: async bot => (await versions.released(bot))?.manifest ?? null,
   }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,

@@ -9,6 +9,7 @@ import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } f
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
 import { speakingReplies } from "./spoken.ts";
+import { joinOptions, VOICE_OPTION_LIMITS, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
@@ -74,13 +75,31 @@ export interface DispatcherOptions {
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
-    join(bot: string, channel: string, options: { speak?: boolean }): Promise<{ channel: string; guild: string }>;
+    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
-    say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean }): Promise<{ speechId: string }>;
+    say(bot: string, guild: string | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string; answering?: { user: string; followUpSeconds: number } }): Promise<{ speechId: string }>;
+    list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
     names(bot: string, guild: string | null, ids: { users: string[]; channels: string[]; roles: string[] }): Promise<Map<string, string>>;
   };
+}
+
+/** ctx.voice.join's options as a preview's note says them ("" with none). */
+function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string {
+  return [
+    talks && options.voice ? `voice ${options.voice}` : "", talks && options.style ? `style: ${options.style.slice(0, 80)}` : "",
+    talks && options.bargeIn === false ? "talks on when interrupted" : "", options.pauseMs ? `a ${options.pauseMs} ms pause ends what someone says` : "",
+    options.language ? `language ${options.language}` : "", options.vocabulary?.length ? `expects ${options.vocabulary.slice(0, 5).join(", ")}` : "",
+    options.only?.length ? `hears only ${options.only.length} member${options.only.length === 1 ? "" : "s"} or roles` : "",
+    options.ignore?.length ? `ignores ${options.ignore.length} member${options.ignore.length === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join(", ");
+}
+
+/** What a say answering a speech event carries: who it answers, so their next words follow up (the manifest's followUpSeconds). */
+function followUp(event: BotEvent, manifest: BotManifest): { answering?: { user: string; followUpSeconds: number } } {
+  if (event.kind !== "speech" || !event.user) return {};
+  return { answering: { user: event.user.id, followUpSeconds: manifest.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default } };
 }
 
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest (and a speech handler)";
@@ -496,7 +515,7 @@ export class Dispatcher {
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const speaks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
     return {
-      join: async channel => {
+      join: async (channel, options) => {
         listens();
         // "Join me": the voice channel the event's person is in now.
         if (channel === null) {
@@ -506,7 +525,7 @@ export class Dispatcher {
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
         await progress(`Joining <#${channel}>…`);
-        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true });
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [] });
         acted();
         return result;
       },
@@ -520,12 +539,16 @@ export class Dispatcher {
         listens();
         return voice.leave(event.bot, guild ?? event.guild ?? null);
       },
-      // What it says is heard in the call: it has acted.
+      // What it says is heard in the call: it has acted. Said answering someone's speech, it follows up on them.
       say: async (guild, text, options) => {
         speaks();
-        const said = await voice.say(event.bot, guild ?? event.guild ?? null, text, options);
+        const said = await voice.say(event.bot, guild ?? event.guild ?? null, text, { ...options, ...followUp(event, manifest) });
         acted();
         return said;
+      },
+      list: async () => {
+        listens();
+        return voice.list(event.bot);
       },
       stop: async guild => {
         speaks();
@@ -601,18 +624,24 @@ export class Dispatcher {
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {
-        join: async given => {
+        join: async (asked, given) => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           // "Join me": in the test server everyone is in Lounge, where its speech events are.
-          const channel = given ?? PREVIEW_VOICE.lounge;
+          const channel = asked ?? PREVIEW_VOICE.lounge;
           if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
+          const options = joinOptions(given);
           const talks = request.manifest.speak === true;
-          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}; camel posted that it is transcribing${talks ? " and may speak" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
+          const how = previewVoiceOptions(options, talks);
+          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen${talks ? " and talk" : ""}${how ? ` (${how})` : ""}; camel posted that it is transcribing${talks ? " and may speak" : ""} in its chat. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
         },
         channelOf: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           return PREVIEW_VOICE.lounge;
+        },
+        list: async () => {
+          if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+          return [];
         },
         leave: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
@@ -623,7 +652,7 @@ export class Dispatcher {
         say: async (_guild, text, options) => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
           if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
-          discord.voiceNote(`🔊 Said aloud in voice channel Lounge${options.voice ? ` (voice ${options.voice})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, PREVIEW_VOICE.lounge);
+          discord.voiceNote(`🔊 Said aloud in voice channel Lounge${options.voice ? ` (voice ${options.voice})` : ""}${options.style ? ` (style: ${options.style.slice(0, 80)})` : ""}${options.interrupt ? ", cutting off what it was saying" : ""}: “${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`, PREVIEW_VOICE.lounge);
           return { speechId: "preview" };
         },
         stop: async () => {

@@ -80,5 +80,6 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - Previews make and change nothing in Discord (the test channel says what they would do), but keep the roles and
   channels the bot made and the roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
-- Voice: `listen: true` + `speech` handler hear calls; with `speak: true` `ctx.reply` is spoken. Answer only what
-  names the bot. Before building or changing a voice bot, `read_guide` voice (its /join, /leave, what to ask).
+- Voice: `listen: true` + `speech` handler hear calls; with `speak: true` `ctx.reply` is spoken. Answer only
+  `event.addressed` (its name, `wakeWords`, follow-ups); `ctx.voice.converse(event)` makes a voice character.
+  Before building or changing a voice bot, `read_guide` voice (its /join, /leave, what to ask).

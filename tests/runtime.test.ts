@@ -41,7 +41,7 @@ const events = {
     bot: "b1", at: 0, kind: "audit", guild: "g1", channel: null, user: { id: "u3", name: "" },
     entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
   },
-  speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en" },
+  speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en", addressed: false },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -497,6 +497,7 @@ test("a speech event reaches the speech handler; ctx.voice joins, talks, stops a
     leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
     say: async (guild, text, options) => (calls.push(["voice_say", guild, text, options]), { speechId: "sp_1" }),
     stop: async guild => (calls.push(["voice_stop", guild]), { stopped: true }),
+    list: async () => (calls.push(["voice_list"]), []),
   };
   const outcome = await run(bot, events.speech, { ...host, voice });
   assert.equal(outcome.ok, true, outcome.error);

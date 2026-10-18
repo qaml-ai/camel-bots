@@ -87,6 +87,9 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   listen: z.boolean().optional(),
   speak: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
+  wakeWords: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+  speechEvents: z.enum(["all", "addressed"]).optional(),
+  followUpSeconds: z.number().int().min(0).max(120).optional(),
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
@@ -184,6 +187,9 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   // Talking is in a call it listens in.
   if (manifest.data.voiceReplies !== undefined && manifest.data.speak !== true) paired.push("manifest.voiceReplies needs `speak: true` (replies are spoken only by a bot that talks)");
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined to listen)");
+  for (const key of ["wakeWords", "speechEvents", "followUpSeconds"] as const) {
+    if (manifest.data[key] !== undefined && manifest.data.listen !== true) paired.push(`manifest.${key} needs \`listen: true\` (it is about what the bot hears in voice calls)`);
+  }
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));

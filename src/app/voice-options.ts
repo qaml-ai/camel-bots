@@ -1,0 +1,113 @@
+/**
+ * How a bot is in a voice call (ctx.voice.join's options) and whether something said there was meant for it.
+ *
+ * - Options camelRun holds are given to its voice session as it starts (voice, bargeIn, silenceMs, language, prompt,
+ *   ignoreUserIds): changing them takes leaving and joining again. Those camel holds (only, style) change with a join
+ *   while in the call.
+ * - Addressed: what someone said names the bot (its name, or the first word of a longer name, or one of its manifest's
+ *   `wakeWords`, as a whole word, case and accents aside), or follows up: they spoke within `followUpSeconds` of the bot
+ *   answering them.
+ */
+
+import { HostError, isSnowflake } from "../discord/index.ts";
+import type { Snowflake } from "../types.ts";
+
+/** camelRun's voices (its docs/guides/voice-calls.md). */
+export const VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"] as const;
+
+export const VOICE_OPTION_LIMITS = Object.freeze({
+  styleChars: 1_000, vocabulary: 50, vocabularyChars: 1_000, people: 50,
+  pauseMs: { min: 200, max: 5_000 }, followUpSeconds: { default: 15, max: 120 }, wakeWords: 10, wakeWordChars: 40,
+});
+
+/** ctx.voice.join's options, checked. */
+export interface VoiceJoinOptions {
+  voice?: string;
+  style?: string;
+  bargeIn?: boolean;
+  pauseMs?: number;
+  language?: string;
+  vocabulary?: string[];
+  only?: Snowflake[];
+  ignore?: Snowflake[];
+}
+
+/** ctx.voice.join's options as given by bot code: refused, saying why, when one is wrong. */
+export function joinOptions(given: unknown): VoiceJoinOptions {
+  if (given === undefined || given === null) return {};
+  if (typeof given !== "object" || Array.isArray(given)) throw new HostError("ctx.voice.join's options are an object: { voice, style, bargeIn, pauseMs, language, vocabulary, only, ignore }");
+  const input = given as Record<string, unknown>;
+  const known = ["voice", "style", "bargeIn", "pauseMs", "language", "vocabulary", "only", "ignore"];
+  const extra = Object.keys(input).find(key => !known.includes(key));
+  if (extra) throw new HostError(`ctx.voice.join has no option ${extra}: ${known.join(", ")}${extra === "wakeWords" ? " (wake words are the manifest's `wakeWords`)" : ""}`);
+  const out: VoiceJoinOptions = {};
+  if (input.voice !== undefined) {
+    if (typeof input.voice !== "string" || !(VOICES as readonly string[]).includes(input.voice)) throw new HostError(`voice is one of ${VOICES.join(", ")}`);
+    out.voice = input.voice;
+  }
+  if (input.style !== undefined) {
+    if (typeof input.style !== "string" || !input.style.trim() || input.style.length > VOICE_OPTION_LIMITS.styleChars) throw new HostError(`style says how the bot speaks (tone, pace, accent), ${VOICE_OPTION_LIMITS.styleChars} characters at most`);
+    out.style = input.style.trim();
+  }
+  if (input.bargeIn !== undefined) {
+    if (typeof input.bargeIn !== "boolean") throw new HostError("bargeIn is true or false");
+    out.bargeIn = input.bargeIn;
+  }
+  if (input.pauseMs !== undefined) {
+    const { min, max } = VOICE_OPTION_LIMITS.pauseMs;
+    if (typeof input.pauseMs !== "number" || !Number.isInteger(input.pauseMs) || input.pauseMs < min || input.pauseMs > max) throw new HostError(`pauseMs is a whole number of ms from ${min} to ${max}`);
+    out.pauseMs = input.pauseMs;
+  }
+  if (input.language !== undefined) {
+    if (typeof input.language !== "string" || !/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(input.language)) throw new HostError("language is an ISO 639-1 code such as en, or a locale such as pt-BR");
+    out.language = input.language;
+  }
+  if (input.vocabulary !== undefined) {
+    const words = input.vocabulary;
+    if (!Array.isArray(words) || words.length > VOICE_OPTION_LIMITS.vocabulary || words.some(word => typeof word !== "string" || !word.trim() || word.length > 100)
+      || words.join(", ").length > VOICE_OPTION_LIMITS.vocabularyChars) {
+      throw new HostError(`vocabulary is up to ${VOICE_OPTION_LIMITS.vocabulary} words or names to expect, ${VOICE_OPTION_LIMITS.vocabularyChars} characters in all`);
+    }
+    out.vocabulary = words.map(word => (word as string).trim());
+  }
+  for (const key of ["only", "ignore"] as const) {
+    if (input[key] === undefined) continue;
+    const ids = input[key];
+    if (!Array.isArray(ids) || ids.length > VOICE_OPTION_LIMITS.people || ids.some(id => !isSnowflake(id))) throw new HostError(`${key} is up to ${VOICE_OPTION_LIMITS.people} member${key === "only" ? " or role" : ""} ids`);
+    out[key] = [...new Set(ids as Snowflake[])];
+  }
+  return out;
+}
+
+/** A word as it is compared: lower case, without accents or marks. */
+const folded = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** The names that address a bot: its name, the first word of a longer one (3 letters at least), and its wake words. */
+export function addressNames(name: string, wakeWords: string[] = []): string[] {
+  const names = [name.trim(), ...wakeWords.map(word => word.trim())];
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  if (first !== name.trim() && first.length >= 3) names.push(first);
+  return [...new Set(names.filter(Boolean).map(folded))];
+}
+
+/** Whether `text` says one of `names` as whole words (case and accents aside). */
+export function names(text: string, addressed: string[]): boolean {
+  const said = ` ${folded(text).replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  return addressed.some(name => {
+    const words = name.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    return words !== "" && said.includes(` ${words} `);
+  });
+}
+
+/** A call's follow-up: who the bot last answered aloud there, and until when their next words count as addressed. */
+export type FollowUp = { user: Snowflake; until: number };
+
+/** How long a follow-up lasts after an answer of `chars`: the time it takes to say it (about 14 characters a second), then `seconds`. */
+export function followUntil(chars: number, seconds: number, now = Date.now()): number {
+  return now + Math.ceil(chars / 14) * 1_000 + seconds * 1_000;
+}
+
+/** The transcription's hint for a call: the bot's names and the words it expects (camelRun's `prompt`, 1,000 characters at most). */
+export function transcriptionPrompt(name: string, wakeWords: string[] = [], vocabulary: string[] = []): string {
+  return [...new Set([name, ...wakeWords, ...vocabulary].map(word => word.trim()).filter(Boolean))].join(", ").slice(0, 1_000);
+}

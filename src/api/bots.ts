@@ -31,6 +31,7 @@ import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discor
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
+import { addressNames, names } from "../app/voice-options.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -1128,11 +1129,15 @@ export class Bots {
       const text = input.content?.trim() ?? "";
       if (!text) throw badRequest("content: what they said in the voice channel");
       request = { kind: "speech", content: text, ...(person ? { as: person.name } : {}) };
+      const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
       event = bundled => {
         if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
         // About two and a half words a second, as people speak.
         const seconds = Math.max(1, Math.round(text.split(/\s+/).length / 2.5 * 10) / 10);
-        return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: Date.now(), text, seconds, language: "en" };
+        // Addressed as live: its name or a wake word (a test channel has no follow-ups: each try stands alone).
+        const addressed = names(text, addressNames(name, bundled.manifest.wakeWords ?? []));
+        const now = Date.now();
+        return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
       };
     } else if (input.kind === "boost") {
       const messageId = id();
