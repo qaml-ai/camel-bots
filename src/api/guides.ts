@@ -71,7 +71,7 @@ const EVENTS = "How events and your writes fit together";
 export const TOPICS = {
   drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options, preview_data, logs, versions", code: true, parts: [B("How you work")] },
   conversation: { when: "which bot a message means, ask_user and unanswered cards, DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), B("Several bots at once: workers")] },
-  module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module")] },
+  module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }] },
   messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
   replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }] },
   ai: { when: "before using ctx.ai, ctx.transcribe, ctx.images or ctx.fetch", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.ai`, `ctx.transcribe`"] })] },
