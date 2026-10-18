@@ -20,6 +20,8 @@ const APP = "500000000000000001";
 const GUILD = "100000000000000002";
 const GENERAL = "200000000000000002";
 const PLAYGROUND = "200000000000000003";
+/** A voice channel: its text chat is camel-builder's to add a bot to (#304), not the web pickers'. */
+const LOUNGE = "200000000000000004";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
@@ -51,7 +53,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
-    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }] };
+    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: LOUNGE, name: "Lounge", type: 2, position: 2 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
@@ -181,11 +183,11 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const servers = (await call("list_channels", { bot: tally })).value;
   assert.deepEqual(servers.servers, [{ id: GUILD, name: "Test server" }]);
   assert.equal(new URL(servers.invite).searchParams.get("client_id"), own.id);
-  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, false]]);
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean; voice?: true }) => [c.id, c.botIsIn, c.voice ?? false]), [[GENERAL, false, false], [PLAYGROUND, false, false], [LOUNGE, false, true]]);
   const put = await call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND });
   assert.equal(put.error, false, String(put.value));
   assert.deepEqual(put.value.channels.map((binding: { channelId: string }) => binding.channelId), [PLAYGROUND]);
-  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, true]]);
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, true], [LOUNGE, false]]);
   assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [{ id: PLAYGROUND, name: "playground" }] }]);
   // Not a channel of that server; a server its app isn't in (with the link that adds it there); a bot on the camel app.
   assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channel: "200000000000000099" })).value), /not a text channel of that server/);
@@ -194,10 +196,17 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   assert.equal(both.error, false, String(both.value));
   assert.deepEqual(both.value.channels.map((binding: { channelId: string }) => binding.channelId).sort(), [GENERAL, PLAYGROUND]);
   assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channels: [GENERAL, "200000000000000099"] })).value), /not a text channel of that server/);
+  // A voice channel's text chat (#304): camel-builder adds it; the web's pickers list and take text channels only.
+  const voice = await call("add_channel", { bot: tally, guild: GUILD, channel: LOUNGE });
+  assert.equal(voice.error, false, String(voice.value));
+  assert.deepEqual(voice.value.channels.map((binding: { channelId: string; channelName: string }) => [binding.channelId, binding.channelName]).find(([id]: string[]) => id === LOUNGE), [LOUNGE, "Lounge"]);
+  assert.deepEqual((await api(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${tally}`)).body.map((c: { id: string }) => c.id), [GENERAL, PLAYGROUND]);
+  await node.db.query("delete from discord_bindings where bot = $1", [tally]);
+  assert.equal((await api(ana, "POST", `/api/bots/${tally}/bindings`, { guildId: GUILD, channelId: LOUNGE })).status, 400);
   await node.db.query("delete from discord_bindings where bot = $1", [tally]);
   const parallel = await Promise.all([call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL }), call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND })]);
   assert.ok(parallel.every(result => !result.error), JSON.stringify(parallel.map(result => result.value)));
-  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, true], [PLAYGROUND, true]]);
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, true], [PLAYGROUND, true], [LOUNGE, false]]);
 
   // add_all_channels: every channel of the server, once the person approves; then add_channel changes nothing.
   assert.ok((await call("add_all_channels", { bot: tally, guild: GUILD }, { key: "all-1" })).asked);
