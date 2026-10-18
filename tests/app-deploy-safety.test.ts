@@ -164,6 +164,10 @@ test("SIGTERM mid-handler: the drain finishes it; an event for the draining owne
   assert.deepEqual(c.replies(second.token), ["count 2"]);
   assert.deepEqual((await c.runs(b, 2)).map(run => [run.ok, run.node]), [[true, "node-a"], [true, "node-b"]], "each ran once");
   assert.equal(c.rest.find("PATCH", `/webhooks/${APP}/${second.token}/messages/@original`).filter(r => /went wrong/.test(r.body.content)).length, 0);
+  // B's forward waited for A to let the bot go and ran it then, in one attempt: not a failed run left to the inbox's
+  // backoff (2026-10-18's deploy: event_not_run "forwarding to … failed", then event_retry, for each such event).
+  const { rows: [inbox] } = await b.db.query("select attempts from event_inbox where key like '%' || $1", [second.id]);
+  assert.equal(inbox?.attempts, 1);
 });
 
 test("killed mid-handler: another node runs the event again once the dead node's heartbeat lapses, and it counts once", { skip, timeout: 120_000 }, async () => {

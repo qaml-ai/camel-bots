@@ -903,6 +903,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ownerNotices?.stop();
     triage?.stop();
     accepting = false;
+    dispatcher.draining = true;
     clearInterval(prune);
     clearInterval(nodesTimer);
     clearTimeout(sharedTimer);
