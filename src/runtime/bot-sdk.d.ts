@@ -717,8 +717,10 @@ declare module "camel-bots" {
      * voice per server: join throws while another is. `leave(guild?)`: leaves (the event's server by default); `left`
      * false when it wasn't in voice there. camel also leaves by itself when nobody else is in the channel for a minute,
      * after 30 minutes without speech, after 4 hours, when the bot's AI budget runs out, or when someone disconnects
-     * it: the bot's logs say why. Hearing is billed to the AI budget (about $0.0045 a minute of speech; silence is
-     * free). A bot's own `/join` and `/leave` commands call these.
+     * it: the bot's logs say why, and camel says why in the voice channel's chat (not after a disconnect). A new
+     * version that turns `speak` on or off joins again (unmuted or muted); one without `listen` leaves. Hearing is
+     * billed to the AI budget (about $0.0045 a minute of speech; silence is free). A bot's own `/join` and `/leave`
+     * commands call these.
      *
      * "Join me": `join()` without a channel joins the voice channel the event's person is in (a command's caller), and
      * throws when they aren't in one. `channelOf(user, guild?)` says which voice channel someone is in now (null when
