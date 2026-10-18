@@ -23,6 +23,9 @@ const GUILD = "100000000000000001";
 const CHANNEL = "200000000000000001";
 const VOICE = "200000000000000005";
 const LOUNGE = "200000000000000006";
+/** A voice channel whose overwrites deny @everyone Connect, and one that holds two people. */
+const LOCKED = "200000000000000007";
+const SMALL = "200000000000000008";
 const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const OTHER_BOT = "300000000000000099";
 const APP_USER = "999000000000000001";
@@ -118,6 +121,11 @@ async function world(options: { voice: boolean }) {
     if (req.method === "GET" && req.path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
     if (req.method === "GET" && (req.path === `/channels/${VOICE}` || req.path === `/channels/${LOUNGE}`)) return { body: { id: req.path.split("/").pop(), type: 2, guild_id: GUILD, name: "Voice" } };
     if (req.method === "GET" && req.path === `/channels/${CHANNEL}`) return { body: { id: CHANNEL, type: 0, guild_id: GUILD, name: "general" } };
+    if (req.method === "GET" && req.path === `/channels/${LOCKED}`) return { body: { id: LOCKED, type: 2, guild_id: GUILD, name: "Staff", permission_overwrites: [{ id: GUILD, type: 0, allow: "0", deny: String(1n << 20n) }] } };
+    if (req.method === "GET" && req.path === `/channels/${SMALL}`) return { body: { id: SMALL, type: 2, guild_id: GUILD, name: "Duo", user_limit: 2 } };
+    // @everyone has View Channel, Send Messages, Connect and Speak; the app's member no roles of its own.
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String((1n << 10n) | (1n << 11n) | (1n << 20n) | (1n << 21n)) }] };
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/members/${APP_USER}`) return { body: { user: { id: APP_USER, username: "camel", bot: true }, roles: [] } };
     if (req.method === "GET" && req.path === `/guilds/${GUILD}/members/${USER.id}`) return { body: { user: USER, nick: null, roles: [] } };
     return undefined;
   };
@@ -165,7 +173,8 @@ async function world(options: { voice: boolean }) {
       data: { id: "600000000000000001", name: bot, type: 1, options: [{ type: 1, name: sub, options }] },
     };
     await post(b, interaction);
-    const edits = () => rest.find("PATCH", `/webhooks/${APP}/${interaction.token}/messages/@original`);
+    // A join first says it is joining (DiscordBotHost.progress); the reply replaces that.
+    const edits = () => rest.find("PATCH", `/webhooks/${APP}/${interaction.token}/messages/@original`).filter(edit => !/^Joining <#\d+>…$/.test(edit.body.content));
     await until(() => edits().length === 1, 20_000);
     return edits()[0].body.content as string;
   };
@@ -219,9 +228,14 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   assert.deepEqual(notice[0]!.body.allowed_mentions, { parse: [] });
   assert.deepEqual(await w.calls(), [{ bot: "listener", guild: GUILD, channel: VOICE, state: "live", session: "vs_1", voice_session: "vsess-1", ignore: [OTHER_BOT] }]);
 
-  // Another camel bot on the shared app can't join in that server while it is there.
+  // While it waited for Discord, the command said it was joining (then the reply replaced that).
+  const progress = rest.find("PATCH", new RegExp(`^/webhooks/${APP}/[^/]+/messages/@original$`)).filter(edit => edit.body.content === `Joining <#${VOICE}>…`);
+  assert.equal(progress.length, 1);
+  assert.deepEqual(progress[0]!.body.allowed_mentions, { parse: [] });
+
+  // Another camel bot on the shared app can't join in that server while it is there: who, how to free it, and the way out.
   const refused = await w.join("other");
-  assert.match(refused, /^no: listener is listening in voice in this server.*has to leave first/);
+  assert.equal(refused, "no: listener is in voice in this server already, and on camel's shared app one bot at a time can be. Free it with /listener leave (or wait for it to leave), or give other its own Discord app, which has no such limit");
   assert.equal(camelRun.calls.filter(call => call.method === "POST").length, 1);
 
   // Discord moves the call to another voice server, and someone drags the bot to another channel: both forwarded.
@@ -289,11 +303,21 @@ test("a bot joins voice, hears speech, follows Discord's changes, and leaves eve
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   assert.deepEqual(await w.calls(), []);
 
-  // Discord never answers: the join gives up, and the shard leaves.
+  // Its app lacks Connect there: said at once with the link that grants it (every camel bot's permissions there), and no OP 4.
+  const opsBefore = w.voiceOps().length;
+  const locked = await w.command("listener", "join", [{ name: "channel", type: 7, value: LOCKED }]);
+  assert.match(locked, /^no: camel's app lacks Connect in voice channel Staff, so it can't join\. Someone who manages the server can grant it: https:\/\/discord\.com\/oauth2\/authorize\?/);
+  const grant = new URL(locked.split(": ").at(-1)!);
+  assert.equal(grant.searchParams.get("guild_id"), GUILD);
+  assert.ok(BigInt(grant.searchParams.get("permissions")!) & (1n << 20n), "it asks for Connect");
+  assert.equal(w.voiceOps().length, opsBefore);
+
+  // Discord never answers: the join gives up, and the shard leaves. A channel with room for few may be full.
   const sent = w.voiceOps().length;
-  assert.match(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), /^no: Discord didn't let the bot into that voice channel/);
+  assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), "no: Discord didn't let the bot into voice channel Voice within 3 seconds. Try again in a minute");
+  assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: SMALL }]), "no: Discord didn't let the bot into voice channel Duo within 3 seconds. It may be full (it holds 2). Try again in a minute");
   await eventually(async () => w.voiceOps().length >= sent + 2).catch(() => {});
-  assert.deepEqual(w.voiceOps().slice(sent).map(d => d.channel_id), [VOICE, null]);
+  assert.deepEqual(w.voiceOps().slice(sent).map(d => d.channel_id), [VOICE, null, SMALL, null]);
 
   // A fresh IDENTIFY drops the app from voice on Discord's side: the call joins again, and the new session is forwarded.
   assert.equal(await w.join("listener", VOICE, "vsess-5"), "listening");

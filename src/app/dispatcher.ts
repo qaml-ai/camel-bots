@@ -378,7 +378,7 @@ export class Dispatcher {
       },
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
-      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }) } : {}),
+      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -487,7 +487,11 @@ export class Dispatcher {
   }
 
   /** `ctx.voice` for a live event: only with `listen` in the running version's manifest; `leave` without a server takes the event's. */
-  private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void): NonNullable<BotHost["voice"]> {
+  /**
+   * `progress`: says what a command is doing while it shows "thinking…": a join waits for Discord (10 s at most) and
+   * camelRun, so the person sees "Joining…" rather than a long think.
+   */
+  private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const speaks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
@@ -501,6 +505,7 @@ export class Dispatcher {
           channel = await voice.channelOf(event.bot, event.guild, user);
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
+        await progress(`Joining <#${channel}>…`);
         const result = await voice.join(event.bot, channel, { speak: manifest.speak === true });
         acted();
         return result;
