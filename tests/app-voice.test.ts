@@ -107,7 +107,12 @@ async function world(options: { voice: boolean }) {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
   const camelRun = await fakeCamelRun();
+  // The voice channel the person (USER) is in, as Discord's voice states say (GET /guilds/{guild}/voice-states/{user}).
+  const person = { channel: null as string | null };
   rest.handler = req => {
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/voice-states/${USER.id}`) {
+      return person.channel ? { body: { guild_id: GUILD, channel_id: person.channel, user_id: USER.id, session_id: "x" } } : { status: 404, body: { message: "Unknown Voice State", code: 10065 } };
+    }
     if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     if (req.method === "GET" && req.path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
@@ -173,16 +178,16 @@ async function world(options: { voice: boolean }) {
     gateway.dispatchTo(session(), "VOICE_SERVER_UPDATE", { guild_id: GUILD, token, endpoint: "c-ams12-1a2b.discord.media:443" });
   };
   /** Join `channel` with `bot`: Discord answers the OP 4 once the shard sent it. A refused join replies without one. */
-  const join = async (bot: string, channel = VOICE, voiceSession = "vsess-1") => {
+  const join = async (bot: string, channel = VOICE, voiceSession = "vsess-1", { me = false } = {}) => {
     const sent = voiceOps().length;
     let replied = false;
-    const reply = command(bot, "join", [{ name: "channel", type: 7, value: channel }]).finally(() => { replied = true; });
+    const reply = command(bot, "join", me ? [] : [{ name: "channel", type: 7, value: channel }]).finally(() => { replied = true; });
     await until(() => replied || voiceOps().length > sent, 20_000).then(() => { if (voiceOps().length > sent) answer(channel, voiceSession, `vtoken-${voiceSession}`); }, () => {});
     return reply;
   };
   const webhook = (node: BotsNode, event: object, secret?: string) => fetch(`${node.url}/webhooks/camelrun`, signed(event, secret));
   const calls = async () => (await a.db.query("select bot, guild, channel, state, session, voice_session, ignore from voice_calls order by bot")).rows;
-  return { rest, gateway, camelRun, a, b, v8, release, eventually, command, join, answer, voiceOps, session, webhook, calls };
+  return { rest, gateway, camelRun, a, b, v8, release, eventually, command, join, answer, voiceOps, session, webhook, calls, person };
 }
 
 test("a bot joins voice, hears speech, follows Discord's changes, and leaves every way a call ends", { skip, timeout: 180_000 }, async () => {
@@ -408,6 +413,42 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
     "🔊 Said aloud in voice channel Lounge: “You said hi, someone. See for more.” (a preview changes nothing in Discord)",
   ]);
   assert.equal(spoken().length, spokenBefore, "a preview speaks nothing");
+});
+
+/** "Join me": /join without a channel joins the caller's voice channel; its option offers only voice channels. */
+const JOIN_ME = `
+export const manifest = {
+  listen: true,
+  commands: [
+    { name: "join", description: "Join your voice channel", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] },
+    { name: "where", description: "Where am I" },
+  ],
+};
+export default {
+  async command(event, ctx) {
+    if (event.name === "where") return ctx.reply("you're in " + (await ctx.voice.channelOf(event.user.id)));
+    try { const { channel } = await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined); await ctx.reply("joined " + channel); }
+    catch (error) { await ctx.reply("no: " + error.message); }
+  },
+  async speech() {},
+};`;
+
+test("join me: /join without a channel joins the caller's voice channel, and says so when they aren't in one", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("joiner", JOIN_ME);
+  // The command's channel option lists only voice channels in Discord's picker.
+  const registered = w.rest.find("PUT", `/applications/${APP}/guilds/${GUILD}/commands`).concat(w.rest.find("POST", `/applications/${APP}/guilds/${GUILD}/commands`), w.rest.find("PATCH", `/applications/${APP}/guilds/${GUILD}/commands`));
+  const options = JSON.stringify(registered.map(request => request.body));
+  assert.match(options, /"channel_types":\[2\]/);
+
+  assert.equal(await w.command("joiner", "where"), "you're in null");
+  assert.equal(await w.command("joiner", "join"), "no: you're not in a voice channel in this server: join one first, or pick one");
+  assert.deepEqual(w.voiceOps(), []);
+  w.person.channel = LOUNGE;
+  assert.equal(await w.command("joiner", "where"), `you're in ${LOUNGE}`);
+  assert.equal(await w.join("joiner", LOUNGE, "vsess-1", { me: true }), `joined ${LOUNGE}`);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: LOUNGE, self_mute: true, self_deaf: false });
+  assert.deepEqual((await w.calls()).map(call => [call.bot, call.channel, call.state]), [["joiner", LOUNGE, "live"]]);
 });
 
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {

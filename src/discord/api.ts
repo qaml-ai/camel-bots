@@ -314,6 +314,8 @@ export interface RawCommandOptionDef {
   autocomplete?: boolean;
   /** Attachment options: the file types the picker offers (Discord's groups, or dot-prefixed extensions). */
   file_types?: string[];
+  /** Channel options: the channel types the picker offers (Discord's numbers; all when absent). */
+  channel_types?: number[];
   /** String options: their length limits. */
   min_length?: number;
   max_length?: number;

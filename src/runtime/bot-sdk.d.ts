@@ -720,6 +720,17 @@ declare module "camel-bots" {
      * it: the bot's logs say why. Hearing is billed to the AI budget (about $0.0045 a minute of speech; silence is
      * free). A bot's own `/join` and `/leave` commands call these.
      *
+     * "Join me": `join()` without a channel joins the voice channel the event's person is in (a command's caller), and
+     * throws when they aren't in one. `channelOf(user, guild?)` says which voice channel someone is in now (null when
+     * none; the event's server by default). Give a /join's `channel` option `channelTypes: ["voice"]` so Discord's
+     * picker lists only voice channels, and leave it optional for "join me":
+     *
+     *     commands: [{ name: "join", description: "Join your voice channel, or the one you pick",
+     *       options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] }]
+     *     // in command(event, ctx):
+     *     try { await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined); await ctx.reply("Joined!"); }
+     *     catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
+     *
      * Talking (`speak: true`): reply as usual. In a `speech` handler `ctx.reply(text)` is said aloud in the call and
      * written in its chat (the manifest's `voiceReplies`: "both" by default, "speak" or "text"), and so is an agent's
      * answer streamed as the reply. What is spoken is the words: markdown, links, code and custom emoji are left out,
@@ -739,7 +750,8 @@ declare module "camel-bots" {
      * Talking is billed per second spoken to the AI budget (about $0.015 a minute).
      */
     voice: {
-      join(channel: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+      join(channel?: Snowflake): Promise<{ channel: Snowflake; guild: Snowflake }>;
+      channelOf(user: Snowflake, guild?: Snowflake): Promise<Snowflake | null>;
       leave(guild?: Snowflake): Promise<{ left: boolean }>;
       say(text: string, options?: { voice?: string; interrupt?: boolean; guild?: Snowflake }): Promise<{ speechId: string }>;
       stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
@@ -956,6 +968,8 @@ declare module "camel-bots" {
     choices?: Array<{ name: string; value: string | number }>;
     /** attachment: which files the picker offers, 10 at most: "image", "video", "audio" or extensions such as ".pdf". */
     fileTypes?: string[];
+    /** channel: which channels the picker offers (all by default): `["voice"]` for a /join's channel. */
+    channelTypes?: ChannelKind[];
   }
   /** A form: a title (45 characters) and 1-5 fields. */
   export interface Modal {

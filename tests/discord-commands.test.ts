@@ -325,6 +325,24 @@ test("an attachment option's fileTypes: Discord's groups or extensions, 10 at mo
   assert.equal(fileTypeFits(["image", ".pdf"], { name: "song.mp3", contentType: "audio/mpeg" }), false);
 });
 
+test("a channel option's channelTypes: the picker's kinds, registered as Discord's channel_types (a /join's voice channels)", () => {
+  const join = (channelTypes: unknown, type = "channel") => ({ commands: [{ name: "join", description: "d", options: [{ name: "channel", description: "d", type, channelTypes }] }] }) as BotManifest;
+  assert.deepEqual(manifestProblems(join(["voice"])), []);
+  assert.equal(BotManifestSchema.safeParse(join(["voice", "stage"])).success, true);
+  assert.deepEqual(botCommand({ id: "m", name: "m" }, join(["voice"]))!.options[0]!.options![0]!.channel_types, [2]);
+  assert.deepEqual(botCommand({ id: "m", name: "m" }, join(["thread", "text", "text"]))!.options[0]!.options![0]!.channel_types, [0, 10, 11, 12]);
+  // An own app's command has them too.
+  assert.deepEqual(appCommands({ id: "m", name: "m" }, join(["voice", "stage"]))[0]!.options[0]!.channel_types, [2, 13]);
+  // None: every channel, as before (and nothing new to register for bots without them).
+  assert.equal("channel_types" in botCommand({ id: "m", name: "m" }, join(undefined))!.options[0]!.options![0]!, false);
+  for (const bad of [[], ["vc"], [2]]) {
+    assert.match(manifestProblems(join(bad)).join(), /channelTypes must list some of text, voice/, JSON.stringify(bad));
+    assert.equal(BotManifestSchema.safeParse(join(bad)).success, false, JSON.stringify(bad));
+  }
+  assert.match(manifestProblems(join(["voice"], "string")).join(), /only channel options have channelTypes/);
+  assert.equal(BotManifestSchema.safeParse(join(["voice"], "string")).success, false);
+});
+
 test("the runtime's manifest schema takes the same ephemeral and modal shapes", () => {
   const ok = { commands: [{ name: "feedback", description: "d", ephemeral: true, modal: { title: "F", fields: [{ id: "text", label: "Text", style: "paragraph" as const }] } }] };
   assert.equal(BotManifestSchema.safeParse(ok).success, true);
