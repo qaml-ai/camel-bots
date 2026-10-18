@@ -279,6 +279,8 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     const manifest = read && (await directory.manifest(bot.id));
     const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
     if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
+    // In a DM only a command that says so (`dms`), whatever Discord still has registered.
+    if (!interaction.guild_id && command.dms !== true) return { ok: false, message: NOT_AVAILABLE };
     const denied = deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
     if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));

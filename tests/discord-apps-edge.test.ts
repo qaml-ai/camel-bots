@@ -9,6 +9,7 @@ import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
   DiscordApiError, DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, botPermissions, installLinkUpdate, BOT_PERMISSIONS, MODERATION_PERMISSIONS, registrationDetail, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
+import { manifestProblems } from "../src/discord/commands.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 
@@ -60,6 +61,15 @@ test("a bring-your-own app's commands are the manifest's, top-level, for servers
     ["feedback", [0], [0], []],
   ]);
   assert.throws(() => appCommands({ id: "mochi", name: "mochi" }, { commands: [{ name: "Bad Name", description: "x" }] }), /lowercase/);
+  // `dms`: in DMs with the bot too (#292); a group only when all of its commands are.
+  const dms = appCommands({ id: "mochi", name: "mochi" }, { commands: [
+    { name: "ping", description: "Pong", dms: true },
+    { name: "add", description: "Add", group: "notes", dms: true }, { name: "list", description: "List", group: "notes", dms: true },
+    { name: "kick", description: "Kick", group: "mod", dms: true }, { name: "ban", description: "Ban", group: "mod" },
+  ] });
+  assert.deepEqual(dms.map(def => [def.name, def.contexts]), [["ping", [0, 1]], ["notes", [0, 1]], ["mod", [0]]]);
+  assert.deepEqual(manifestProblems({ commands: [{ name: "purge", description: "x", dms: true, requires: ["manageMessages"] }] }), ["commands[0] (purge): a command with requires can't be used in DMs (dms)"]);
+  assert.deepEqual(manifestProblems({ commands: [{ name: "ping", description: "x", dms: "yes" as never }] }), ["commands[0] (ping): dms must be a boolean"]);
 });
 
 test("syncing an app's commands overwrites them only when they differ", async () => {
@@ -613,7 +623,7 @@ test("an app's interactions are verified with its own key and go to its one bot"
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi", name: "mochi" });
   await directory.setManifest("mochi", {
-    commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }, { name: "purge", description: "Mods", requires: ["manageMessages"] }],
+    commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }, { name: "purge", description: "Mods", requires: ["manageMessages"] }, { name: "ping", description: "Pong", dms: true }],
     modals: { join: { title: "Join", fields: [{ id: "name", label: "Name" }] } },
   });
   const app = { id: "700000000000000101", keys: ed25519() };
@@ -641,6 +651,12 @@ test("an app's interactions are verified with its own key and go to its one bot"
   assert.deepEqual(dispatched.map(e => [e.kind, e.bot, (e as CommandEvent).name, (e as CommandEvent).options]), [["command", "mochi", "roll", { sides: 20 }]]);
   assert.deepEqual((await post({ ...base(), type: 2, data: { id: "1", name: "secret", type: 1 } })).body, { type: 5, data: { flags: 64 } });
   assert.equal((await post({ ...base(), type: 2, data: { id: "1", name: "gone", type: 1 } })).body.data.content, NOT_AVAILABLE);
+  // In a DM with its bot (#292): a command with dms runs, with no server; one without isn't available there.
+  const dm = () => ({ id: snowflake(), application_id: app.id, token: `tok-${snowflake()}`, channel_id: "200000000000000777", user: USER });
+  assert.deepEqual(await post({ ...dm(), type: 2, data: { id: "1", name: "ping", type: 1 } }), { status: 200, body: { type: 5 } });
+  const inDm = dispatched.pop() as CommandEvent;
+  assert.deepEqual([inDm.name, inDm.guild, inDm.channel, inDm.user.id], ["ping", null, "200000000000000777", ANA]);
+  assert.equal((await post({ ...dm(), type: 2, data: { id: "1", name: "roll", type: 1, options: [{ name: "sides", type: 4, value: 20 }] } })).body.data.content, NOT_AVAILABLE);
   // A command's requires holds whatever Discord's own check let through (a server's Integrations settings, a stale registration).
   assert.equal((await post({ ...base(), type: 2, member: { user: USER, permissions: "0" }, data: { id: "1", name: "purge", type: 1 } })).body.data.content, "You need Manage Messages to use this command.");
   // A user option's id is resolved to their name.

@@ -737,6 +737,11 @@ export interface BotManifest {
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**
+     * Usable in DMs with the bot too, under its own app (src/discord/commands.ts appCommands): the event's guild is null
+     * there. Not with `requires`. The shared app's commands are guild commands: never in DMs.
+     */
+    dms?: boolean;
+    /**
      * Only members with all of these permissions (in the channel) may use it; Discord hides it from the rest. The
      * edge checks it too, before the bot runs.
      */
