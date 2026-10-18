@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
-import { PRELUDE } from "../src/runtime/run.ts";
+import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
@@ -247,6 +247,36 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
   assert.deepEqual(outcome.logs.map(({ level, message }) => [level, message]), [["info", "row x [1,2,255] 1099511627776"], ["warn", "careful"]]);
   assert.deepEqual(logs, ["info: row x [1,2,255] 1099511627776", "warn: careful"]);
   assert.ok(typeof outcome.cpuMs === "number" && outcome.wallMs >= 0);
+});
+
+test("ctx.fetch: a picture comes as a file of the event, never as text; the bot attaches it and shows it to ctx.ai (#362)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const res = await ctx.fetch("https://scores.example/boards/Week%201.jpeg?x=1");
+        const other = await ctx.fetch("https://scores.example/raw");
+        ctx.log(JSON.stringify([res.body, res.file, other.file]));
+        await ctx.ai({ prompt: "Read the scores", images: [res.file] });
+        await ctx.reply({ content: "board", files: [res.file, { ...other.file, name: "raw.bin" }] });
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  // 600 KB of bytes that aren't UTF-8: as text they were over the sandbox's 1 MiB tool result.
+  const jpeg = new Uint8Array(600_000).fill(0xff);
+  host.fetch = async url => url.endsWith("/raw")
+    ? { status: 200, headers: {} as Record<string, string>, body: "", bytes: new Uint8Array([1, 2, 3]) }
+    : { status: 200, headers: { "content-type": "image/jpeg" }, body: "", bytes: jpeg };
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(JSON.parse(logs[0]!.slice("info: ".length)), [
+    "", { handle: "file-1", name: "Week-1.jpeg", contentType: "image/jpeg", size: 600_000 }, { handle: "file-2", name: "raw.bin", contentType: "application/octet-stream", size: 3 },
+  ]);
+  const [ai, reply] = calls as [[string, any], [string, string, any]];
+  assert.deepEqual([ai[0], ai[1].images[0].name, ai[1].images[0].contentType, ai[1].images[0].data.byteLength], ["ai", "Week-1.jpeg", "image/jpeg", 600_000]);
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.contentType, file.data.byteLength]), [["Week-1.jpeg", "image/jpeg", 600_000], ["raw.bin", "application/octet-stream", 3]]);
+  assert.deepEqual([fetchedName("https://x.example/a/cat.PNG", "image/png"), fetchedName("https://x.example/", "image/png"), fetchedName("https://x.example/photo.jpg", "image/webp"), fetchedName("https://x.example/f.rbxmx", "application/x-roblox")],
+    ["cat.PNG", "file.png", "photo.webp", "f.rbxmx"]);
 });
 
 test("threads, channels and history cross the bridge to the host; its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {

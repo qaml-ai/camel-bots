@@ -73,6 +73,16 @@ function within(bytes: Uint8Array, range: Cidr) {
   return true;
 }
 
+/** Content types read as text: text/*, JSON, XML, JavaScript, forms, YAML, CSV, NDJSON (any +json or +xml) and SVG. */
+const TEXT_TYPE = /^(text\/[\w.+-]+|application\/([\w.-]+\+)?(json|xml|javascript|ecmascript|x-www-form-urlencoded|yaml|x-yaml|csv|graphql|x-ndjson)|image\/svg\+xml)$/i;
+
+/** A response's body as text, or null when it isn't text: its type says so, or (without one) it isn't UTF-8. */
+export function textBody(contentType: string | undefined, body: Buffer): string | null {
+  const type = contentType?.split(";")[0]?.trim();
+  if (type) return TEXT_TYPE.test(type) ? body.toString("utf8") : null;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(body); } catch { return null; }
+}
+
 const BUILT_IN = [...BLOCKED_V4, ...BLOCKED_V6].map(cidr);
 const MAPPED = cidr("::ffff:0:0/96"), NAT64 = cidr("64:ff9b::/96"), SIX_TO_FOUR = cidr("2002::/16");
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
@@ -117,10 +127,14 @@ export class Outbound {
     if (this.recent.size > 10_000) for (const [key, times] of this.recent) if (!times.some(at => at > now - 60_000)) this.recent.delete(key);
   }
 
-  /** BotHost.fetch for `bot`. Refusals and failures are HostErrors: the bot's to catch. */
-  async fetch(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  /**
+   * BotHost.fetch for `bot`. Refusals and failures are HostErrors: the bot's to catch. A body that isn't text (textBody)
+   * comes as `bytes`: read as text, a picture was mangled, and grew past the sandbox's 1 MiB tool result (#362).
+   */
+  async fetch(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }> {
     const response = await this.fetchBytes(bot, input, init);
-    return { ...response, body: response.body.toString("utf8") };
+    const text = textBody(response.headers["content-type"], response.body);
+    return text === null ? { ...response, body: "", bytes: new Uint8Array(response.body) } : { ...response, body: text };
   }
 
   /**
