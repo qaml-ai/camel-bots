@@ -97,6 +97,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
       assert.equal(page.status, 200);
       assert.match(html, /Sign in with Discord/);
       assert.match(html, /action="\/auth\/password"[\s\S]*name="email"[\s\S]*name="password"/);
+      // The privacy policy and terms, under it.
+      assert.match(html, /href="https:\/\/camelai\.com\/bot\/privacy"[^>]*>Privacy<\/a> · <a href="https:\/\/camelai\.com\/terms"[^>]*>Terms</);
       assert.equal(page.headers.get("referrer-policy"), "same-origin");
       assert.equal(page.headers.get("x-frame-options"), "DENY");
       const next = `/oauth/authorize?${query}`;

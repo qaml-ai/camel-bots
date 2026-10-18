@@ -488,4 +488,9 @@ main{max-width:440px;width:100%;background:var(--card);border:1px solid var(--li
 h1{font-size:20px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}code{font-size:13px}a{color:var(--accent)}
 button,.button{display:inline-block;border:1px solid var(--accent);background:var(--accent);color:var(--on);border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer;text-decoration:none}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}label{display:block;font-size:13px}input[type=password],input[type=email]{display:block;width:100%;box-sizing:border-box;margin:4px 0 12px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}</main></body></html>`;
+.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}.legal{margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}
+<p class="muted legal"><a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy</a> · <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a></p></main></body></html>`;
+
+/** camelBots' privacy policy and camelAI's terms, under every page here (the web app links the same two: web/src/lib/legal.ts). */
+export const PRIVACY_URL = "https://camelai.com/bot/privacy";
+export const TERMS_URL = "https://camelai.com/terms";
