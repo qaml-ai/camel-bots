@@ -3,7 +3,7 @@ import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type {
   activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
-  ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
+  ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewCallSchema, PreviewCallLine, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
 /**
@@ -28,6 +28,7 @@ export type Contract = [
   Check<Fits<S["CheckResult"], z.input<typeof checkSchema>>>,
   Check<Fits<S["PreviewRun"], z.input<typeof previewRunSchema>>>,
   Check<Fits<S["PreviewRuns"], z.input<typeof previewRunsSchema>>>,
+  Check<Fits<S["PreviewCall"], z.input<typeof previewCallSchema>>>,
   Check<Fits<S["PreviewSchedule"], z.input<typeof previewScheduleSchema>>>,
   Check<Fits<S["PreviewFile"], z.input<typeof previewFileSchema>>>,
   Check<Fits<S["BuilderFile"], z.input<typeof builderFileSchema>>>,
@@ -55,6 +56,7 @@ export type Contract = [
   Check<Fits<{ token: string }, S["AppToken"]>>,
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
+  Check<Fits<{ lines: PreviewCallLine[] }, S["PreviewCallRequest"]>>,
   Check<Fits<NewBot, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,
   Check<Fits<StartIdea, S["StartIdea"]>>,

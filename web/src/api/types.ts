@@ -557,6 +557,9 @@ export const manifestSchema = z.object({
   edits: z.boolean().optional().catch(undefined),
   /** Whether it hears other bots' messages (`"camel"`: camel bots' only): the test channel offers talking as Pip, a bot. */
   hearBots: z.union([z.boolean(), z.literal("camel")]).optional().catch(undefined),
+  /** Whether it listens in voice channels (and talks there): the test channel offers voice channel Lounge. */
+  listen: z.boolean().optional().catch(undefined),
+  speak: z.boolean().optional().catch(undefined),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -753,7 +756,23 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
   | { kind: "reaction"; emoji: string; action: "add" | "remove"; messageId: string }
   | { kind: "messageEdited"; messageId: string; content: string }
   | { kind: "messageDeleted"; messageId: string }
+  /** Something said in voice channel Lounge (a bot with `listen`), as it would be transcribed. */
+  | { kind: "speech"; content: string }
 );
+
+/** A line of a simulated voice call: what is said, by whom (the person when left out), after how many seconds of quiet. */
+export interface PreviewCallLine { says: string; as?: "alex" | "sam"; after?: number }
+export const previewCallSchema = z.object({
+  timeline: z.array(z.object({
+    at: z.number(), who: z.string(), says: z.string(),
+    addressed: z.boolean(), decision: z.string().optional(), delivered: z.boolean(),
+    run: z.number(), ok: z.boolean(), error: z.string().optional(),
+    spoken: z.array(z.string()), written: z.array(z.string()), stillAnswering: z.boolean().optional(),
+    estimate: z.object({ pipelineMs: z.number(), handlerMs: z.number(), firstAudioMs: z.number().optional(), agent: z.boolean().optional() }).optional(),
+  })),
+  summary: z.string(),
+});
+export type PreviewCall = z.infer<typeof previewCallSchema>;
 
 /** A file uploaded to a test channel, to attach to a message there. */
 export const previewFileSchema = z.object({
