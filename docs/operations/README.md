@@ -224,7 +224,8 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
 
 ### Listening in voice (`VOICE`)
 
-Off (unset) in production for now. With `VOICE=on`, a bot whose manifest has `listen` joins voice channels
+On in production (`VOICE=on`; off when unset, as self-hosted nodes are, where ctx.voice says voice calls are
+turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels
 (`ctx.voice.join`) and gets what people say as `speech` events (src/app/voice.ts). camelRun holds the call (voice
 WebSocket, audio, DAVE, transcription); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice
 credentials to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance` webhooks

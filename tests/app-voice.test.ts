@@ -493,7 +493,7 @@ test("a release that turns speak on or listen off: the bot in a call joins again
 test("with VOICE off, ctx.voice isn't available and nothing reaches Discord or the webhook route", { skip, timeout: 120_000 }, async () => {
   const w = await world({ voice: false });
   await w.release("listener");
-  assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), "no: Listening in voice channels isn't available yet");
+  assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), "no: Voice calls are turned off on this camel-bots server (VOICE isn't on), so ctx.voice can't join, listen or talk here");
   assert.deepEqual(w.voiceOps(), []);
   assert.equal(w.camelRun.calls.length, 0);
   assert.equal((await w.webhook(w.b, { id: "evt_1", type: "voice.utterance", data: {} })).status, 404);

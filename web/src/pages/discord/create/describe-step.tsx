@@ -4,7 +4,8 @@ import { StepHead } from "./step-head";
 
 /**
  * Ideas, one click from a filled-in box: the four simple ones the previews know, then what the first people from
- * camelai.com/discord built most (an AI to chat with, support tickets, moderation, verification and roles).
+ * camelai.com/discord built most (an AI to chat with, support tickets, moderation, verification and roles), and a
+ * voice buddy (one that joins voice calls and talks).
  */
 const IDEAS = [
   { emoji: "🎲", label: "Dice roller", prompt: "Roll dice for our D&D group, with a button to roll again" },
@@ -15,6 +16,7 @@ const IDEAS = [
   { emoji: "🎫", label: "Support tickets", prompt: "Let members open a support ticket with a button, so staff can claim, answer and close it" },
   { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
   { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
+  { emoji: "🎙️", label: "Voice buddy", prompt: "A voice chat buddy that joins our voice channel when we use /join, and answers out loud when someone says its name" },
 ];
 
 /** Step 1, "What should your bot do?": one big box with no resize handle, and ideas. Enter continues. */

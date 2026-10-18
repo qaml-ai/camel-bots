@@ -110,7 +110,7 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   await noSideScroll(page);
-  await dialog.getByRole("button", { name: "More differences (5)" }).tap();
+  await dialog.getByRole("button", { name: "More differences (6)" }).tap();
   await dialog.getByRole("button", { name: "Use your own app" }).tap();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("navigation", { name: "Steps" }).getByRole("button")).toHaveCount(4);
@@ -132,7 +132,7 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
     await noSideScroll(page);
   }
   await page.getByRole("button", { name: "See every difference" }).tap();
-  await page.getByRole("dialog").getByRole("button", { name: "More differences (5)" }).tap();
+  await page.getByRole("dialog").getByRole("button", { name: "More differences (6)" }).tap();
   const dialog = page.getByRole("dialog");
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await dialog.locator(".overflow-y-auto").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);

@@ -184,7 +184,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelAI” line to its About me.")).toHaveCount(2);
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
-  await dialog.getByRole("button", { name: "More differences (5)" }).click();
+  await dialog.getByRole("button", { name: "More differences (6)" }).click();
   await expect(rows).toHaveText([
     "Who replies",
     "Its profile",
@@ -195,6 +195,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
     "Direct messages",
     "Adding it to a server",
     "Sharing a server with other Camel bots",
+    "Voice calls",
   ]);
   await expect(dialog.getByRole("heading", { name: "Slash commands" })).toBeFocused();
   const commands = dialog.getByRole("region", { name: "Slash commands" });

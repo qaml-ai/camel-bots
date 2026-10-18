@@ -74,7 +74,7 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
 
   // Ideas, from the simple ones to what people built most: one click fills the box.
   const ideas = page.getByRole("group", { name: "Or start from an idea:" }).getByRole("button");
-  await expect(ideas).toHaveText(["🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles"]);
+  await expect(ideas).toHaveText(["🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles", "🎙️ Voice buddy"]);
   await button(page, "Support tickets").click();
   await expect(box(page)).toHaveValue(/^Let members open a support ticket with a button/);
   await expect(box(page)).toBeFocused();

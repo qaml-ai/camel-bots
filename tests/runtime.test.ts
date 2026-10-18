@@ -504,7 +504,7 @@ test("a speech event reaches the speech handler; ctx.voice joins, talks, stops a
   // Where listening is off, the host has no voice.
   const off = await run(bot, events.speech, fakeHost().host);
   assert.equal(off.ok, false);
-  assert.match(off.error ?? "", /Listening in voice channels isn't available yet/);
+  assert.match(off.error ?? "", /Voice calls are turned off on this camel-bots server \(VOICE isn't on\)/);
   await assert.rejects(bundleBot({ "bot.ts": "export default { speech() {} };" }, "bot.ts", { pool }), /the speech handler needs `listen: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { speak: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.speak: true needs `listen: true`/);
