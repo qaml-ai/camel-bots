@@ -161,6 +161,8 @@ const sqlParams = (value: unknown) => {
   if (!Array.isArray(value)) throw new TypeError("params must be an array");
   return value.map(sqlValue);
 };
+/** ctx.voice where this camel-bots server runs without voice (VOICE isn't on: self-hosted, or a test node). */
+const VOICE_OFF = "Voice calls are turned off on this camel-bots server (VOICE isn't on), so ctx.voice can't join, listen or talk here";
 /** What one ctx.voice.say speaks at most. */
 export const SAY_LIMITS = Object.freeze({ characters: 2_000 });
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
@@ -507,19 +509,19 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     },
     // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
     voice_join: async args => {
-      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.join(optional(args.channel, "channel", string) ?? null);
     },
     voice_channel_of: async args => {
-      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.channelOf(string(args.user, "user"), optional(args.guild, "guild", string) ?? null);
     },
     voice_leave: async args => {
-      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.leave(optional(args.guild, "guild", string) ?? null);
     },
     voice_say: async args => {
-      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      if (!host.voice) throw new Error(VOICE_OFF);
       const options = optional(args.options, "options", record) ?? {};
       const voice = optional(options.voice, "voice", string);
       if (options.interrupt !== undefined && typeof options.interrupt !== "boolean") throw new TypeError("interrupt must be true or false");
@@ -529,7 +531,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       return host.voice.say(optional(args.guild, "guild", string) ?? null, text, { ...(voice ? { voice } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
     },
     voice_stop: async args => {
-      if (!host.voice) throw new Error("Listening in voice channels isn't available yet");
+      if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.stop(optional(args.guild, "guild", string) ?? null);
     },
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),

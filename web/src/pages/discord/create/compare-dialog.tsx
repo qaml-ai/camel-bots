@@ -189,6 +189,18 @@ function rows(who: Who, kind: KindInfo): Row[] {
       ],
       own: [<MiniRow own who={who} />, `${appName} always shows its own name and picture, and its commands never clash with Camel bots.`],
     },
+    {
+      label: "Voice calls",
+      camel: [
+        <Text>
+          <Pill>/{name} join</Pill>
+        </Text>,
+        "Discord gives an app one voice connection per server, so one Camel bot at a time can be in a server's voice calls: another has to leave first.",
+      ],
+      own: [<Text>
+        <Pill>/join</Pill>
+      </Text>, `${appName} has its own voice connection: it joins calls whatever other bots are in voice.`],
+    },
   ];
 }
 

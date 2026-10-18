@@ -184,7 +184,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                     <ChannelsProblem text={gone ? `${appName} isn't in ${guild.name} anymore. Add it again to pick a channel.` : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
                   ) : channels.data && !channels.data.length ? (
                     <ChannelsProblem
-                      text={`${guild.name} has no text channels ${appName} can see. Create one (forum and voice channels don't work with bots yet), or let ${appName} view one, then try again.`}
+                      text={`${guild.name} has no text channels ${appName} can see. Create one (a bot is added to text channels; a voice bot joins voice channels with its /join command), or let ${appName} view one, then try again.`}
                       retrying={channels.isFetching}
                       onRetry={() => void channels.refetch()}
                     />

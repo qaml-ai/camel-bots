@@ -50,11 +50,11 @@ const CAPABILITY = {
   reactions: "see reactions in its channels and on its messages",
   members: "see members join and leave its servers, and list them (Discord's Server Members intent)",
   edits: "see messages edited and deleted in its channels",
-  voice: "see members join, leave and move between voice channels",
+  voice: "see who joins, leaves and moves between voice channels (without joining them itself)",
   boosts: "see its servers boosted",
   audit: "read its servers' audit logs and see new entries (its servers are asked for View Audit Log)",
   invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
-  listen: "join voice channels and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
+  listen: "join voice calls with its /join and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
   speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may speak; its servers are asked for Speak)",
 } as const;
 

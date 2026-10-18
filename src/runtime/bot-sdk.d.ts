@@ -1078,13 +1078,17 @@ declare module "camel-bots" {
      * Members Intent).
      */
     members?: boolean;
-    /** It hears members join, leave and move between voice channels: the `voice` handler (both or neither). */
+    /**
+     * It sees members join, leave and move between voice channels (who is in which): the `voice` handler (both or
+     * neither). It doesn't join a call or hear anything said there: that is `listen` (and `speak` to talk).
+     */
     voice?: boolean;
     /** It hears its servers boosted: the `boost` handler (both or neither). */
     boosts?: boolean;
     /**
-     * It joins voice channels and hears what people say there (ctx.voice.join, the `speech` handler; both or neither):
-     * its servers are asked for Connect, and its owner sees that it listens when publishing it.
+     * It joins voice calls and hears what people say there, as text (ctx.voice.join, the `speech` handler; both or
+     * neither): its servers are asked for Connect, and its owner sees that it listens when publishing it. Not `voice`,
+     * which only sees who joins and leaves voice channels.
      */
     listen?: boolean;
     /**
