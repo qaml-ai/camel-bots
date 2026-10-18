@@ -2229,7 +2229,7 @@
     },
     "/api/bots/{id}/install": {
       "get": {
-        "summary": "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)",
+        "summary": "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)",
         "operationId": "getApiBotsBy_idInstall",
         "parameters": [
           {
@@ -2247,7 +2247,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Only this server (else Discord's picker starts on the last one used)"
+            "description": "Only this server, one the person picked (else Discord's dropdown, nothing preselected)"
           }
         ],
         "responses": {
@@ -2257,6 +2257,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InstallLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/next-steps": {
+      "get": {
+        "summary": "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers",
+        "operationId": "getApiBotsBy_idNextsteps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextSteps"
                 }
               }
             }
@@ -3432,6 +3470,20 @@
               true
             ]
           },
+          "auto": {
+            "description": "With allChannels: the install put it in every channel (a voice bot whose code read no channel), not its owner. It gets no message, reaction, edit or delete events there until its owner picks channels (or All channels)",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "pickChannels": {
+            "description": "With auto: its live code now reads channels (message, reaction, messageEdited or messageDeleted handlers), so its owner should pick its channels there",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "camelInstalled": {
             "type": "boolean",
             "description": "Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"
@@ -3470,7 +3522,7 @@
           },
           "oneScreenInstall": {
             "type": "boolean",
-            "description": "The app has a client secret: Add to Discord picks the server and channel on Discord's screen"
+            "description": "The app has a client secret: Add to Discord picks the server on Discord's screen and comes back to the bot's page for its channel"
           },
           "messages": {
             "type": "string",
@@ -5061,6 +5113,57 @@
         },
         "required": [
           "url"
+        ]
+      },
+      "NextSteps": {
+        "type": "object",
+        "properties": {
+          "needsChannel": {
+            "type": "boolean",
+            "description": "Whether adding it asks for a text channel: false for a voice bot (listen) whose code reads no channel's messages, which goes in every channel of the server at once (its commands work everywhere)"
+          },
+          "voice": {
+            "nullable": true,
+            "description": "How people use it in a voice call, from its newest version's manifest and code; null when it doesn't listen",
+            "type": "object",
+            "properties": {
+              "joinCommand": {
+                "nullable": true,
+                "description": "The command that brings it into a call, as typed (/mochi join); null when none was found",
+                "type": "string"
+              },
+              "joinsByItself": {
+                "type": "boolean",
+                "description": "It joins someone's voice channel by itself (a voice handler, no join command)"
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What addresses it in a call: its name, a longer name's first word, its manifest's wakeWords"
+              },
+              "addressedOnly": {
+                "type": "boolean",
+                "description": "It answers only what is said to it (its name first)"
+              },
+              "speaks": {
+                "type": "boolean",
+                "description": "It answers aloud"
+              }
+            },
+            "required": [
+              "joinCommand",
+              "joinsByItself",
+              "names",
+              "addressedOnly",
+              "speaks"
+            ]
+          }
+        },
+        "required": [
+          "needsChannel",
+          "voice"
         ]
       },
       "CreateBinding": {

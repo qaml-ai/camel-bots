@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type {
-  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewCallSchema, PreviewCallLine, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
@@ -22,6 +22,7 @@ export type Contract = [
   Check<Fits<S["Guild"], z.input<typeof guildSchema>>>,
   Check<Fits<S["CamelBot"], z.input<typeof camelBotSchema>>>,
   Check<Fits<S["Channel"], z.input<typeof channelSchema>>>,
+  Check<Fits<S["NextSteps"], z.input<typeof nextStepsSchema>>>,
   Check<Fits<S["Bot"], z.input<typeof botSchema>>>,
   Check<Fits<S["FileEntry"], z.input<typeof botFileSchema>>>,
   Check<Fits<S["FileContent"], z.input<typeof fileContentSchema>>>,

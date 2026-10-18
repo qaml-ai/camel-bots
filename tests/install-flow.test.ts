@@ -1,5 +1,6 @@
-// Adding a bot to Discord on a real node (Postgres, v8-exec), with Discord faked at its HTTP boundary: the one-screen
-// install (Discord's own server and channel pickers, through webhook.incoming) and `/camel add` and `/camel remove`.
+// Adding a bot to Discord on a real node (Postgres, v8-exec), with Discord faked at its HTTP boundary: the install
+// (Discord's own server picker, then the channel picked on the bot's page; a voice bot goes in every channel; links from
+// before webhook.incoming was dropped still finish) and `/camel add` and `/camel remove`.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -38,8 +39,9 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     await Promise.all([discord.stop(), camelRun.close()]);
   });
 
-  // What the next install code's token response says: the guild the bot joined, and the webhook made in the channel picked.
-  let install: { guild: string; webhook?: Record<string, string> } = { guild: GUILD };
+  // What the next install code's token response says: the guild the bot joined (its system channel), and on a link
+  // from before webhook.incoming was dropped, the webhook made in the channel picked.
+  let install: { guild: string; system?: string; webhook?: Record<string, string> } = { guild: GUILD };
   /** Who authorized on Discord's screen (identify). */
   let installer: (typeof USERS)[keyof typeof USERS] = USERS.ana;
   let globalCommands: any[] = [];
@@ -61,13 +63,14 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
         if (form.get("grant_type") === "client_credentials") return { body: { access_token: "cc", token_type: "Bearer", scope: "identify" } };
       }
       if (form.get("grant_type") === "authorization_code" && form.get("code")!.startsWith("install-")) {
-        return { body: { access_token: "installer", guild: { id: install.guild, name: "Test server" }, ...(install.webhook ? { webhook: install.webhook } : {}) } };
+        return { body: { access_token: "installer", guild: { id: install.guild, name: "Test server", icon: null, system_channel_id: install.system ?? null }, ...(install.webhook ? { webhook: install.webhook } : {}) } };
       }
       const user = form.get("code")!.split(":")[0];
       return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
+    if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true }] };
     if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: installer };
     if (req.path === `/guilds/${GUILD}/channels`) {
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
@@ -113,20 +116,26 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     (await fetch(`${base}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}&guild_id=${guild}`, { headers: { cookie }, redirect: "manual" })).headers.get("location")!;
   const link = async (query = "") => new URL((await call(ana, "GET", `/api/bots/${bot.id}/install${query}`)).body.url);
 
-  // The link: Discord's screen picks the server and the channel. Nothing to start on yet.
+  // The link: Discord's screen picks the server (no webhook.incoming: its channel picker read as "add a webhook").
   const first = await link();
-  assert.equal(first.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
+  assert.equal(first.searchParams.get("scope"), "bot applications.commands identify");
   assert.equal(first.searchParams.get("guild_id"), null);
 
-  // Back from it: the draft (never released) is released, the bot is in the channel picked, and the webhook is gone.
-  install = { guild: GUILD, webhook: { id: "700000000000000001", token: "hook-token", channel_id: GENERAL, guild_id: GUILD } };
-  assert.equal(await back(ana, first.searchParams.get("state")!), `/bots/${bot.id}?added=1&guildId=${GUILD}&channelId=${GENERAL}`);
+  // Back from it: the app is in the server, and the bot's page opens its channel picker there, suggesting the server's
+  // system channel. Nothing is released or bound until the channel is picked.
+  install = { guild: GUILD, system: GENERAL };
+  assert.equal(await back(ana, first.searchParams.get("state")!), `/bots/${bot.id}?installed=1&guildId=${GUILD}&suggest=${GENERAL}`);
   let current = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
+  assert.deepEqual([current.releasedVersion, current.bindings], [null, []]);
+  assert.equal((await pool().query("select installed from discord_guilds where guild = $1", [GUILD])).rows[0].installed, true);
+  assert.equal(discord.find("DELETE", /\/webhooks\//).length, 0);
+  // Picked there (the web app releases, then binds): in the channel.
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/next-steps`)).body, { needsChannel: true, voice: null });
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).status, 200);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  current = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.equal(current.releasedVersion, 1);
   assert.deepEqual(current.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: GENERAL, channelName: "general", camelInstalled: true }]);
-  await until(() => discord.find("DELETE", "/webhooks/700000000000000001/hook-token").length === 1);
-  assert.equal(discord.find("DELETE", "/webhooks/700000000000000001/hook-token")[0]!.headers.authorization, undefined);
-  assert.equal((await pool().query("select installed from discord_guilds where guild = $1", [GUILD])).rows[0].installed, true);
   assert.ok(discord.find("POST", `/applications/${APP}/guilds/${GUILD}/commands`).some(request => request.body.name === "counter-bot"));
 
   // It asks for the basic permissions, and on the shared app Change Nickname (its look in Discord); a bot whose newest
@@ -139,49 +148,60 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.equal((await link()).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS));
   await pool().query(`update bot_versions set manifest = manifest - 'moderation' - 'roles' where bot = $1`, [bot.id]);
 
-  // Next time, Discord's picker starts on that server, which the user can still change; a server picked here is locked.
+  // Next time too, nothing is preselected (the last server used was easy to take for another with a near-identical
+  // name); a server picked here is locked.
   const again = await link();
-  assert.deepEqual([again.searchParams.get("guild_id"), again.searchParams.get("disable_guild_select")], [GUILD, null]);
+  assert.deepEqual([again.searchParams.get("guild_id"), again.searchParams.get("disable_guild_select")], [null, null]);
   const locked = await link(`?guildId=${OTHER_GUILD}`);
   assert.deepEqual([locked.searchParams.get("guild_id"), locked.searchParams.get("disable_guild_select")], [OTHER_GUILD, "true"]);
-  // Another camel bot in that server, a moderation bot: the link asks for its permissions too, since camel is in the
-  // server already and Discord sets its role there to exactly what is ticked. Where that bot isn't, only this one's.
+  // Another camel bot in a server the user's bots are in, a moderation bot: the link asks for its permissions too, since
+  // camel is in the server already and Discord sets its role there to exactly what is ticked. A server picked here
+  // where that bot isn't: only this one's.
   const mod = "b00000000000000d1";
   await pool().query("insert into app_bots (bot, owner) values ($1, $2)", [mod, USERS.bo.id]);
   await pool().query("insert into discord_bots (bot, name) values ($1, 'mod')", [mod]);
   await pool().query(`insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{"moderation": true}')`, [mod]);
   await pool().query("insert into discord_bindings (guild, bot, channels) values ($1, $2, '{}')", [GUILD, mod]);
   assert.equal((await link()).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS));
+  assert.equal((await link(`?guildId=${GUILD}`)).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS));
   assert.equal((await link(`?guildId=${OTHER_GUILD}`)).searchParams.get("permissions"), String(BOT_PERMISSIONS | SHARED_APP_PERMISSIONS));
   for (const table of ["discord_bindings", "bot_versions", "discord_bots", "app_bots"]) await pool().query(`delete from ${table} where bot = $1`, [mod]);
 
-  // Already in the server, the same link only adds a channel: no new release when it's live.
+  // A link made before webhook.incoming was dropped (they lived 30 minutes): the channel picked on Discord's screen
+  // counts, and its webhook is deleted with its own token. Already in the server, it only adds a channel: no new release.
   install = { guild: GUILD, webhook: { id: "700000000000000002", token: "t2", channel_id: PLAYGROUND, guild_id: GUILD } };
   assert.equal(await back(ana, again.searchParams.get("state")!), `/bots/${bot.id}?added=1&guildId=${GUILD}&channelId=${PLAYGROUND}`);
   current = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.equal(current.releasedVersion, 1);
   assert.deepEqual(current.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
+  await until(() => discord.find("DELETE", "/webhooks/700000000000000002/t2").length === 1);
+  assert.equal(discord.find("DELETE", "/webhooks/700000000000000002/t2")[0]!.headers.authorization, undefined);
 
-  // A channel the bot can't live in: in the server, so its page opens the picker there, saying why.
+  // A legacy link's channel the bot can't live in: in the server, so its page opens the picker there, saying why.
   install = { guild: GUILD, webhook: { id: "700000000000000003", token: "t3", channel_id: VOICE, guild_id: GUILD } };
   const refused = new URL(await back(ana, again.searchParams.get("state")!), base);
   assert.deepEqual([refused.searchParams.get("installed"), refused.searchParams.get("guildId")], ["1", GUILD]);
   assert.match(refused.searchParams.get("installError")!, /not a text channel/);
-  // The webhook names another guild than the bot joined: refused.
+  // Its webhook names another guild than the bot joined: not taken; the page's picker opens on the server it joined.
   install = { guild: GUILD, webhook: { id: "700000000000000004", token: "t4", channel_id: GENERAL, guild_id: OTHER_GUILD } };
-  assert.match(decodeURIComponent(await back(ana, again.searchParams.get("state")!)), /installError=the channel picked isn't in the server/);
-  // No channel asked for (a link from before): the page's own picker opens on that server.
-  install = { guild: GUILD };
   assert.equal(await back(ana, again.searchParams.get("state")!), `/bots/${bot.id}?installed=1&guildId=${GUILD}`);
   // Back in another browser (Discord's own, say), signed in as nobody or as someone else: the Discord account that
-  // authorized must be the owner's. Then a page of its own says how it went, needing no session.
+  // authorized must be the owner's. Then a page of its own says how it went, needing no session: which server (so a
+  // wrong pick shows), the channel to pick next, and a way to add it to another server instead.
   const page = async (cookie: string | null, state: string) => {
     const response = await fetch(`${base}/auth/install/callback?code=install-2&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
     return { status: response.status, location: response.headers.get("location"), text: await response.text(), cache: response.headers.get("cache-control") };
   };
+  install = { guild: GUILD, system: GENERAL };
+  const pickNext = await page(null, again.searchParams.get("state")!);
+  assert.deepEqual([pickNext.status, pickNext.location, pickNext.cache], [200, null, "no-store"]);
+  assert.match(pickNext.text, /Added to Test server: one step left/);
+  assert.match(pickNext.text, /<b>Test server<\/b><small>Server<\/small>/);
+  assert.ok(pickNext.text.includes(`href="/bots/${bot.id}?installed=1&amp;guildId=${GUILD}&amp;suggest=${GENERAL}"`), pickNext.text);
+  assert.ok(pickNext.text.includes(`href="/bots/${bot.id}/add">Wrong server? Add it to another`), pickNext.text);
   install = { guild: GUILD, webhook: { id: "700000000000000009", token: "t9", channel_id: PLAYGROUND, guild_id: GUILD } };
   const elsewhere = await page(null, again.searchParams.get("state")!);
-  assert.deepEqual([elsewhere.status, elsewhere.location, elsewhere.cache], [200, null, "no-store"]);
+  assert.equal(elsewhere.status, 200);
   assert.match(elsewhere.text, /@counter-bot is in #playground/);
   assert.match(elsewhere.text, new RegExp(`https://discord.com/channels/${GUILD}/${PLAYGROUND}`));
   installer = USERS.bo;
@@ -196,6 +216,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const forged = await page(null, "nope");
   assert.equal(forged.status, 400);
   assert.match(forged.text, /This link expired/);
+  install = { guild: GUILD };
 
   // /camel, signed as Discord would.
   const camel = async (sub: string, value: string, user: (typeof USERS)[keyof typeof USERS], options: { type?: number; channel?: string; permissions?: string } = {}) => {
@@ -250,18 +271,19 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   own.redirects = [`${publicUrl}/auth/install/callback`];
 
   const ownLink = await link().then(() => call(ana, "GET", `/api/bots/${tally.id}/install`)).then(answer => new URL(answer.body.url));
-  assert.deepEqual([ownLink.searchParams.get("client_id"), ownLink.searchParams.get("scope")], [own.id, "bot applications.commands identify webhook.incoming"]);
-  install = { guild: GUILD, webhook: { id: "700000000000000005", token: "t5", channel_id: GENERAL, guild_id: GUILD } };
+  // Still the code grant without webhook.incoming (identify needs it): the app's client secret and our redirect.
+  assert.deepEqual([ownLink.searchParams.get("client_id"), ownLink.searchParams.get("scope"), ownLink.searchParams.get("response_type")], [own.id, "bot applications.commands identify", "code"]);
+  install = { guild: GUILD };
   const exchanges = discord.find("POST", "/oauth2/token").length;
-  assert.equal(await back(ana, ownLink.searchParams.get("state")!), `/bots/${tally.id}?added=1&guildId=${GUILD}&channelId=${GENERAL}`);
+  assert.equal(await back(ana, ownLink.searchParams.get("state")!), `/bots/${tally.id}?installed=1&guildId=${GUILD}`);
   // The code was the app's, exchanged with its secret.
   assert.equal(discord.find("POST", "/oauth2/token").slice(exchanges)[0]!.headers.authorization, `Basic ${Buffer.from(`${own.id}:${ownSecret}`).toString("base64")}`);
+  assert.equal((await call(ana, "POST", `/api/bots/${tally.id}/release`, {})).status, 200);
+  assert.equal((await call(ana, "POST", `/api/bots/${tally.id}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${tally.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL]);
-  await until(() => discord.find("DELETE", "/webhooks/700000000000000005/t5").length === 1);
 
   // Reset in the portal since: the secret is forgotten, and the page picks channels itself again.
   ownSecret = null;
-  install = { guild: GUILD, webhook: { id: "700000000000000006", token: "t6", channel_id: PLAYGROUND, guild_id: GUILD } };
   assert.match(decodeURIComponent(await back(ana, ownLink.searchParams.get("state")!)), /installError=Discord stopped accepting the app's client secret/);
   assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).body.clientSecret, false);
   // And removing it is the owner's too.
@@ -272,4 +294,45 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // `/camel remove` in its last channel there: it's out of the server, and its own app stays a member.
   assert.equal((await camel("remove", tally.id, USERS.bo)).content, `${tally.name} left <#${GENERAL}>, its last channel in this server. Its own Discord app, Tally, stays in the server.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${tally.id}`)).body.bindings, []);
+
+  // A voice bot whose code reads no channel: no channel to pick. It goes in every channel of the server it was added
+  // to (its commands work in all of them), and the page says what to do next in a call, from its manifest and code.
+  const echo = (await call(ana, "POST", "/api/bots", { name: "echo", description: "Talks in voice" })).body;
+  assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/release`, {})).status, 200);
+  await pool().query(`
+    update bot_versions set handlers = '{command,speech}', script = script || ' ctx.voice.join(); ctx.voice.converse(e);',
+      manifest = manifest || '{"listen": true, "speak": true, "wakeWords": ["computer"], "commands": [{"name": "join", "description": "Join your voice channel", "options": [{"name": "channel", "description": "A voice channel", "type": "channel", "channelTypes": ["voice"]}]}]}'
+    where bot = $1`, [echo.id]);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}/next-steps`)).body, {
+    needsChannel: false, voice: { joinCommand: "/echo join", joinsByItself: false, names: ["echo", "computer"], addressedOnly: true, speaks: true },
+  });
+  const voiceLink = new URL((await call(ana, "GET", `/api/bots/${echo.id}/install`)).body.url);
+  install = { guild: GUILD, system: GENERAL };
+  assert.equal(await back(ana, voiceLink.searchParams.get("state")!), `/bots/${echo.id}?added=1&guildId=${GUILD}&allChannels=1`);
+  // Every channel by the install, not its owner (auto): kept as such, so it reads no channel there.
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: null, channelName: null, allChannels: true, auto: true, camelInstalled: true }]);
+  assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: true }]);
+  // In another browser: its own page, with the steps.
+  const voicePage = await fetch(`${base}/auth/install/callback?code=install-3&state=${encodeURIComponent(voiceLink.searchParams.get("state")!)}&guild_id=${GUILD}`, { redirect: "manual" });
+  const voiceText = await voicePage.text();
+  assert.equal(voicePage.status, 200);
+  assert.match(voiceText, /@echo is in Test server/);
+  assert.match(voiceText, /It&#39;s a voice bot, so it needs no text channel/);
+  assert.match(voiceText, /<h2>What next<\/h2><ol><li>Join a voice channel/);
+  assert.match(voiceText, /Type \/echo join/);
+  assert.match(voiceText, /Start with its name: &quot;Echo, …&quot; \(or &quot;Computer&quot;\)/);
+  // A bot that reads messages too picks its channel, voice or not.
+  await pool().query("update bot_versions set handlers = '{command,speech,message}' where bot = $1", [echo.id]);
+  assert.equal((await call(ana, "GET", `/api/bots/${echo.id}/next-steps`)).body.needsChannel, true);
+  // Its live code reads messages now: the page asks its owner to pick channels there (it reads none meanwhile).
+  assert.equal((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings[0].pickChannels, true);
+  // Installed again: it reads channels now, so the picker; the owner's pick takes the install's place, that channel only.
+  assert.equal(await back(ana, voiceLink.searchParams.get("state")!, "install-4"), `/bots/${echo.id}?installed=1&guildId=${GUILD}&suggest=${GENERAL}`);
+  assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}`)).body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: GENERAL, channelName: "general", camelInstalled: true }]);
+  // All channels picked by the owner: every channel, not the install's, and an install later leaves it so.
+  assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/bindings`, { guildId: GUILD, allChannels: true })).status, 201);
+  await pool().query("update bot_versions set handlers = '{command,speech}' where bot = $1", [echo.id]);
+  assert.match(await back(ana, voiceLink.searchParams.get("state")!, "install-5"), /added=1&guildId=\d+&allChannels=1$/);
+  assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: false }]);
 });

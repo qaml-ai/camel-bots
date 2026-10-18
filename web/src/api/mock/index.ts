@@ -625,6 +625,10 @@ export const mockApi: Api = {
     const commands = { added: entry.commands.filter((name) => !before.includes(name)), removed: before.filter((name) => !entry.commands.includes(name)) };
     return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
   },
+  async nextSteps(id) {
+    await latency();
+    return find(id).nextSteps ?? { needsChannel: true, voice: null };
+  },
   async reach(id) {
     await latency();
     const reach = find(id).reach ?? { blocked: [], unheard: [], voice: [] };
@@ -672,11 +676,14 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     const guild = GUILDS.find((candidate) => candidate.id === guildId);
+    // A channel picked where the install put it in every channel (a voice bot's) takes its place.
+    entry.bot.bindings = entry.bot.bindings.filter((binding) => !(binding.guildId === guildId && binding.auto));
     if (guild && channelId === ALL_CHANNELS) {
       // Every channel, in place of its channels there.
       entry.bot.bindings = [...entry.bot.bindings.filter((binding) => binding.guildId !== guildId), { guildId, guildName: guild.name, channelId: null, channelName: "a channel", allChannels: true }];
       entry.bot.status = statusOf(entry);
       touch(entry);
+      announceMockAdd(id, guildId, channelId);
       return botView(state, entry.bot);
     }
     const channel = CHANNELS[guildId]?.find((candidate) => candidate.id === channelId);
@@ -686,6 +693,7 @@ export const mockApi: Api = {
     }
     entry.bot.status = statusOf(entry);
     touch(entry);
+    announceMockAdd(id, guildId, channelId);
     return botView(state, entry.bot);
   },
   async unbind(id, guildId, channelId) {
@@ -818,6 +826,15 @@ export const mockApi: Api = {
   },
 };
 
+/**
+ * The fake Discord install page, in a tab of its own (from a card in the chat): it comes back to the bot's page there,
+ * signed in as in the tab it came from, as a real browser's cookie would be.
+ */
+export function mockSignedIn() {
+  state.signedIn = true;
+  save(state);
+}
+
 /** The fake Discord install page calls this when you "authorize". */
 export function mockInstall(guildId: string, botId?: string) {
   // A bot under its own app: that app joins the server.
@@ -827,19 +844,28 @@ export function mockInstall(guildId: string, botId?: string) {
   save(state);
 }
 
-/** What the install callback does with the channel picked on Discord's screen: release when needed, then bind. */
-export async function mockAdd(botId: string, guildId: string, channelId: string) {
+/** What the install callback does with a channel (every channel, for a voice bot that needs none): release when needed, then bind. */
+export async function mockAdd(botId: string, guildId: string, channelId: string, options: { auto?: boolean } = {}) {
   const entry = find(botId);
   const live = entry.bot.releasedVersion !== null;
   if (!entry.bot.bindings.some((binding) => binding.channelId === channelId) && (!live || (!entry.bot.bindings.length && entry.bot.draftChanged))) {
     await mockApi.release(botId);
   }
   await mockApi.bind(botId, guildId, channelId);
+  if (options.auto) {
+    const binding = entry.bot.bindings.find((candidate) => candidate.guildId === guildId && candidate.allChannels);
+    if (binding) binding.auto = true;
+    save(state);
+  }
 }
 
-/** The pretend Discord screen in another tab added a bot: every tab's mock takes it (BroadcastChannel). */
+/**
+ * The app was added to a server (no `channelId`), or a bot to a channel, in another tab (the pretend Discord screen's,
+ * or the bot's page it came back to): every tab's mock takes it (BroadcastChannel), as the server would tell them all.
+ * One that has it there already does nothing, so tabs don't echo it back and forth.
+ */
 const CHANNEL = "camel-bots:mock-installs";
-export function announceMockAdd(botId: string, guildId: string, channelId: string) {
+export function announceMockAdd(botId: string, guildId: string, channelId?: string) {
   try {
     const channel = new BroadcastChannel(CHANNEL);
     channel.postMessage({ botId, guildId, channelId });
@@ -849,9 +875,12 @@ export function announceMockAdd(botId: string, guildId: string, channelId: strin
   }
 }
 try {
-  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId: string; guildId: string; channelId: string }>) => {
+  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId: string; guildId: string; channelId?: string }>) => {
     const { botId, guildId, channelId } = event.data;
-    if (!state.bots.some((entry) => entry.bot.id === botId)) return;
+    const entry = state.bots.find((candidate) => candidate.bot.id === botId);
+    if (!entry) return;
+    if (!channelId) return mockInstall(guildId, botId);
+    if (entry.bot.bindings.some((binding) => binding.guildId === guildId && (binding.channelId === channelId || (channelId === ALL_CHANNELS && binding.allChannels)))) return;
     mockInstall(guildId, botId);
     void mockAdd(botId, guildId, channelId).catch(() => undefined);
   };

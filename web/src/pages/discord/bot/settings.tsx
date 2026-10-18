@@ -247,7 +247,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
 }
 
 /**
- * An own app's client secret: with it, Add to Discord is one Discord screen that picks the server and the channel (its
+ * An own app's client secret: with it, Add to Discord is one Discord screen that picks the server (then the channel here) (its
  * code grant needs the secret, and our redirect under the app's OAuth2 Redirects). Without it, the page picks. It's
  * optional, and its steps on Discord's developer site stay behind Set it up.
  */
@@ -264,7 +264,7 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   });
   if (app.clientSecret)
     return (
-      <Row title="Add to Discord in one screen" hint={`On: Discord's own screen picks the server and the channel for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
+      <Row title="Add to Discord in one screen" hint={`On: Discord's own screen picks the server, then you pick the channel here for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => save.mutate(null)}>
           Turn off
         </Button>
@@ -278,7 +278,7 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
           <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-1 grid gap-3">
-          <p className="text-[13px] text-muted-foreground">Then Discord's own screen picks the server and the channel. It takes two steps on Discord's developer site:</p>
+          <p className="text-[13px] text-muted-foreground">Then Discord's own screen picks the server, and you pick the channel here. It takes two steps on Discord's developer site:</p>
           <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
         </CollapsibleContent>
       </Collapsible>

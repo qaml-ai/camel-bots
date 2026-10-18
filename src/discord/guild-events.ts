@@ -101,7 +101,8 @@ const byPerson = (raw: RawReaction, appUserId: Snowflake) => raw.user_id !== app
 
 export async function routeReaction(directory: BotDirectory, appUserId: Snowflake, action: ReactionEvent["action"], raw: RawReaction, threads?: ThreadMap): Promise<ReactionEvent[]> {
   if (!raw.guild_id || !byPerson(raw, appUserId)) return [];
-  const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.reactions === true);
+  // Not one in every channel by the install (GuildBot.auto): not even on its own messages, until its owner picks channels.
+  const bots = (await directory.guildBots(raw.guild_id)).filter((b) => b.manifest?.reactions === true && !b.auto);
   if (!bots.length) return [];
   const direct = bots.some((b) => b.channels.includes(raw.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(raw.channel_id) : null;
@@ -144,9 +145,10 @@ export async function routeAppReaction(directory: BotDirectory, bot: BotProfile,
   if (!raw.guild_id || !byPerson(raw, appUserId)) return [];
   const manifest = await appBotIn(directory, bot, raw.guild_id);
   if (manifest?.reactions !== true) return [];
+  const binding = await directory.binding(bot.id, raw.guild_id);
+  if (binding?.auto) return [];
   const own = raw.message_author_id !== undefined ? raw.message_author_id === appUserId : (await directory.sentBy(raw.channel_id, raw.message_id)) === bot.id;
   if (own) return [reactionEvent(bot.id, action, raw)];
-  const binding = await directory.binding(bot.id, raw.guild_id);
   if (hears(binding, raw.channel_id)) return [reactionEvent(bot.id, action, raw)];
   const parent = threads ? await threads.parentOf(raw.channel_id, rest ?? null) : null;
   return hears(binding, raw.channel_id, parent) ? [reactionEvent(bot.id, action, raw)] : [];

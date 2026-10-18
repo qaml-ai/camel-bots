@@ -80,7 +80,7 @@ function Page({ bot }: { bot: Bot }) {
   // what went wrong).
   const returned: Returned =
     search.added && search.guildId && (search.channelId || search.allChannels) ? { added: { guildId: search.guildId, channelId: search.channelId ?? ALL_CHANNELS } }
-    : search.installed && search.guildId ? { guildId: search.guildId, ...(search.installError ? { error: search.installError } : {}) }
+    : search.installed && search.guildId ? { guildId: search.guildId, ...(search.suggest ? { suggest: search.suggest } : {}), ...(search.installError ? { error: search.installError } : {}) }
     : search.installError ? { error: search.installError }
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
@@ -140,6 +140,13 @@ function Page({ bot }: { bot: Bot }) {
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
+        <PickChannels
+          bot={bot}
+          onPick={(guildId) => {
+            void navigate({ search: (prev) => ({ ...prev, installed: "1", guildId }), replace: true });
+            setAdding(true);
+          }}
+        />
         {/* Once it's been used, as "Last used" says: never because of what it ignored. */}
         {bot.lastActivityAt ? (
           <div className="grid gap-3 md:grid-cols-3">
@@ -181,7 +188,7 @@ function Page({ bot }: { bot: Bot }) {
         onOpenChange={(open) => {
           setAdding(open);
           if (!open && (search.installed || search.added || search.installError || search.pick)) {
-            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
+            void navigate({ search: (prev) => ({ ...prev, installed: undefined, suggest: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
         onDashboard={() => {
@@ -198,7 +205,7 @@ function Page({ bot }: { bot: Bot }) {
  * The header's actions, as the classic header had them: Add to Discord always (disabled, saying why, until the bot has a
  * command or a release), Publish changes with their count whenever it's published and its saved code is ahead (in a
  * channel or not: "saved but not published" was the trap nearly everyone hit), and once it's in Discord, Up to date. Add to Discord goes
- * straight to Discord's own screen, which picks the server and the channel; a bot under its own Discord app picks here
+ * straight to Discord's own screen, which picks the server (none preselected), then back here for the channel; a bot under its own Discord app picks here
  * unless its app has a client secret (we need it for that screen's code grant).
  */
 function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
@@ -275,5 +282,31 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
         Add to Discord
       </Button>
     </div>
+  );
+}
+
+/**
+ * In a server as a voice bot that read no channel (every channel by the install, `auto`), its live code now reads
+ * messages, reactions or edits: it gets none there until its owner picks channels, so it never starts reading every
+ * channel unnoticed. Says so, with Add to Discord's picker on that server.
+ */
+function PickChannels({ bot, onPick }: { bot: Bot; onPick: (guildId: string) => void }) {
+  const servers = bot.bindings.filter((binding) => binding.pickChannels);
+  if (!servers.length) return null;
+  return (
+    <>
+      {servers.map((binding) => (
+        <div key={binding.guildId} role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
+          <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
+          <p className="min-w-[200px] flex-1">
+            {bot.name} went into {binding.guildName} as a voice bot, reading no channel. It reads messages now, but gets none there until you pick its channels.
+          </p>
+          <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" onClick={() => onPick(binding.guildId)}>
+            <Plug />
+            Pick channels
+          </Button>
+        </div>
+      ))}
+    </>
   );
 }

@@ -7,12 +7,15 @@ const CLIENT = "500000000000000001";
 const GUILD = "100000000000000001";
 const STATE = "s".repeat(32);
 
-test("the install URL asks for bot + applications.commands + identify + webhook.incoming and the minimal permissions", () => {
+test("the install URL asks for bot + applications.commands + identify (no webhook.incoming) and the minimal permissions", () => {
   const url = new URL(installUrl({ clientId: CLIENT, redirectUri: "https://bots.test/discord/installed", state: STATE }));
   assert.equal(url.origin + url.pathname, "https://discord.com/oauth2/authorize");
-  // webhook.incoming: Discord's screen picks the channel too.
-  assert.equal(url.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
+  // No webhook.incoming: its "pick a channel for a webhook" read as adding a webhook. The channel is picked on our page.
+  assert.equal(url.searchParams.get("scope"), "bot applications.commands identify");
+  // identify still takes the code grant (so the client secret and the redirect).
   assert.equal(url.searchParams.get("response_type"), "code");
+  // No server preselected unless one is given.
+  assert.equal(url.searchParams.get("guild_id"), null);
   assert.equal(url.searchParams.get("integration_type"), "0");
   assert.equal(url.searchParams.get("state"), STATE);
   // VIEW_CHANNEL, SEND_MESSAGES, SEND_MESSAGES_IN_THREADS, EMBED_LINKS, READ_MESSAGE_HISTORY, ADD_REACTIONS.
@@ -45,27 +48,35 @@ test("completing the install trusts the token response's guild, not the URL's", 
     if (r.path === "/oauth2/token") {
       assert.equal(r.headers.authorization, `Basic ${Buffer.from(`${CLIENT}:secret`).toString("base64")}`);
       assert.match(String(r.body), /grant_type=authorization_code&code=abc/);
-      return { body: { access_token: "at", token_type: "Bearer", guild: { id: GUILD, name: "Cafe" } } };
+      return { body: { access_token: "at", token_type: "Bearer", guild: { id: GUILD, name: "Cafe", icon: "a".repeat(32), system_channel_id: "200000000000000007" } } };
     }
     if (r.path === "/users/@me") return { body: { id: "300000000000000001", username: "ana", global_name: "Ana" } };
     return undefined;
   };
   const base = { clientId: CLIENT, clientSecret: "secret", redirectUri: "https://bots.test/r", code: "abc", apiBase: fake.url };
-  assert.deepEqual(await completeInstall({ ...base, guildId: GUILD }), { guildId: GUILD, guildName: "Cafe", installer: { id: "300000000000000001", name: "Ana" }, channel: null });
+  // The server as the token response has it: its name and picture (to show which one it was), and its system channel
+  // (a channel to suggest).
+  assert.deepEqual(await completeInstall({ ...base, guildId: GUILD }), {
+    guildId: GUILD, guildName: "Cafe", installer: { id: "300000000000000001", name: "Ana" }, legacyWebhook: null,
+    guild: { id: GUILD, name: "Cafe", iconUrl: `https://cdn.discordapp.com/icons/${GUILD}/${"a".repeat(32)}.png`, systemChannelId: "200000000000000007" },
+  });
   await assert.rejects(completeInstall({ ...base, guildId: "100000000000000002" }), /doesn't match/);
 
-  // webhook.incoming: the webhook Discord made names the channel picked, in that guild.
+  // A link made before webhook.incoming was dropped: the webhook Discord made names the channel picked, in that guild.
+  // One that doesn't (another guild's, no channel) is left out: the channel is picked on the bot's page then.
   let webhook: Record<string, string> = { id: "700000000000000001", token: "wt", channel_id: "200000000000000001", guild_id: GUILD };
   fake.handler = (r) => {
-    if (r.path === "/oauth2/token") return { body: { access_token: "at", guild: { id: GUILD, name: "Cafe" }, webhook } };
+    if (r.path === "/oauth2/token") return { body: { access_token: "at", guild: { id: GUILD, name: "Cafe", icon: "not a hash" }, webhook } };
     if (r.path === "/users/@me") return { body: { id: "300000000000000001", username: "ana" } };
     return undefined;
   };
-  assert.deepEqual((await completeInstall({ ...base, guildId: GUILD })).channel, { channelId: "200000000000000001", webhook: { id: "700000000000000001", token: "wt" } });
+  const legacy = await completeInstall({ ...base, guildId: GUILD });
+  assert.deepEqual(legacy.legacyWebhook, { channelId: "200000000000000001", webhook: { id: "700000000000000001", token: "wt" } });
+  assert.deepEqual(legacy.guild, { id: GUILD, name: "Cafe", iconUrl: null, systemChannelId: null });
   webhook = { ...webhook, guild_id: "100000000000000002" };
-  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /isn't in the server/);
+  assert.equal((await completeInstall({ ...base, guildId: GUILD })).legacyWebhook, null);
   webhook = { id: "700000000000000001", token: "wt" };
-  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /without a channel/);
+  assert.equal((await completeInstall({ ...base, guildId: GUILD })).legacyWebhook, null);
 
   fake.handler = () => ({ status: 400, body: { error: "invalid_grant" } });
   // Discord's error code comes along (never a secret); a used or expired code says to start again.
@@ -74,7 +85,7 @@ test("completing the install trusts the token response's guild, not the URL's", 
   await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /refused the install code \(401: invalid_client\)/);
 });
 
-test("the install webhook is deleted with its own token (no bot token); one already gone is fine", async () => {
+test("a legacy link's install webhook is deleted with its own token (no bot token); one already gone is fine", async () => {
   fake.handler = (r) => (r.method === "DELETE" && r.path === "/webhooks/700000000000000001/w%2Ft" ? { status: 204 } : r.method === "DELETE" ? { status: 404, body: { code: 10015 } } : undefined);
   await deleteInstallWebhook({ id: "700000000000000001", token: "w/t" }, { apiBase: fake.url });
   const deleted = fake.find("DELETE", "/webhooks/700000000000000001/w%2Ft");

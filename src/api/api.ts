@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
+import { voiceChecklist } from "../shared/next-steps.ts";
 import { SigninError, type Auth, type Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
@@ -127,11 +128,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**
-   * The link to Discord's one screen for the user's bot: `guild` locks the server (else Discord's picker starts on the
-   * last one used); `request`, the chat's install request it answers; `all`, it hears every channel of the server it is
-   * added to (ALL_CHANNELS), not only the one picked on Discord's screen. A bot under its own app needs its client secret,
-   * and our redirect among its app's OAuth2 redirects (else Discord refuses the screen): without either, 409, and its
-   * page picks the channel instead.
+   * The link to Discord's screen for the user's bot, which picks the server; the bot's page picks the channel after.
+   * `guild`: a server the person picked here (or camel-builder's request named), locked on Discord's screen; without
+   * one, nothing is preselected (Discord's own dropdown: two servers with near-identical names were easy to mix up).
+   * `request`, the chat's install request it answers; `all`, it hears every channel of the server it is added to
+   * (ALL_CHANNELS), with no channel to pick. A bot under its own app needs its client secret, and our redirect among
+   * its app's OAuth2 redirects (else Discord refuses the screen): without either, 409, and its page picks instead.
    */
   const installLink = async (user: string, bot: string, guild?: string, request?: string, all = false) => {
     const app = (await bots.get(user, bot)).app;
@@ -139,12 +141,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (app && config.apps && !(await config.apps.hasRedirect(app.id, installRedirect))) {
       throw new ApiError(409, "needs_redirect", `Add ${installRedirect} under Redirects on ${app.name}'s OAuth2 page in Discord's developer portal (https://discord.com/developers/applications/${app.id}/oauth2) and save, or pick the channel here`);
     }
-    const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}), ...(all ? { c: 1 } : {}) })).toString("base64url"));
-    // On the shared app, the server it starts on: every camel bot's there too (Discord sets camel's role there to what
-    // is ticked). A server picked on Discord's screen instead isn't known here.
-    const permissions = !app && start ? await bots.serverPermissions(start, bot) : await bots.permissions(bot);
-    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+    // On the shared app: every camel bot's in the server too (Discord sets camel's role there to what is ticked); with
+    // no server picked, those of the servers the user's bots are in.
+    const permissions = app ? await bots.permissions(bot) : guild ? await bots.serverPermissions(guild, bot) : await bots.unpickedPermissions(user, bot);
+    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions, ...(guild ? { guildId: guild } : {}) });
   };
 
   const team = new Set(config.ops?.team ?? []);
@@ -247,49 +248,64 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       failed("not_owner", { installer: installed.installer?.id ?? null });
       return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
-    const { guildId, channel } = installed;
+    const { guildId, guild, legacyWebhook } = installed;
     if (!app) {
       await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
-    // Every channel: the one picked on Discord's screen is only where Discord asked (its webhook goes all the same).
-    const all = claim.c === 1;
-    if (channel) void deleteInstallWebhook(channel.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: channel.channelId, error: (error as Error).message }));
-    // No channel picked (a link without webhook.incoming): the bot's page opens its channel picker on that server.
-    if (!channel && !all) {
-      failed("no_channel", { guild: guildId });
-      return owner ? new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?installed=1&guildId=${guildId}` } })
-        : installPage({ ok: false, title: "No channel picked", detail: "It's in the server: pick its channel in camel bots.", links: retry.slice(1) }, 400);
+    // A link made before webhook.incoming was dropped: its webhook goes, and the channel picked on Discord's screen counts.
+    if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
+    const steps = await bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
+    const server = guild.name ?? "your server";
+    const botPage = `/bots/${encodeURIComponent(bot)}`;
+    const elsewhere = { label: "Wrong server? Add it to another", href: `${botPage}/add` };
+    // Every channel: asked for (camel-builder's allChannels), or a voice bot that reads no channel (its commands work in
+    // every channel, so there is nothing to pick). Else the channel picked on a legacy link's screen, or none yet.
+    const all = claim.c === 1 || (!legacyWebhook && !steps.needsChannel);
+    if (!all && !legacyWebhook) {
+      // The channel is picked on the bot's page, which lists the server's channels the app can see.
+      console.log(JSON.stringify({ type: "install_link", stage: "pick_channel", bot, app: app ?? null, guild: guildId, session: owner ? "owner" : signedInAs ? "other" : "none" }));
+      const pick = `${botPage}?installed=1&guildId=${guildId}${guild.systemChannelId ? `&suggest=${guild.systemChannelId}` : ""}`;
+      return owner ? new Response(null, { status: 302, headers: { location: pick } })
+        : installPage({
+          ok: true, title: `Added to ${server}: one step left`, guild,
+          detail: "Pick the channel it answers in. camel bots lists the channels it can see there.",
+          links: [{ label: "Pick its channel", href: pick }, elsewhere],
+        });
     }
-    const target = all || !channel ? ALL_CHANNELS : channel.channelId;
+    const target = all ? ALL_CHANNELS : legacyWebhook!.channelId;
     let added: Awaited<ReturnType<typeof bots.add>>;
     try {
-      added = await bots.add(claim.u, bot, guildId, target);
+      // A voice bot's every channel is the install's (GuildBot.auto): no messages there until its owner picks channels.
+      added = await bots.add(claim.u, bot, guildId, target, { auto: all && claim.c !== 1 });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
       failed(code === "draft_invalid" ? "release" : "bind", { guild: guildId, channel: target, code, status: error instanceof ApiError ? error.status : null, ...(error instanceof ApiError ? {} : { error: (error as Error).message }) });
       // In the server, but not in that channel: its page opens the picker there, saying why.
       return fail(error instanceof ApiError ? error.message : "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.", guildId);
     }
-    console.log(JSON.stringify({ type: "install_completed", bot, app: app ?? null, guild: guildId, channel: target, session: owner ? "owner" : signedInAs ? "other" : "none" }));
+    console.log(JSON.stringify({ type: "install_completed", bot, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session: owner ? "owner" : signedInAs ? "other" : "none" }));
     // camel-builder's call that asked for it goes on, told where.
     if (claim.r && config.builder) {
       await config.builder.installed(claim.u, claim.r, guildId, target).catch(error => failed("request_answer", { request: claim!.r, error: (error as Error).message }));
     }
+    const voice = steps.voice ? voiceChecklist(steps.voice) : undefined;
     if (target === ALL_CHANNELS) {
-      if (owner) return new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?added=1&guildId=${guildId}&allChannels=1` } });
-      const server = added.bindings.find(entry => entry.guildId === guildId)?.guildName ?? "your server";
+      if (owner) return new Response(null, { status: 302, headers: { location: `${botPage}?added=1&guildId=${guildId}&allChannels=1` } });
       return installPage({
-        ok: true, title: `@${added.name} hears every channel of ${server}`,
-        detail: "Every channel it can view there, and channels made later. Type / there to use its commands.",
-        links: [{ label: "Open in Discord", href: `https://discord.com/channels/${guildId}` }, { label: "Open camel bots", href: `/bots/${encodeURIComponent(bot)}` }],
+        ok: true, title: `@${added.name} is in ${added.bindings.find(entry => entry.guildId === guildId)?.guildName ?? server}`, guild,
+        detail: claim.c === 1 ? "It hears every channel it can view there, and channels made later. Type / there to use its commands."
+          : "It's a voice bot, so it needs no text channel: its commands work in every channel there.",
+        ...(voice ? { steps: voice } : {}),
+        links: [{ label: "Open in Discord", href: `https://discord.com/channels/${guildId}` }, { label: "Open camel bots", href: botPage }, elsewhere],
       });
     }
-    if (owner) return new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?added=1&guildId=${guildId}&channelId=${target}` } });
+    if (owner) return new Response(null, { status: 302, headers: { location: `${botPage}?added=1&guildId=${guildId}&channelId=${target}` } });
     const binding = added.bindings.find(entry => entry.channelId === target);
     return installPage({
-      ok: true, title: `@${added.name} is in #${binding?.channelName ?? "your channel"}`,
-      detail: `On ${binding?.guildName ?? "your server"}. Type / there to use its commands.`,
-      links: [{ label: "Open in Discord", href: `https://discord.com/channels/${guildId}/${target}` }, { label: "Open camel bots", href: `/bots/${encodeURIComponent(bot)}` }],
+      ok: true, title: `@${added.name} is in #${binding?.channelName ?? "your channel"}`, guild,
+      detail: `On ${binding?.guildName ?? server}. Type / there to use its commands.`,
+      ...(voice ? { steps: voice } : {}),
+      links: [{ label: "Open in Discord", href: `https://discord.com/channels/${guildId}/${target}` }, { label: "Open camel bots", href: botPage }, elsewhere],
     });
   });
 
@@ -622,6 +638,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
     return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked) });
   });
+  route("GET", "/api/bots/:id/next-steps", async (_request, params, context) => ok(S.NextSteps, await bots.nextSteps((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/reach", async (_request, params, context) => ok(S.BotReach, await bots.reach(signedIn(context).user.id, params.id)));
   route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
@@ -855,7 +872,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
-  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel, or in every channel of a server (allChannels)", body: S.CreateBinding, response: S.Bot, status: 201 },
