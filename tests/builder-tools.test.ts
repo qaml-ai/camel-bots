@@ -162,13 +162,20 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
   assert.match((await tool("create_bot", { description: "x", name: "Carl Bot" })).value, /carl-bot is already a well-known Discord bot\. .*Pick a different one\.$/);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
-  // A name (or "camel") in `app`: GLM 5.3 Flash resent this call hundreds of times while the error only said what app is.
+  // A name (or "camel") in `app`: GLM 5.3 Flash resent this call hundreds of times while the error only said what app
+  // is, and DeepSeek 1017 17 times once it said the fix (#361). So it is taken as meant: a bot on camel's app.
   const fix = /^Error: app is the id of one of the person's own Discord apps \(list_apps\)\. For a bot on camel's app, leave app out and pass name: /.source;
   const glm = await tool("create_bot", { description: "Rolls dice and flips coins with /roll and /coin", emoji: "🎲", app: "dicey" });
-  assert.equal(glm.error, true);
-  assert.match(glm.value, new RegExp(`${fix}"dicey"$`));
-  for (const app of ["camel", "null", ""]) assert.match((await tool("create_bot", { description: "x", app })).value, new RegExp(`${fix}"<its name>"$`));
-  assert.match((await tool("create_bot", { description: "x", name: "greeter", app: "camel" })).value, new RegExp(`${fix}"greeter"$`));
+  assert.equal(glm.error, false, glm.value);
+  assert.deepEqual([glm.value.bot.name, glm.value.app, glm.value.opened], ["dicey", null, true]);
+  assert.match(glm.value.read, /"dicey" is none: this bot is on camel's app, named dicey$/);
+  for (const app of ["camel", "null", "", "Not A Name!"]) assert.match((await tool("create_bot", { description: "x", app })).value, new RegExp(`${fix}"<its name>"$`));
+  const greeter = await tool("create_bot", { description: "Greets", name: "greeter", app: "camel" });
+  assert.deepEqual([greeter.error, greeter.value.bot?.name, greeter.value.read], [false, "greeter", undefined]);
+  const waver = await tool("create_bot", { description: "Waves", name: "waver", app: "wavy" });
+  assert.deepEqual([waver.error, waver.value.bot?.name], [false, "waver"]);
+  assert.match(waver.value.read, /"wavy" is none: this bot is on camel's app$/);
+  for (const made of [glm, greeter, waver]) assert.equal((await api(ana, "DELETE", `/api/bots/${made.value.bot.id}`)).status, 204);
 
   // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
   // meanwhile: that call waits for the first, and answers as it does.
@@ -192,6 +199,8 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
   assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, /already runs another bot/);
+  // The app's name in `app` is that app.
+  assert.match((await tool("create_bot", { description: "x", app: "pebble" })).value, /already runs another bot/);
   const bosApp = apps.add({ username: "Bo App", owner: USERS.bo.id });
   assert.equal((await api(bo, "POST", "/api/apps", { token: bosApp.token })).status, 200);
   assert.match((await tool("create_bot", { description: "x", app: bosApp.id })).value, /No such Discord application/);

@@ -2177,17 +2177,30 @@ export class Builder {
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
           name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
           emoji: schema.Optional(schema.String({ description: "Its emoji, like 🎲" })),
-          app: schema.Optional(schema.String({ description: "Under one of the person's own Discord apps: the app's id" })),
+          app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out for a bot on the camel app" })),
         }),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
           // A model that means a camel-app bot sometimes puts its name (or "camel", "null") in `app`, and resends the same
-          // call for as long as the error only says what `app` is (2026-10-14 eval: up to 391 times): say the fix.
-          if (args.app !== undefined && !/^\d{15,21}$/.test(args.app)) {
-            const meant = args.name ?? (/^[a-z0-9_-]{1,32}$/.test(args.app) && !["camel", "null", "none", "undefined"].includes(args.app) ? args.app : "<its name>");
-            throw new Error(`app is the id of one of the person's own Discord apps (list_apps). For a bot on camel's app, leave app out and pass name: "${meant}"`);
+          // call whatever the error says (2026-10-14 eval: up to 391 times; #361, DeepSeek 1017: 17 times, then it told
+          // the person the platform was broken). So the call is taken as meant: an own app's name is that app, a
+          // placeholder is no app, and a bot's name is its name on camel's app. The answer says how it was read (`read`).
+          let app = args.app, name = args.name, read: string | undefined;
+          if (app !== undefined && !/^\d{15,21}$/.test(app)) {
+            const given = app.trim();
+            const own = given && this.config.apps ? (await this.config.apps.list(caller.owner)).find(entry => entry.name.toLowerCase() === given.toLowerCase()) : undefined;
+            if (own) {
+              app = own.applicationId;
+              read = `app takes an app's id: "${given}" is the person's app ${own.name} (${own.applicationId})`;
+            } else {
+              app = undefined;
+              const placeholder = ["", "camel", "null", "none", "undefined"].includes(given.toLowerCase());
+              if (name === undefined && !placeholder && /^[A-Za-z0-9_-]{1,32}$/.test(given)) name = given;
+              if (name === undefined) throw new Error(`app is the id of one of the person's own Discord apps (list_apps). For a bot on camel's app, leave app out and pass name: "<its name>"`);
+              if (!placeholder) read = `app takes the id of one of the person's own Discord apps (list_apps), and "${given}" is none: this bot is on camel's app${name === given ? `, named ${given}` : ""}`;
+            }
           }
-          const input = parsed(S.CreateBot, { name: args.name, description: args.description, avatarEmoji: args.emoji, appId: args.app });
+          const input = parsed(S.CreateBot, { name, description: args.description, avatarEmoji: args.emoji, appId: app });
           // Made once per call (camelRun calls again with the same key after a lost connection), and kept as soon as it
           // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
           // owner's lock (its Discord calls take a while); only opening it takes the lock.
@@ -2195,8 +2208,9 @@ export class Builder {
             const created = await bots.create(caller.owner, input);
             return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
           }, async kept => {
-            try { return { created: true, ...kept, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal) }; }
-            catch (error) { return { created: true, ...kept, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.` }; }
+            const how = read ? { read } : {};
+            try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal) }; }
+            catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.` }; }
           });
         },
       }),
