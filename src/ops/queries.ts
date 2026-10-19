@@ -829,9 +829,19 @@ export async function voice(db: Db, seconds: number) {
       percentile_cont(0.5) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p50,
       percentile_cont(0.95) within group (order by extract(epoch from first_audio_at - speech_end_at) * 1000) filter (where first_audio_at is not null) as p95
     from voice_turns where asked_at > now() - make_interval(secs => $1)`, [seconds]);
+  // Released versions that listen, and the voice APIs their code and manifest use (realtime voice removed say,
+  // converse, voiceReplies, speechEvents and followUpSeconds on 2026-10-19).
+  const { rows: uses } = await db.query(`
+    select r.bot, d.name, (v.manifest->>'speak') = 'true' as speak, 'speech' = any(coalesce(v.handlers, '{}')) as speech,
+      v.script ~ 'voice\\.say\\(' as say, v.script ~ 'voice\\.converse\\(' as converse, v.script ~ 'voice\\.stop\\(' as stop,
+      array_remove(array[case when v.manifest ? 'voiceReplies' then 'voiceReplies' end, case when v.manifest ? 'speechEvents' then 'speechEvents' end,
+        case when v.manifest ? 'followUpSeconds' then 'followUpSeconds' end], null) as removed_keys
+    from bot_releases r join bot_versions v using (bot, version) left join discord_bots d on d.bot = r.bot
+    where (v.manifest->>'listen') = 'true' order by r.released_at desc`);
   const sum = (key: "live" | "calls" | "failed" | "minutes" | "speech_minutes" | "speech_events") => Math.round(rows.reduce((total, row) => total + row[key], 0) * 10) / 10;
   return {
     total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95) },
     bots: rows,
+    listening: uses.map(row => ({ bot: row.bot as string, name: row.name as string | null, speak: row.speak as boolean, speech: row.speech as boolean, say: row.say as boolean, converse: row.converse as boolean, stop: row.stop as boolean, removedKeys: row.removed_keys as string[] })),
   };
 }

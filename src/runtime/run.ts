@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
+import { removedVoiceCalls } from "./voice-removed.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
@@ -137,7 +138,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_say", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -163,8 +164,6 @@ const sqlParams = (value: unknown) => {
 };
 /** ctx.voice where this camel-bots server runs without voice (VOICE isn't on: self-hosted, or a test node). */
 const VOICE_OFF = "Voice calls are turned off on this camel-bots server (VOICE isn't on), so ctx.voice can't join, listen or talk here";
-/** What one ctx.voice.say speaks at most. */
-export const SAY_LIMITS = Object.freeze({ characters: 2_000 });
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
 const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
@@ -525,16 +524,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.leave(optional(args.guild, "guild", string) ?? null);
     },
-    voice_say: async args => {
-      if (!host.voice) throw new Error(VOICE_OFF);
-      const options = optional(args.options, "options", record) ?? {};
-      const voice = optional(options.voice, "voice", string);
-      if (options.interrupt !== undefined && typeof options.interrupt !== "boolean") throw new TypeError("interrupt must be true or false");
-      const style = optional(options.style, "style", string);
-      const text = string(args.text, "text");
-      if (!text.trim()) throw new TypeError("ctx.voice.say takes the text to speak");
-      if (text.length > SAY_LIMITS.characters) throw new TypeError(`ctx.voice.say speaks ${SAY_LIMITS.characters} characters at most a call`);
-      return host.voice.say(optional(args.guild, "guild", string) ?? null, text, { ...(voice ? { voice } : {}), ...(style ? { style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+    // ctx.voice.say and converse, removed with realtime voice (bundle's removedVoiceCalls): a released bot's code that
+    // still calls them is told what to do instead.
+    voice_removed: async args => {
+      const [said] = removedVoiceCalls(`voice.${args.api === "converse" ? "converse" : "say"}(`);
+      throw new Error(said!);
     },
     voice_stop: async args => {
       if (!host.voice) throw new Error(VOICE_OFF);

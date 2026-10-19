@@ -7,8 +7,6 @@ import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BUILDER_BUCKET, botBucket, botSubject, creditRefused } from "./credits.ts";
-import { followUntil, VOICE_OPTION_LIMITS } from "./voice-options.ts";
-import { voiceTurn } from "./voice.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -129,8 +127,6 @@ export interface PreviewTurn {
   actor: "person" | "builder";
   /** The test channel's run its answer streams into. */
   run: number;
-  /** A live voice test's session (camelRun's browser call): an answer to speech there is spoken in it as written. */
-  voiceSession?: string;
 }
 
 /** Production's public URL: its definitions and agents have the plain keys. */
@@ -478,11 +474,6 @@ export class BotAgents {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
-    /**
-     * Its answer is said aloud in the bot's voice call: by camelRun as the agent writes it (`session`), or, when that
-     * session refuses it, by Turns once it ends (the row's `speak`).
-     */
-    speak?: { session: string };
     /** The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that credit. */
     credit: { bucket: string; used: string };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
@@ -517,18 +508,7 @@ export class BotAgents {
       ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}), ...(files.length ? { files } : {}),
     };
     try {
-      if (!turn.speak) await this.camelRun.prompt(agentId, prompt);
-      else {
-        // Spoken by camelRun as it is written. A session that won't (it ended, or doesn't speak; a camelRun without it)
-        // is refused before the run starts: the turn goes on unspoken there, and its answer is said once it ends.
-        await this.camelRun.prompt(agentId, { ...prompt, speak: { session: turn.speak.session } }).catch(async error => {
-          const { status, code } = error as CamelRunError;
-          if (!(status === 409 && (code === "VOICE_SPEAK_DISABLED" || code === "VOICE_SESSION_ENDED") || status === 404 || status === 400)) throw error;
-          console.error(JSON.stringify({ type: "agent_speak_refused", bot, turn: id, status, code: code ?? null }));
-          await db.query("update bot_agent_turns set speak = true where id = $1", [id]);
-          await this.camelRun.prompt(agentId, prompt);
-        });
-      }
+      await this.camelRun.prompt(agentId, prompt);
     } catch (error) {
       await db.query("delete from bot_agent_turns where id = $1", [id]);
       const status = (error as CamelRunError).status;
@@ -560,10 +540,15 @@ export class BotAgents {
     return { agent: await this.agentFor(bot, name, `voice-${guild}`, manifest), instructions: config.instructions ?? null };
   }
 
-  /** The bot's live voice call in `guild` that speaks: its camelRun session. */
-  private async voiceSession(bot: string, guild: Snowflake): Promise<{ session: string } | null> {
-    const { rows } = await this.options.db.query("select session from voice_calls where bot = $1 and guild = $2 and state = 'live' and speak and session is not null", [bot, guild]);
-    return rows[0] ? { session: rows[0].session } : null;
+  /**
+   * A live voice test's agent (its realtime brain's ask_agent): the tested code's first agent as a preview agent on the
+   * owner's camel-builder day, keyed `voice-test`, with its instructions (the persona). None when the code declares none.
+   */
+  async previewVoiceAgent(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<{ agent: string | null; instructions: string | null }> {
+    const name = Object.keys(manifest.agents ?? {})[0];
+    if (!name) return { agent: null, instructions: null };
+    const botName = (await this.options.db.query("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
+    return { agent: await this.previewAgentFor(bot, botName, preview, name, "voice-test", manifest), instructions: manifest.agents![name]!.instructions ?? null };
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
@@ -614,22 +599,11 @@ export class BotAgents {
     await this.followModel(bot, manifest);
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
-    // Something said in voice, answered as the bot's reply (streamed): said aloud too, as its replies are (voiceReplies).
-    const askedAt = Date.now();
-    const speak = event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel
-      ? await this.voiceSession(bot, event.guild) : null;
-    // Answering them aloud: their next words follow up (as a spoken ctx.reply does), for an answer of a few sentences.
-    const followUpSeconds = manifest.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default;
-    if (speak && event.kind === "speech" && event.user && followUpSeconds > 0) {
-      await db.query("update voice_calls set follow = $3 where bot = $1 and guild = $2", [bot, event.guild, JSON.stringify({ user: event.user.id, until: followUntil(300, followUpSeconds) })]);
-    }
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, ...(speak ? { speak } : {}), chain: sendDepth(event),
+      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd) }, chain: sendDepth(event),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
-    // An answer camelRun speaks as it is written: timed from when they stopped talking (ops' voice latency).
-    if (speak && event.kind === "speech") await voiceTurn(db, { id: `turn:${turn}`, bot, session: speak.session, speechEndAt: event.at, askedAt });
     return { turn };
   }
 
@@ -700,8 +674,6 @@ export class BotAgents {
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
         credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd) },
-        // In a live voice test, an answer to speech is spoken in the owner's browser call as it is written, as live.
-        ...(preview.voiceSession && event.kind === "speech" && manifest.speak === true && manifest.voiceReplies !== "text" && target?.channel === event.channel ? { speak: { session: preview.voiceSession } } : {}),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);

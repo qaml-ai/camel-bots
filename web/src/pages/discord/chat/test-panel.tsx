@@ -112,7 +112,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const acting: PreviewPlace = place.as === "pip" ? (place.channel ? { channel: place.channel } : {}) : place;
   const names = new Map(preview.names).set(me.id, me.name);
   const [looking, setLooking] = useState(false);
-  // A bot that listens in voice gets voice channel Lounge to try it in: talk, type what's said, or play a call.
+  // A bot that listens in voice gets voice channel Lounge to try it in: a live call, or what's said typed.
   const listens = !!check.data?.manifest?.listen;
   const [voiceOpen, setVoiceOpen] = useState(false);
   const sendText = (text: string) => {
@@ -253,7 +253,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 <Headphones />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Try it in a voice call: talk, or play a call</TooltipContent>
+            <TooltipContent>Try it in a voice call</TooltipContent>
           </Tooltip>
         ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
@@ -328,7 +328,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         </div>
       </div>
       {listens && voiceOpen ? (
-        <VoicePanel botId={bot.id} me={me.name} meId={me.id} entries={preview.entries} place={place} onSay={(text, at) => void preview.say(text, at)} onCall={preview.call} onHeard={preview.heard} onClose={() => setVoiceOpen(false)} />
+        <VoicePanel botId={bot.id} me={me.name} meId={me.id} place={place} onSay={(text, at) => void preview.say(text, at)} onHeard={preview.heard} onClose={() => setVoiceOpen(false)} />
       ) : null}
       <SlashInput
         commands={commands}

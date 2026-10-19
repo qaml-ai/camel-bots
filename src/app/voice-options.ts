@@ -4,9 +4,8 @@
  * - Options camelRun holds are given to its voice session as it starts (voice, bargeIn, silenceMs, language, prompt,
  *   ignoreUserIds): changing them takes leaving and joining again. Those camel holds (only, style) change with a join
  *   while in the call.
- * - Addressed: what someone said names the bot (its name, or the first word of a longer name, or one of its manifest's
- *   `wakeWords`, as a whole word, case and accents aside), or follows up: they spoke within `followUpSeconds` of the bot
- *   answering them.
+ * - Addressed (in a preview; live, camelRun's realtime brain decides): what someone said names the bot (its name, or
+ *   the first word of a longer name, or one of its manifest's `wakeWords`, as a whole word, case and accents aside).
  */
 
 import { HostError, isSnowflake } from "../discord/index.ts";
@@ -16,7 +15,7 @@ import { isVoiceName, VOICE_LIST } from "../shared/voices.ts";
 
 export const VOICE_OPTION_LIMITS = Object.freeze({
   styleChars: 1_000, vocabulary: 50, vocabularyChars: 1_000, people: 50,
-  pauseMs: { min: 200, max: 5_000 }, followUpSeconds: { default: 15, max: 120 }, wakeWords: 10, wakeWordChars: 40,
+  pauseMs: { min: 200, max: 5_000 }, wakeWords: 10, wakeWordChars: 40,
 });
 
 /** ctx.voice.join's options, checked. */
@@ -101,14 +100,6 @@ export function names(text: string, addressed: string[]): boolean {
 /** Which of the bot's names `text` says (its name, a longer name's first word, a wake word), if any. */
 export function namedBy(text: string, name: string, wakeWords: string[] = []): string | undefined {
   return addressNames(name, wakeWords).find(candidate => names(text, [candidate]));
-}
-
-/** A call's follow-up: who the bot last answered aloud there, and until when their next words count as addressed. */
-export type FollowUp = { user: Snowflake; until: number };
-
-/** How long a follow-up lasts after an answer of `chars`: the time it takes to say it (about 14 characters a second), then `seconds`. */
-export function followUntil(chars: number, seconds: number, now = Date.now()): number {
-  return now + Math.ceil(chars / 14) * 1_000 + seconds * 1_000;
 }
 
 /** The transcription's hint for a call: the bot's names and the words it expects (camelRun's `prompt`, 1,000 characters at most). */

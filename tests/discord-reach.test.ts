@@ -50,15 +50,14 @@ test("channels sent obfuscated (from 2026-11-16, for channels the app can't view
   assert.equal(channelVisibility("MESSAGE_CREATE", open), null);
 });
 
-test("a voice bot's app in a server: Connect when it listens, Speak when it talks too, from the server's roles", () => {
+test("a voice bot's app in a server: Connect and Speak when it listens (every call talks), from the server's roles", () => {
   const { CONNECT, SPEAK } = Permissions;
-  const listens = { listen: true }, talks = { listen: true, speak: true };
+  const listens = { listen: true };
   // Added before its version listened: the basics only.
-  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all)], ME, talks), ["Connect", "Speak"]);
-  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all)], ME, listens), ["Connect"]);
-  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all), role(ROLE, CONNECT)], ME, talks), ["Speak"]);
-  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all | CONNECT | SPEAK)], ME, talks), [], "@everyone's");
-  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, 0n), role(ROLE, ADMINISTRATOR)], ME, talks), []);
+  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all)], ME, listens), ["Connect", "Speak"]);
+  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all), role(ROLE, CONNECT)], ME, listens), ["Speak"]);
+  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, all | CONNECT | SPEAK)], ME, listens), [], "@everyone's");
+  assert.deepEqual(voiceMissing(GUILD, [role(GUILD, 0n), role(ROLE, ADMINISTRATOR)], ME, listens), []);
   // Not a voice bot: nothing to say.
   assert.deepEqual(voiceMissing(GUILD, [role(GUILD, 0n)], ME, {}), []);
   assert.deepEqual(voiceMissing(GUILD, [role(GUILD, 0n)], ME, null), []);

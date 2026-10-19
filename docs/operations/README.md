@@ -222,23 +222,29 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
   `builder_preview_spend`: records only; they refuse nothing), and camel-builder's day is read from camelRun's
   `builder` bucket (less previews' row).
 
-### Listening in voice (`VOICE`)
+### Voice calls (`VOICE`)
 
 On in production (`VOICE=on`; off when unset, as self-hosted nodes are, where ctx.voice says voice calls are
-turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels
-(`ctx.voice.join`) and gets what people say as `speech` events (src/app/voice.ts). camelRun holds the call (voice
-WebSocket, audio, DAVE, transcription); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice
-credentials to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance` webhooks
-into events. A bot with `speak` too joins unmuted and talks (`ctx.voice.say` → camelRun's `POST
-/v1/voice/sessions/{id}/speak`, text-to-speech into the call). Hearing is billed per second of speech ($0.0045 a
-minute), talking per second spoken ($0.015 a minute), both to the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`, talking once per
+turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels (`ctx.voice.join`) and talks
+there through camelRun's realtime brain (src/app/voice.ts): every call starts with `brain: "realtime"` (Gemini Live in
+production, `AGENT_VOICE_REALTIME=gemini` on camelRun), its persona the bot's name, description, first agent's
+instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). There is no other voice path
+since 2026-10-19 (no text-to-speech of replies, no `ctx.voice.say`). camelRun holds the call (voice WebSocket, audio,
+DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the
+speakers' names to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance`
+webhooks into `speech` events (transcripts) for bots with a speech handler. What a call costs (the model's tokens,
+transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`, once per
 `voice.speech.ended` in `voice_speech_costs`). Calls in progress are `voice_calls` rows; logs say `voice_joined`,
-`voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused`, `voice_join_unanswered`, `voice_spoke`,
-`voice_say_refused`.
+`voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status and code:
+`REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
+`voice_realtime_agent_failed`. camelRun's own logs time the model (`voice_turn_latency` `Path=realtime`) and its
+ask_agent (`voice_realtime_ask_agent`). `scripts/ops.ts voice` lists the released bots that listen and the removed
+APIs their code still calls.
 
 To turn it on, in order:
 
-1. camelRun runs with `AGENT_VOICE=true` (and has an OpenAI key to transcribe with).
+1. camelRun runs with `AGENT_VOICE=true` and `AGENT_VOICE_REALTIME` naming a provider (and has its key, and an
+   OpenAI key to transcribe with).
 2. A webhook endpoint on the camel-bots tenant for the voice events, made once with the tenant's API key:
    `POST /v1/webhooks {"url": "https://bots.camelai.com/webhooks/camelrun", "events": ["voice.utterance",
    "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended"], "description":

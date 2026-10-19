@@ -1,7 +1,9 @@
 // How a bot is in a call (src/app/voice-options.ts): ctx.voice.join's options checked, and what counts as addressed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressNames, followUntil, joinOptions, names, transcriptionPrompt } from "../src/app/voice-options.ts";
+import { addressNames, joinOptions, names, transcriptionPrompt } from "../src/app/voice-options.ts";
+import { realtimePersona } from "../src/app/voice.ts";
+import { removedVoiceCalls } from "../src/runtime/voice-removed.ts";
 import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, botVoice, isVoiceName, speechVoices } from "../src/shared/voices.ts";
 
 test("join options: each checked, saying what it takes; wake words are the manifest's", () => {
@@ -30,8 +32,25 @@ test("addressed: the bot's name, the first word of a longer one, or a wake word,
   assert.ok(!names("dj, play", addressNames("DJ Max")));
 });
 
-test("a follow-up lasts while the answer is said, then followUpSeconds; the transcription expects the bot's names and words", () => {
-  assert.equal(followUntil(140, 15, 1_000), 1_000 + 10_000 + 15_000);
+test("a realtime call's persona: who the bot is, its agent's instructions and the join's style; wake words make it answer only its names", () => {
+  const persona = realtimePersona({ name: "mochi-bot", description: "A cat", instructions: "You are Mochi.", style: "Warm.", agent: "agt_1", wakeWords: ["hey chef"] });
+  assert.equal(persona.instructions, "You are mochi bot, a Discord bot: A cat.\n\nYou are Mochi.\n\nHow you speak: Warm.");
+  assert.equal(persona.agent, "agt_1");
+  assert.deepEqual(persona.names, ["mochi-bot", "hey chef"]);
+  // No agent, no description, no wake words: who it is alone, and the model judges who talks to it.
+  const plain = realtimePersona({ name: "Pebble", description: null, instructions: null, agent: null });
+  assert.deepEqual(plain, { agent: null, instructions: "You are Pebble, a Discord bot." });
+  assert.equal(realtimePersona({ name: "x", description: null, instructions: "y".repeat(9_000), agent: null }).instructions.length, 8_000);
+});
+
+test("the voice APIs realtime voice removed are found in code, each saying what to do instead", () => {
+  assert.deepEqual(removedVoiceCalls("await ctx.voice.join(); ctx.reply('hi')"), []);
+  const [say, converse] = removedVoiceCalls("await ctx.voice.say('hi', { interrupt: true }); speech: (e, ctx) => ctx.voice . converse(e)");
+  assert.match(say!, /^ctx\.voice\.say was removed: voice calls are realtime now.*ctx\.discord\.send/);
+  assert.match(converse!, /^ctx\.voice\.converse was removed: .*persona/);
+});
+
+test("the transcription expects the bot's names and words", () => {
   assert.equal(transcriptionPrompt("Mochi", ["mochi", "Chef"], ["Canberra", " "]), "Mochi, mochi, Chef, Canberra");
   assert.equal(transcriptionPrompt("x", [], ["y".repeat(2_000)]).length, 1_000);
 });

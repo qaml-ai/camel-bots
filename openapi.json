@@ -1622,7 +1622,7 @@
     },
     "/api/bots/{id}/preview/voice/{session}/heard": {
       "post": {
-        "summary": "What the live test's call heard (camelRun's utterance from the socket): a speech preview, whose spoken answers are said in the call",
+        "summary": "What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already)",
         "operationId": "postApiBotsBy_idPreviewVoiceBy_sessionHeard",
         "parameters": [
           {
@@ -1752,54 +1752,6 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/bots/{id}/preview/call": {
-      "post": {
-        "summary": "A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud)",
-        "operationId": "postApiBotsBy_idPreviewCall",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewCallRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreviewCall"
                 }
               }
             }
@@ -3674,10 +3626,6 @@
             "type": "string",
             "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
           },
-          "realtimeVoice": {
-            "type": "boolean",
-            "description": "Realtime voice (beta): in voice calls it talks through a speech-to-speech model that hears the call and answers aloud, asking the bot's agent for anything beyond talk; its speech handler isn't called. Off by default"
-          },
           "updatedAt": {
             "type": "string",
             "description": "ISO 8601"
@@ -3699,7 +3647,6 @@
           "notAddedChannels",
           "app",
           "voice",
-          "realtimeVoice",
           "updatedAt"
         ]
       },
@@ -3843,10 +3790,6 @@
           "voice": {
             "description": "The voice it speaks in, in voice calls",
             "type": "string"
-          },
-          "realtimeVoice": {
-            "description": "Realtime voice (beta): talk in voice calls through a speech-to-speech model. It applies from the next call it joins",
-            "type": "boolean"
           }
         }
       },
@@ -4787,150 +4730,6 @@
           "rev"
         ]
       },
-      "PreviewCallRequest": {
-        "type": "object",
-        "properties": {
-          "lines": {
-            "minItems": 1,
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "says": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 500,
-                  "description": "What they say, as the bot would get it transcribed"
-                },
-                "as": {
-                  "description": "Who says it: Alex or Sam (the person when left out)",
-                  "type": "string",
-                  "enum": [
-                    "alex",
-                    "sam"
-                  ]
-                },
-                "after": {
-                  "description": "Seconds of quiet before it (1 by default)",
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 600
-                }
-              },
-              "required": [
-                "says"
-              ]
-            }
-          }
-        },
-        "required": [
-          "lines"
-        ]
-      },
-      "PreviewCall": {
-        "type": "object",
-        "properties": {
-          "timeline": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "at": {
-                  "type": "number",
-                  "description": "Seconds into the call when they started"
-                },
-                "who": {
-                  "type": "string"
-                },
-                "says": {
-                  "type": "string"
-                },
-                "addressed": {
-                  "type": "boolean"
-                },
-                "decision": {
-                  "description": "What camel made of it: addressed and why, or why not",
-                  "type": "string"
-                },
-                "delivered": {
-                  "type": "boolean",
-                  "description": "False when live it would not reach the bot's code (speechEvents \"addressed\")"
-                },
-                "run": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "description": "Its run in the test channel"
-                },
-                "ok": {
-                  "type": "boolean"
-                },
-                "error": {
-                  "type": "string"
-                },
-                "spoken": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "What the bot said aloud"
-                },
-                "written": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "What it wrote in the voice channel's chat"
-                },
-                "stillAnswering": {
-                  "type": "boolean"
-                },
-                "estimate": {
-                  "description": "Roughly how long after they stopped the bot would start talking live (ms)",
-                  "type": "object",
-                  "properties": {
-                    "pipelineMs": {
-                      "type": "number"
-                    },
-                    "handlerMs": {
-                      "type": "number"
-                    },
-                    "firstAudioMs": {
-                      "type": "number"
-                    },
-                    "agent": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "pipelineMs",
-                    "handlerMs"
-                  ]
-                }
-              },
-              "required": [
-                "at",
-                "who",
-                "says",
-                "addressed",
-                "delivered",
-                "run",
-                "ok",
-                "spoken",
-                "written"
-              ]
-            }
-          },
-          "summary": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "timeline",
-          "summary"
-        ]
-      },
       "VoiceTestRequest": {
         "type": "object",
         "properties": {
@@ -4972,7 +4771,7 @@
           },
           "url": {
             "type": "string",
-            "description": "The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's speech out (camelRun's protocol)"
+            "description": "The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live"
           },
           "expiresAt": {
             "anyOf": [
@@ -4987,7 +4786,7 @@
           },
           "speaks": {
             "type": "boolean",
-            "description": "Whether the bot talks (its manifest's speak)"
+            "description": "Whether the bot talks: always, since every call is realtime"
           }
         },
         "required": [
@@ -5154,11 +4953,11 @@
               },
               "addressedOnly": {
                 "type": "boolean",
-                "description": "It answers only what is said to it (its name first)"
+                "description": "It answers only what is said to it (its name first): its manifest has wakeWords"
               },
               "speaks": {
                 "type": "boolean",
-                "description": "It answers aloud"
+                "description": "It answers aloud: always, since every call is realtime"
               }
             },
             "required": [
@@ -5816,7 +5615,7 @@
                 "added"
               ]
             },
-            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, by text-to-speech; Speak)"
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and talks with the people there through a realtime voice model; Connect and Speak), speak (once: talks in voice; every bot that listens does now, so it asks nothing more)"
           },
           "commands": {
             "type": "object",
@@ -5936,7 +5735,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "What its app lacks in that server to join voice: Connect (it listens), Speak (it talks)"
+                  "description": "What its app lacks in that server to join voice and talk there: Connect, Speak"
                 },
                 "grantUrl": {
                   "type": "string",

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
@@ -473,16 +473,15 @@ test("voice, boosts and audit entries run their handlers; servers, members, invi
   await assert.rejects(bundleBot({ "bot.ts": "export default { audit() {} };" }, "bot.ts", { pool }), /the audit handler needs `audit: true` in the manifest/);
 });
 
-test("a speech event reaches the speech handler; ctx.voice joins, talks, stops and leaves through the host, or says it isn't available", { skip, timeout: 30_000 }, async () => {
+test("a speech event (a transcript) reaches the speech handler; ctx.voice joins, stops and leaves through the host, or says it isn't available", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
-    export const manifest = { listen: true, speak: true };
+    export const manifest = { listen: true };
     export default {
       async speech(event, ctx) {
         await ctx.voice.join("v9");
         await ctx.voice.join();
         if (await ctx.voice.channelOf(event.user.id) !== "v7") throw new Error("channelOf");
         await ctx.voice.channelOf("u2", "g2");
-        await ctx.voice.say("heard you", { interrupt: true, voice: "verse" });
         await ctx.voice.stop();
         await ctx.reply(event.user.name + ": " + event.text + " (" + event.seconds + " s, " + event.language + ")");
         await ctx.voice.leave();
@@ -495,19 +494,29 @@ test("a speech event reaches the speech handler; ctx.voice joins, talks, stops a
     join: async channel => (calls.push(["voice_join", channel]), { channel: channel ?? "v7", guild: "g1" }),
     channelOf: async (user, guild) => (calls.push(["voice_channel_of", user, guild]), "v7"),
     leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
-    say: async (guild, text, options) => (calls.push(["voice_say", guild, text, options]), { speechId: "sp_1" }),
     stop: async guild => (calls.push(["voice_stop", guild]), { stopped: true }),
     list: async () => (calls.push(["voice_list"]), []),
   };
   const outcome = await run(bot, events.speech, { ...host, voice });
   assert.equal(outcome.ok, true, outcome.error);
-  assert.deepEqual(calls, [["voice_join", "v9"], ["voice_join", null], ["voice_channel_of", events.speech.user.id, null], ["voice_channel_of", "u2", "g2"], ["voice_say", null, "heard you", { voice: "verse", interrupt: true }], ["voice_stop", null], ["reply", "speech", "ada: add milk to the list (1.8 s, en)"], ["voice_leave", null], ["voice_leave", "g2"]]);
+  assert.deepEqual(calls, [["voice_join", "v9"], ["voice_join", null], ["voice_channel_of", events.speech.user.id, null], ["voice_channel_of", "u2", "g2"], ["voice_stop", null], ["reply", "speech", "ada: add milk to the list (1.8 s, en)"], ["voice_leave", null], ["voice_leave", "g2"]]);
   // Where listening is off, the host has no voice.
   const off = await run(bot, events.speech, fakeHost().host);
   assert.equal(off.ok, false);
   assert.match(off.error ?? "", /Voice calls are turned off on this camel-bots server \(VOICE isn't on\)/);
+  // Released code that still calls what realtime voice removed fails saying what to do instead (bundling refuses it).
+  const old = await version(`export const manifest = { listen: true }; export default { async speech(event, ctx) { await ctx.voice["say"]("hi"); } };`);
+  const said = await run(old, events.speech, { ...fakeHost().host, voice });
+  assert.equal(said.ok, false);
+  assert.match(said.error ?? "", /ctx\.voice\.say was removed: voice calls are realtime now/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { async speech(e, ctx) { await ctx.voice.say('hi'); } };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.say was removed/.test(error.problems[0]!.message));
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { speech: (e, ctx) => ctx.voice.converse(e) };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.converse was removed/.test(error.problems[0]!.message));
+  for (const key of ["voiceReplies: \"both\"", "speechEvents: \"addressed\"", "followUpSeconds: 10"]) {
+    await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { listen: true, ${key} }; export default { speech() {} };` }, "bot.ts", { pool }), (error: BundleError) => /was removed: voice calls are realtime now/.test(error.problems[0]!.message), key);
+  }
+  // A speech handler needs listen; listen alone is fine (its voice model talks); speak adds nothing but still needs listen.
   await assert.rejects(bundleBot({ "bot.ts": "export default { speech() {} };" }, "bot.ts", { pool }), /the speech handler needs `listen: true` in the manifest/);
-  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler/);
+  assert.equal((await version("export const manifest = { listen: true }; export default { command() {} };")).manifest.listen, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { speak: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.speak: true needs `listen: true`/);
 });
 

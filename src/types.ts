@@ -200,8 +200,10 @@ export interface BoostEvent extends Omit<EventBase, "guild"> {
 }
 
 /**
- * Someone spoke in the voice channel the bot is listening in (the manifest's `listen`; ctx.voice.join): their speech
- * until a pause, transcribed. `channel` is the voice channel, whose own text chat `ctx.reply` posts in. `user.name` is
+ * Someone spoke in the voice channel the bot is in (the manifest's `listen`; ctx.voice.join): their speech until a
+ * pause, transcribed, for a bot with a speech handler. The call's realtime voice model heard it and answered it (or
+ * chose not to) already: this is the transcript, for the code to keep or act on in text. `channel` is the voice
+ * channel, whose own text chat `ctx.reply` posts in (never spoken). `user.name` is
  * their name in the server when Discord gave it ("" when not). `seconds`: how long they spoke; `language`: what the
  * transcription heard (null when it didn't say).
  */
@@ -211,10 +213,7 @@ export interface SpeechEvent extends Omit<EventBase, "guild"> {
   text: string;
   seconds: number;
   language: string | null;
-  /**
-   * Meant for the bot: it says the bot's name (or the first word of a longer one) or one of the manifest's `wakeWords`,
-   * or it follows up: the same person, within `followUpSeconds` of the bot answering them aloud.
-   */
+  /** Meant for the bot, as the call judged it: it named the bot (or a wake word), or the person is talking with it. */
   addressed: boolean;
   /** When they started speaking (ms); `at` is when they stopped. */
   startedAt?: number;
@@ -494,8 +493,9 @@ export interface BotHost {
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
   /**
-   * Voice channels (the manifest's `listen`; src/app/voice.ts): join one to listen (its speech comes as `speech` events),
-   * and leave (the event's server, or the bot's only one in voice, when null). Absent where listening is off (VOICE).
+   * Voice channels (the manifest's `listen`; src/app/voice.ts): join one to talk with the people there through a
+   * realtime voice model (what they say comes as `speech` events, transcripts), and leave (the event's server, or the
+   * bot's only one in voice, when null). Absent where voice is off (VOICE).
    */
   voice?: {
     /**
@@ -506,8 +506,7 @@ export interface BotHost {
     /** The voice channel `user` is in now, in `guild` (the event's when null); null when they aren't in one. */
     channelOf(user: Snowflake, guild: Snowflake | null): Promise<Snowflake | null>;
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
-    /** Speak in the call (the manifest's `speak`): `guild` the event's, or the bot's only call, when null. */
-    say(guild: Snowflake | null, text: string, options: { voice?: string; interrupt?: boolean; style?: string }): Promise<{ speechId: string }>;
+    /** Cut off what its voice model is saying: `guild` the event's, or the bot's only call, when null. */
     stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
     /** The calls the bot is in now. */
     list(): Promise<Array<{ guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }>>;
@@ -829,25 +828,23 @@ export interface BotManifest {
   /** It hears its servers boosted (the `boost` handler), from Discord's boost messages. */
   boosts?: boolean;
   /**
-   * It joins voice channels and listens (ctx.voice.join, the `speech` handler): what people say there is transcribed
-   * and comes to it as text. Its servers are asked for Connect, and the owner sees that when publishing and adding it.
+   * It joins voice channels and talks there (ctx.voice.join): a realtime voice model hears the call and answers aloud as
+   * the bot's persona, asking its first agent for anything beyond talk; with a `speech` handler, what people say comes
+   * to it as text too. Its servers are asked for Connect and Speak, and the owner sees that when publishing and adding it.
    */
   listen?: boolean;
-  /**
-   * With `listen`: it talks in the call too (ctx.voice.say, camelRun's text-to-speech), so it joins unmuted. Its servers
-   * are asked for Speak, and the owner sees that when publishing and adding it.
-   */
+  /** Once: it talks too. Every bot that listens talks now, so it adds nothing (kept so manifests that have it still load). */
   speak?: boolean;
   /**
-   * With `speak`: how `ctx.reply` answers a speech event (and an agent's streamed answer to one): spoken in the call and
-   * written in its chat (`both`, the default), spoken only (`speak`), or written only (`text`).
+   * Removed with realtime voice: refused when a version is saved (src/runtime/voice-removed.ts), ignored in a version
+   * released before.
    */
   voiceReplies?: "both" | "speak" | "text";
-  /** With `listen`: words that address it in a call besides its name (10 at most, 40 characters each): speech's `addressed`. */
+  /** With `listen`: names it answers to besides its own (10 at most, 40 characters each): in a group call it answers only turns that name it, or from someone talking with it. */
   wakeWords?: string[];
-  /** With `listen`: which speech comes as events: everything (`all`, the default) or only what is `addressed` to it. */
+  /** Removed with realtime voice (as `voiceReplies`). */
   speechEvents?: "all" | "addressed";
-  /** With `listen`: how long after it answers someone aloud their next words count as addressed (0-120 s; 15 by default). */
+  /** Removed with realtime voice (as `voiceReplies`). */
   followUpSeconds?: number;
   /**
    * It reads its servers' audit logs and hears new entries (ctx.discord.fetchAuditLog, the `audit` handler): its servers

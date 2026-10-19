@@ -252,6 +252,9 @@ const commands: Record<string, () => Promise<void> | void> = {
       bot: row.name ?? row.bot, live: row.live, calls: row.calls, failed: row.failed, min: row.minutes, speech: row.speech_minutes, heard: row.speech_events,
       answers: row.answers, unplayed: row.unplayed, p50: ms(row.latency_p50_ms), p95: ms(row.latency_p95_ms), usd: row.cost_usd,
     })));
+    table(`released bots that listen (${body.listening?.length ?? 0})`, (body.listening ?? []).map((row: any) => ({
+      bot: row.name ?? row.bot, speak: row.speak, speech: row.speech, say: row.say, converse: row.converse, stop: row.stop, removed: row.removedKeys.join(" "),
+    })));
   },
   async health() {
     const body = await get("health");

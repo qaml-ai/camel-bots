@@ -83,16 +83,8 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   assert.match(unknown.body.error.message, /voice: one of rachel, aria/);
   assert.equal((await api(ana, "PATCH", `/api/bots/${bot}`, { description: "Talks a lot" })).body.voice, "george");
   assert.equal((await api(bo, "PATCH", `/api/bots/${bot}`, { voice: "aria" })).status, 404);
-  // Realtime voice (beta): off for a new bot, its owner's switch, and only a boolean.
-  assert.equal(made.body.realtimeVoice, false);
-  const realtime = await api(ana, "PATCH", `/api/bots/${bot}`, { realtimeVoice: true });
-  assert.equal(realtime.status, 200, JSON.stringify(realtime.body));
-  assert.equal(realtime.body.realtimeVoice, true);
-  assert.equal((await db.query("select realtime_voice from app_bots where bot = $1", [bot])).rows[0].realtime_voice, true);
-  assert.equal((await api(ana, "PATCH", `/api/bots/${bot}`, { description: "Talks fast" })).body.realtimeVoice, true, "another change leaves it on");
-  assert.equal((await api(ana, "PATCH", `/api/bots/${bot}`, { realtimeVoice: "yes" })).status, 400);
-  assert.equal((await api(bo, "PATCH", `/api/bots/${bot}`, { realtimeVoice: false })).status, 404);
-  assert.equal((await api(ana, "PATCH", `/api/bots/${bot}`, { realtimeVoice: false })).body.realtimeVoice, false);
+  // Every call is realtime: there is no switch, and a bot has no realtimeVoice.
+  assert.equal(made.body.realtimeVoice, undefined);
   // A voice dropped from the list since reads as the default.
   await db.query("update app_bots set voice = 'gone' where bot = $1", [bot]);
   assert.equal((await api(ana, "GET", `/api/bots/${bot}`)).body.voice, DEFAULT_VOICE);

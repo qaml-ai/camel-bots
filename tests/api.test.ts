@@ -264,7 +264,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, voice: "rachel", realtimeVoice: false, updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
@@ -573,45 +573,31 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([heard.request.kind, heard.request.content, heard.request.as], ["speech", "add milk to the list", "Sam"]);
   assert.deepEqual([heard.actions[0].type, heard.actions[0].message.content], ["reply", `Sam said add milk to the list in ${PREVIEW_VOICE.lounge} (2 s)`]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech" })).status, 400);
-  // A simulated call with a voice character: only what is addressed reaches it, a follow-up needs no wake word, someone
-  // else's does; the timeline says what camel made of each line and what the bot said aloud.
+  // A live voice test of a voice character: a camelRun browser call with a realtime brain as live (its persona, its
+  // style, its wake words), paid from the owner's camel-builder day; what it heard runs the saved code's speech handler
+  // as a transcript, and nothing is said through text to speech. Ended, it hears nothing more.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], speechEvents: "addressed", followUpSeconds: 20 } satisfies Manifest;
+    export const manifest = { listen: true, wakeWords: ["mochi"] } satisfies Manifest;
     export default {
       async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
     } satisfies Bot;`);
-  const call1 = (await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [
-    { says: "is anyone else hungry?" }, { says: "Mochi, what's for dinner?" }, { says: "and dessert?", after: 2 }, { says: "and for me?", as: "sam" }, { says: "and a drink?", after: 60 },
-  ] })).body;
-  assert.deepEqual(call1.timeline.map((step: { addressed: boolean; delivered: boolean; spoken: string[] }) => [step.addressed, step.delivered, step.spoken]), [
-    [false, false, []], [true, true, ["You said: Mochi, what's for dinner?"]], [true, true, ["You said: and dessert?"]], [false, false, []], [false, false, []],
-  ]);
-  assert.deepEqual(call1.timeline.map((step: { decision: string }) => step.decision), [
-    "heard as not addressed: it says neither the bot's name nor a wake word", "heard as addressed: it says “mochi”",
-    "heard as addressed: a follow-up (the bot just answered them aloud)", "heard as not addressed: it says neither the bot's name nor a wake word",
-    "heard as not addressed: it says neither the bot's name nor a wake word",
-  ]);
-  assert.equal(call1.timeline[3].who, "Sam");
-  assert.ok(call1.timeline[1].estimate.firstAudioMs >= 2_000, JSON.stringify(call1.timeline[1].estimate));
-  assert.equal(call1.summary, "5 lines: 2 addressed to the bot, 2 answered aloud");
-  // Each line is a run in the test channel, with camel's decision first in its logs.
-  const step = (await call(ana, "GET", `/api/bots/${bot.id}/preview`)).body.runs.find((run: { seq: number }) => run.seq === call1.timeline[1].run);
-  assert.equal(step.outcome.logs[0].message, "camel: heard as addressed: it says “mochi”");
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [] })).status, 400);
-  // A live voice test: a camelRun browser call paid from the owner's camel-builder day; what it heard runs the saved
-  // code, and the spoken answer is said in that call (in the test's style). Ended, it hears nothing more.
   const liveTest = (await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: "coral", style: "Warm.", pauseMs: 1200 })).body;
   assert.match(liveTest.url, /^wss:\/\/camelrun\.test\/v1\/voice\/sessions\/vs_[0-9a-f]+\/socket\?token=vt_vs_/);
   assert.equal(liveTest.speaks, true);
   const made = camelRun.voiceSessions.get(liveTest.session)!;
-  assert.deepEqual([made.body.provider, made.body.bucket, made.body.speak, made.body.voice, made.body.silenceMs, made.body.deliver], ["browser", "builder", true, "coral", 1200, { webhooks: false }]);
+  assert.deepEqual([made.body.provider, made.body.bucket, made.body.brain, made.body.voice, made.body.silenceMs, made.body.deliver], ["browser", "builder", "realtime", "coral", 1200, { webhooks: false }]);
+  assert.match(made.body.realtime.instructions, /^You are counter bot, a Discord bot: .*\n\nHow you speak: Warm\.$/s);
+  assert.deepEqual(made.body.addressing, { names: ["counter-bot", "mochi"] });
   assert.match(made.body.prompt, /mochi/);
   const heardLive = (await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "Mochi, what's for dinner?" })).body;
   assert.equal(heardLive.outcome.ok, true, heardLive.outcome.error);
-  assert.deepEqual(made.said, [{ text: "You said: Mochi, what's for dinner?", instructions: "Warm." }]);
+  assert.equal(heardLive.actions[0].message.content, "You said: Mochi, what's for dinner?");
+  assert.deepEqual(made.said, [], "nothing said but by the model");
   assert.deepEqual((await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${liveTest.session}`)).body, { ended: true });
   assert.equal(made.ended, true);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "mochi?" })).status, 404);
+  // The simulated call is gone with the text-to-speech path.
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [{ says: "hi" }] })).status, 404);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
@@ -1439,7 +1425,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, voice: "rachel", realtimeVoice: false, updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, voice: "rachel", updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));

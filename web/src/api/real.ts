@@ -7,7 +7,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewCallSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -82,7 +82,6 @@ export const realApi: Api = {
   check: (id) => json(checkSchema, "POST", `/api/bots/${enc(id)}/check`, {}),
 
   preview: (id, body) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
-  previewCall: (id, lines) => json(previewCallSchema, "POST", `/api/bots/${enc(id)}/preview/call`, { lines }),
   startVoiceTest: (id, options) => json(voiceTestSchema, "POST", `/api/bots/${enc(id)}/preview/voice`, options),
   voiceTestHeard: (id, session, heard) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview/voice/${enc(session)}/heard`, heard),
   async endVoiceTest(id, session) {

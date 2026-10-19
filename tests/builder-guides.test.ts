@@ -78,8 +78,8 @@ test("full: every `read_guide <topic>` its prompts name is a guide, and voice bo
     for (const topic of named) assert.ok(Object.hasOwn(TOPICS, topic), topic);
   }
   assert.match(BUILDER_INSTRUCTIONS, /Before building or changing a voice bot, `read_guide` voice/);
-  assert.doesNotMatch(BUILDER_INSTRUCTIONS, /## Listening in voice/);
-  assert.match(readGuide("voice"), /^# voice\n\n## Listening in voice\n/);
+  assert.doesNotMatch(BUILDER_INSTRUCTIONS, /## Talking in voice/);
+  assert.match(readGuide("voice"), /^# voice\n\n## Talking in voice\n/);
 });
 
 test("every part of the full prompt is in some guide: lean leaves nothing out", () => {

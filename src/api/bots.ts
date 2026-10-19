@@ -33,10 +33,9 @@ import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discor
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
-import { joinOptions, namedBy, VOICE_OPTION_LIMITS } from "../app/voice-options.ts";
+import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import { HostError } from "../discord/index.ts";
-import { spokenText } from "../app/spoken.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -52,39 +51,6 @@ export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
-
-/** A line of a simulated voice call (previewCall): who says it (the person by default), what, and after how many seconds of quiet. */
-export interface PreviewCallLine { as?: keyof typeof PREVIEW_PEOPLE; says: string; after?: number }
-/** A simulated call's line, as it went. */
-export interface PreviewCallStep {
-  /** Seconds into the call when they started. */
-  at: number;
-  who: string; says: string;
-  /** Meant for the bot, and why (its name, a wake word, a follow-up), or why not. */
-  addressed: boolean; decision?: string;
-  /** False when live it would not reach the bot's code (speechEvents "addressed"). */
-  delivered: boolean;
-  run: number; ok: boolean; error?: string;
-  /** What the bot said aloud, and wrote in the voice channel's chat. */
-  spoken: string[]; written: string[];
-  stillAnswering?: boolean;
-  /** How long after they stopped it would start talking live, roughly (ms): see previewCall. */
-  estimate?: { pipelineMs: number; handlerMs: number; firstAudioMs?: number; agent?: boolean };
-}
-export interface PreviewCall { timeline: PreviewCallStep[]; summary: string }
-
-export const CALL_LIMITS = Object.freeze({
-  lines: 10,
-  /** How long a line's agent turn is waited for. */
-  agentWaitMs: 20_000,
-  /**
-   * Live, from the speaker stopping to the bot's code running: the 800 ms pause that ends it, a client's 200 ms of
-   * trailing audio, transcription (~500 ms) and delivery (~150 ms), as camelRun's voice eval measures (tests/voice-eval).
-   */
-  heardMs: 1_650,
-  /** Speech made to its first audio. */
-  speechStartMs: 450,
-});
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
@@ -466,7 +432,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, b.realtime_voice, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -519,7 +485,6 @@ export class Bots {
       } : null,
       // A voice since dropped from the list is the default's.
       voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
-      realtimeVoice: row.realtime_voice === true,
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -610,7 +575,7 @@ export class Bots {
    * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string; realtimeVoice?: boolean }) {
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string }) {
     await this.owned(user, bot);
     if (input.voice !== undefined && !botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -633,10 +598,10 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
-        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), realtime_voice = coalesce($11, realtime_voice), updated_at = now()
+        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, input.voice ?? null, input.realtimeVoice ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, input.voice ?? null]);
     return this.get(user, bot);
   }
 
@@ -1048,29 +1013,36 @@ export class Bots {
    */
   /**
    * A live voice test of the saved code: a camelRun voice call the owner's browser is (its microphone in, the bot's
-   * speech out, over the socket at `url`). What it hears comes back from the browser (voiceTestHeard), each a speech
-   * preview here whose spoken answers are said in the call; `options` are ctx.voice.join's (voice, style, pauseMs…).
+   * voice out, over the socket at `url`), with a realtime brain as live: the persona and first agent of the saved code
+   * (a preview agent). What it hears comes back from the browser (voiceTestHeard), each a speech preview here (the
+   * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
    */
   async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
     await this.owned(user.id, bot);
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     const bundled = await this.bundle(bot);
     if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
-    if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
+    if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
     const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
     const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
+    const { previewGeneration } = await this.owned(user.id, bot);
     try {
-      return await this.deps.voice.startTest({ bot, owner: user.id, name, speaks: bundled.manifest.speak === true, options, wakeWords: bundled.manifest.wakeWords ?? [] });
+      return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
     } catch (error) {
       if (error instanceof HostError) throw new ApiError(409, "voice_test_unavailable", error.message);
       throw error;
     }
   }
 
-  /** What the live test's call heard (camelRun's utterance, as the browser's socket gave it): a speech preview, answered aloud there. */
+  /**
+   * What the live test's call heard (camelRun's utterance, as the browser's socket gave it): a speech preview, the
+   * transcript its speech handler gets (the call's voice model answered it already). Nothing to run without one.
+   */
   async voiceTestHeard(user: { id: string; name: string }, bot: string, session: string, heard: { text: string; as?: keyof typeof PREVIEW_PEOPLE }) {
     if (!this.deps.voice || !await this.deps.voice.testSession(session, bot, user.id)) throw new ApiError(404, "not_found", "That live call ended: start it again");
-    return this.preview(user, bot, { kind: "speech", content: heard.text, ...(heard.as ? { as: heard.as } : {}) }, { voiceSession: session });
+    const bundled = await this.bundle(bot);
+    if (bundled.ok && !bundled.handlers.includes("speech")) throw new ApiError(409, "no_speech_handler", "The saved code has no speech handler: what people say isn't the code's (its voice model answered)");
+    return this.preview(user, bot, { kind: "speech", content: heard.text, ...(heard.as ? { as: heard.as } : {}) });
   }
 
   async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
@@ -1109,68 +1081,7 @@ export class Bots {
     }
   }
 
-  /**
-   * A simulated voice call: people (the owner, Alex, Sam) each say a line in voice channel Lounge, in order, and each
-   * is a `speech` preview of its own (in the test channel). Follow-ups are kept as live: someone the bot just answered
-   * aloud is addressed without its name for its followUpSeconds, on the call's own clock (each line after `after`
-   * seconds of quiet, taking as long as its words, and after the bot has said its answer). An agent turn a line started
-   * is waited for (up to CALL_LIMITS.agentWaitMs), as its answer is what the bot says. Answers the call's timeline: per
-   * line who spoke, what camel made of it (addressed and why), what the bot said aloud and wrote, and an estimate of how
-   * long after the speaker stopped the bot would start talking live.
-   */
-  async previewCall(user: { id: string; name: string }, bot: string, lines: PreviewCallLine[], options: { draft?: Draft; actor?: PreviewActor; clientId?: string } = {}): Promise<PreviewCall> {
-    if (!Array.isArray(lines) || !lines.length || lines.length > CALL_LIMITS.lines) throw badRequest(`lines: 1 to ${CALL_LIMITS.lines} things people say`);
-    for (const line of lines) {
-      if (typeof line?.says !== "string" || !line.says.trim() || line.says.length > 500) throw badRequest("each line's says: what they say, 500 characters at most");
-      if (line.as !== undefined && !Object.hasOwn(PREVIEW_PEOPLE, line.as)) throw badRequest("as: alex or sam (the person when left out)");
-      if (line.after !== undefined && (typeof line.after !== "number" || !(line.after >= 0 && line.after <= 600))) throw badRequest("after: seconds of quiet before the line, 0 to 600");
-    }
-    const { draft } = options;
-    const bundled = draft?.problems.length ? null : await this.bundle(bot, draft && codeOf(draft.files));
-    const manifest = bundled?.ok ? bundled.manifest : null;
-    const followUpSeconds = manifest?.followUpSeconds ?? VOICE_OPTION_LIMITS.followUpSeconds.default;
-    const speaks = manifest?.speak === true && manifest.voiceReplies !== "text";
-    const timeline: PreviewCallStep[] = [];
-    let clock = 0, follow: { who: string; until: number } | null = null;
-    for (const line of lines) {
-      clock += line.after ?? 1;
-      const who = line.as ?? "you";
-      const at = Math.round(clock * 10) / 10;
-      const followUp = !!follow && follow.who === who && clock <= follow.until;
-      const run = await this.preview(user, bot, { kind: "speech", content: line.says, ...(line.as ? { as: line.as } : {}) }, { ...options, followUp });
-      clock += Math.max(1, line.says.trim().split(/\s+/).length / 2.5);
-      const actions = run.actions ?? [];
-      const turns = actions.filter((action): action is Extract<PreviewAction, { type: "agent" }> => action.type === "agent");
-      const answers = await Promise.all(turns.map(turn => this.runs.agentAnswer(bot, turn.turn, CALL_LIMITS.agentWaitMs)));
-      // What the bot said aloud: its `say`s and spoken replies (the test channel's notes), and its agents' answers.
-      const said = actions.flatMap(action => action.type === "discord" && action.note.startsWith("🔊") ? [/“([\s\S]*)”/.exec(action.note)?.[1] ?? ""] : []).filter(Boolean);
-      const agentSaid = speaks ? answers.flatMap(answer => answer?.text ? [spokenText(answer.text)] : []).filter(Boolean) : [];
-      const spoken = [...said, ...agentSaid];
-      const written = actions.flatMap(action => (action.type === "reply" || action.type === "send") && action.message.content ? [action.message.content] : []);
-      const decision = run.outcome?.logs.find(entry => entry.message.startsWith("camel: heard as"))?.message.slice("camel: ".length);
-      const delivered = run.outcome?.reason !== "not_delivered";
-      const handlerMs = run.outcome?.wallMs ?? 0;
-      timeline.push({
-        at, who: who === "you" ? user.name : PREVIEW_PEOPLE[who as keyof typeof PREVIEW_PEOPLE].name, says: line.says,
-        addressed: decision?.startsWith("heard as addressed") ?? false, ...(decision ? { decision } : {}), delivered, run: run.seq,
-        ok: run.outcome?.ok ?? false, ...(run.outcome?.ok === false && delivered && run.outcome.error ? { error: run.outcome.error } : {}),
-        spoken, written, ...(answers.some(answer => answer && !answer.done) ? { stillAnswering: true } : {}),
-        // Live, the bot would start talking this long after the speaker stopped (the eval's figures: the pause that ends
-        // what they said, transcription, delivery; the handler as it ran here; speech to its first audio). An agent's
-        // answer starts as its first sentence is written, which a preview does not time.
-        ...(spoken.length ? { estimate: turns.length ? { pipelineMs: CALL_LIMITS.heardMs, handlerMs, agent: true } : { pipelineMs: CALL_LIMITS.heardMs, handlerMs, firstAudioMs: CALL_LIMITS.heardMs + handlerMs + CALL_LIMITS.speechStartMs } } : {}),
-      });
-      if (spoken.length) {
-        const seconds = Math.ceil(spoken.join(" ").length / 14);
-        clock += seconds;
-        if (followUpSeconds > 0) follow = { who, until: clock + followUpSeconds };
-      }
-    }
-    const addressed = timeline.filter(step => step.addressed).length, answered = timeline.filter(step => step.spoken.length).length;
-    return { timeline, summary: `${lines.length} lines: ${addressed} addressed to the bot, ${answered} answered aloud${timeline.some(step => step.error) ? `, ${timeline.filter(step => step.error).length} failed` : ""}` };
-  }
-
-  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule; followUp?: boolean; voiceSession?: string } = {}): Promise<PreviewRun & { requires?: string[] }> {
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -1310,17 +1221,13 @@ export class Bots {
       request = { kind: "speech", content: text, ...(person ? { as: person.name } : {}) };
       const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
       event = bundled => {
-        if (!bundled.manifest.listen) throw badRequest("The bot doesn't listen in voice channels: its manifest needs `listen: true` (and a speech handler)");
+        if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true` (and a speech handler, for what people say there)");
         // About two and a half words a second, as people speak.
         const seconds = Math.max(1, Math.round(text.split(/\s+/).length / 2.5 * 10) / 10);
-        // Addressed as live: its name or a wake word, or a follow-up (a simulated call's: previewCall keeps who it answered).
+        // Addressed as live, roughly: its name or a wake word (live, someone talking with it is too).
         const named = namedBy(text, name, bundled.manifest.wakeWords ?? []);
-        const addressed = !!named || options.followUp === true;
-        decision = named ? `heard as addressed: it says “${named}”` : addressed ? "heard as addressed: a follow-up (the bot just answered them aloud)" : "heard as not addressed: it says neither the bot's name nor a wake word";
-        // As live, a bot hearing only what is addressed to it gets nothing else.
-        if (!addressed && bundled.manifest.speechEvents === "addressed") {
-          throw new ApiError(400, "not_delivered", "Live, this wouldn't reach the bot: its manifest's speechEvents is \"addressed\" and this names neither it nor a wake word. The bot didn't run (not an error)");
-        }
+        const addressed = !!named;
+        decision = named ? `heard as addressed: it says “${named}”` : "heard as not addressed: it says neither the bot's name nor a wake word";
         const now = Date.now();
         return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
       };
@@ -1423,7 +1330,7 @@ export class Bots {
       }
       const result = await this.deps.dispatcher.preview({
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
-        preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor, ...(options.voiceSession ? { voiceSession: options.voiceSession } : {}) },
+        preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
       if (decision) result.outcome.logs.unshift({ level: "info", message: `camel: ${decision}`, at: Date.now() });
       const run = await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
@@ -2051,7 +1958,7 @@ export class Bots {
   }
 
   /**
-   * For a released bot that listens (or speaks): its servers where its app lacks Connect (or Speak), so it can't join
+   * For a released bot that listens: its servers where its app lacks Connect or Speak, so it can't join and talk in
    * voice there, each with the link that grants it (on the shared app, every camel bot's permissions there: Discord sets
    * its role to what is ticked). A server added before its version asked for them is the usual one.
    */

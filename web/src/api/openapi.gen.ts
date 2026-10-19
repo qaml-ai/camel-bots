@@ -501,7 +501,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What the live test's call heard (camelRun's utterance from the socket): a speech preview, whose spoken answers are said in the call */
+        /** What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already) */
         post: operations["postApiBotsBy_idPreviewVoiceBy_sessionHeard"];
         delete?: never;
         options?: never;
@@ -537,23 +537,6 @@ export interface paths {
         put?: never;
         /** Hear a voice the bot could speak in: `text` (else a line with its name; 120 characters at most) said in `voice`, as WAV streamed as it is made (never cached), from the owner's camel-builder budget. 429 voice_preview_limit past 30 an hour (with retryAfter); 502 voice_preview_failed when camelRun can't make it (its message says why); 404 voice_off where voice is off */
         post: operations["postApiBotsBy_idVoicePreview"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/bots/{id}/preview/call": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** A simulated voice call: people say lines in voice channel Lounge, in order, each a speech preview of the saved code; answers the call's timeline (addressed and why, what the bot said aloud) */
-        post: operations["postApiBotsBy_idPreviewCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1235,8 +1218,6 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
-            /** @description Realtime voice (beta): in voice calls it talks through a speech-to-speech model that hears the call and answers aloud, asking the bot's agent for anything beyond talk; its speech handler isn't called. Off by default */
-            realtimeVoice: boolean;
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -1283,8 +1264,6 @@ export interface components {
             picture?: string | null;
             /** @description The voice it speaks in, in voice calls */
             voice?: string;
-            /** @description Realtime voice (beta): talk in voice calls through a speech-to-speech model. It applies from the next call it joins */
-            realtimeVoice?: boolean;
         };
         VoicePreviewRequest: {
             /** @description The voice to hear */
@@ -1578,49 +1557,6 @@ export interface components {
             /** @description Ask for runs after this next */
             rev: number;
         };
-        PreviewCallRequest: {
-            lines: {
-                /** @description What they say, as the bot would get it transcribed */
-                says: string;
-                /**
-                 * @description Who says it: Alex or Sam (the person when left out)
-                 * @enum {string}
-                 */
-                as?: "alex" | "sam";
-                /** @description Seconds of quiet before it (1 by default) */
-                after?: number;
-            }[];
-        };
-        PreviewCall: {
-            timeline: {
-                /** @description Seconds into the call when they started */
-                at: number;
-                who: string;
-                says: string;
-                addressed: boolean;
-                /** @description What camel made of it: addressed and why, or why not */
-                decision?: string;
-                /** @description False when live it would not reach the bot's code (speechEvents "addressed") */
-                delivered: boolean;
-                /** @description Its run in the test channel */
-                run: number;
-                ok: boolean;
-                error?: string;
-                /** @description What the bot said aloud */
-                spoken: string[];
-                /** @description What it wrote in the voice channel's chat */
-                written: string[];
-                stillAnswering?: boolean;
-                /** @description Roughly how long after they stopped the bot would start talking live (ms) */
-                estimate?: {
-                    pipelineMs: number;
-                    handlerMs: number;
-                    firstAudioMs?: number;
-                    agent?: boolean;
-                };
-            }[];
-            summary: string;
-        };
         VoiceTestRequest: {
             voice?: string;
             style?: string;
@@ -1631,11 +1567,11 @@ export interface components {
         };
         VoiceTest: {
             session: string;
-            /** @description The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's speech out (camelRun's protocol) */
+            /** @description The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live */
             url: string;
             /** @description When the token stops letting a socket in */
             expiresAt: number | string;
-            /** @description Whether the bot talks (its manifest's speak) */
+            /** @description Whether the bot talks: always, since every call is realtime */
             speaks: boolean;
         };
         VoiceTestHeard: {
@@ -1686,9 +1622,9 @@ export interface components {
                 joinsByItself: boolean;
                 /** @description What addresses it in a call: its name, a longer name's first word, its manifest's wakeWords */
                 names: string[];
-                /** @description It answers only what is said to it (its name first) */
+                /** @description It answers only what is said to it (its name first): its manifest has wakeWords */
                 addressedOnly: boolean;
-                /** @description It answers aloud */
+                /** @description It answers aloud: always, since every call is realtime */
                 speaks: boolean;
             } | null;
         };
@@ -1876,7 +1812,7 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, by text-to-speech; Speak) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and talks with the people there through a realtime voice model; Connect and Speak), speak (once: talks in voice; every bot that listens does now, so it asks nothing more) */
             capabilities: {
                 /** @enum {string} */
                 name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak";
@@ -1912,7 +1848,7 @@ export interface components {
             voice: {
                 guildId: string;
                 guildName: string | null;
-                /** @description What its app lacks in that server to join voice: Connect (it listens), Speak (it talks) */
+                /** @description What its app lacks in that server to join voice and talk there: Connect, Speak */
                 missing: string[];
                 /** @description Discord's screen that grants them, for someone who manages the server */
                 grantUrl: string;
@@ -3471,41 +3407,6 @@ export interface operations {
                 };
                 content: {
                     "audio/wav": string;
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    postApiBotsBy_idPreviewCall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewCallRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreviewCall"];
                 };
             };
             /** @description An error */

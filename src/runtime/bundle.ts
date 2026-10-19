@@ -8,6 +8,7 @@ import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
 import { EVENT_LIMITS, execute } from "./run.ts";
+import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 
 export { BUNDLE_LIMITS, BundleError };
 
@@ -140,7 +141,10 @@ function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: s
 export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor; builds?: Builds } = {}): Promise<{ script: string; manifest: BotManifest; handlers: HandlerName[] }> {
   const script = await (options.builds ?? processBuilds).bundle(sources, entry);
   if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
-  return { script, ...await loadScript(script, options) };
+  const loaded = await loadScript(script, options);
+  const removed = removedVoiceCalls(script);
+  if (removed.length) throw new BundleError("Removed voice APIs", removed.map(message => ({ message })));
+  return { script, ...loaded };
 }
 
 /**
@@ -171,12 +175,13 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const known = new Set(tools.tools.map(tool => tool.name));
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
-  // Reactions, voice, boosts and speech reach a bot only when its manifest asks, and run its handler for them: both or neither.
-  const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"], ["speech", "listen"]] as const).flatMap(([handler, flag]) =>
+  // Reactions, voice and boosts reach a bot only when its manifest asks, and run its handler for them: both or neither.
+  const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"]] as const).flatMap(([handler, flag]) =>
     handlers.includes(handler) === (manifest.data[flag] === true) ? []
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
-  // Members and audit entries too, but their flags also read (listMembers, fetchAuditLog): one alone is fine.
-  for (const [handler, flag] of [["member", "members"], ["audit", "audit"]] as const) {
+  // Members, audit entries and speech too, but their flags also do more (listMembers, fetchAuditLog, joining voice
+  // calls, where a voice model does the talking): one alone is fine.
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.
@@ -184,12 +189,13 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   if (hearsEdits !== (manifest.data.edits === true)) {
     paired.push(hearsEdits ? `the ${handlers.includes("messageEdited") ? "messageEdited" : "messageDeleted"} handler needs \`edits: true\` in the manifest` : "manifest.edits: true needs a messageEdited or messageDeleted handler");
   }
-  // Talking is in a call it listens in.
-  if (manifest.data.voiceReplies !== undefined && manifest.data.speak !== true) paired.push("manifest.voiceReplies needs `speak: true` (replies are spoken only by a bot that talks)");
-  if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined to listen)");
-  for (const key of ["wakeWords", "speechEvents", "followUpSeconds"] as const) {
-    if (manifest.data[key] !== undefined && manifest.data.listen !== true) paired.push(`manifest.${key} needs \`listen: true\` (it is about what the bot hears in voice calls)`);
+  // Voice calls are realtime (2026-10-19): a voice model hears the call and answers aloud itself, so what shaped the
+  // bot's own spoken answers is gone. Said here, with what to do instead, rather than as unknown keys.
+  for (const key of ["voiceReplies", "speechEvents", "followUpSeconds"] as const) {
+    if (manifest.data[key] !== undefined) paired.push(`manifest.${key} was removed: ${REALTIME_ONLY}. Delete \`${key}\``);
   }
+  if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (and isn't needed: every bot that listens talks)");
+  if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));

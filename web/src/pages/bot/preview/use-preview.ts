@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, type PreviewCall, type PreviewCallLine, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
+import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
 import type { FormAnswers } from "./form-dialog";
 import { previewEntries, previewNames, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
@@ -147,17 +147,6 @@ export function usePreview(botId: string, words: EntryWords) {
         const ran = await api.voiceTestHeard(botId, session, { text, ...(as ? { as } : {}) });
         take(target, [ran]);
         return ran;
-      } catch (error) {
-        toast.error(errorText(error));
-        return null;
-      }
-    },
-    /** A simulated voice call: its lines show here as they run (followed); answers its timeline, or null when it failed. */
-    async call(lines: PreviewCallLine[]): Promise<PreviewCall | null> {
-      try {
-        const call = await api.previewCall(botId, lines);
-        take(target, (await api.previewRuns(botId, target.rev)).runs);
-        return call;
       } catch (error) {
         toast.error(errorText(error));
         return null;

@@ -223,24 +223,18 @@
       at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
     }),
-    // Voice channels it listens in (`listen: true`): what people say there comes as `speech` events.
+    // Voice channels it talks in (`listen: true`), through a realtime voice model: what people say there comes as `speech` events, transcripts.
     voice: Object.freeze({
       // Without a channel: the voice channel the event's person is in ("join me").
       join: (channel, options) => call("voice_join", { channel: channel ?? null, ...(options === undefined ? {} : { options }) }),
       channelOf: (user, guild) => call("voice_channel_of", { user, guild: guild ?? null }),
       leave: guild => call("voice_leave", { guild: guild ?? null }),
-      say: (text, options = {}) => call("voice_say", { text, options: { voice: options?.voice, interrupt: options?.interrupt, style: options?.style }, guild: options?.guild ?? null }),
+      // Cuts off what its realtime voice model is saying.
       stop: guild => call("voice_stop", { guild: guild ?? null }),
       list: () => call("voice_list", {}),
-      // A voice character in one line: what is addressed to the bot goes to its agent (one conversation per server's
-      // call), whose answer streams into the call's chat and is spoken as it is written.
-      converse: (event, options = {}) => {
-        if (!event || event.kind !== "speech") throw new TypeError("ctx.voice.converse takes a speech event");
-        if (!event.addressed && options?.always !== true) return Promise.resolve({ answered: false });
-        const key = options?.key ?? `voice-${event.guild}`;
-        const user = event.user ? { id: event.user.id, name: event.user.name || "someone" } : undefined;
-        return call("agent_send", { key, name: options?.agent, text: event.text, options: { stream: true, ...(user ? { user } : {}) } }).then(sent => ({ answered: true, turn: sent.turn }));
-      },
+      // Removed with realtime voice (the model talks and asks the agent itself): they fail, saying what to do instead.
+      say: () => call("voice_removed", { api: "say" }),
+      converse: () => call("voice_removed", { api: "converse" }),
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({

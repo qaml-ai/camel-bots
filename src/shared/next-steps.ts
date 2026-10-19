@@ -13,10 +13,7 @@
 /** The parts of a manifest read here (src/types.ts BotManifest). */
 export interface StepsManifest {
   listen?: boolean;
-  speak?: boolean;
-  voiceReplies?: "both" | "speak" | "text";
   wakeWords?: string[];
-  speechEvents?: "all" | "addressed";
   commands?: Array<{ name: string; description?: string; group?: string; options?: Array<{ type?: string; channelTypes?: string[] }> }>;
 }
 
@@ -28,9 +25,9 @@ export interface VoiceUse {
   joinsByItself: boolean;
   /** What addresses it: its name, a longer name's first word, its wake words, as written. */
   names: string[];
-  /** It answers only what is addressed to it (says its name first): `speechEvents: "addressed"`, or code that checks `addressed` or uses converse. */
+  /** In a group it answers only what is addressed to it (says its name first): its manifest has `wakeWords`. */
   addressedOnly: boolean;
-  /** It talks back aloud (`speak`, and replies not text only). */
+  /** It talks back aloud: always, since every call is realtime (a voice model answers). */
   speaks: boolean;
 }
 
@@ -79,8 +76,8 @@ export function voiceUse(bot: { name: string; sharedApp: boolean }, manifest: St
     joinCommand: join ? typedCommand(bot, join) : null,
     joinsByItself: !join && !!handlers?.includes("voice") && script.includes("voice.join"),
     names,
-    addressedOnly: manifest.speechEvents === "addressed" || /\.addressed\b|\bconverse\s*\(/.test(script),
-    speaks: !!manifest.speak && manifest.voiceReplies !== "text",
+    addressedOnly: !!manifest.wakeWords?.length,
+    speaks: true,
   };
 }
 
@@ -98,7 +95,7 @@ export function voiceChecklist(use: VoiceUse): string[] {
       ? `Type ${use.joinCommand} (in any channel, or the voice channel's chat): it joins the voice channel you're in. Nothing joins until you do.`
       : use.joinsByItself ? "It joins your voice channel by itself once you're in one." : "Use its commands (type / in Discord) to bring it into the call.",
     use.addressedOnly
-      ? `Start with its name: "${called}, …"${others.length ? ` (or ${others.map(other => `"${spoken(other)}"`).join(", ")})` : ""}. It answers only what's said to it${use.speaks ? ", aloud" : ""}.`
-      : `Just talk: it hears everything said in the call${use.speaks ? " and answers aloud" : ""}.`,
+      ? `Start with its name: "${called}, …"${others.length ? ` (or ${others.map(other => `"${spoken(other)}"`).join(", ")})` : ""}. With others in the call it answers what's said to it, aloud.`
+      : `Just talk: it answers aloud when you talk to it, and stays quiet while people talk to each other.`,
   ];
 }

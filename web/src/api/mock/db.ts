@@ -9,13 +9,11 @@ import { MAX_APPS } from "@/lib/app-setup";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture" | "voice" | "realtimeVoice"> & {
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture" | "voice"> & {
   bindings: Array<Omit<Binding, "camelInstalled">>;
   notAddedChannels?: Bot["notAddedChannels"];
   /** Its voice (@shared/voices); none: the default. */
   voice?: string;
-  /** Realtime voice (beta); none: off. */
-  realtimeVoice?: boolean;
   /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
   avatarColor?: string | null;
   picture?: string | null;
@@ -137,7 +135,7 @@ export function fitsRequest(body: unknown): void {
 export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   return structuredClone({
-    ...bot, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, realtimeVoice: bot.realtimeVoice ?? false, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...bot, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });
 }

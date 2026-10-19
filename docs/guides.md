@@ -37,8 +37,9 @@ lets bots do nearly anything a moderator can, so most gaps are camel-bots', not 
 yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
 
 camel-bots' own limits (Discord allows these):
-- No music or sound files in voice: a bot can't play audio there. It can listen (`listen`) and talk in a synthetic
-  voice (`speak`: a voice character, a game host, an announcer), and transcribe voice messages (`ctx.transcribe`).
+- No music or sound files in voice: a bot can't play audio there, nor say set words. It can join a call and talk
+  with people through a realtime voice model as its persona (`listen`: a voice character, a companion, a game host),
+  and transcribe voice messages (`ctx.transcribe`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
   `update_app_profile`'s: no rotating status). No user installs (a bot in people's own DMs and other servers), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
@@ -94,63 +95,59 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
 
-## Listening in voice
+## Talking in voice
 
-A bot can join a voice channel and hear what people say, as text: `listen: true` with a `speech` handler (both or
-neither; its servers are asked for Connect). With `speak: true` too it talks there in a synthetic voice (Speak): a
-voice character, a game host, an announcer. It plays no music or sound files.
+A bot can join a voice channel and talk with the people there: `listen: true` (its servers are asked for Connect and
+Speak). Every call is realtime: a voice model hears the call and answers aloud itself, as the bot's persona. The code
+brings it in and out of calls and shapes who it is; it never writes what the bot says. It plays no music or sound
+files.
 
-- `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that
-  it is transcribing (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says which
-  calls it is in (one per server, any number of servers). Building one: `read_guide` voice-bots first (what to ask,
-  /join and /leave, testing). Joining another channel in the same server moves it. It throws, saying why, when the
-  id isn't a voice channel in its servers, its app lacks Connect there, or another camel bot is in voice (camel app:
-  one per server): catch it and reply with the message.
-- Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style` (how it
-  speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks: announcers; by default
-  someone talking stops it), `pauseMs` (the pause that ends what someone said: 800 by default; 1200 for people who
-  think aloud, 500 for quick games), `language`, `vocabulary` (names and words to hear right: players, places),
-  `only` (members or role ids it hears: a host's players), `ignore` (members never transcribed).
-- `speech` events: `event.text`, `event.user` (`name` "" when Discord didn't say), `event.addressed`,
-  `event.seconds`, `event.language`, `event.channel` (the voice channel). Other bots' speech never arrives.
-- **Addressed**: the bot's name (or the first word of a longer one) or a manifest `wakeWords` entry, said as a whole
-  word, or a follow-up: the same person within `followUpSeconds` (15 by default) of the bot answering them aloud, so a
-  conversation goes on without the name each time. A bot that answers should answer only `event.addressed`, or it
-  talks over everyone. Give it `wakeWords` when its name is hard to say ("Mochi" for "MochiBot 3000"). With
-  `speechEvents: "addressed"` only addressed speech comes as events (fewer runs); a transcriber or note taker keeps
-  the default, every line.
-- With `speak: true`, reply as usual: `ctx.reply` to a speech event is said aloud and written in the voice chat
-  (`voiceReplies`: `"both"` by default, `"speak"` or `"text"`). Only the words are said (no markdown, links or code;
-  mentions as names), and only the first sentences, about 400 characters: write one or two short spoken sentences.
-- `ctx.voice.converse(event, { agent? })` is a voice character in one line: what is addressed goes to the bot's
-  agent (one conversation per call), whose answer is spoken as it is written: it starts talking sooner than ctx.ai
-  then ctx.reply. Its agent's instructions are its persona: who it is, and "one or two short spoken sentences, no
-  lists or markdown".
-- `ctx.voice.say(text, { style?, interrupt? })` speaks without writing: something unasked (a round starting, a
-  timer), or cutting itself off (`interrupt: true`); `ctx.voice.stop()` stops it.
-- Previews: kind `speech` with `content` (what was said; `as`: who); `addressed` is worked out as live (no
-  follow-ups). Nothing joins voice from the test channel, and `say` shows the words it would speak. `preview_call`
-  plays a whole call (lines by you, alex, sam; follow-ups as live) and returns its timeline: use it before saving.
+- Its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the agent's
+  instructions as who it is and how it talks ("You are Mochi, a cheerful cat who loves fish. Short, playful answers.").
+  For anything beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per
+  server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
+- `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
+  is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
+  which calls it is in (one per server, any number of servers). Joining another channel in the same server moves it.
+  It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect or Speak there, or
+  another camel bot is in voice (camel app: one per server): catch it and reply with the message.
+- Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`
+  (how it speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks), `pauseMs` (the
+  pause that ends what someone said), `language`, `vocabulary` (names and words to hear right), `only` (whose speech
+  comes as `speech` events), `ignore` (members never heard).
+- Who it answers: in a group call it answers what is said to it and stays quiet while people talk to each other. With
+  `wakeWords` it answers only turns that name it (its name or a wake word) or come from someone already talking with
+  it: give them when its name is hard to say.
+- A `speech` handler (optional) gets transcripts: `event.text`, `event.user` (`name` "" when Discord didn't say),
+  `event.addressed`, `event.seconds`, `event.language`, `event.channel` (the voice channel). The model answered
+  already: use them for notes, a game's score, moderation, in text (`ctx.reply` writes in the voice chat, never
+  spoken). Other bots' speech never arrives.
+- Gone with realtime voice (check refuses them, saying so): `ctx.voice.say`, `ctx.voice.converse`, a spoken
+  `ctx.reply`, and the manifest's `speak` (not needed), `voiceReplies`, `speechEvents` and `followUpSeconds`.
+  `ctx.voice.stop()` cuts off what it is saying.
+- Previews: kind `speech` with `content` (what was said; `as`: who) runs the speech handler on a transcript; nothing
+  is spoken. To hear the bot, the person starts a live voice test in the test channel (the voice model, its persona and
+  agent, as live).
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
-  up, or someone disconnecting it; the bot's logs and the voice chat say which. Hearing costs about $0.0045 a minute of speech (silence is
-  free); talking about $0.015 a minute spoken, from the same budget.
+  up, or someone disconnecting it; the bot's logs and the voice chat say which. Talking is paid from its AI budget.
 
-## Voice bots: characters, hosts, announcers
+## Voice bots: characters, hosts, companions
 
-- Ask once, in one `ask_user` when the request doesn't say: which voice channel (or the caller's), the name it answers
-  to (its name, `wakeWords`), and whether it answers aloud (`speak`), in the voice chat only, or just listens.
+- Ask once, in one `ask_user` when the request doesn't say: which voice channel (or the caller's), who it is (its
+  persona: the agent's instructions), and the name it answers to (its name, `wakeWords`).
 - Always give it `/join` and `/leave`: nobody can drag a bot into a call. `/join`'s `channel` option is optional,
   `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts in the
-  voice chat that it is transcribing (always), and leaves by itself, saying why there.
-- Test: preview `/join` (`channel: lounge`, or none), then `speech` lines with and without its name. After
-  publishing: `/join` from a voice channel. A server that added it before it listened grants Connect (its page: Grant).
+  voice chat that it is listening (always), and leaves by itself, saying why there.
+- Test: preview `/join` (`channel: lounge`, or none); tell the person to start a live voice test in the test channel
+  to talk with it. After publishing: `/join` from a voice channel. A server that added it before it talked grants
+  Connect and Speak (its page: Grant).
 
 A voice character (the shape for "a bot I can talk to in voice"):
 
 ```ts
 export const manifest = {
-  listen: true, speak: true, wakeWords: ["mochi"], speechEvents: "addressed",
-  agents: { mochi: { instructions: "You are Mochi, a cheerful cat who loves fish. You are talking in a Discord voice call: answer in one or two short spoken sentences, no lists or markdown." } },
+  listen: true, wakeWords: ["mochi"],
+  agents: { mochi: { instructions: "You are Mochi, a cheerful cat who loves fish. You talk in Discord voice calls: short, playful spoken answers." } },
   commands: [
     { name: "join", description: "Join your voice channel, or the one you pick", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] },
     { name: "leave", description: "Leave voice" },
@@ -160,24 +157,19 @@ export default {
   async command(event, ctx) {
     if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "I'm not in voice.");
     try {
-      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { voice: "coral", style: "Playful and warm, a little purr in it." });
+      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { voice: "aria", style: "Playful and warm, a little purr in it." });
       await ctx.reply("Joined! Say “Mochi” to talk to me.");
     } catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
   },
-  speech: (event, ctx) => ctx.voice.converse(event),
 } satisfies Bot;
 ```
 
 Other voice bots, the same way:
 
-- **Transcriber or moderator**: `listen` only (no `speak`), every line (`speechEvents` left out): write each to
-  `ctx.sql` (who, text, `event.at`); a `/notes` command summarizes the call with `ctx.ai`; a moderator matches its
-  word list and acts in text (`ctx.reply` in the voice chat, a timeout with `moderation`). Speech is text after a
-  pause, not live: it can't cut anyone off mid-word.
-- **Game host** (trivia, word games): `speak: true`, `only` set to the players who joined (by `/play`), `vocabulary`
-  with the answers' hard words, `pauseMs: 600`. Keep the round in `ctx.sql`; in `speech`, check `event.text` against
-  the answer (any player, addressed or not) and announce with `ctx.voice.say`; `ctx.schedule.at` ends a round on time.
-- A text-to-speech bot in the call can read `ctx.reply`'s messages aloud; many skip other bots' messages until their
-  settings allow it: tell the person.
-- **Announcer** (welcomes, timers, raid calls, no listening needed beyond the join): `speak: true`, `bargeIn: false`,
-  `ctx.voice.say` from a `schedule` or `command` handler; its `speech` handler can stay empty (it still needs one).
+- **Note taker**: the character above (its agent's instructions: "you take notes; speak only when asked") plus a
+  `speech` handler that writes each transcript to `ctx.sql` (who, text, `event.at`); a `/notes` command summarizes the
+  call with `ctx.ai`. A moderator matches its word list in `speech` and acts in text (`ctx.reply` in the voice chat, a
+  timeout with `moderation`).
+- **Game host** (trivia, word games): its agent's instructions run the game aloud; its tools (or `ctx.sql` through
+  them) keep the score, so the model asks the agent to record answers. `vocabulary` with the answers' hard words.
+- Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
