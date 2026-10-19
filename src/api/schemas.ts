@@ -287,8 +287,8 @@ export const VoiceTestRequest = z.object({
   pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
 }).meta({ id: "VoiceTestRequest" });
 export const VoiceTest = z.object({
-  session: z.string(), url: z.string().describe("The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live"),
-  expiresAt: z.union([z.number(), z.string()]).describe("When the token stops letting a socket in"), speaks: z.boolean().describe("Whether the bot talks: always, since every call is realtime"),
+  session: z.string(), url: z.string().describe("The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live when it talks"),
+  expiresAt: z.union([z.number(), z.string()]).describe("When the token stops letting a socket in"), speaks: z.boolean().describe("Whether the bot talks (its manifest's speak): a realtime brain; else it only transcribes"),
 }).meta({ id: "VoiceTest" });
 export const VoiceTestHeard = z.object({
   text: z.string().min(1).max(2000).describe("What the call heard, as camelRun's utterance gave it"),
@@ -313,7 +313,7 @@ export const NextSteps = z.object({
     joinsByItself: z.boolean().describe("It joins someone's voice channel by itself (a voice handler, no join command)"),
     names: z.array(z.string()).describe("What addresses it in a call: its name, a longer name's first word, its manifest's wakeWords"),
     addressedOnly: z.boolean().describe("It answers only what is said to it (its name first): its manifest has wakeWords"),
-    speaks: z.boolean().describe("It answers aloud: always, since every call is realtime"),
+    speaks: z.boolean().describe("It answers aloud (speak: its realtime voice model)"),
   }).nullable().describe("How people use it in a voice call, from its newest version's manifest and code; null when it doesn't listen"),
 }).meta({ id: "NextSteps" });
 export const CreateBinding = z.union([
@@ -410,7 +410,7 @@ export const BotChanges = z.object({
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
   capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and talks with the people there through a realtime voice model; Connect and Speak), speak (once: talks in voice; every bot that listens does now, so it asks nothing more)"),
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak)"),
   commands: z.object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .describe("Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"),
 }).meta({ id: "BotChanges" });
@@ -424,7 +424,7 @@ export const BotReach = z.object({
   })).describe("Channels where its owner wrote in the last day though it isn't added there, so it heard nothing there but mentions (5 at most)"),
   voice: z.array(z.object({
     guildId: snowflake, guildName: z.string().nullable(),
-    missing: z.array(z.string()).describe("What its app lacks in that server to join voice and talk there: Connect, Speak"),
+    missing: z.array(z.string()).describe("What its app lacks in that server to join voice: Connect (it listens), Speak (it talks)"),
     grantUrl: z.string().describe("Discord's screen that grants them, for someone who manages the server"),
   })).describe("For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels"),
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });

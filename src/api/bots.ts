@@ -1958,7 +1958,7 @@ export class Bots {
   }
 
   /**
-   * For a released bot that listens: its servers where its app lacks Connect or Speak, so it can't join and talk in
+   * For a released bot that listens (or speaks): its servers where its app lacks Connect (or Speak), so it can't join
    * voice there, each with the link that grants it (on the shared app, every camel bot's permissions there: Discord sets
    * its role to what is ticked). A server added before its version asked for them is the usual one.
    */

@@ -742,20 +742,22 @@ declare module "camel-bots" {
       cancel(name: string): Promise<void>;
     };
     /**
-     * Voice channels (needs `listen: true`). Every call is realtime: a voice model hears the call and talks with the
-     * people there aloud, as the bot's persona: who it is (its name and description), its first agent's instructions,
-     * and the join's `style`. For anything beyond talk (facts, its data, actions) the model asks that agent, in one
-     * conversation per server's call (key "voice-<server>"), and says its answer in its own words; without an agent it
-     * only talks. The code doesn't write what it says: there is no ctx.voice.say, and ctx.reply to a speech event is
-     * written in the voice chat, never spoken.
+     * Voice channels (needs `listen: true`). Without `speak` the bot joins muted and transcribes: what people say comes
+     * to its `speech` handler as text. With `speak: true` the call is realtime: a voice model hears the call and talks
+     * with the people there aloud, as the bot's persona: who it is (its name and description), its first agent's
+     * instructions, and the join's `style`. For anything beyond talk (facts, its data, actions) the model asks that
+     * agent, in one conversation per server's call (key "voice-<server>"), and says its answer in its own words; without
+     * an agent it only talks. The code never writes what it says: there is no ctx.voice.say, and ctx.reply to a speech
+     * event is written in the voice chat, never spoken.
      *
      * `join(channel)`: the bot joins that voice channel (in one of its servers); camel posts a notice in its chat that it
-     * is listening and may speak, always: bots can't turn it off. One voice channel per server; joining another moves
+     * is transcribing (and may speak), always: bots can't turn it off. One voice channel per server; joining another moves
      * it. On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
      * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
      * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's AI
      * budget runs out, or when someone disconnects it: the bot's logs say why, and camel says why in the voice channel's
-     * chat (not after a disconnect). A new version that drops `listen` leaves. Talking is billed to the AI budget. A
+     * chat (not after a disconnect). A new version that turns `speak` on or off joins again; one without `listen` leaves.
+     * Hearing and talking are billed to the AI budget. A
      * bot's own `/join` and `/leave` commands call these.
      *
      * "Join me": `join()` without a channel joins the voice channel the event's person is in (a command's caller), and
@@ -772,12 +774,12 @@ declare module "camel-bots" {
      * `join(channel?, options?)` takes how it is in the call (VoiceJoinOptions: voice, style, bargeIn, pauseMs,
      * language, vocabulary, only, ignore). They are set as it joins: change them by leaving and joining again (`only`
      * and `ignore` change with a join while it is in). It is in one call per server (Discord's rule), in as many servers
-     * as it likes: `list()` says which. In a group call it answers what is said to it and stays quiet while people talk
-     * to each other; with the manifest's `wakeWords` it answers only turns that name it (or a wake word), or come from
-     * someone already talking with it.
+     * as it likes: `list()` says which. Talking, in a group call it answers what is said to it and stays quiet while
+     * people talk to each other; with the manifest's `wakeWords` it answers only turns that name it (or a wake word), or
+     * come from someone already talking with it.
      *
-     * A `speech` handler (optional) gets what people said, as transcripts: keep notes, score a game, moderate in text.
-     * `stop(guild?)` cuts off what the voice model is saying.
+     * A `speech` handler gets what people said, as transcripts (optional with `speak`, where the model answered
+     * already): keep notes, score a game, moderate in text. `stop(guild?)` cuts off what the voice model is saying.
      */
     voice: {
       join(channel?: Snowflake, options?: VoiceJoinOptions): Promise<{ channel: Snowflake; guild: Snowflake }>;
@@ -959,7 +961,7 @@ declare module "camel-bots" {
     boost?: Handler<BoostEvent>;
     /** New audit log entries (with `audit: true`). */
     audit?: Handler<AuditEvent>;
-    /** What people say in the voice channel it joined, as transcripts (with `listen: true`; optional): its voice model answered already. */
+    /** What people say in the voice channel it joined, as transcripts (with `listen: true`; optional with `speak`, whose voice model answered already). */
     speech?: Handler<SpeechEvent>;
   }
 
@@ -1116,13 +1118,15 @@ declare module "camel-bots" {
     /** It hears its servers boosted: the `boost` handler (both or neither). */
     boosts?: boolean;
     /**
-     * It joins voice calls and talks there (ctx.voice.join): a realtime voice model hears the call and answers aloud as
-     * the bot's persona, asking its first agent for anything beyond talk; a `speech` handler (optional) gets what people
-     * said as transcripts. Its servers are asked for Connect and Speak, and its owner sees that it talks when publishing
-     * it. Not `voice`, which only sees who joins and leaves voice channels.
+     * It joins voice calls and hears what people say there, as text (ctx.voice.join, the `speech` handler): its servers
+     * are asked for Connect, and its owner sees that it listens when publishing it. Not `voice`, which only sees who
+     * joins and leaves voice channels.
      */
     listen?: boolean;
-    /** Not needed: every bot that listens talks. Kept so manifests that have it still load. */
+    /**
+     * With `listen: true`: it talks in the calls it joins, through a realtime voice model as its persona (its first
+     * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks.
+     */
     speak?: boolean;
     /** With `listen`: names it answers to besides its own (10 at most, 40 characters each): in a group call it then answers only turns that name it, or come from someone already talking with it. */
     wakeWords?: string[];

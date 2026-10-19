@@ -77,7 +77,7 @@ export interface DispatcherOptions {
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
-    join(bot: string, channel: string, options: { options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
+    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
@@ -86,10 +86,10 @@ export interface DispatcherOptions {
 }
 
 /** ctx.voice.join's options as a preview's note says them ("" with none). */
-function previewVoiceOptions(options: VoiceJoinOptions): string {
+function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string {
   return [
-    options.voice ? `voice ${options.voice}` : "", options.style ? `style: ${options.style.slice(0, 80)}` : "",
-    options.bargeIn === false ? "talks on when interrupted" : "", options.pauseMs ? `a ${options.pauseMs} ms pause ends what someone says` : "",
+    talks && options.voice ? `voice ${options.voice}` : "", talks && options.style ? `style: ${options.style.slice(0, 80)}` : "",
+    talks && options.bargeIn === false ? "talks on when interrupted" : "", options.pauseMs ? `a ${options.pauseMs} ms pause ends what someone says` : "",
     options.language ? `language ${options.language}` : "", options.vocabulary?.length ? `expects ${options.vocabulary.slice(0, 5).join(", ")}` : "",
     options.only?.length ? `hears only ${options.only.length} member${options.only.length === 1 ? "" : "s"} or roles` : "",
     options.ignore?.length ? `ignores ${options.ignore.length} member${options.ignore.length === 1 ? "" : "s"}` : "",
@@ -550,7 +550,7 @@ export class Dispatcher {
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
         await progress(`Joining <#${channel}>…`);
-        const result = await voice.join(event.bot, channel, { options: joinOptions(options), wakeWords: manifest.wakeWords ?? [] });
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [] });
         acted();
         return result;
       },
@@ -658,9 +658,12 @@ export class Dispatcher {
               : `channel ${channel} isn't a voice channel in the test server: its voice channels are Lounge (${PREVIEW_VOICE.lounge}) and Games (${PREVIEW_VOICE.games})`);
           }
           const options = joinOptions(given);
-          const how = previewVoiceOptions(options);
+          const talks = request.manifest.speak === true;
+          const how = previewVoiceOptions(options, talks);
           inVoice = channel;
-          discord.voiceNote(`Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to talk${how ? ` (${how})` : ""}; live, a realtime voice model talks with the people there as the bot, asking its first agent for anything beyond talk, and camel posts in its chat that it is listening. Nothing is heard in a typed preview: start a live voice test to talk with it`, channel);
+          discord.voiceNote(talks
+            ? `Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to talk${how ? ` (${how})` : ""}; live, a realtime voice model talks with the people there as the bot, asking its first agent for anything beyond talk, and camel posts in its chat that it is listening. Nothing is heard in a typed preview: start a live voice test to talk with it`
+            : `Joined ${(labels as Record<string, string>)[channel] ?? `channel ${channel}`} to listen, muted${how ? ` (${how})` : ""}; live, camel posts in its chat that it is transcribing. Nothing is heard in a preview: try a speech event`, channel);
           return { channel, guild: PREVIEW_GUILD };
         },
         channelOf: async () => {
@@ -669,7 +672,7 @@ export class Dispatcher {
         },
         list: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
-          return inVoice ? [{ guild: PREVIEW_GUILD, channel: inVoice, speaks: true, since: Date.now() }] : [];
+          return inVoice ? [{ guild: PREVIEW_GUILD, channel: inVoice, speaks: request.manifest.speak === true, since: Date.now() }] : [];
         },
         leave: async () => {
           if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);

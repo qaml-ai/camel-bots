@@ -577,7 +577,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // style, its wake words), paid from the owner's camel-builder day; what it heard runs the saved code's speech handler
   // as a transcript, and nothing is said through text to speech. Ended, it hears nothing more.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, wakeWords: ["mochi"] } satisfies Manifest;
+    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"] } satisfies Manifest;
     export default {
       async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
     } satisfies Bot;`);

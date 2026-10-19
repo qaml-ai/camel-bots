@@ -493,8 +493,8 @@ export interface BotHost {
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
   /**
-   * Voice channels (the manifest's `listen`; src/app/voice.ts): join one to talk with the people there through a
-   * realtime voice model (what they say comes as `speech` events, transcripts), and leave (the event's server, or the
+   * Voice channels (the manifest's `listen`; src/app/voice.ts): join one to listen (what people say comes as `speech`
+   * events, transcripts) and, with `speak`, talk with them through a realtime voice model; and leave (the event's server, or the
    * bot's only one in voice, when null). Absent where voice is off (VOICE).
    */
   voice?: {
@@ -828,12 +828,14 @@ export interface BotManifest {
   /** It hears its servers boosted (the `boost` handler), from Discord's boost messages. */
   boosts?: boolean;
   /**
-   * It joins voice channels and talks there (ctx.voice.join): a realtime voice model hears the call and answers aloud as
-   * the bot's persona, asking its first agent for anything beyond talk; with a `speech` handler, what people say comes
-   * to it as text too. Its servers are asked for Connect and Speak, and the owner sees that when publishing and adding it.
+   * It joins voice channels (ctx.voice.join): muted, transcribing (what people say comes to its `speech` handler as
+   * text), or talking with `speak`. Its servers are asked for Connect, and the owner sees that when publishing and adding it.
    */
   listen?: boolean;
-  /** Once: it talks too. Every bot that listens talks now, so it adds nothing (kept so manifests that have it still load). */
+  /**
+   * With `listen`: it talks in its calls through a realtime voice model that hears the call and answers aloud as the
+   * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too.
+   */
   speak?: boolean;
   /**
    * Removed with realtime voice: refused when a version is saved (src/runtime/voice-removed.ts), ignored in a version

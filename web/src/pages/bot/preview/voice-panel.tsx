@@ -164,7 +164,7 @@ export function LiveCall({ botId, meId, onHeard }: { botId: string; meId: string
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {state === "live" ? "Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to." : "Talk to it for real: your microphone, its voice. Headphones keep it from hearing itself."}
+          {state === "live" ? "Live: talk to it. Its voice model hears you as in Discord and answers as the bot, asking its agent when it needs to." : "Talk to it for real: your microphone, its voice (a bot that only listens just transcribes). Headphones keep it from hearing itself."}
         </span>
       </div>
       {why ? <p className="mt-1.5 text-xs text-muted-foreground">{why}</p> : null}

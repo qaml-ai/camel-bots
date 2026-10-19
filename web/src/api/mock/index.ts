@@ -462,7 +462,7 @@ export const mockApi: Api = {
     // A bot with /rules has the form its rules' button opens.
     const modals = entry.commands.includes("rules") ? { modals: clone(MODALS) } : {};
     // The welcome and general bots listen and talk in voice too: the test channel offers voice channel Lounge.
-    const voice = entry.kind === "welcome" || entry.kind === "general" ? { listen: true } : {};
+    const voice = entry.kind === "welcome" || entry.kind === "general" ? { listen: true, speak: true } : {};
     return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals, members: true, reactions: true, edits: true, ...voice }, handlers };
   },
 

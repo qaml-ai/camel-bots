@@ -390,8 +390,8 @@ export interface BrowserVoiceSessionInput {
   subject?: string; bucket?: string; context?: Record<string, unknown>; metadata?: Record<string, unknown>;
   deliver: { webhooks: false; agent?: string }; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
   emptySeconds?: number; maxMinutes?: number;
-  /** Its realtime brain, as a Discord call's (VoiceSessionInput). */
-  brain: "realtime"; realtime: { instructions?: string; voice?: string }; addressing?: { names: string[] };
+  /** Its brain, as a Discord call's (VoiceSessionInput): realtime for a bot that talks, listen (only transcribing) else. */
+  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string }; addressing?: { names: string[] };
 }
 export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
 
@@ -414,10 +414,11 @@ export interface VoiceSessionInput {
   language?: string;
   prompt?: string;
   /**
-   * Realtime voice (camelRun's brain: "realtime"): a speech-to-speech model answers aloud, with the bot's persona
+   * brain "listen": muted, each utterance only transcribed (a bot without `speak`). Realtime voice (brain: "realtime"):
+   * a speech-to-speech model answers aloud, with the bot's persona
    * (`realtime.instructions`), asking `deliver.agent` (ask_agent) for anything beyond talk; `speakers` names who speaks.
    */
-  brain?: "realtime";
+  brain?: "realtime" | "listen";
   realtime?: { instructions?: string; voice?: string };
   deliver?: { agent?: string; webhooks?: boolean };
   speakers?: Record<string, string>;

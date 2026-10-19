@@ -194,7 +194,9 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   for (const key of ["voiceReplies", "speechEvents", "followUpSeconds"] as const) {
     if (manifest.data[key] !== undefined) paired.push(`manifest.${key} was removed: ${REALTIME_ONLY}. Delete \`${key}\``);
   }
-  if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (and isn't needed: every bot that listens talks)");
+  // Listening only, what is heard goes nowhere but its speech handler; talking, the voice model answers.
+  if (manifest.data.listen === true && manifest.data.speak !== true && !handlers.includes("speech")) paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model)");
+  if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined)");
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");

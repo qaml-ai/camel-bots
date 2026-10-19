@@ -514,9 +514,11 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   for (const key of ["voiceReplies: \"both\"", "speechEvents: \"addressed\"", "followUpSeconds: 10"]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { listen: true, ${key} }; export default { speech() {} };` }, "bot.ts", { pool }), (error: BundleError) => /was removed: voice calls are realtime now/.test(error.problems[0]!.message), key);
   }
-  // A speech handler needs listen; listen alone is fine (its voice model talks); speak adds nothing but still needs listen.
+  // A speech handler needs listen; listening only needs a speech handler (what it hears goes nowhere else), talking
+  // doesn't (its voice model answers); speak needs listen.
   await assert.rejects(bundleBot({ "bot.ts": "export default { speech() {} };" }, "bot.ts", { pool }), /the speech handler needs `listen: true` in the manifest/);
-  assert.equal((await version("export const manifest = { listen: true }; export default { command() {} };")).manifest.listen, true);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler \(or `speak: true`/);
+  assert.equal((await version("export const manifest = { listen: true, speak: true }; export default { command() {} };")).manifest.speak, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { speak: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.speak: true needs `listen: true`/);
 });
 

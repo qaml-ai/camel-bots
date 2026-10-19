@@ -225,9 +225,11 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
 ### Voice calls (`VOICE`)
 
 On in production (`VOICE=on`; off when unset, as self-hosted nodes are, where ctx.voice says voice calls are
-turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels (`ctx.voice.join`) and talks
-there through camelRun's realtime brain (src/app/voice.ts): every call starts with `brain: "realtime"` (Gemini Live in
-production, `AGENT_VOICE_REALTIME=gemini` on camelRun), its persona the bot's name, description, first agent's
+turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels (`ctx.voice.join`), muted, in a
+session that only transcribes (`brain: "listen"`; camelRun before its listen brain: its default session without
+`speak`). With `speak` too it talks there through camelRun's realtime brain (src/app/voice.ts): its call starts with
+`brain: "realtime"` (`AGENT_VOICE_REALTIME` on camelRun; OpenAI first since Gemini Live failed at setup on
+2026-10-19), its persona the bot's name, description, first agent's
 instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). There is no other voice path
 since 2026-10-19 (no text-to-speech of replies, no `ctx.voice.say`). camelRun holds the call (voice WebSocket, audio,
 DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the

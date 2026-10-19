@@ -29,15 +29,15 @@ test("a voice bot's join command, names and how it answers come from its manifes
   const script = "export default { command: async (e, ctx) => { await ctx.voice.join(); } }";
   // The command with a voice channel option, whatever it's called; never a leave.
   const summon = { ...JOIN, name: "summon" };
-  assert.deepEqual(voiceUse(mochi, { listen: true, wakeWords: ["hey mochi"], commands: [LEAVE, summon] }, script, ["command"]), {
+  assert.deepEqual(voiceUse(mochi, { listen: true, speak: true, wakeWords: ["hey mochi"], commands: [LEAVE, summon] }, script, ["command"]), {
     joinCommand: "/mochi summon", joinsByItself: false, names: ["mochi", "hey mochi"], addressedOnly: true, speaks: true,
   });
   // Else one named like it, else one whose description says so.
   assert.equal(voiceUse(mochi, { listen: true, commands: [LEAVE, { name: "call", description: "Come talk" }] }, script, [])!.joinCommand, "/mochi call");
   assert.equal(voiceUse(mochi, { listen: true, commands: [{ name: "here", description: "Joins your voice channel" }] }, script, [])!.joinCommand, "/mochi here");
-  // A longer name's first word addresses it too; every voice bot talks (its realtime voice model).
+  // A longer name's first word addresses it too; without speak it only listens.
   const nova = voiceUse({ name: "Nova Scribe", sharedApp: false }, { listen: true, commands: [JOIN] }, script, ["command", "speech"])!;
-  assert.deepEqual([nova.joinCommand, nova.names, nova.speaks], ["/join", ["Nova Scribe", "Nova"], true]);
+  assert.deepEqual([nova.joinCommand, nova.names, nova.speaks], ["/join", ["Nova Scribe", "Nova"], false]);
   // Without wake words the model judges who talks to it; with them, in a group it answers only its names.
   assert.equal(voiceUse(mochi, { listen: true, commands: [JOIN] }, "ctx.voice.join(); ctx.db.insert(e.text)", [])!.addressedOnly, false);
   assert.equal(voiceUse(mochi, { listen: true, wakeWords: ["mochi"], commands: [JOIN] }, "ctx.voice.join()", [])!.addressedOnly, true);
@@ -59,4 +59,5 @@ test("the checklist: join a voice channel, unmute, the join command, then its na
   const companion = voiceChecklist({ joinCommand: null, joinsByItself: true, names: ["scribe"], addressedOnly: false, speaks: true });
   assert.match(companion[2]!, /joins your voice channel by itself/);
   assert.equal(companion[3], "Just talk: it answers aloud when you talk to it, and stays quiet while people talk to each other.");
+  assert.equal(voiceChecklist({ joinCommand: "/scribe join", joinsByItself: false, names: ["scribe"], addressedOnly: false, speaks: false })[3], "Just talk: it hears everything said in the call.");
 });

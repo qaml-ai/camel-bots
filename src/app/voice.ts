@@ -2,18 +2,19 @@
  * Bots talking in voice channels (VOICE=on; camelRun's docs/guides/voice-calls.md). camelRun holds the call itself:
  * the voice WebSocket, the audio, Discord's end-to-end encryption, and its realtime brain (brain: "realtime", a
  * speech-to-speech model that hears the call and answers aloud as the bot's persona, asking the bot's agent through
- * ask_agent). Every call is realtime: there is no other voice path (no text-to-speech of the bot's replies, no say).
- * camel-bots does what needs the bot's gateway and its Discord app:
+ * ask_agent) for a bot that talks (`speak`), or a muted session that only transcribes (brain: "listen") for one that
+ * only listens. There is no other voice path (no text-to-speech of the bot's replies, no say). camel-bots does what
+ * needs the bot's gateway and its Discord app:
  *
  * - Join (ctx.voice.join, on whichever node runs the bot): the channel is checked (a voice channel in one of the bot's
  *   servers, its manifest's `listen`, its AI budget), then the request goes to the node holding the Discord connection
  *   for that server (the shared app's shard, `shardOf`, or the bot's own app's; app_nodes.gateway says which), over
  *   /internal/voice. There a `voice_calls` row is claimed (one per app and server: on the shared app one camel bot at
- *   a time), OP 4 is sent (unmuted, not deafened), and Discord's two answers are collected: the bot's own
+ *   a time), OP 4 is sent (unmuted when it talks, never deafened), and Discord's two answers are collected: the bot's own
  *   VOICE_STATE_UPDATE (its voice session_id) and VOICE_SERVER_UPDATE (endpoint and token). They go to camelRun (POST
- *   /v1/voice/sessions) with the owner as subject, the bot's bucket, the other bots in the server to ignore, the
- *   persona (who the bot is, its first agent's instructions, the join's style), that agent (ask_agent, key
- *   voice-<server>) and the names of the people in the channel (PATCHed as people come in). Then
+ *   /v1/voice/sessions) with the owner as subject, the bot's bucket, the other bots in the server to ignore and, for a
+ *   bot that talks, the persona (who the bot is, its first agent's instructions, the join's style), that agent
+ *   (ask_agent, key voice-<server>) and the names of the people in the channel (PATCHed as people come in). Then
  *   camel itself posts camelRun's notice in the voice channel's chat: people must know they are transcribed, so bot
  *   code can't turn it off, and a bot whose notice can't be posted doesn't stay.
  * - While it lasts (on the gateway node): a later VOICE_SERVER_UPDATE, a move or a new voice session is forwarded
@@ -41,7 +42,7 @@ import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { BUILDER_BUCKET, botCredit } from "./credits.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
-import { addressNames, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
+import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
 import { botVoice, DEFAULT_VOICE, speechVoices } from "../shared/voices.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
@@ -83,7 +84,7 @@ export interface VoiceOptions {
    * The bot's released version, for each utterance: whether it has a speech handler (`handlers` undefined: not worked
    * out yet), and its manifest (a call from before realtime voice joins again with its wake words).
    */
-  released?(bot: string): Promise<{ handlers?: string[]; manifest: { listen?: boolean; wakeWords?: string[] } } | null>;
+  released?(bot: string): Promise<{ handlers?: string[]; manifest: { listen?: boolean; speak?: boolean; wakeWords?: string[] } } | null>;
   /**
    * The bot's agent a call's realtime brain asks (camelRun's ask_agent; its first agent, keyed by the server), and its
    * persona (that agent's instructions). No agent: the model only talks.
@@ -157,11 +158,12 @@ const VOICE_NEEDS: ReadonlyArray<readonly [bigint, string]> = [
 ];
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 const leaveOp = (guild: Snowflake) => ({ guild_id: guild, channel_id: null, self_mute: true, self_deaf: false });
-/** OP 4 into a channel: unmuted (it talks), never deafened (it listens). A call from before realtime voice may be muted. */
-const joinOp = (guild: Snowflake, channel: Snowflake, speak = true) => ({ guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
-/** What camel tells a channel as a bot joins: that it listens, transcribes and talks. */
-const noticeText = (name: string) =>
-  `**${plainName(name)}** is listening, transcribing speech and may speak in this channel. Audio is not stored.`;
+/** OP 4 into a channel: muted unless the bot talks (`speak` in its manifest), never deafened (it listens). */
+const joinOp = (guild: Snowflake, channel: Snowflake, speak: boolean) => ({ guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
+/** What camel tells a channel as a bot joins: always that it transcribes, and that it may talk when it does. */
+const noticeText = (name: string, speak: boolean) => speak
+  ? `**${plainName(name)}** is listening, transcribing speech and may speak in this channel. Audio is not stored.`
+  : `**${plainName(name)}** is listening and transcribing speech in this channel. Audio is not stored; only the text goes to the bot.`;
 /** A bot's name as plain text in the notice: no mentions, no markdown. */
 const plainName = (name: string) => name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 80) || "This bot";
 
@@ -202,8 +204,11 @@ export class VoiceCalls {
 
   // The bot's side: ctx.voice, on the node running its event.
 
-  /** ctx.voice.join: talk with the people in `channel`, a voice channel in one of the bot's servers, through a realtime brain. */
-  async join(bot: string, channel: Snowflake, { options = {}, wakeWords = [] }: { options?: VoiceJoinOptions; wakeWords?: string[] } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
+  /**
+   * ctx.voice.join: be in `channel`, a voice channel in one of the bot's servers: talking with the people there through
+   * a realtime brain with `speak`, else muted, transcribing.
+   */
+  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [] }: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
     const { directory } = this.#options;
     const profile = await directory.bot(bot);
@@ -216,21 +221,20 @@ export class VoiceCalls {
     if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
     const app = profile.app ?? this.#options.sharedAppId;
     // What Discord would refuse without saying why (the join would wait 10 s, then fail): said now, with the grant link.
-    const lacking = await this.#lacking(rest, raw.guild_id, raw);
+    const lacking = await this.#lacking(rest, raw.guild_id, raw, speak);
     if (lacking.length) {
       const shared = app === this.#options.sharedAppId;
       const permissions = shared ? await sharedAppPermissions(this.#options.db, raw.guild_id, [bot]) : botPermissions(await this.#manifest(bot));
       const where = raw.name ? `voice channel ${raw.name}` : "that voice channel";
       throw new HostError(`${shared ? "camel's app" : "The bot's Discord app"} lacks ${listed(lacking)} in ${where}, so it can't join. ` +
-        `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | Permissions.SPEAK)}`);
+        `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | (speak ? Permissions.SPEAK : 0n))}`);
     }
     const credit = await botCredit(this.#options.db, bot);
-    const realtime = await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords);
+    const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
     return await this.#toGateway(app, raw.guild_id, {
-      // `speak` for a gateway node still on the release before realtime voice was the only voice.
-      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, speak: true,
+      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
       // Its names and the words it expects help the transcription hear them.
-      options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), realtime,
+      options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), ...(realtime ? { realtime } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
   }
 
@@ -268,16 +272,16 @@ export class VoiceCalls {
   }
 
   /**
-   * What the bot's app lacks in a voice channel of `guild` to join it (View Channel, Connect, Speak, and Send Messages
-   * for the notice), from the server's roles, its member and the channel's overwrites. None when
+   * What the bot's app lacks in a voice channel of `guild` to join it (View Channel, Connect, Send Messages for the
+   * notice, and Speak when it talks), from the server's roles, its member and the channel's overwrites. None when
    * Discord can't say (the check is a courtesy: the join itself still decides).
    */
-  async #lacking(rest: Rest, guild: Snowflake, channel: VoiceChannel): Promise<string[]> {
+  async #lacking(rest: Rest, guild: Snowflake, channel: VoiceChannel, speak: boolean): Promise<string[]> {
     try {
       const me = await rest.get<{ id: Snowflake }>("/users/@me");
       const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: Snowflake[] }>(`/guilds/${guild}/members/${me.id}`)]);
       const allowed = channelPermissions(guild, roles, { id: me.id, roles: member.roles }, channel.permission_overwrites ?? []);
-      return VOICE_NEEDS.filter(([bit]) => !(allowed & bit)).map(([, name]) => name);
+      return VOICE_NEEDS.filter(([bit]) => speak || bit !== Permissions.SPEAK).filter(([bit]) => !(allowed & bit)).map(([, name]) => name);
     } catch {
       return [];
     }
@@ -326,34 +330,37 @@ export class VoiceCalls {
     const { rows: before } = await db.query<{ session: string }>("update preview_voice_sessions set ended_at = now() where bot = $1 and owner = $2 and ended_at is null returning session", [input.bot, input.owner]);
     for (const { session } of before) await this.#camelRun.endVoiceSession(session).catch(() => {});
     const { options } = input;
+    const speaks = input.manifest.speak === true;
     const { rows: [row] } = await db.query<{ description: string | null }>("select description from discord_bots where bot = $1", [input.bot]);
-    const agent = await this.#options.previewAgent?.(input.bot, input.manifest, input.preview).catch(error => {
+    const agent = !speaks ? null : await this.#options.previewAgent?.(input.bot, input.manifest, input.preview).catch(error => {
       console.error(JSON.stringify({ type: "voice_test_agent_failed", bot: input.bot, error: (error as Error).message.slice(0, 200) }));
       return null;
     }) ?? null;
     const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, wakeWords: input.wakeWords });
+    const common = {
+      subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
+      ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
+      prompt: transcriptionPrompt(input.name, input.wakeWords, options.vocabulary),
+    };
     let created;
     try {
-      created = await this.#camelRun.createBrowserVoiceSession({
-        subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot },
-        deliver: { webhooks: false, ...(realtime.agent ? { agent: realtime.agent } : {}) }, emptySeconds: 300, maxMinutes: 30,
+      created = speaks ? await this.#camelRun.createBrowserVoiceSession({
+        ...common, deliver: { webhooks: false, ...(realtime.agent ? { agent: realtime.agent } : {}) },
         // As live: its code's voice, else its owner's pick.
         ...sessionVoice(options.voice ?? await savedVoice(db, input.bot)), ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
-        ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
-        prompt: transcriptionPrompt(input.name, input.wakeWords, options.vocabulary),
         brain: "realtime", realtime: { instructions: realtime.instructions }, ...(realtime.names ? { addressing: { names: realtime.names } } : {}),
-      });
+      }) : await listening(body => this.#camelRun.createBrowserVoiceSession(body), { ...common, deliver: { webhooks: false as const } });
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_test_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
       throw new HostError(status === 400 || status === 404 ? "Live voice tests aren't available yet: type what someone says"
         : status === 402 ? "Your camel-builder budget for today is used up: tests come back tomorrow (midnight UTC)" : "The live call couldn't start; try again");
     }
-    await db.query("insert into preview_voice_sessions (session, bot, owner, options, speaks) values ($1, $2, $3, $4, true)", [created.id, input.bot, input.owner, JSON.stringify(options)]);
+    await db.query("insert into preview_voice_sessions (session, bot, owner, options, speaks) values ($1, $2, $3, $4, $5)", [created.id, input.bot, input.owner, JSON.stringify(options), speaks]);
     await db.query("delete from preview_voice_sessions where ended_at < now() - interval '1 day'");
     const url = `${created.browser.url}${created.browser.url.includes("?") ? "&" : "?"}token=${encodeURIComponent(created.browser.token)}`;
     log("voice_test_started", { bot: input.bot, session: created.id, agent: Boolean(realtime.agent) });
-    return { session: created.id, url, expiresAt: created.browser.expiresAt, speaks: true };
+    return { session: created.id, url, expiresAt: created.browser.expiresAt, speaks };
   }
 
   /** A live test's session, if it is the owner's for this bot and not ended. */
@@ -519,7 +526,7 @@ export class VoiceCalls {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
       context: { bot }, metadata: { botId: bot, app, guild }, ignoreUserIds: ignore,
-      notice: noticeText(request.name), ...(speak ? { speak: true } : {}),
+      notice: noticeText(request.name, speak),
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
       // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in.
       ...(speak ? sessionVoice(options.voice ?? await savedVoice(db, bot)) : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
@@ -532,7 +539,9 @@ export class VoiceCalls {
     };
     let session;
     try {
-      session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS));
+      // A bot that only listens: a muted session that transcribes (brain "listen").
+      session = speak && request.realtime ? await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS))
+        : await listening(input => this.#camelRun.createVoiceSession(input, AbortSignal.timeout(SESSION_TIMEOUT_MS)), body);
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
@@ -742,9 +751,9 @@ export class VoiceCalls {
     const text = typeof data.text === "string" ? data.text : "";
     if (!call || String(data.metadata?.botId) !== call.bot || !text.trim() || !isSnowflake(data.speakerId)) return;
     const released = await this.#options.released?.(call.bot) ?? null;
-    // A call from before realtime voice was the only voice (the bot answering through text to speech, now gone): it
-    // joins again, realtime, so its people hear it answer. Its utterances until then are still transcripts.
-    if (!call.realtime && released?.manifest.listen === true) this.#rejoinRealtime(call, released.manifest.wakeWords ?? []);
+    // A talking bot's call from before realtime voice (it answered through text to speech, now gone): it joins again,
+    // realtime, so its people hear it answer. Its utterances until then are still transcripts.
+    if (call.speak && !call.realtime && released?.manifest.listen === true && released.manifest.speak === true) this.#rejoinRealtime(call, released.manifest.wakeWords ?? []);
     const handlers = released?.handlers;
     const { user, roles } = await this.#speaker(call.bot, call.guild, data.speakerId);
     const only = call.options?.only;
@@ -754,7 +763,10 @@ export class VoiceCalls {
       const event: SpeechEvent = {
         kind: "speech", bot: call.bot, guild: call.guild, channel: call.channel, user,
         at: Number(data.endedAt) || Date.now(), text, seconds: Number(data.seconds) || 0, language: typeof data.language === "string" ? data.language : null,
-        addressed: data.addressed === true, ...(Number(data.startedAt) ? { startedAt: Number(data.startedAt) } : {}),
+        // A realtime brain judged it; a listening session doesn't: its name or a wake word, then.
+        addressed: typeof data.addressed === "boolean" ? data.addressed
+          : names(text, addressNames((await this.#options.directory.bot(call.bot))?.name ?? "", released?.manifest.wakeWords ?? [])),
+        ...(Number(data.startedAt) ? { startedAt: Number(data.startedAt) } : {}),
       };
       if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
     } else if (!(await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, 0) on conflict do nothing", [id, call.bot])).rowCount) return;
@@ -772,7 +784,7 @@ export class VoiceCalls {
     this.#track((async () => {
       try {
         await this.leave(call.bot, call.guild);
-        await this.join(call.bot, call.channel, { options: call.options ?? {}, wakeWords });
+        await this.join(call.bot, call.channel, { speak: true, options: call.options ?? {}, wakeWords });
         await this.#botLog(call.bot, "info", `camel: joined voice channel ${call.channel} again to talk: voice calls are realtime now`);
         log("voice_rejoined", { bot: call.bot, guild: call.guild, channel: call.channel, from: session });
       } catch (error) {
@@ -874,14 +886,17 @@ export class VoiceCalls {
   }
 
   /**
-   * A new version of `bot` is live: its calls follow its manifest. One that no longer listens leaves. A call from before
-   * realtime voice was the only voice (muted, or without a realtime brain) joins again, now realtime, with camel's notice
-   * saying so again. Otherwise the call goes on as it started: its persona changes from its next call.
+   * A new version of `bot` is live: its calls follow its manifest. One that no longer listens leaves; one whose `speak`
+   * changed joins again, talking (realtime) or muted, in a new camelRun session, with camel's notice saying so again; a
+   * talking call from before realtime voice joins again realtime. Otherwise the call goes on as it started: its persona
+   * changes from its next call.
    */
-  async released(bot: string, manifest: { listen?: boolean; wakeWords?: string[] }): Promise<void> {
+  async released(bot: string, manifest: { listen?: boolean; speak?: boolean; wakeWords?: string[] }): Promise<void> {
     const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and state = 'live'", [bot]);
     for (const call of rows) {
-      if (manifest.listen === true && call.speak && call.realtime) continue;
+      const speak = manifest.speak === true;
+      // As it is: listening still, and talking (realtime) or muted as its manifest says.
+      if (manifest.listen === true && call.speak === speak && (!speak || call.realtime)) continue;
       try {
         await this.leave(bot, call.guild);
         if (manifest.listen !== true) {
@@ -889,9 +904,9 @@ export class VoiceCalls {
           continue;
         }
         // As it was joined: its options (voice, style, pause…) and its new version's wake words.
-        await this.join(bot, call.channel, { options: call.options ?? {}, wakeWords: manifest.wakeWords ?? [] });
-        await this.#botLog(bot, "info", `camel: joined voice channel ${call.channel} again to talk: voice calls are realtime now`);
-        log("voice_rejoined", { bot, guild: call.guild, channel: call.channel });
+        await this.join(bot, call.channel, { speak, options: call.options ?? {}, wakeWords: manifest.wakeWords ?? [] });
+        await this.#botLog(bot, "info", `camel: joined voice channel ${call.channel} again ${speak ? "to talk" : "muted"}: its new version ${speak ? "speaks" : "doesn't speak"}`);
+        log("voice_rejoined", { bot, guild: call.guild, channel: call.channel, speak });
       } catch (error) {
         await this.#botLog(bot, "warn", `camel: couldn't join voice channel ${call.channel} again for its new version: ${(error as Error).message}`);
       }
@@ -957,6 +972,19 @@ export function verifyWebhook(body: string, headers: Headers, secret: string, no
     const given = Buffer.from(signature, "base64");
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
+}
+
+/**
+ * Start a session that only transcribes (a bot without `speak`): brain "listen", muted, no model. camelRun before its
+ * listen brain refuses the name (400): asked again without it, its default session with no `speak` only transcribes.
+ */
+async function listening<T, B extends object>(create: (body: B & { brain?: "listen" }) => Promise<T>, body: B): Promise<T> {
+  try {
+    return await create({ ...body, brain: "listen" });
+  } catch (error) {
+    if ((error as CamelRunError).status !== 400 || (error as CamelRunError).code === "TRANSCRIPTION_UNAVAILABLE") throw error;
+    return create(body);
+  }
 }
 
 /**

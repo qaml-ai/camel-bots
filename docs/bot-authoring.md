@@ -80,8 +80,9 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - Previews make and change nothing in Discord (the test channel says what they would do), but keep the roles and
   channels the bot made and the roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
-- Voice is realtime: with `listen: true` and `ctx.voice.join`, a voice model hears the call and talks aloud as the
-  bot's persona (its name and description, its first agent's instructions, the join's `style`), asking that agent (key
-  `voice-<server>`) for anything beyond talk. Code never writes what it says: no `ctx.voice.say`, no `converse`, and
-  `ctx.reply` is never spoken; `speak`, `voiceReplies`, `speechEvents` and `followUpSeconds` are gone. A `speech`
-  handler (optional) gets transcripts. Before building or changing a voice bot, `read_guide` voice.
+- Voice: `listen: true` + `ctx.voice.join` joins a call, muted, its `speech` handler getting transcripts. With
+  `speak: true` the call is realtime: a voice model hears it and talks aloud as the bot's persona (its name and
+  description, its first agent's instructions, the join's `style`), asking that agent (key `voice-<server>`) for
+  anything beyond talk. Code never writes what it says: no `ctx.voice.say`, no `converse`, `ctx.reply` is never
+  spoken; `voiceReplies`, `speechEvents` and `followUpSeconds` are gone.
+  Before building or changing a voice bot, `read_guide` voice.

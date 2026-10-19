@@ -13,6 +13,7 @@
 /** The parts of a manifest read here (src/types.ts BotManifest). */
 export interface StepsManifest {
   listen?: boolean;
+  speak?: boolean;
   wakeWords?: string[];
   commands?: Array<{ name: string; description?: string; group?: string; options?: Array<{ type?: string; channelTypes?: string[] }> }>;
 }
@@ -27,7 +28,7 @@ export interface VoiceUse {
   names: string[];
   /** In a group it answers only what is addressed to it (says its name first): its manifest has `wakeWords`. */
   addressedOnly: boolean;
-  /** It talks back aloud: always, since every call is realtime (a voice model answers). */
+  /** It talks back aloud (`speak`: its realtime voice model); without, it only listens. */
   speaks: boolean;
 }
 
@@ -77,7 +78,7 @@ export function voiceUse(bot: { name: string; sharedApp: boolean }, manifest: St
     joinsByItself: !join && !!handlers?.includes("voice") && script.includes("voice.join"),
     names,
     addressedOnly: !!manifest.wakeWords?.length,
-    speaks: true,
+    speaks: manifest.speak === true,
   };
 }
 
@@ -95,7 +96,7 @@ export function voiceChecklist(use: VoiceUse): string[] {
       ? `Type ${use.joinCommand} (in any channel, or the voice channel's chat): it joins the voice channel you're in. Nothing joins until you do.`
       : use.joinsByItself ? "It joins your voice channel by itself once you're in one." : "Use its commands (type / in Discord) to bring it into the call.",
     use.addressedOnly
-      ? `Start with its name: "${called}, …"${others.length ? ` (or ${others.map(other => `"${spoken(other)}"`).join(", ")})` : ""}. With others in the call it answers what's said to it, aloud.`
-      : `Just talk: it answers aloud when you talk to it, and stays quiet while people talk to each other.`,
+      ? `Start with its name: "${called}, …"${others.length ? ` (or ${others.map(other => `"${spoken(other)}"`).join(", ")})` : ""}. ${use.speaks ? "With others in the call it answers what's said to it, aloud." : "It hears what's said to it."}`
+      : use.speaks ? `Just talk: it answers aloud when you talk to it, and stays quiet while people talk to each other.` : "Just talk: it hears everything said in the call.",
   ];
 }
