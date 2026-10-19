@@ -60,14 +60,15 @@ test("journey health distinguishes waiting, acknowledged, withdrawn and local co
   assert.equal(off.rows.length, 2, "turning collection off does not erase history");
 });
 
-test("journey funnel counts signup cohorts, excludes denied/internal/team accounts, and keeps unavailable distinct", async () => {
+test("journey funnel includes legacy consent choices, excludes internal/team accounts, and keeps unavailable distinct", async () => {
   const before = await snapshot();
   const funnel = tool("journey_funnel");
   const recent = await funnel.run({ days: 30 }) as any;
   assert.equal(recent.truncated, false);
   assert.equal(recent.rows.length, 1);
   const row = recent.rows[0];
-  assert.deepEqual([row.source, row.medium, row.capture_quality, row.accounts, row.acquired_accounts, row.existing_accounts, row.bot_created, row.bot_added_to_server], ["google", "organic", "complete", 1, 1, 0, 1, 1]);
+  // Migration 102 includes legacy denied accounts; internal and ops-team accounts still do not count.
+  assert.deepEqual([row.source, row.medium, row.capture_quality, row.accounts, row.acquired_accounts, row.existing_accounts, row.bot_created, row.bot_added_to_server], ["google", "organic", "complete", 2, 2, 0, 2, 1]);
   const all = await funnel.run({ days: 365 }) as any;
   const old = all.rows.find((entry: any) => entry.capture_quality === "unavailable");
   assert.deepEqual([old.source, old.accounts, old.acquired_accounts, old.existing_accounts, old.bot_created], ["unknown", 1, 0, 1, 1]);

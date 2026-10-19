@@ -109,6 +109,9 @@ function signed(event: object, secret = SECRET) {
 async function world(options: { voice: boolean }) {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
+  // Voice assertions need a stable connection, not the fake's 50 ms heartbeat stress test.
+  // Missed-ack recovery is covered in app-gateway-recovery.test.ts.
+  gateway.heartbeatInterval = 30_000;
   const camelRun = await fakeCamelRun();
   // The voice channel the person (USER) is in, as Discord's voice states say (GET /guilds/{guild}/voice-states/{user}).
   const person = { channel: null as string | null };
@@ -153,7 +156,10 @@ async function world(options: { voice: boolean }) {
   const b = await start("node-b", false);
   // The newest connection with a session: after a fresh IDENTIFY, the old session is gone with its connection.
   const shard = () => gateway.connections.findLast(c => gateway.sessionOf(c) !== undefined && c.closeCode === undefined);
-  await gateway.until(() => gateway.connections.some(c => gateway.sessionOf(c) !== undefined && c.received.some(p => p.op === 1 && p.d !== null)), 15_000);
+  await gateway.until(() => shard() !== undefined, 15_000);
+  // Request a heartbeat after READY instead of waiting for the random first scheduled beat.
+  shard()!.send({ op: 1 });
+  await gateway.until(() => shard()?.received.some(p => p.op === 1 && p.d !== null) === true, 15_000);
 
   const release = async (bot: string, source = SOURCE) => {
     const { script, manifest } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: v8 });

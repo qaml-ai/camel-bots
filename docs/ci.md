@@ -94,6 +94,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/app-voice.test.ts, joining and leaving voice (2026-10-19): the fake gateway's 50 ms heartbeat could miss an
+  ack under CI load and reconnect during the command. Joining then reported reconnecting, or leaving recorded the
+  ended call without sending a gateway leave. The voice fixture now uses a 30 s heartbeat and requests one after
+  READY to establish readiness without waiting for the random first beat. Dedicated missed-ack recovery tests keep
+  the fast heartbeat; production gateway handling is unchanged.
+
 - tests/app-deploy-safety.test.ts, "killed mid-handler": the reply and bot-event record can arrive before the inbox
   completion update. The test now waits for the inbox row to be done before checking its attempts and done_at.
   Delaying the completion update by 300 ms reproduced the failure; the fixed test passed 10 runs with that delay.
