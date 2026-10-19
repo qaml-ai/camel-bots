@@ -50,9 +50,10 @@ test("the voice APIs realtime voice removed are found in code, each saying what 
   assert.match(converse!, /^ctx\.voice\.converse was removed: .*persona/);
 });
 
-test("auto-join: on with speak unless the manifest says, only with listen, limited to the channels it names", () => {
-  assert.equal(joinsByItself({ listen: true, speak: true }, "1"), true);
+test("auto-join: only when the manifest says (true or the channels it names), only with listen", () => {
+  assert.equal(joinsByItself({ listen: true, speak: true }, "1"), false, "bots made before auto-join keep joining by code");
   assert.equal(joinsByItself({ listen: true }, "1"), false);
+  assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: true }, "1"), true);
   assert.equal(joinsByItself({ listen: true, autoJoin: true }, "1"), true);
   assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: false }, "1"), false);
   assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: ["2"] }, "1"), false);

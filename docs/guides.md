@@ -107,9 +107,9 @@ plays no music or sound files.
   instructions as who it is and how it talks ("You are Mochi, a cheerful cat who loves fish. Short, playful answers.").
   For anything beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per
   server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
-- **It joins by itself**: a bot that talks joins the voice channel a person enters, and leaves once nobody else is
-  there. `autoJoin`: `false` (only when its code joins), `true`, or voice channel ids; left out, on with `speak`. It
-  never moves from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
+- **It joins by itself** with `autoJoin: true` (give it to every bot that talks) or voice channel ids: it joins the
+  voice channel a person enters, and leaves once nobody else is there. Left out, only its code joins. It never moves
+  from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
   is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
   which calls it is in (one per server, any number of servers). Joining another channel in the same server moves it.
@@ -139,8 +139,8 @@ plays no music or sound files.
 
 - Ask once, in one `ask_user` when the request doesn't say: who it is (its persona: the agent's instructions), the name
   it answers to (its name, `wakeWords`), whether it talks (`speak`) or just listens, and whether it should join any
-  voice channel by itself (the default for one that talks) or only some (`autoJoin: [ids]`) or only on `/join`.
-- A talking bot joins by itself: tell them to just join a voice channel. `/join` and `/leave` are optional extras
+  voice channel by itself (`autoJoin: true`, the default you write for one that talks) or only some (`autoJoin: [ids]`) or only on `/join`.
+- With `autoJoin` it joins by itself: tell them to just join a voice channel. `/join` and `/leave` are optional extras
   (give them by default; a bot that only listens needs `/join`, or `autoJoin: true`): `/join`'s `channel` option is
   optional, `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts
   in the voice chat that it is listening (always), and leaves by itself, saying why there.
@@ -152,7 +152,7 @@ A voice character (the shape for "a bot I can talk to in voice"):
 
 ```ts
 export const manifest = {
-  listen: true, speak: true, wakeWords: ["mochi"],
+  listen: true, speak: true, autoJoin: true, wakeWords: ["mochi"],
   agents: { mochi: { instructions: "You are Mochi, a cheerful cat who loves fish. You talk in Discord voice calls: short, playful spoken answers." } },
   commands: [
     { name: "join", description: "Join your voice channel, or the one you pick", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] },

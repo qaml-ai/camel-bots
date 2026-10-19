@@ -122,11 +122,12 @@ export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
 
 /**
  * Whether a bot with this manifest joins `channel` by itself when a person enters it: `autoJoin` true or naming the
- * channel; left out, when it talks (`speak`). Never without `listen`.
+ * channel. Left out, it doesn't: bots made before auto-join keep joining only when their code does (camel-builder
+ * writes `autoJoin: true` for a bot that talks). Never without `listen`.
  */
 export function joinsByItself(manifest: { listen?: boolean; speak?: boolean; autoJoin?: boolean | string[] }, channel: Snowflake): boolean {
   if (manifest.listen !== true) return false;
-  const auto = manifest.autoJoin ?? manifest.speak === true;
+  const auto = manifest.autoJoin ?? false;
   return Array.isArray(auto) ? auto.includes(channel) : auto;
 }
 
@@ -666,7 +667,7 @@ export class VoiceCalls {
   /**
    * Auto-join: a person came into `channel` on this node's connection for `app`. With no call of the app in that server
    * (on the shared app one bot at a time; never moving a bot that is in another channel there), the first of the app's
-   * bots there whose released manifest joins by itself (`autoJoin`, by default with `speak`) into that channel, and
+   * bots there whose released manifest joins by itself (`autoJoin`) into that channel, and
    * isn't held (it was told to leave, disconnected, or its join failed lately), joins it. Once at a time per server.
    */
   async #autoJoin(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {

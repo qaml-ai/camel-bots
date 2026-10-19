@@ -460,13 +460,15 @@ test("auto-join: a bot that talks joins the voice channel a person enters, stays
   const w = await world({ voice: true });
   const { gateway, camelRun } = w;
   await w.release("listener");
-  await w.release("mochi", TALKER.replace("autoJoin: false,", ""));
+  // One made before auto-join (no autoJoin, though it talks) doesn't: "mochi" asks for it.
+  await w.release("oldtalker", TALKER.replace("autoJoin: false,", ""));
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
   const BO = { id: "300000000000000002", username: "bo", global_name: "Bo" };
   const enter = (user: typeof USER, channel: string | null) =>
     gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: user.id, session_id: `s-${user.id}`, member: { user } });
   const sessions = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
 
-  // Ana comes into Voice: mochi (it talks) joins her by itself, unmuted and realtime; listener (it only listens) doesn't.
+  // Ana comes into Voice: mochi joins her by itself, unmuted and realtime; listener (it only listens) and oldtalker don't.
   const ops = w.voiceOps().length;
   enter(USER, VOICE);
   await until(() => w.voiceOps().length > ops, 20_000);
