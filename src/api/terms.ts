@@ -21,9 +21,10 @@ export async function termsAgreed(db: Pick<pg.ClientBase, "query">, user: string
 /**
  * Record that `user` agreed to the Terms and Privacy Policy as they are now, and where (`via`). Again changes nothing: the
  * first agreement stays. A new one is an ops event (terms_agreed), written after, never waited for. Whether it was new.
+ * `within`: a transaction's client to write it in (the event still goes through `db`).
  */
-export async function agreeToTerms(db: Db, user: string, via: TermsVia): Promise<boolean> {
-  const { rowCount } = await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, $3) on conflict do nothing", [user, TERMS_VERSION, via]);
+export async function agreeToTerms(db: Db, user: string, via: TermsVia, within: Pick<pg.ClientBase, "query"> = db): Promise<boolean> {
+  const { rowCount } = await within.query("insert into terms_agreements (user_id, version, via) values ($1, $2, $3) on conflict do nothing", [user, TERMS_VERSION, via]);
   if (rowCount) void opsEvent(db, "terms_agreed", user, { version: TERMS_VERSION, via });
   return !!rowCount;
 }
