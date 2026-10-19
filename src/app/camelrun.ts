@@ -4,7 +4,7 @@
  * node's API key; nothing here logs a token or a prompt.
  */
 
-import type { EndUser } from "@camelai/run";
+import type { EndUser, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
 
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
@@ -392,45 +392,20 @@ export interface SpeechRequest {
 }
 
 /** A browser call's session settings (camelRun's docs/guides/voice-calls.md, "From a browser"). */
-export interface BrowserVoiceSessionInput {
-  subject?: string; bucket?: string; context?: Record<string, unknown>; metadata?: Record<string, unknown>;
-  deliver: { webhooks: false; agent?: string }; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
-  emptySeconds?: number; maxMinutes?: number;
-  /** Its brain, as a Discord call's (VoiceSessionInput): realtime for a bot that talks, listen (only transcribing) else. */
-  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs"; publicOwnerId?: string }; addressing?: { names: string[] };
-}
+export type BrowserVoiceSessionInput = Omit<VoiceSessionInput, "discord" | "provider"> & {
+  deliver: { webhooks: false; agent?: string };
+};
 export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
 
 /** POST /v1/voice/sessions's body, as camel-bots sends it. */
-export interface VoiceSessionInput {
-  discord: { guildId: string; channelId: string; userId: string; sessionId: string; endpoint: string | null; token: string };
-  subject?: string;
-  bucket?: string;
-  context?: Record<string, unknown>;
-  metadata?: Record<string, unknown>;
-  ignoreUserIds?: string[];
-  notice?: string;
-  /** The session talks (its realtime brain); `voice` its OpenAI voice, which the brain takes as its model's nearest. */
-  speak?: boolean;
-  voice?: string;
-  /** With speak: a person starting to talk stops the bot (camelRun's default: true). */
-  bargeIn?: boolean;
-  /** Silence that ends an utterance (200-5,000 ms; 800 by default), the language spoken, and words to expect. */
-  silenceMs?: number;
-  language?: string;
-  prompt?: string;
-  /**
-   * brain "listen": muted, each utterance only transcribed (a bot without `speak`). Realtime voice (brain: "realtime"):
-   * a speech-to-speech model answers aloud, with the bot's persona
-   * (`realtime.instructions`), asking `deliver.agent` (ask_agent) for anything beyond talk; `speakers` names who speaks.
-   */
+// SDK 0.22.1 still describes cascade voice: main's API also has listen, Grok and publicOwnerId.
+export type VoiceSessionInput = Omit<SdkVoiceSessionInput, "brain" | "realtime"> & {
   brain?: "realtime" | "listen";
-  realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs"; publicOwnerId?: string };
-  deliver?: { agent?: string; webhooks?: boolean };
-  speakers?: Record<string, string>;
-  /** The names that address the bot in a group (its wake words): other turns it only hears. */
-  addressing?: { names: string[] };
-}
+  realtime?: Omit<Partial<SdkVoiceRealtime>, "provider"> & {
+    provider?: "openai" | "gemini" | "grok" | "elevenlabs";
+    publicOwnerId?: string;
+  };
+};
 
 /** Its answer, the fields read here. */
 export interface VoiceSessionCreated {

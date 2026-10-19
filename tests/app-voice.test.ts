@@ -747,11 +747,12 @@ test("camelRun's webhook signatures: Standard Webhooks, within 5 minutes, either
 test("released voice characters reach Discord realtime sessions for every provider", { skip, timeout: 120_000 }, async () => {
   const w = await world({ voice: true });
   for (const [provider, id] of [["openai", "marin"], ["gemini", "Kore"], ["grok", "ara"], ["elevenlabs", "21m00Tcm4TlvDq8ikWAM"]]) {
-    await w.release("character", TALKER.replace("autoJoin: false,", `autoJoin: false, voiceCharacter: ${JSON.stringify({ provider, id })},`));
+    await w.release("character", TALKER.replace("autoJoin: false,", `autoJoin: false, voiceCharacter: ${JSON.stringify({ provider, id, ...(provider === "elevenlabs" ? { publicOwnerId: "library-owner" } : {}) })},`));
     assert.equal(await w.join("character"), "listening");
     const body = w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body;
     assert.equal(body.realtime.provider, provider);
     assert.equal(body.realtime.voice, id);
+    assert.equal(body.realtime.publicOwnerId, provider === "elevenlabs" ? "library-owner" : undefined);
     assert.equal(body.voice, undefined, "native IDs belong only in realtime.voice: top-level voice only accepts lowercase legacy names");
     assert.equal(await w.command("character", "leave"), "left");
   }

@@ -112,8 +112,9 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   // Its configuration is its own, the draft's: no definition (a tenant's are few, #311).
   assert.equal(agent.body.definition, undefined);
   assert.equal([...camelRun.definitions.keys()].filter(key => key.includes("-preview-")).length, 0);
-  // Its own configuration asks camelRun for OpenRouter hosts that do not collect its data (DATA_POLICY), set after the upsert.
+  // Its own configuration asks camelRun for OpenRouter hosts that do not collect its data (DATA_POLICY), sent in the upsert.
   assert.equal(agent.dataCollection, "deny");
+  assert.equal(agent.body.dataCollection, "deny");
   assert.deepEqual(agent.body.mcpServers[0].allowTools, ["lookup"]);
   assert.match(agent.body.systemPrompt, /Help with orders/);
   const prompt = agent.prompts[0];

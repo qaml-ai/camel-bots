@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { CamelRunAi } from "../src/app/ai.ts";
-import { EndUserCredits, bucketOfAgent, refusedAtStart } from "../src/app/credits.ts";
+import { EndUserCredits, bucketOfAgent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -355,4 +355,20 @@ test("camelRun down as a node starts: the node's setup doesn't block, keeps tryi
   await stopped.done;
   fake.heal();
   await db.query("delete from ops_events where kind like 'end_user_credits%'");
+});
+
+test("SDK credit helpers recognize refusals and run failures with every credit reason", async () => {
+  const { CREDIT_REASONS, endUserCredit } = await import("@camelai/run");
+  for (const reason of CREDIT_REASONS) {
+    const refusal = { status: 402, code: "END_USER_CREDIT", reason, bucket: "bot:dice", endUser: "ana" };
+    assert.equal(creditRefused(refusal), true);
+    const failure = { code: "end_user_credit", reason, bucket: "bot:dice", endUser: "ana" };
+    assert.equal(creditStopped(failure), true);
+    assert.equal(creditStopped({ error: failure }), true);
+    assert.equal(endUserCredit(failure)?.reason, reason);
+  }
+  for (const other of [null, undefined, { status: 402, code: "SPEND_LIMIT" }, { code: "provider_error" }]) {
+    assert.equal(creditRefused(other), false);
+    assert.equal(creditStopped(other), false);
+  }
 });

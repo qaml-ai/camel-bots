@@ -23,18 +23,18 @@
     "@aws-sdk/client-kms": "^3.1147.0",
     "@aws-sdk/client-s3": "^3.1147.0",
     "@aws-sdk/client-sesv2": "^3.1148.0",
-    "@camelai/run": "^0.21.0",
+    "@camelai/run": "^0.22.1",
     "esbuild": "^0.28.2",
     "pg": "^8.23.1",
     "typescript": "^5.8.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.10",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "fast-check": "^4.10.2",
-    "ws": "^8.22.0",
-    "@electric-sql/pglite": "0.5.10"
+    "ws": "^8.22.0"
   }
 }

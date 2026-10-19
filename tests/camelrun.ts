@@ -459,6 +459,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         known.body = body;
         // An upsert's bucket is the agent's from now on, as a PATCH's (camelRun reconfigures it when it differs).
         if (body.bucket !== undefined) known.bucket = body.bucket;
+        if (body.dataCollection !== undefined) known.dataCollection = body.dataCollection;
         return [201, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null }];
       }
       const generation = generations.get(key) ?? 0;
@@ -468,7 +469,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
-      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}), ...(body.bucket ? { bucket: body.bucket } : {}) };
+      const agent: FakeAgent = { id, key, body, mounts, dataCollection: body.dataCollection, prompts: [], inputs: [], requests: new Map(), events: [], ...(body.spendLimit ? { spendLimit: { usd: body.spendLimit.usd, spent: 0 } } : {}), ...(body.bucket ? { bucket: body.bucket } : {}) };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }

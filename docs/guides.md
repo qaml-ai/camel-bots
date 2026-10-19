@@ -149,7 +149,8 @@ plays no music or sound files.
 - Never write a voice ID from memory. Always call `search_voices` (query, provider defaulting to elevenlabs,
   optional category) and use an ID it returned. Show 2–3 options with preview links, or pick the best match if asked
   to choose. Save its `name`, `previewUrl` and `publicOwnerId` when present, alongside provider and id.
-  camelRun holds the provider key; never request it. Check/save refuse unknown voices; lookup outages warn instead.
+  camelRun holds the provider key; never request it. Fixed catalogs reject unknown IDs. ElevenLabs search cannot prove
+  account access: check/save warn. Try a live voice test before publishing.
 
 ## Voice bots: characters, hosts, companions
 
