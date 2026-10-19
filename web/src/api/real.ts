@@ -1,3 +1,4 @@
+import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
 import { ALL_CHANNELS } from "@/lib/binding";
@@ -56,7 +57,7 @@ export const realApi: Api = {
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
   sendHelp: (request) => json(helpSentSchema, "POST", "/api/help", request),
   signIn() {
-    window.location.assign(signInUrl(window.location));
+    void Promise.race([flushBotJourney(), new Promise(resolve => setTimeout(resolve, 800))]).finally(() => window.location.assign(signInUrl(window.location)));
   },
   async signOut() {
     await request("POST", "/auth/logout");

@@ -128,6 +128,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  journey?: import("../journey/journey.ts").BotJourney;
   db: Db;
   admin: DiscordAdmin & { directory: PgBotDirectory };
   versions: Versions;
@@ -1621,6 +1622,7 @@ export class Bots {
       throw error;
     }
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_created"));
   }
 
   /**
@@ -1744,6 +1746,7 @@ export class Bots {
     const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
+    if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_added_to_server"));
     return this.get(owner, bot);
   }
 
