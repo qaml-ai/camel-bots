@@ -842,6 +842,12 @@ export interface BotManifest {
    * released before.
    */
   voiceReplies?: "both" | "speak" | "text";
+  /**
+   * With `listen`: it joins a voice channel by itself when a person enters one in its servers (and leaves once nobody
+   * else is there): `true`, `false`, or only these voice channels' ids. By default on for a bot that talks (`speak`),
+   * off for one that only listens.
+   */
+  autoJoin?: boolean | Snowflake[];
   /** With `listen`: names it answers to besides its own (10 at most, 40 characters each): in a group call it answers only turns that name it, or from someone talking with it. */
   wakeWords?: string[];
   /** Removed with realtime voice (as `voiceReplies`). */

@@ -38,7 +38,7 @@ No prompts, bot code, bot/server names, Discord user IDs, emails, IP addresses o
 
 ## First-party rollout, before connecting Google
 
-Production changes still go through the operator. A merge to bots `main` deploys automatically. Recheck that migration number `100` is still free on main before merge.
+Production changes still go through the operator. A merge to bots `main` deploys automatically. Recheck that migration number `101` is still free on main before merge.
 
 1. Deploy the sales change first. It extends the existing signed `/api/marketing-attribution/resolve` route to normalized bot routes and exposes the latest Google ad touch independently from referrals.
 2. In the sales site's secret configuration, add `JOURNEY_BOT_WEBHOOK_SECRET`. Use a new `whsec_` plus base64-encoded random key of at least 32 bytes. Store it directly through the normal secret-management workflow. Do not print or paste it into logs, documents or chat. Do not reuse the Run signing key.

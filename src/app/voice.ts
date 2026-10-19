@@ -117,6 +117,19 @@ type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } 
 /** A join's realtime brain: the agent it asks, the persona it speaks as, and the names that address it (its wake words). */
 type RealtimeJoin = { agent: string | null; instructions: string; names?: string[] };
 
+/** How long a bot doesn't join a server's voice by itself after it was told to leave, disconnected, or failed to join. */
+export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
+
+/**
+ * Whether a bot with this manifest joins `channel` by itself when a person enters it: `autoJoin` true or naming the
+ * channel; left out, when it talks (`speak`). Never without `listen`.
+ */
+export function joinsByItself(manifest: { listen?: boolean; speak?: boolean; autoJoin?: boolean | string[] }, channel: Snowflake): boolean {
+  if (manifest.listen !== true) return false;
+  const auto = manifest.autoJoin ?? manifest.speak === true;
+  return Array.isArray(auto) ? auto.includes(channel) : auto;
+}
+
 /** People named for a realtime brain's notes of who speaks, at most (camelRun's limit), and a name's length. */
 const SPEAKERS = Object.freeze({ max: 50, nameChars: 40 });
 
@@ -299,13 +312,17 @@ export class VoiceCalls {
     return rows.map(call => ({ guild: call.guild, channel: call.channel, speaks: call.speak, since: new Date(call.created_at).getTime() }));
   }
 
-  /** ctx.voice.leave: leave `guild`'s voice (the event's server, or the one server the bot listens in, when null). */
-  async leave(bot: string, guild: Snowflake | null): Promise<{ left: boolean }> {
+  /**
+   * ctx.voice.leave: leave `guild`'s voice (the event's server, or the one server the bot listens in, when null). Asked
+   * by the bot (`hold`), it doesn't join there by itself again for AUTO_JOIN.holdMs.
+   */
+  async leave(bot: string, guild: Snowflake | null, { hold = true }: { hold?: boolean } = {}): Promise<{ left: boolean }> {
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild]);
     if (!rows.length) return { left: false };
     if (rows.length > 1) throw new HostError("The bot listens in more than one server: pass the server's id (ctx.voice.leave(guild))");
     const call = rows[0]!;
+    if (hold) await this.#hold(bot, call.guild, "left");
     return await this.#toGateway(call.app, call.guild, { op: "leave", bot, app: call.app, guild: call.guild }) as { left: boolean };
   }
 
@@ -569,6 +586,8 @@ export class VoiceCalls {
   async #leave(link: Link | null, app: Snowflake, guild: Snowflake, { bot, reason = "requested" }: { bot?: string; reason?: string }): Promise<{ left: boolean }> {
     const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where app = $1 and guild = $2 and ($3::text is null or bot = $3) returning *", [app, guild, bot ?? null]);
     if (!call) return { left: false };
+    // Someone disconnected it: it doesn't join there by itself again for a while.
+    if (reason === "kicked") await this.#hold(call.bot, guild, "disconnected");
     if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(error => console.error(JSON.stringify({ type: "voice_end_failed", bot: call.bot, session: call.session, error: (error as Error).message })));
     link?.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(guild));
     log("voice_left", { bot: call.bot, app, guild, session: call.session, reason });
@@ -630,6 +649,8 @@ export class VoiceCalls {
       if (state.channel_id && (before?.channel !== state.channel_id || before.name !== this.#people.get(state.guild_id)?.get(state.user_id)?.name)) {
         await this.#renameSpeakers(app, state.guild_id, state.channel_id);
       }
+      // Someone came into a voice channel: a bot that joins by itself may.
+      if (state.channel_id && before?.channel !== state.channel_id) await this.#autoJoin(app, state.guild_id, state.channel_id);
     })());
   }
 
@@ -640,6 +661,53 @@ export class VoiceCalls {
     if (!channel) { people.delete(user); return; }
     const name = member?.user ? person(member.user, member, guild).name : people.get(user)?.name ?? "";
     people.set(user, { channel, name });
+  }
+
+  /**
+   * Auto-join: a person came into `channel` on this node's connection for `app`. With no call of the app in that server
+   * (on the shared app one bot at a time; never moving a bot that is in another channel there), the first of the app's
+   * bots there whose released manifest joins by itself (`autoJoin`, by default with `speak`) into that channel, and
+   * isn't held (it was told to leave, disconnected, or its join failed lately), joins it. Once at a time per server.
+   */
+  async #autoJoin(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {
+    const key = `${app}:${guild}`;
+    if (this.#autoJoining.has(key) || this.#pending.has(key)) return;
+    this.#autoJoining.add(key);
+    try {
+      if (await this.#call(app, guild)) return;
+      const shared = app === this.#options.sharedAppId;
+      const candidates = shared
+        ? (await this.#options.directory.guildBots(guild)).map(found => ({ bot: found.bot.id, manifest: found.manifest ?? null }))
+        : await (async () => {
+          const own = await this.#options.directory.appBot(app);
+          return own && (await this.#options.directory.botGuilds(own.id)).includes(guild) ? [{ bot: own.id, manifest: await this.#options.directory.manifest(own.id) }] : [];
+        })();
+      const eligible = candidates.filter(({ manifest }) => manifest && joinsByItself(manifest, channel)).sort((x, y) => x.bot.localeCompare(y.bot));
+      if (!eligible.length) return;
+      const { rows } = await this.#options.db.query<{ bot: string }>("select bot from voice_auto_join_holds where guild = $1 and bot = any($2) and until > now()", [guild, eligible.map(found => found.bot)]);
+      const held = new Set(rows.map(row => row.bot));
+      const chosen = eligible.find(found => !held.has(found.bot));
+      if (!chosen) return;
+      try {
+        await this.join(chosen.bot, channel, { speak: chosen.manifest!.speak === true, wakeWords: chosen.manifest!.wakeWords ?? [] });
+        log("voice_auto_joined", { bot: chosen.bot, app, guild, channel });
+      } catch (error) {
+        // No permission, no budget, the channel full: not again for a while (each try would flicker it in and out).
+        await this.#hold(chosen.bot, guild, "failed");
+        log("voice_auto_join_failed", { bot: chosen.bot, app, guild, channel, error: (error as Error).message.slice(0, 200) });
+        await this.#botLog(chosen.bot, "warn", `camel: couldn't join voice channel ${channel} by itself: ${(error as Error).message}`);
+      }
+    } finally {
+      this.#autoJoining.delete(key);
+    }
+  }
+
+  /** The bot doesn't join `guild`'s voice by itself for AUTO_JOIN.holdMs (`reason`: left, disconnected, failed). */
+  async #hold(bot: string, guild: Snowflake, reason: string): Promise<void> {
+    await this.#options.db.query(`
+      insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + make_interval(secs => $3), $4)
+      on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`, [bot, guild, AUTO_JOIN.holdMs / 1000, reason])
+      .catch(error => console.error(JSON.stringify({ type: "voice_hold_failed", bot, error: (error as Error).message })));
   }
 
   /** The names of the people in a voice channel, for a realtime brain (`speakers`): one line each, at most SPEAKERS. */
@@ -773,6 +841,9 @@ export class VoiceCalls {
     await this.#spent(call.bot, Number(data.costUsd) || 0);
   }
 
+  /** Servers an auto-join is being tried in (app:guild), so one person's moves try once at a time. */
+  readonly #autoJoining = new Set<string>();
+
   /** Calls being joined again realtime (by session), so a burst of utterances rejoins once. */
   readonly #rejoining = new Set<string>();
 
@@ -783,7 +854,7 @@ export class VoiceCalls {
     this.#rejoining.add(session);
     this.#track((async () => {
       try {
-        await this.leave(call.bot, call.guild);
+        await this.leave(call.bot, call.guild, { hold: false });
         await this.join(call.bot, call.channel, { speak: true, options: call.options ?? {}, wakeWords });
         await this.#botLog(call.bot, "info", `camel: joined voice channel ${call.channel} again to talk: voice calls are realtime now`);
         log("voice_rejoined", { bot: call.bot, guild: call.guild, channel: call.channel, from: session });
@@ -898,7 +969,7 @@ export class VoiceCalls {
       // As it is: listening still, and talking (realtime) or muted as its manifest says.
       if (manifest.listen === true && call.speak === speak && (!speak || call.realtime)) continue;
       try {
-        await this.leave(bot, call.guild);
+        await this.leave(bot, call.guild, { hold: false });
         if (manifest.listen !== true) {
           await this.#botLog(bot, "info", `camel: left voice channel ${call.channel}: its new version doesn't listen`);
           continue;

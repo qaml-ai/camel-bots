@@ -350,6 +350,7 @@ const TALKER = `
 export const manifest = {
   listen: true,
   speak: true,
+  autoJoin: false,
   commands: [
     { name: "join", description: "Listen", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
     { name: "leave", description: "Stop listening" },
@@ -453,6 +454,48 @@ test("a call's realtime brain: the owner's voice, who speaks by name, transcript
   const previewed = await a.dispatcher.preview({ bot: "mochi", store: "mochi--preview-0", script, manifest, event });
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
   assert.deepEqual(previewed.actions.map(action => action.type === "discord" ? action.note : `${action.type}: ${"message" in action ? action.message.content : ""}`), ["reply: **You said** mochi hi (to me)"]);
+});
+
+test("auto-join: a bot that talks joins the voice channel a person enters, stays put, and holds off after /leave; one that only listens doesn't", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  const { gateway, camelRun } = w;
+  await w.release("listener");
+  await w.release("mochi", TALKER.replace("autoJoin: false,", ""));
+  const BO = { id: "300000000000000002", username: "bo", global_name: "Bo" };
+  const enter = (user: typeof USER, channel: string | null) =>
+    gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: user.id, session_id: `s-${user.id}`, member: { user } });
+  const sessions = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+
+  // Ana comes into Voice: mochi (it talks) joins her by itself, unmuted and realtime; listener (it only listens) doesn't.
+  const ops = w.voiceOps().length;
+  enter(USER, VOICE);
+  await until(() => w.voiceOps().length > ops, 20_000);
+  assert.deepEqual(w.voiceOps().at(-1), { guild_id: GUILD, channel_id: VOICE, self_mute: false, self_deaf: false });
+  w.answer(VOICE, "vsess-auto", "vtoken-auto");
+  await w.eventually(async () => (await w.calls()).some(call => call.bot === "mochi" && call.state === "live"), 20_000);
+  assert.equal(sessions().at(-1)!.body.brain, "realtime");
+  // Bo comes into Lounge: it stays where it is talking.
+  const live = w.voiceOps().length;
+  enter(BO, LOUNGE);
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.equal(w.voiceOps().length, live);
+  assert.equal(sessions().length, 1);
+
+  // /leave: it leaves and doesn't come straight back when someone comes in again.
+  assert.equal(await w.command("mochi", "leave"), "left");
+  enter(USER, null);
+  enter(USER, VOICE);
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.deepEqual(await w.calls(), []);
+  assert.equal(sessions().length, 1);
+  assert.equal((await w.a.db.query("select reason from voice_auto_join_holds where bot = 'mochi'")).rows[0].reason, "left");
+  // Once the hold is over, it joins again.
+  await w.a.db.query("update voice_auto_join_holds set until = now() - interval '1 second'");
+  const before = w.voiceOps().length;
+  enter(USER, null);
+  enter(USER, LOUNGE);
+  await until(() => w.voiceOps().length > before, 20_000);
+  assert.equal(w.voiceOps().at(-1)!.channel_id, LOUNGE);
 });
 
 test("join me: /join without a channel joins the caller's voice channel, and says so when they aren't in one", { skip, timeout: 120_000 }, async () => {
