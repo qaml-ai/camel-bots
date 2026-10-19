@@ -108,3 +108,8 @@ SIGTERM drains a node: it stops taking work, finishes running events, snapshots 
 4. Install the app in your test server: `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot+applications.commands&permissions=274877992000`.
 5. Release the counter with `--guild` and `--channel` as above, then try `/counter add`, the +1 button, and
    `@<app> hello` in that channel.
+
+
+## First-party attribution and conversion milestones
+
+Bot journey tracking is off unless `BOT_JOURNEY_ENABLED=true`. It preserves sales-site attribution through Discord sign-in, records confirmed milestones once per account, and exposes a signed outbox. It sends nothing to Google. See [the Google connection handoff](docs/google-ads-connection-handoff.md) for deployment variables, exact events, consent, export signing and the remaining Google setup. See [the tracker audit](docs/tracker-audit.md) for the Octolane/RB2B findings.

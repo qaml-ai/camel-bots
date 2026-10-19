@@ -21,6 +21,7 @@ import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {
+  journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
   bots: Bots;
   ideas: Ideas;
@@ -164,14 +165,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
+  const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }) => {
+    let prepared = { request, cookie: null as string | null };
+    if (config.journey) await config.journey.safely(async () => { prepared = await config.journey!.prepareAuth(request); });
+    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request) } });
+    if (prepared.cookie) response.headers.append("set-cookie", prepared.cookie);
+    return response;
+  };
+
   // Sign-in.
-  route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
+  route("GET", "/auth/discord", async request => signin(request, new URL(request.url).searchParams.get("next") ?? undefined));
   // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
   // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {
     let ref: string | null = null;
     try {
-      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url));
+      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url), request);
       ref = from;
       // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
       const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
@@ -365,7 +374,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const url = new URL(request.url);
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref"));
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none" }));
-    if (!context.session) return redirect(await auth.start("/new", prompt || ref ? { prompt, ref } : undefined));
+    if (!context.session) return signin(request, "/new", prompt || ref ? { prompt, ref } : undefined);
     return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : "/new");
   });
   /**
@@ -735,6 +744,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   return async request => {
     const url = new URL(request.url);
     const path = url.pathname;
+    // First-party telemetry endpoints are separate from the public product API.
+    if (path === "/journey/config") return json({ enabled: !!config.journey }, 200, { "cache-control": "no-store" });
+    if (path === "/journey/capture" || path === "/journey/conversions") {
+      if (!config.journey) return json({ error: "journey_off" }, 404, { "cache-control": "no-store" });
+      try {
+        return path === "/journey/conversions" ? await config.journey.export(request)
+          : await config.journey.capture(request, (await auth.session(request))?.user.id ?? null);
+      } catch {
+        return json({ error: "journey_request_failed" }, 400, { "cache-control": "no-store" });
+      }
+    }
     try {
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);

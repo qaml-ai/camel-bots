@@ -8,6 +8,9 @@ import { toast } from "sonner";
 import { ApiError } from "@/api";
 import { dropFreshMark, reloadOnStaleBuild } from "@/lib/stale-build";
 import { router } from "./router";
+import { startBotJourney } from "@/lib/bot-journey";
+
+void startBotJourney(capture => { router.subscribe("onResolved", capture); }).catch(() => {});
 
 dropFreshMark();
 reloadOnStaleBuild();
