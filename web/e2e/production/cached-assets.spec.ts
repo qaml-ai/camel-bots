@@ -58,6 +58,11 @@ async function deployment(baseURL: string, options: {
         response.end(body);
         return;
       }
+      if (path === "/journey/config") {
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        response.end(JSON.stringify({ enabled: false }));
+        return;
+      }
       if (path.startsWith("/api/")) {
         response.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
         response.end(JSON.stringify({ error: "signed out" }));

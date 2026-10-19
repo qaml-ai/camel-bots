@@ -97,6 +97,7 @@ test('the real Discord OAuth state restores attribution when the callback has no
     bots: {} as ApiConfig['bots'], ideas: {} as ApiConfig['ideas'], directory: {} as ApiConfig['directory'] });
   const redirect = await api(new Request('https://bots.camelai.com/auth/discord?next=/new&ref=Nav-Login&gclid=oauth-click', { headers: { cookie: cookies(null) } }));
   assert.equal(redirect!.status, 302);
+  assert.equal(redirect!.headers.get('cache-control'), 'no-store');
   assert.match(redirect!.headers.get('set-cookie')!, /camel_attribution_id=/);
   const authorization = new URL(redirect!.headers.get('location')!);
   const waiting = (await db.query('select next, idea_ref, journey_visitor_id from oauth_states where state = $1', [authorization.searchParams.get('state')])).rows[0];
@@ -129,6 +130,7 @@ test('the sign-in route keeps clean link sources when journey tracking is off', 
   for (const [ref, expected] of [['Footer-Login', 'footer-login'], ['a/b', null]]) {
     const redirect = await api(new Request(`https://bots.camelai.com/auth/discord?ref=${encodeURIComponent(ref!)}&prompt=not-an-idea`));
     assert.equal(redirect!.status, 302);
+    assert.equal(redirect!.headers.get('cache-control'), 'no-store');
     assert.equal(redirect!.headers.get('set-cookie'), null);
     const state = new URL(redirect!.headers.get('location')!).searchParams.get('state');
     const waiting = (await db.query('select idea_ref, idea_prompt, journey_visitor_id from oauth_states where state = $1', [state])).rows[0];

@@ -322,7 +322,8 @@ test("a bot joins voice with a realtime brain, gets transcripts, follows Discord
   const sent = w.voiceOps().length;
   assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: VOICE }]), "no: Discord didn't let the bot into voice channel Voice within 3 seconds. Try again in a minute");
   assert.equal(await w.command("listener", "join", [{ name: "channel", type: 7, value: SMALL }]), "no: Discord didn't let the bot into voice channel Duo within 3 seconds. It may be full (it holds 2). Try again in a minute");
-  await eventually(async () => w.voiceOps().length >= sent + 2).catch(() => {});
+  // The command's reply can arrive before the gateway receives its leave. Wait for both joins and both leaves.
+  await eventually(async () => w.voiceOps().length >= sent + 4);
   assert.deepEqual(w.voiceOps().slice(sent).map(d => d.channel_id), [VOICE, null, SMALL, null]);
 
   // A fresh IDENTIFY drops the app from voice on Discord's side: the call joins again, and the new session is forwarded.

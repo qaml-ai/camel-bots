@@ -168,7 +168,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }) => {
     let prepared = { request, cookie: null as string | null };
     if (config.journey) await config.journey.safely(async () => { prepared = await config.journey!.prepareAuth(request); });
-    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request) } });
+    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request), "cache-control": "no-store" } });
     if (prepared.cookie) response.headers.append("set-cookie", prepared.cookie);
     return response;
   };
