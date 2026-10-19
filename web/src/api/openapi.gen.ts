@@ -1235,6 +1235,8 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
+            /** @description Realtime voice (beta): in voice calls it talks through a speech-to-speech model that hears the call and answers aloud, asking the bot's agent for anything beyond talk; its speech handler isn't called. Off by default */
+            realtimeVoice: boolean;
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -1281,6 +1283,8 @@ export interface components {
             picture?: string | null;
             /** @description The voice it speaks in, in voice calls */
             voice?: string;
+            /** @description Realtime voice (beta): talk in voice calls through a speech-to-speech model. It applies from the next call it joins */
+            realtimeVoice?: boolean;
         };
         VoicePreviewRequest: {
             /** @description The voice to hear */

@@ -83,3 +83,6 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - Voice: `listen: true` + `speech` handler hear calls; with `speak: true` `ctx.reply` is spoken. Answer only
   `event.addressed` (its name, `wakeWords`, follow-ups); `ctx.voice.converse(event)` makes a voice character.
   Before building or changing a voice bot, `read_guide` voice (its /join, /leave, what to ask).
+- Realtime voice (beta, the owner's Settings → Voice switch, off by default): a speaking call's answers come from
+  camelRun's speech-to-speech brain, as the bot's first agent's persona, asking that agent (key `voice-<server>`) for
+  anything beyond talk; the `speech` handler isn't called while it's on. It applies from the next call.

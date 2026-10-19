@@ -355,7 +355,7 @@ export class CamelRun {
   }
 
   /** Forward what changed in Discord's answers (a new voice server, a move, a new session), or the bots to ignore. */
-  async updateVoiceSession(id: string, body: { discord?: { channelId?: string; sessionId?: string; endpoint?: string | null; token?: string }; ignoreUserIds?: string[] }): Promise<void> {
+  async updateVoiceSession(id: string, body: { discord?: { channelId?: string; sessionId?: string; endpoint?: string | null; token?: string }; ignoreUserIds?: string[]; speakers?: Record<string, string> }): Promise<void> {
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
   }
 
@@ -426,6 +426,14 @@ export interface VoiceSessionInput {
   silenceMs?: number;
   language?: string;
   prompt?: string;
+  /**
+   * Realtime voice (camelRun's brain: "realtime"): a speech-to-speech model answers aloud, with the bot's persona
+   * (`realtime.instructions`), asking `deliver.agent` (ask_agent) for anything beyond talk; `speakers` names who speaks.
+   */
+  brain?: "realtime";
+  realtime?: { instructions?: string; voice?: string };
+  deliver?: { agent?: string; webhooks?: boolean };
+  speakers?: Record<string, string>;
 }
 
 /** Its answer, the fields read here. */

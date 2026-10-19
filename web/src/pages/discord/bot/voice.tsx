@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, type Bot } from "@/api";
 import { errorText, useUpdateBot } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { BOT_VOICES, VOICE_PREVIEW_LIMITS, botVoice, previewLine, type BotVoice } from "@shared/voices";
 
@@ -58,6 +59,10 @@ export function VoiceRow({ bot }: { bot: Bot }) {
       toast.error(errorText(error), { id: `voice-preview-${bot.id}` });
     }
   };
+
+  const realtimeId = useId();
+  const toggleRealtime = (on: boolean) =>
+    update.mutate({ realtimeVoice: on }, { onSuccess: (saved) => toast.success(on ? `${saved.name} uses realtime voice from its next call` : `${saved.name} uses its usual voice from its next call`, { id: `realtime-${bot.id}` }) });
 
   const choose = (voice: BotVoice) => {
     if (voice.id === bot.voice) return;
@@ -114,6 +119,18 @@ export function VoiceRow({ bot }: { bot: Bot }) {
             </div>
           );
         })}
+      </div>
+      <div className="flex items-center gap-4 rounded-lg border border-input p-3">
+        <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+          <label htmlFor={realtimeId} className="font-semibold text-dc-strong">
+            Realtime voice (beta)
+          </label>
+          <span className="text-[13px] text-muted-foreground">
+            Talks through a speech-to-speech model that hears the call and answers right away, in its own voice, asking {bot.name}&apos;s agent for anything beyond
+            chat. Its speech handler isn&apos;t called while it&apos;s on. From the next call it joins.
+          </span>
+        </div>
+        <Switch id={realtimeId} checked={bot.realtimeVoice} disabled={update.isPending} className="data-[state=checked]:bg-brand" onCheckedChange={toggleRealtime} />
       </div>
       <div className="grid gap-1">
         <label htmlFor={lineId} className="text-[13px] text-muted-foreground">

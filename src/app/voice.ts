@@ -87,12 +87,19 @@ export interface VoiceOptions {
   fetch?: typeof globalThis.fetch;
   /** The bot's released manifest (its wake words, speechEvents, followUpSeconds), for each utterance. */
   manifest?(bot: string): Promise<BotManifest | null>;
+  /**
+   * Realtime voice (app_bots.realtime_voice): the bot's agent a call's realtime brain asks (camelRun's ask_agent; its
+   * first agent, keyed by the server), and its persona (that agent's instructions). No agent: the model only talks.
+   */
+  realtimeAgent?(bot: string, guild: Snowflake): Promise<{ agent: string | null; instructions: string | null }>;
 }
 
 /** A row of voice_calls. */
 interface Call {
   app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; state: "joining" | "live"; session: string | null; voice_session: string | null;
   ignore: Snowflake[]; speak: boolean; options: VoiceJoinOptions; follow: FollowUp | null; created_at: Date;
+  /** Started with a realtime brain (realtime voice). */
+  realtime?: boolean;
 }
 
 /** A call the bot is in, as ctx.voice.list tells it. */
@@ -103,10 +110,15 @@ interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint:
 
 /** What /internal/voice takes. */
 export type VoiceRequest =
-  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; options?: VoiceJoinOptions; prompt?: string }
+  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
+/** A join with realtime voice: the agent its brain asks, and the persona it speaks as. */
+type RealtimeJoin = { agent: string | null; instructions: string };
+
+/** People named for a realtime brain's notes of who speaks, at most (camelRun's limit), and a name's length. */
+const SPEAKERS = Object.freeze({ max: 50, nameChars: 40 });
 
 /** Why camelRun ended a session, as the bot's logs say it. */
 const ENDED: Record<string, string> = {
@@ -161,6 +173,8 @@ export class VoiceCalls {
   readonly #pending = new Map<string, Pending>();
   /** Bots seen in each server's voice channels, from this node's gateways: never transcribed. */
   readonly #bots = new Map<Snowflake, Set<Snowflake>>();
+  /** People in each server's voice channels and their names, from this node's gateways: a realtime brain's speakers. */
+  readonly #people = new Map<Snowflake, Map<Snowflake, { channel: Snowflake; name: string }>>();
   #shared: { gateway(): Pick<Gateway, "shards" | "shardFor"> | undefined; botUserId(): Promise<Snowflake>; rest: Rest } | null = null;
   #apps: AppGateways | null = null;
   /** Work started by gateway dispatches and webhooks, for tests and drain. */
@@ -213,11 +227,28 @@ export class VoiceCalls {
         `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | (speak ? Permissions.SPEAK : 0n))}`);
     }
     const credit = await botCredit(this.#options.db, bot);
+    const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name) : undefined;
     return await this.#toGateway(app, raw.guild_id, {
       op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
       // Its names and the words it expects help the transcription hear them.
-      options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary),
+      options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), ...(realtime ? { realtime } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
+  }
+
+  /**
+   * Realtime voice, when the bot's owner turned it on (Settings → Voice): the agent its realtime brain asks and the
+   * persona it speaks as (its agent's instructions, else who it is by name and description). Undefined when off.
+   */
+  async #realtime(bot: string, guild: Snowflake, name: string): Promise<RealtimeJoin | undefined> {
+    const { rows: [row] } = await this.#options.db.query<{ realtime_voice: boolean; description: string | null }>(
+      "select b.realtime_voice, d.description from app_bots b left join discord_bots d on d.bot = b.bot where b.bot = $1", [bot]);
+    if (!row?.realtime_voice) return undefined;
+    const found = await this.#options.realtimeAgent?.(bot, guild).catch(error => {
+      console.error(JSON.stringify({ type: "voice_realtime_agent_failed", bot, error: (error as Error).message.slice(0, 200) }));
+      return null;
+    });
+    const who = `You are ${name.replace(/[-_]+/g, " ")}, a Discord bot${row.description ? `: ${row.description}` : ""}.`;
+    return { agent: found?.agent ?? null, instructions: [who, found?.instructions ?? ""].filter(Boolean).join("\n\n").slice(0, 8_000) };
   }
 
   /**
@@ -564,6 +595,11 @@ export class VoiceCalls {
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
       // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in are a speaking session's.
       ...(speak ? sessionVoice(options.voice ?? await savedVoice(db, bot)) : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+      // Realtime voice: the model answers aloud as the bot's persona, asking its agent; it hears who speaks by name.
+      ...(speak && request.realtime ? {
+        brain: "realtime" as const, realtime: { instructions: request.realtime.instructions },
+        ...(request.realtime.agent ? { deliver: { agent: request.realtime.agent } } : {}), speakers: this.#speakers(guild, channel),
+      } : {}),
     };
     let session;
     try {
@@ -585,8 +621,8 @@ export class VoiceCalls {
     // camelRun says how the bot should be in the channel; it joined as its manifest said, and changes if they differ.
     const talks = session.join ? !session.join.self_mute : speak;
     if (talks !== speak) link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, talks));
-    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, updated_at = now() where app = $1 and guild = $2",
-      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options)]);
+    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, realtime = $9, updated_at = now() where app = $1 and guild = $2",
+      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime)]);
     log("voice_joined", { bot, app, guild, channel, session: session.id });
     return { channel, guild };
   }
@@ -617,7 +653,10 @@ export class VoiceCalls {
   dispatch(app: Snowflake, type: string, data: unknown): void {
     if (type === "GUILD_CREATE") {
       const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: Array<{ user_id: Snowflake; member?: { user?: RawUser } }> };
-      for (const state of guild?.unavailable ? [] : guild?.voice_states ?? []) if (state.member?.user?.bot && guild.id) this.#botSeen(guild.id, state.user_id);
+      for (const state of guild?.unavailable ? [] : guild?.voice_states ?? []) {
+        if (state.member?.user?.bot && guild.id) this.#botSeen(guild.id, state.user_id);
+        else if (guild.id) this.#seen(guild.id, state.user_id, (state as { channel_id?: Snowflake | null }).channel_id ?? null, state.member);
+      }
       return;
     }
     if (type !== "VOICE_STATE_UPDATE" && type !== "VOICE_SERVER_UPDATE") return;
@@ -645,8 +684,41 @@ export class VoiceCalls {
       if (state.member?.user?.bot) {
         this.#botSeen(state.guild_id, state.user_id);
         if (state.channel_id) await this.#ignoreBot(app, state.guild_id, state.channel_id, state.user_id);
+        return;
+      }
+      const before = this.#people.get(state.guild_id)?.get(state.user_id);
+      this.#seen(state.guild_id, state.user_id, state.channel_id ?? null, state.member);
+      // Someone came into a realtime call's channel (or was renamed): its brain hears their name.
+      if (state.channel_id && (before?.channel !== state.channel_id || before.name !== this.#people.get(state.guild_id)?.get(state.user_id)?.name)) {
+        await this.#renameSpeakers(app, state.guild_id, state.channel_id);
       }
     })());
+  }
+
+  /** Someone's voice channel (null: none) and name in `guild`, as a dispatch said it. */
+  #seen(guild: Snowflake, user: Snowflake, channel: Snowflake | null, member?: RawMember & { user?: RawUser }): void {
+    let people = this.#people.get(guild);
+    if (!people) this.#people.set(guild, (people = new Map()));
+    if (!channel) { people.delete(user); return; }
+    const name = member?.user ? person(member.user, member, guild).name : people.get(user)?.name ?? "";
+    people.set(user, { channel, name });
+  }
+
+  /** The names of the people in a voice channel, for a realtime brain (`speakers`): one line each, at most SPEAKERS. */
+  #speakers(guild: Snowflake, channel: Snowflake): Record<string, string> {
+    const speakers: Record<string, string> = {};
+    for (const [user, seen] of this.#people.get(guild) ?? []) {
+      const name = seen.name.replace(/[\[\]\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SPEAKERS.nameChars);
+      if (seen.channel === channel && name && Object.keys(speakers).length < SPEAKERS.max) speakers[user] = name;
+    }
+    return speakers;
+  }
+
+  /** A realtime call in `channel` (on this node's connection): camelRun gets who is in it now, by name. */
+  async #renameSpeakers(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {
+    const call = await this.#call(app, guild);
+    if (!call?.session || !call.realtime || call.channel !== channel || call.state !== "live") return;
+    await this.#camelRun.updateVoiceSession(call.session, { speakers: this.#speakers(guild, channel) });
   }
 
   /** A connection identified afresh (READY): Discord dropped its voice connections, so its calls (`guild`'s, when given) join again. */
@@ -737,6 +809,13 @@ export class VoiceCalls {
     const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
     const text = typeof data.text === "string" ? data.text : "";
     if (!call || String(data.metadata?.botId) !== call.bot || !text.trim() || !isSnowflake(data.speakerId)) return;
+    // Realtime voice: the model heard it and answered (or chose not to) itself, so the bot's code isn't asked; what
+    // transcribing it cost is still the bot's.
+    if (data.brain === "realtime") {
+      log("voice_realtime_heard", { bot: call.bot, session: call.session, addressed: data.addressed ?? null });
+      if ((await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, 0) on conflict do nothing", [id, call.bot])).rowCount) await this.#spent(call.bot, Number(data.costUsd) || 0);
+      return;
+    }
     const { user, roles } = await this.#speaker(call.bot, call.guild, data.speakerId);
     const manifest = await this.#options.manifest?.(call.bot) ?? null;
     const name = (await this.#options.directory.bot(call.bot))?.name ?? "";
@@ -761,6 +840,14 @@ export class VoiceCalls {
         insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
         on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [call.bot, usd]);
     }
+  }
+
+  /** What a call cost the bot, on its day for the dashboard (bot_ai_spend). */
+  async #spent(bot: string, usd: number): Promise<void> {
+    if (!(usd > 0)) return;
+    await this.#options.db.query(`
+      insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
   }
 
   /**
