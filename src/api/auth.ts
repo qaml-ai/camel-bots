@@ -138,8 +138,9 @@ export class Auth {
 
   /**
    * GET /auth/discord: where to send the browser, with a new state and PKCE challenge. `next`: a path of this app to go
-   * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), kept
-   * with the sign-in until it finishes; the source becomes the account's `signup_ref` when the sign-in makes it.
+   * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), or
+   * the source alone (GET /auth/discord?ref=, from the sign-in page), kept with the sign-in until it finishes; the
+   * source becomes the account's `signup_ref` when the sign-in makes it.
    */
   async start(next?: string, from?: { prompt: string | null; ref: string | null }): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));

@@ -154,6 +154,22 @@ test("signing in comes back to the page it started from", { tag: "@smoke" }, asy
   await expect(page.getByText("You're signed out.")).toHaveCount(0);
 });
 
+test("from a link with a source (the sales site's LOG IN): the usual sign-in page, and the source goes with the sign-in", async ({ page }) => {
+  await page.goto("/?mock=new&fast&ref=nav-login");
+  await expect(page.getByText("You're signed out.")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // Still on the address when the button reads it (signInUrl, src/lib/sign-in.ts, sends it to /auth/discord).
+  expect(new URL(page.url()).searchParams.get("ref")).toBe("nav-login");
+  await page.getByRole("button", { name: "Sign in with Discord" }).click();
+  await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("ref")).toBe(false);
+
+  // Signed in, the same link is home as ever.
+  await page.goto("/?mock=seeded&fast&ref=nav-login");
+  await expect(icon(page, /^mochi,/)).toBeVisible();
+  await expect(page.getByText("You're signed out.")).toHaveCount(0);
+});
+
 test("signed out, its own sign-in page, with why the last sign-in didn't finish", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast&signinError=signin_cancelled");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();

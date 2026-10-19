@@ -211,8 +211,9 @@ be told from sign-ins failing (src/api/auth.ts, `signinCompleted` and `signinFai
 failure still sends them to `/?signinError=<code>`. The event is written after the redirect, never waited for.
 
 - **`signin_completed`**: the subject is the user. `isNew` says this sign-in made their account; `ref` is the link it
-  came from (`/new?…&ref=`), or null. An existing account keeps the ref it signed up with, but the event has this
-  sign-in's. Log line (stdout): `{"type":"signin_completed","user":…,"isNew":…,"ref":…}`.
+  came from (`/new?…&ref=`, or `/?ref=` through the sign-in page's button, `/auth/discord?ref=`), or null. An
+  existing account keeps the ref it signed up with, but the event has this sign-in's. Log line (stdout):
+  `{"type":"signin_completed","user":…,"isNew":…,"ref":…}`.
 - **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
   is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
   40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its

@@ -1,21 +1,37 @@
 /**
+ * Where the link that opened the page came from (`?ref=nav-login`: the sales site's LOG IN links to `/?ref=…`), when
+ * the server would keep it: letters, digits, `.`, `_` and `-`, at most 64, as its cleanRef (src/api/ideas.ts) has it
+ * (the server lowercases it). Anything else is null, and the sign-in carries no source.
+ */
+export function signInRef(search: string): string | null {
+  const ref = new URLSearchParams(search).get("ref");
+  return ref !== null && /^[A-Za-z0-9._-]{1,64}$/.test(ref) ? ref : null;
+}
+
+/**
  * Where signing in comes back to: the page the person was on (its path and query, without the last sign-in's error),
- * so a sign-in from /new lands on /new. Only a path of this app: anything else (`//host`, `/\host`) comes back to `/`,
- * as the server's own check (localPath) would have it.
+ * so a sign-in from /new lands on /new. A source the sign-in carries (signInRef) is taken off too: it goes with the
+ * sign-in instead. Only a path of this app: anything else (`//host`, `/\host`) comes back to `/`, as the server's own
+ * check (localPath) would have it.
  */
 export function signInReturn(at: { pathname: string; search: string }): string {
   const search = new URLSearchParams(at.search);
+  const drop = ["signinError", ...(signInRef(at.search) ? ["ref"] : [])].filter((key) => search.has(key));
   let query = at.search;
-  if (search.has("signinError")) {
-    search.delete("signinError");
+  if (drop.length) {
+    for (const key of drop) search.delete(key);
     query = search.size ? `?${search}` : "";
   }
   const path = `${at.pathname}${query}`;
   return /^\/(?![/\\])/.test(path) ? path : "/";
 }
 
-/** The sign-in link that comes back to `at` (signInReturn). */
+/**
+ * The sign-in link that comes back to `at` (signInReturn), with the page's source (signInRef), which becomes the
+ * account's `signup_ref` when this sign-in makes it.
+ */
 export function signInUrl(at: { pathname: string; search: string }): string {
-  const next = signInReturn(at);
-  return next === "/" ? "/auth/discord" : `/auth/discord?next=${encodeURIComponent(next)}`;
+  const next = signInReturn(at), ref = signInRef(at.search);
+  const query = [...(next === "/" ? [] : [`next=${encodeURIComponent(next)}`]), ...(ref ? [`ref=${encodeURIComponent(ref)}`] : [])];
+  return query.length ? `/auth/discord?${query.join("&")}` : "/auth/discord";
 }
