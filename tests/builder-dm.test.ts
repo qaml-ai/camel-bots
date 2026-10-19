@@ -1016,7 +1016,7 @@ const agree = async (who: Who, version = TERMS_VERSION) => {
   await until(() => rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`).length === 1, 8000);
   return rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`)[0].body;
 };
-const agreedCard = { content: TERMS_AGREED, components: [], flags: 4, allowed_mentions: { parse: [] } };
+const agreedCard = { content: TERMS_AGREED, components: [], allowed_mentions: { parse: [] } };
 
 test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to camelRun; what they send meanwhile waits, and I agree sends it all as one message, once", async () => {
   dm("jo", "make me a dice bot");
@@ -1082,7 +1082,7 @@ test("someone who agreed elsewhere gets no card; one who agreed after their card
 test("a card whose Terms changed says so, and a new card with the current version follows; what waited keeps waiting", async () => {
   dm("mo", "a welcome bot");
   await until(() => cards("mo").length === 1, 5000);
-  assert.deepEqual(await agree("mo", "2026-01-01"), { content: TERMS_CHANGED, components: [], flags: 4, allowed_mentions: { parse: [] } });
+  assert.deepEqual(await agree("mo", "2026-01-01"), { content: TERMS_CHANGED, components: [], allowed_mentions: { parse: [] } });
   await until(() => cards("mo").length === 2, 5000);
   assert.deepEqual(cards("mo")[1].body, termsCard(false));
   assert.deepEqual(await agreements("mo"), []);

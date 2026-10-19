@@ -1464,9 +1464,10 @@ export class BuilderDm {
    */
   private async termsClick(interaction: RawInteraction, user: RawUser, version: string) {
     const { db, rest, applicationId } = this.options;
-    // The card in place, without its button (still without previews). One that can't be edited doesn't stop the rest.
+    // The card in place, without its button. It keeps the flags it was posted with (SUPPRESS_EMBEDS), and its links
+    // are in <>, so no previews either way. One that can't be edited doesn't stop the rest.
     const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`,
-      { auth: false, body: { content, components: [], flags: MessageFlags.SUPPRESS_EMBEDS, allowed_mentions: NONE } })
+      { auth: false, body: { content, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
     const channel = interaction.channel_id ?? interaction.channel?.id;
     await this.options.builder.discordUser(user);
