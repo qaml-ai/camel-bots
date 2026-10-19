@@ -19,6 +19,7 @@ import type { Versions } from "../app/versions.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
+import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
@@ -128,6 +129,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
   journey?: import("../journey/journey.ts").BotJourney;
   db: Db;
   admin: DiscordAdmin & { directory: PgBotDirectory };
@@ -1001,7 +1003,9 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    const warnings = bundled.ok ? modelWarnings(bundled.manifest, sources) : [];
+    const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
+    problems.push(...voice.problems);
+    const warnings = [...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
     return {
       ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems,
       ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: draft.ignored } : {}),

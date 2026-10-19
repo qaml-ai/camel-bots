@@ -228,3 +228,12 @@ test("check warns of mentions capped at a count, and is quiet for a short top li
   quiet("    await ctx.discord.send(\"1\", going.slice(0, 50).map(row => row.user).join(\", \"));");
   quiet("    for (let i = 0; i < going.length; i += 80) await ctx.discord.send(\"1\", going.slice(i, i + 80).map(row => `<@${row.user}>`).join(\" \"));");
 });
+
+
+test("voice prompts require discovered IDs and preserved library metadata", () => {
+  for (const prompt of [BUILDER_INSTRUCTIONS, LEAN_BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, readGuide("voice-character")]) {
+    assert.match(prompt, /search_voices/);
+    assert.match(prompt, /publicOwnerId/);
+    assert.match(prompt, /preview/);
+  }
+});

@@ -54,7 +54,7 @@ async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
   // `listenUnknown`: a camelRun from before its listen brain, which refuses the name (400).
-  const state = { refuse: null as null | { status: number; code: string }, listenUnknown: false };
+  const state = { refuse: null as null | { status: number; code: string; error?: string }, listenUnknown: false };
   const server = createServer(async (req: IncomingMessage, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -62,7 +62,7 @@ async function fakeCamelRun() {
     calls.push({ method: req.method!, path: req.url!, body });
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (req.method === "POST" && req.url === "/v1/voice/sessions") {
-      if (state.refuse) { const refused = state.refuse; state.refuse = null; return send(refused.status, { error: "refused", code: refused.code }); }
+      if (state.refuse) { const refused = state.refuse; state.refuse = null; return send(refused.status, { error: refused.error ?? "refused", code: refused.code }); }
       if (state.listenUnknown && body.brain === "listen") return send(400, { error: "brain: Invalid enum value", code: "INVALID_REQUEST" });
       // As camelRun: how the bot should be in the channel (unmuted: a realtime brain speaks).
       return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice }, join: { self_mute: !(body.speak || body.brain === "realtime"), self_deaf: false } });
@@ -755,4 +755,47 @@ test("released voice characters reach Discord realtime sessions for every provid
     assert.equal(body.voice, undefined, "native IDs belong only in realtime.voice: top-level voice only accepts lowercase legacy names");
     assert.equal(await w.command("character", "leave"), "left");
   }
+});
+
+test("unavailable realtime voices rejoin once with a default, including duplicate webhooks across nodes", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER.replace("autoJoin: false,", 'autoJoin: false, voiceCharacter: { provider: "elevenlabs", id: "retired", name: "Domi", publicOwnerId: "owner" },'));
+  assert.equal(await w.join("mochi"), "listening");
+  const sessions = () => w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+  assert.equal(sessions()[0].body.realtime.publicOwnerId, "owner");
+  const before = w.voiceOps().length;
+  const failure = { session: "vs_1", reason: "error", detail: "realtime_failed", error: "ElevenLabs Agents find shared voice: unavailable to this account" };
+  const retry = w.webhook(w.b, { id: "bad_voice", type: "voice.session.ended", data: failure });
+  await until(() => w.voiceOps().slice(before).some(op => op.channel_id === VOICE), 20_000);
+  w.answer(VOICE, "vsess-fallback", "fallback-token");
+  assert.equal((await retry).status, 204);
+  assert.equal(sessions().length, 2);
+  assert.deepEqual([sessions()[1].body.realtime.provider, sessions()[1].body.realtime.voice], ["openai", "alloy"]);
+  assert.equal(sessions()[1].body.realtime.publicOwnerId, undefined);
+  await w.webhook(w.a, { id: "duplicate_voice", type: "voice.session.error", data: failure });
+  assert.equal(sessions().length, 2);
+  const notices = w.rest.requests.filter(r => r.method === "POST" && r.path === `/channels/${VOICE}/messages` && String(r.body?.content).includes("ask the builder to pick another"));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].body.content, /Domi/);
+  await w.webhook(w.b, { id: "fallback_failed", type: "voice.session.error", data: { session: "vs_2", detail: "realtime_failed" } });
+  assert.equal(sessions().length, 2, "the default failure never loops");
+  assert.deepEqual(await w.calls(), []);
+});
+
+
+test("a voice rejected at session creation uses a default once, while a listening call never falls back", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER);
+  w.camelRun.state.refuse = { status: 400, code: "REALTIME_FAILED", error: "voice is unavailable to this account" };
+  assert.equal(await w.join("mochi"), "listening");
+  const sessions = () => w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+  assert.equal(sessions().length, 2);
+  assert.equal(sessions()[1].body.realtime.provider, "openai");
+  await w.webhook(w.a, { id: "default_bad", type: "voice.session.ended", data: { session: "vs_1", detail: "realtime_failed" } });
+  assert.equal(sessions().length, 2);
+  await w.release("listener");
+  assert.equal(await w.join("listener"), "listening");
+  await w.webhook(w.b, { id: "listen_bad", type: "voice.session.ended", data: { session: "vs_2", detail: "realtime_failed" } });
+  assert.equal(sessions().length, 3);
+  assert.deepEqual(await w.calls(), []);
 });

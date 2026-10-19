@@ -240,6 +240,7 @@ declare module "camel-bots" {
     name?: string;
     /** Public HTTPS preview from the voice library. */
     previewUrl?: string;
+    publicOwnerId?: string;
   }
 
   /** How the bot is in a call: ctx.voice.join's options. */

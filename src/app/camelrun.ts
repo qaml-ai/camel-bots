@@ -161,6 +161,12 @@ export class CamelRun {
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
   }
 
+  /** Fresh provider catalog, using this node's platform tenant. */
+  async searchVoices(input: { provider: VoiceProvider; q?: string; category?: string; limit?: number }): Promise<{ voices: LibraryVoice[] }> {
+    const query = new URLSearchParams({ provider: input.provider, q: input.q ?? "", limit: String(input.limit ?? 10), ...(input.category ? { category: input.category } : {}) });
+    return (await this.call<{ voices: LibraryVoice[] }>("GET", `/v1/voices/search?${query}`, { signal: AbortSignal.timeout(20_000) }))!;
+  }
+
   /** The tenant the API key is (GET /v1/me): what tool servers accept identity tokens of. */
   async tenant(signal?: AbortSignal): Promise<string> {
     return (await this.call<{ tenant: string }>("GET", "/v1/me", { ...(signal ? { signal } : {}) }))!.tenant;
@@ -391,7 +397,7 @@ export interface BrowserVoiceSessionInput {
   deliver: { webhooks: false; agent?: string }; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
   emptySeconds?: number; maxMinutes?: number;
   /** Its brain, as a Discord call's (VoiceSessionInput): realtime for a bot that talks, listen (only transcribing) else. */
-  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs" }; addressing?: { names: string[] };
+  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs"; publicOwnerId?: string }; addressing?: { names: string[] };
 }
 export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
 
@@ -419,7 +425,7 @@ export interface VoiceSessionInput {
    * (`realtime.instructions`), asking `deliver.agent` (ask_agent) for anything beyond talk; `speakers` names who speaks.
    */
   brain?: "realtime" | "listen";
-  realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs" };
+  realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs"; publicOwnerId?: string };
   deliver?: { agent?: string; webhooks?: boolean };
   speakers?: Record<string, string>;
   /** The names that address the bot in a group (its wake words): other turns it only hears. */
@@ -433,3 +439,8 @@ export interface VoiceSessionCreated {
   join?: { self_mute: boolean; self_deaf: boolean };
 }
 
+export type VoiceProvider = "elevenlabs" | "grok" | "openai" | "gemini";
+export interface LibraryVoice {
+  provider: VoiceProvider; id: string; name: string; description: string | null;
+  labels: Record<string, string>; previewUrl: string | null; category: string | null; publicOwnerId: string | null;
+}

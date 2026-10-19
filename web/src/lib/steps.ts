@@ -78,6 +78,7 @@ export const STEPS: Record<string, Step> = {
   delegate: same("Handing off part of the work", "Handed off part of the work"),
 
   // camel-builder's own (src/api/builder.ts, docs/builder.md): one bot at a time, open at /bot.
+  search_voices: same("Looking for a voice", "Found voice options", "Couldn’t look up voices"),
   list_bots: same("Looking at your bots", "Looked at your bots"),
   open_bot: (args) => same(`Opening ${botOf(args) ?? "the bot"}`, `Opened ${botOf(args) ?? "the bot"}`),
   work_on_bot: (args) => same(`Updating ${botOf(args) ?? "the bot"}`, `Updated ${botOf(args) ?? "the bot"}`, `Couldn't update ${botOf(args) ?? "the bot"}`),
