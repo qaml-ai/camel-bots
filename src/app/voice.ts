@@ -44,7 +44,7 @@ import { BUILDER_BUCKET, botCredit } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
-import { botVoice, DEFAULT_VOICE, speechVoices } from "../shared/voices.ts";
+import { botVoice, DEFAULT_VOICE, speechVoices, type VoiceCharacter } from "../shared/voices.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
@@ -52,8 +52,10 @@ export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promi
   return row?.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE;
 }
 
-/** A session's voice for camelRun: OpenAI's name, which its realtime brain takes as the nearest of its model's voices. */
-const sessionVoice = (name: string) => ({ voice: speechVoices(name).openai });
+/** Native realtime provider/voice, or the existing saved voice mapped to OpenAI. */
+const sessionVoice = (name: string | VoiceCharacter) => typeof name === "string"
+  ? { voice: speechVoices(name).openai, provider: "openai" as const }
+  : { voice: name.id, provider: name.provider ?? "openai" };
 
 /** The REST calls voice makes with an app's client. */
 type Rest = Pick<DiscordRest, "get" | "post">;
@@ -113,10 +115,11 @@ interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint:
 export type VoiceRequest =
   | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
+  | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
 /** A join's realtime brain: the agent it asks, the persona it speaks as, and the names that address it (its wake words). */
-type RealtimeJoin = { agent: string | null; instructions: string; names?: string[] };
+type RealtimeJoin = { agent: string | null; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
 
 /** How long a bot doesn't join a server's voice by itself after it was told to leave, disconnected, or failed to join. */
 export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
@@ -246,6 +249,11 @@ export class VoiceCalls {
     }
     const credit = await botCredit(this.#options.db, bot);
     const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
+    if (realtime) {
+      const { rows: [released] } = await this.#options.db.query<{ manifest: BotManifest }>(
+        "select v.manifest from bot_versions v join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1", [bot]);
+      realtime.voiceCharacter = released?.manifest.voiceCharacter;
+    }
     return await this.#toGateway(app, raw.guild_id, {
       op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
       // Its names and the words it expects help the transcription hear them.
@@ -356,6 +364,7 @@ export class VoiceCalls {
       return null;
     }) ?? null;
     const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, abilities: agent?.abilities, wakeWords: input.wakeWords });
+    const selectedVoice = sessionVoice(options.voice ?? input.manifest.voiceCharacter ?? await savedVoice(db, input.bot));
     const common = {
       subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
@@ -365,9 +374,9 @@ export class VoiceCalls {
     try {
       created = speaks ? await this.#camelRun.createBrowserVoiceSession({
         ...common, deliver: { webhooks: false, ...(realtime.agent ? { agent: realtime.agent } : {}) },
-        // As live: its code's voice, else its owner's pick.
-        ...sessionVoice(options.voice ?? await savedVoice(db, input.bot)), ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
-        brain: "realtime", realtime: { instructions: realtime.instructions }, ...(realtime.names ? { addressing: { names: realtime.names } } : {}),
+        // As live: a join option, the manifest character, then the saved Voice setting.
+        voice: selectedVoice.voice, ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+        brain: "realtime", realtime: { instructions: realtime.instructions, ...selectedVoice }, ...(realtime.names ? { addressing: { names: realtime.names } } : {}),
       }) : await listening(body => this.#camelRun.createBrowserVoiceSession(body), { ...common, deliver: { webhooks: false as const } });
     } catch (error) {
       const { status, code } = error as CamelRunError;
@@ -465,6 +474,15 @@ export class VoiceCalls {
     const link = await this.#link(request.app, request.guild);
     if (!link && local) return { notHere: true };
     try {
+      if (request.op === "refresh") {
+        const call = await this.#call(request.app, request.guild);
+        if (link && call?.state === "live" && call.session === request.session) {
+          if (!link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(call.guild, call.channel, call.speak))) {
+            throw new HostError("The bot's Discord gateway is reconnecting; voice credentials could not be refreshed");
+          }
+        }
+        return { ok: true, result: null };
+      }
       if (request.op === "join") return { ok: true, result: await this.#join(link!, request) };
       if (request.op === "leave") return { ok: true, result: await this.#leave(link, request.app, request.guild, { bot: request.bot }) };
       return { ok: true, result: await this.#ended(link, request) };
@@ -541,6 +559,7 @@ export class VoiceCalls {
     const options = request.options ?? {};
     // Other bots, and the members it was told to ignore: never transcribed (nor billed).
     const ignore = [...new Set([...this.#bots.get(guild) ?? [], ...options.ignore ?? []])].filter(user => user !== link.botUserId).slice(0, 50);
+    const selectedVoice = speak ? sessionVoice(options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(db, bot)) : undefined;
     const body: VoiceSessionInput = {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
@@ -548,10 +567,10 @@ export class VoiceCalls {
       notice: noticeText(request.name, speak),
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
       // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in.
-      ...(speak ? sessionVoice(options.voice ?? await savedVoice(db, bot)) : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+      ...(selectedVoice ? { voice: selectedVoice.voice } : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
       // The model answers aloud as the bot's persona, asking its agent; it hears who speaks by name.
       ...(speak && request.realtime ? {
-        brain: "realtime" as const, realtime: { instructions: request.realtime.instructions },
+        brain: "realtime" as const, realtime: { instructions: request.realtime.instructions, ...selectedVoice },
         ...(request.realtime.agent ? { deliver: { agent: request.realtime.agent } } : {}), speakers: this.#speakers(guild, channel),
         ...(request.realtime.names ? { addressing: { names: request.realtime.names } } : {}),
       } : {}),
@@ -801,6 +820,10 @@ export class VoiceCalls {
     const event = JSON.parse(body) as { id: string; type: string; created?: number; data: Record<string, any> };
     const data = event.data ?? {};
     if (event.type === "voice.utterance") await this.#utterance(event.id, data);
+    else if (event.type === "voice.session.error" && data.code === "credentials_needed") {
+      const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1 and state = 'live'", [data.session]);
+      if (call) await this.#toGateway(call.app, call.guild, { op: "refresh", app: call.app, guild: call.guild, session: call.session! });
+    }
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
     else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
     else if (event.type === "voice.speech.started") await this.#speechStarted(data, Number(event.created) * 1000 || Date.now());

@@ -439,7 +439,7 @@ export class Bots {
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
-        v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
+        v.manifest as released_manifest, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
@@ -486,6 +486,7 @@ export class Bots {
       } : null,
       // A voice since dropped from the list is the default's.
       voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
+      ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }

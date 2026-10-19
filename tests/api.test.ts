@@ -577,7 +577,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // style, its wake words), paid from the owner's camel-builder day; what it heard runs the saved code's speech handler
   // as a transcript, and nothing is said through text to speech. Ended, it hears nothing more.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"] } satisfies Manifest;
+    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], voiceCharacter: { provider: "gemini", id: "Kore", name: "Cat" } } satisfies Manifest;
     export default {
       async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
     } satisfies Bot;`);
@@ -587,6 +587,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const made = camelRun.voiceSessions.get(liveTest.session)!;
   // A bot without agents: its call asks one that answers for it (web search, its tools), as a preview agent.
   assert.deepEqual([made.body.provider, made.body.bucket, made.body.brain, made.body.voice, made.body.silenceMs], ["browser", "builder", "realtime", "coral", 1200]);
+  assert.deepEqual([made.body.realtime.provider, made.body.realtime.voice], ["openai", "coral"], "string join option overrides the manifest character");
   assert.equal(made.body.deliver.webhooks, false);
   assert.match(made.body.deliver.agent, /^client_/);
   assert.match(made.body.realtime.instructions, /^You are the voice of counter bot, a Discord bot: .*\n- search the web.*\n\nHow you speak: Warm\.$/s);
@@ -598,6 +599,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(made.said, [], "nothing said but by the model");
   assert.deepEqual((await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${liveTest.session}`)).body, { ended: true });
   assert.equal(made.ended, true);
+  for (const voice of [undefined, { provider: "grok", id: "ara" }, { provider: "elevenlabs", id: "cat-library-id" }]) {
+    const next = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, voice ? { voice } : {});
+    assert.equal(next.status, 200, JSON.stringify(next.body));
+    const session = camelRun.voiceSessions.get(next.body.session)!;
+    assert.deepEqual([session.body.realtime.provider, session.body.realtime.voice], voice ? [voice.provider, voice.id] : ["gemini", "Kore"]);
+    await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${next.body.session}`);
+  }
+  const badVoice = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: { provider: "bad", id: "cat" } });
+  assert.equal(badVoice.status, 400);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "mochi?" })).status, 404);
   // The simulated call is gone with the text-to-speech path.
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [{ says: "hi" }] })).status, 404);

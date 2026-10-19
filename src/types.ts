@@ -825,6 +825,8 @@ export interface BotManifest {
   members?: boolean;
   /** It hears members join, leave and move between voice channels in its servers (the `voice` handler). */
   voice?: boolean;
+  /** The realtime voice, before the saved Voice setting; a join option overrides it. */
+  voiceCharacter?: import("./shared/voices.ts").VoiceCharacter;
   /** It hears its servers boosted (the `boost` handler), from Discord's boost messages. */
   boosts?: boolean;
   /**

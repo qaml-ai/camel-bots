@@ -1218,6 +1218,15 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
+            /** @description The released manifest voice character, overriding the saved Voice setting */
+            voiceCharacter?: {
+                /** @enum {string} */
+                provider?: "openai" | "gemini" | "grok" | "elevenlabs";
+                id: string;
+                name?: string;
+                /** Format: uri */
+                previewUrl?: string;
+            };
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -1558,7 +1567,14 @@ export interface components {
             rev: number;
         };
         VoiceTestRequest: {
-            voice?: string;
+            voice?: string | {
+                /** @enum {string} */
+                provider?: "openai" | "gemini" | "grok" | "elevenlabs";
+                id: string;
+                name?: string;
+                /** Format: uri */
+                previewUrl?: string;
+            };
             style?: string;
             bargeIn?: boolean;
             pauseMs?: number;

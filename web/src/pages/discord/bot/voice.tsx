@@ -64,6 +64,22 @@ export function VoiceRow({ bot }: { bot: Bot }) {
     update.mutate({ voice: voice.id }, { onSuccess: () => toast.success(`${bot.name} speaks as ${voice.name} now`, { id: `voice-${bot.id}` }) });
   };
 
+  if (bot.voiceCharacter) {
+    const character = bot.voiceCharacter;
+    return (
+      <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+        <b className="text-sm font-semibold text-dc-strong">Voice</b>
+        <span className="text-[13px] text-muted-foreground">
+          {character.provider ?? "openai"} · {character.name ?? character.id}
+        </span>
+        {character.previewUrl ? (
+          <audio controls preload="none" src={character.previewUrl} aria-label={`Preview ${character.name ?? character.id}`} className="max-w-full" />
+        ) : null}
+        <span className="text-[13px] text-muted-foreground">Ask the builder to change this character voice. It takes effect on the next call.</span>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid min-w-0 gap-0.5 text-sm">

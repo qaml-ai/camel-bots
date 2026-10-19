@@ -85,3 +85,11 @@ export const VOICE_PREVIEW_LIMITS = Object.freeze({ textChars: 120, perHour: 30 
 export function previewLine(name: string): string {
   return `Hi, I'm ${name.replace(/[-_]+/g, " ").trim() || "your bot"}. This is how I sound in a voice call.`;
 }
+
+/** A realtime voice character. IDs are native to the provider; absent provider means OpenAI. */
+export interface VoiceCharacter {
+  provider?: "openai" | "gemini" | "grok" | "elevenlabs";
+  id: string;
+  name?: string;
+  previewUrl?: string;
+}

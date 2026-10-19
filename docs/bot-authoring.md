@@ -84,4 +84,6 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   model talks as the bot's persona (its first agent's instructions, the join's `style`), asking that agent for more;
   code never writes what it says (no `ctx.voice.say`, `converse`, `voiceReplies`, `speechEvents`, `followUpSeconds`).
   Give a talking bot `autoJoin: true`: it joins a channel a person enters by itself (`/join`, `/leave` are extras).
-  Before building or changing a voice bot, `read_guide` voice.
+  `voiceCharacter: { provider: "elevenlabs", id: "<voice_id>" }` selects its voice. Providers: openai (default),
+  gemini, grok, elevenlabs. Join options override it. Never invent library IDs
+  or put provider keys in code. Before building or changing a voice bot, `read_guide` voice.

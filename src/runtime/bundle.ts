@@ -8,6 +8,7 @@ import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
 import { EVENT_LIMITS, execute } from "./run.ts";
+import { VoiceCharacterSchema } from "./voice-character.ts";
 import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 
 export { BUNDLE_LIMITS, BundleError };
@@ -88,6 +89,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   listen: z.boolean().optional(),
   speak: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
+  voiceCharacter: VoiceCharacterSchema.optional(),
   wakeWords: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
   autoJoin: z.union([z.boolean(), z.array(z.string().regex(/^\d{17,20}$/, "a voice channel's id")).min(1).max(25)]).optional(),
   speechEvents: z.enum(["all", "addressed"]).optional(),
