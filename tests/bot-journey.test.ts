@@ -264,3 +264,36 @@ test('paths, referrers, campaign fields and consent are normalized without leaki
   assert.equal(consent('camel_consent=granted', 'camel_consent', true), 'denied');
   assert.equal(makeTouch(new URL('https://bots.camelai.com/new'), 'https://camelai.com/').referrer_host, null);
 });
+
+
+test('authenticated milestones without a browser choice remain observable but never export', async () => {
+  await journey.signedIn('one', null, true, new Request('https://bots.camelai.com/auth/discord/callback'));
+  await journey.milestone('one', 'bot_created');
+  await journey.milestone('one', 'bot_added_to_server');
+  await journey.milestone('one', 'bot_created');
+  const accounts = (await db.query('select * from bot_journey_accounts where user_id = $1', ['one'])).rows;
+  assert.equal(accounts.length, 1);
+  assert.equal(accounts[0].analytics_consent, 'unknown');
+  assert.equal(accounts[0].ads_consent, 'unknown');
+  assert.equal(accounts[0].active_visitor_id, null);
+  assert.equal(accounts[0].first_touch, null);
+  assert.equal((await db.query('select * from bot_journey_visitors')).rows.length, 0);
+  const records = (await db.query('select name, payload from bot_journey_events order by sequence')).rows;
+  assert.deepEqual(records.map(row => row.name), ['bot_account_created', 'bot_created', 'bot_added_to_server']);
+  for (const row of records) {
+    assert.equal(row.payload.analytics_consent, 'unknown');
+    assert.equal(row.payload.ads_consent, 'unknown');
+    assert.equal(row.payload.capture_quality, 'unavailable');
+    assert.equal(row.payload.latest_ad_touch, null);
+  }
+  assert.equal((await exported()).length, 0);
+});
+
+test('no-browser login never invents signups for existing accounts or bypasses refusal or GPC', async () => {
+  await journey.signedIn('one', null, false);
+  assert.equal((await db.query('select * from bot_journey_events')).rows.length, 0);
+  for (const headers of [{cookie:'camel_consent=denied'}, {'sec-gpc':'1'}] as Record<string, string>[]) {
+    await journey.signedIn('two', null, true, new Request('https://bots.camelai.com/auth/discord/callback', {headers}));
+    assert.equal((await db.query("select * from bot_journey_accounts where user_id='two'")).rows.length, 0);
+  }
+});

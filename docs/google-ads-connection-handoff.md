@@ -158,3 +158,7 @@ It has not been deployed, connected to Google, or verified against a real Discor
 - [Primary and secondary conversion actions](https://support.google.com/google-ads/answer/11461796)
 - [Google consent mode](https://developers.google.com/tag-platform/security/guides/consent)
 - [GA4 Measurement Protocol timing](https://developers.google.com/analytics/devguides/collection/protocol/ga4/sending-events)
+
+## Authenticated milestones without a browser identity
+
+Authenticated sign-in now keeps an unattributed account and once-per-account product milestones when no browser identity is available and analytics has not been explicitly refused. It does not create a visitor cookie, capture click IDs, infer acquisition, or grant consent. These records keep both measurement states unknown and remain excluded from advertising exports. Existing accounts do not receive a new signup event, and historical milestones are not backfilled. Explicit refusal and Global Privacy Control still suppress collection. The individual journey diagnostics can distinguish this state from an account that was never tracked.
