@@ -55,7 +55,7 @@ export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promi
 /** Native realtime provider/voice, or the existing saved voice mapped to OpenAI. */
 const sessionVoice = (name: string | VoiceCharacter) => typeof name === "string"
   ? { voice: speechVoices(name).openai, provider: "openai" as const }
-  : { voice: name.id, provider: name.provider ?? "openai" };
+  : { voice: name.id, provider: name.provider ?? "openai", ...(name.publicOwnerId ? { publicOwnerId: name.publicOwnerId } : {}) };
 
 /** The REST calls voice makes with an app's client. */
 type Rest = Pick<DiscordRest, "get" | "post">;
@@ -97,10 +97,12 @@ export interface VoiceOptions {
   previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
 }
 
+type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string };
+
 /** A row of voice_calls. */
 interface Call {
   app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; state: "joining" | "live"; session: string | null; voice_session: string | null;
-  ignore: Snowflake[]; speak: boolean; options: VoiceJoinOptions; created_at: Date;
+  ignore: Snowflake[]; speak: boolean; options: CallOptions; created_at: Date;
   /** Started with a realtime brain: every call since realtime voice became the only voice (calls before it weren't). */
   realtime?: boolean;
 }
@@ -116,7 +118,7 @@ export type VoiceRequest =
   | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
-  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string };
+  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
 /** A join's realtime brain: the agent it asks, the persona it speaks as, and the names that address it (its wake words). */
 type RealtimeJoin = { agent: string | null; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
@@ -226,7 +228,7 @@ export class VoiceCalls {
    * ctx.voice.join: be in `channel`, a voice channel in one of the bot's servers: talking with the people there through
    * a realtime brain with `speak`, else muted, transcribing.
    */
-  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [] }: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
+  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [] }: { speak?: boolean; options?: CallOptions; wakeWords?: string[] } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
     const { directory } = this.#options;
     const profile = await directory.bot(bot);
@@ -523,7 +525,7 @@ export class VoiceCalls {
       }
       // Its options as given now: camel's own (only, style) apply at once, and whom camelRun ignores is told it.
       // camelRun's others (voice, bargeIn, pauseMs, language, vocabulary) stay as the session started.
-      const options = request.options ?? {};
+      const options: CallOptions = { ...request.options, ...(call.options.voiceFallback ? { voiceFallback: true } : {}), ...(call.options.voiceName ? { voiceName: call.options.voiceName } : {}) };
       const ignore = [...new Set([...call.ignore, ...options.ignore ?? []])].slice(0, 50);
       if (call.session && ignore.length !== call.ignore.length) await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
       await db.query("update voice_calls set options = $3, ignore = $4, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore)]);
@@ -557,10 +559,11 @@ export class VoiceCalls {
       const full = raw?.user_limit ? ` It may be full (it holds ${raw.user_limit}).` : "";
       return fail(`Discord didn't let the bot into ${raw?.name ? `voice channel ${raw.name}` : "that voice channel"} within ${Math.round((this.#options.joinTimeoutMs ?? 10_000) / 1000)} seconds.${full} Try again in a minute`);
     }
-    const options = request.options ?? {};
+    const options: CallOptions = request.options ?? {};
     // Other bots, and the members it was told to ignore: never transcribed (nor billed).
     const ignore = [...new Set([...this.#bots.get(guild) ?? [], ...options.ignore ?? []])].filter(user => user !== link.botUserId).slice(0, 50);
     const voice = speak ? options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(db, bot) : undefined;
+    if (typeof voice === "object") options.voiceName = voice.name ?? voice.id;
     const selectedVoice = voice === undefined ? undefined : sessionVoice(voice);
     const body: VoiceSessionInput = {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
@@ -582,13 +585,26 @@ export class VoiceCalls {
       // A bot that only listens: a muted session that transcribes (brain "listen").
       session = speak && request.realtime ? await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS))
         : await listening(input => this.#camelRun.createVoiceSession(input, AbortSignal.timeout(SESSION_TIMEOUT_MS)), body);
-    } catch (error) {
-      const { status, code } = error as CamelRunError;
-      console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
-      return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
-        : status === 402 ? code === "END_USER_CREDIT" ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
-        : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
-        : "camel couldn't start the voice call; try again");
+    } catch (firstError) {
+      let error = firstError;
+      if (speak && request.realtime && !options.voiceFallback && voiceFailure(firstError)) {
+        options.voiceFallback = true;
+        options.voice = { provider: "openai", id: speechVoices(DEFAULT_VOICE).openai };
+        body.realtime = { ...body.realtime, provider: "openai", voice: speechVoices(DEFAULT_VOICE).openai };
+        delete body.realtime.publicOwnerId;
+        delete body.voice;
+        await this.#fallbackNotice(link, bot, channel, options.voiceName);
+        try { session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS)); }
+        catch (retryError) { error = retryError; }
+      }
+      if (!session) {
+        const { status, code } = error as CamelRunError;
+        console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
+        return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
+          : status === 402 ? code === "END_USER_CREDIT" ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
+          : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
+          : "camel couldn't start the voice call; try again");
+      }
     }
     try {
       await link.rest.post(`/channels/${session.notice.channelId}/messages`, { body: { content: session.notice.text, allowed_mentions: { parse: [] } } });
@@ -603,6 +619,14 @@ export class VoiceCalls {
       [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime)]);
     log("voice_joined", { bot, app, guild, channel, session: session.id });
     return { channel, guild };
+  }
+
+  async #fallbackNotice(link: Link, bot: string, channel: Snowflake, name?: string): Promise<void> {
+    log("voice_fallback", { bot, channel, voice: name ?? "unknown", provider: "openai" });
+    await this.#botLog(bot, "warn", `camel: voice_fallback: ${name ?? "selected voice"} unavailable; using a default voice`);
+    await link.rest.post(`/channels/${channel}/messages`, { body: {
+      content: `my voice '${plainName(name ?? "selected voice")}' isn't available, using a default voice; ask the builder to pick another`, allowed_mentions: { parse: [] },
+    } }).catch(() => {});
   }
 
   /** Stop listening: the row goes first (so the bot's own channel-less voice state isn't taken for a kick), then camelRun's session, then OP 4. */
@@ -623,6 +647,17 @@ export class VoiceCalls {
     // Only while it is still the server's call: a session ended after the bot joined afresh leaves the new one be.
     const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where session = $1 returning *", [request.session]);
     if (call) link?.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(request.guild));
+    if (call && link && call.speak && call.realtime && request.voiceFailure && !call.options.voiceFallback) {
+      // The delete above claims the retry across nodes and duplicate error/ended events.
+      if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(() => {});
+      await this.#fallbackNotice(link, call.bot, call.channel, call.options.voiceName);
+      try {
+        await this.join(call.bot, call.channel, { speak: true, wakeWords: (await this.#options.released?.(call.bot))?.manifest.wakeWords, options: { ...call.options, voiceFallback: true, voice: { provider: "openai", id: speechVoices(DEFAULT_VOICE).openai } } });
+        return { left: false };
+      } catch (error) {
+        await this.#botLog(call.bot, "warn", `camel: default voice retry failed: ${(error as Error).message}`);
+      }
+    }
     return { left: Boolean(call) };
   }
 
@@ -826,6 +861,7 @@ export class VoiceCalls {
       const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1 and state = 'live'", [data.session]);
       if (call) await this.#toGateway(call.app, call.guild, { op: "refresh", app: call.app, guild: call.guild, session: call.session! });
     }
+    else if (event.type === "voice.session.error" && voiceFailure(data)) await this.#sessionEnded(data);
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
     else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
     else if (event.type === "voice.speech.started") await this.#speechStarted(data, Number(event.created) * 1000 || Date.now());
@@ -967,7 +1003,8 @@ export class VoiceCalls {
     }
     if (!call) return;
     log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
-    await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session! });
+    await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session!, voiceFailure: voiceFailure(data) });
+    if (call.speak && call.realtime && !call.options.voiceFallback && voiceFailure(data)) return;
     if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
     if (ENDED_NOTE[reason]) await this.#endedNote(call, reason);
   }
@@ -1110,4 +1147,11 @@ export function realtimePersona(input: { name: string; description: string | nul
   const room = 8_000 - [who, abilities, how].join("\n\n\n\n").length;
   const character = (input.instructions ?? "").slice(0, Math.max(0, room));
   return { agent: input.agent, instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000), ...names };
+}
+
+/** camelRun reports provider startup failures both as errors and ended events. */
+export function voiceFailure(error: unknown): boolean {
+  const fields = error as Record<string, unknown> | null;
+  const text = error instanceof Error ? `${error.message} ${fields?.code ?? ""}` : JSON.stringify(fields && [fields.detail, fields.error, fields.message, fields.code, fields.reason]) ?? "";
+  return /realtime_failed|voice|find shared voice|unavailable to this account/i.test(text);
 }

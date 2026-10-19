@@ -1253,6 +1253,7 @@ export interface components {
                 provider?: "openai" | "gemini" | "grok" | "elevenlabs";
                 id: string;
                 name?: string;
+                publicOwnerId?: string;
                 /** Format: uri */
                 previewUrl?: string;
             };
@@ -1601,6 +1602,7 @@ export interface components {
                 provider?: "openai" | "gemini" | "grok" | "elevenlabs";
                 id: string;
                 name?: string;
+                publicOwnerId?: string;
                 /** Format: uri */
                 previewUrl?: string;
             };

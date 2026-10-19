@@ -51,10 +51,21 @@ discord.handler = async req => {
 };
 const { pool } = await testDatabase();
 const db = pool();
+const voiceQueries: URL[] = [];
+let voiceLookupDown = false;
+const voiceFixture = { provider: "elevenlabs", id: "cat_voice", name: "Cat", description: "fun ".repeat(100), previewUrl: "https://example.com/cat.mp3", publicOwnerId: "owner", labels: {}, category: "professional" };
 const node: BotsNode = await createNode({
   node: "tools-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: async (url, init) => {
+    if (new URL(String(url)).pathname === "/v1/voices/search") {
+      assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${camelRun.apiKey}`);
+      voiceQueries.push(new URL(String(url)));
+      if (voiceLookupDown) return Response.json({ error: "offline" }, { status: 502 });
+      return Response.json({ voices: [voiceFixture] });
+    }
+    return camelRun.fetch(url, init);
+  } },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
 });
@@ -523,4 +534,43 @@ test("a known name a bot has already (its app's, Automod): update_bot keeps it w
   assert.deepEqual([removed.value.bot.id, removed.value.bot.name, removed.value.bot.renamedFrom, removed.value.bot.app], [bot, "keeps-peace", "automod", null]);
   assert.equal(removed.value.bot.renamed, "automod is a name Discord uses for itself, so on Camel's app your bot is now keeps-peace, and its command is /keeps-peace. You can change it in Settings.");
   assert.equal((await named(bot)).name, "keeps-peace");
+});
+
+
+test("search_voices defaults to ElevenLabs, returns compact metadata and reports lookup failures", async () => {
+  const result = await tool("search_voices", { query: "fun cat", category: "professional" });
+  assert.equal(result.error, false);
+  assert.deepEqual(result.value, { voices: [{ name: "Cat", id: "cat_voice", description: voiceFixture.description.slice(0, 180), previewUrl: voiceFixture.previewUrl, provider: "elevenlabs", publicOwnerId: "owner" }] });
+  assert.equal(voiceQueries.at(-1)!.searchParams.get("provider"), "elevenlabs");
+  assert.equal(voiceQueries.at(-1)!.searchParams.get("q"), "fun cat");
+  await tool("search_voices", { query: "ara", provider: "grok" });
+  assert.equal(voiceQueries.at(-1)!.searchParams.get("provider"), "grok");
+  voiceLookupDown = true;
+  try { assert.equal((await tool("search_voices", { query: "cat" })).error, true); }
+  finally { voiceLookupDown = false; }
+});
+
+
+test("check and save reject undiscovered voice IDs; a lookup outage warns and still saves", { skip: !existsSync(v8ExecBinary()) }, async () => {
+  const made = await tool("create_bot", { name: "voice-check", description: "Voice validation" });
+  assert.equal(made.error, false);
+  const bot = made.value.bot.id;
+  const volume = (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
+  const files = camelRun.volumes.get(volume)!;
+  const write = (id: string) => files.files.set("/bot.ts", { content: Buffer.from(`export const manifest = { voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`), version: ++files.seq });
+  write("retired");
+  const checked = await tool("check", { bot });
+  assert.equal(checked.value.ok, false);
+  assert.match(checked.value.problems[0].message, /isn't available; use search_voices/);
+  assert.equal((await tool("save", {})).error, true);
+  assert.equal((await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot, null);
+  write("cat_voice");
+  assert.equal((await tool("save", {})).error, false);
+  voiceLookupDown = true;
+  try {
+    write("retired");
+    const saved = await tool("save", {});
+    assert.equal(saved.error, false);
+    assert.ok(saved.value.warnings.some((warning: string) => warning.includes("Couldn't verify the voice")));
+  } finally { voiceLookupDown = false; }
 });

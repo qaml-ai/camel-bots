@@ -143,16 +143,13 @@ plays no music or sound files.
   Providers: `openai` (default), `gemini`, `grok`, `elevenlabs`. The ID is the provider's native voice: an ElevenLabs
   library `voice_id`, a Grok/xAI name (for example `ara`), a Gemini name (`Kore`), or an OpenAI name (`marin`).
   For “a cute cartoon cat voice”, use ElevenLabs with a real library ID; persona/style alone does not select that voice.
-  `ctx.voice.join(channel, { voice: { provider, id, name, previewUrl } })` overrides the manifest for that call.
+  `ctx.voice.join(channel, { voice: { provider, id, name, previewUrl, publicOwnerId } })` overrides the manifest for that call.
   Otherwise the manifest wins over Settings → Voice. With neither, the existing voice names and OpenAI default apply.
   Live browser tests use the saved manifest; Discord uses the released manifest. Changes apply on the next call.
-- Voice search belongs in camelRun, which holds the ElevenLabs provider key. It does not expose a library search tool
-  yet: never invent a voice ID or promise you searched. Ask for the voice ID (and optionally its name and preview URL)
-  from the person's ElevenLabs library, or use an existing voice until they provide one. Never request their API key.
-  The server-side search to add in camelRun is `GET https://api.elevenlabs.io/v1/shared-voices?search=cat&category=professional`,
-  with `xi-api-key` resolved server-side, returning only `name`, `description`, `preview_url`, `voice_id` (bounded results).
-  See [ElevenLabs shared voices](https://elevenlabs.io/docs/api-reference/voices/voice-library/get-shared).
-  Keys must never enter bot code, browser responses or logs.
+- Never write a voice ID from memory. Always call `search_voices` (query, provider defaulting to elevenlabs,
+  optional category) and use an ID it returned. Show 2–3 options with preview links, or pick the best match if asked
+  to choose. Save its `name`, `previewUrl` and `publicOwnerId` when present, alongside provider and id.
+  camelRun holds the provider key; never request it. Check/save refuse unknown voices; lookup outages warn instead.
 
 ## Voice bots: characters, hosts, companions
 

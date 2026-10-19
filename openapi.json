@@ -3713,6 +3713,10 @@
                 "minLength": 1,
                 "maxLength": 100
               },
+              "publicOwnerId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+              },
               "previewUrl": {
                 "type": "string",
                 "maxLength": 2048,
@@ -4857,6 +4861,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100
+                  },
+                  "publicOwnerId": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}$"
                   },
                   "previewUrl": {
                     "type": "string",

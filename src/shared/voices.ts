@@ -92,4 +92,5 @@ export interface VoiceCharacter {
   id: string;
   name?: string;
   previewUrl?: string;
+  publicOwnerId?: string;
 }

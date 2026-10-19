@@ -266,6 +266,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
   const given = (args ?? {}) as Record<string, unknown>;
   const bot = typeof given.bot === "string" && !/^b[0-9a-f]{16}$/.test(given.bot) ? ` ${given.bot.replace(/^@?/, "@")}` : botName ? ` @${botName}` : "";
   switch (toolName(name)) {
+    case "search_voices": return "🎙️ looking for a voice";
     case "list_bots": return "📋 looking at your bots";
     case "open_bot": return `📂 opening${bot || " a bot"}`;
     case "create_bot": return `✨ creating${typeof given.name === "string" ? ` @${given.name}` : " a bot"}`;

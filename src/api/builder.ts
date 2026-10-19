@@ -10,6 +10,7 @@ import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
+import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -1968,6 +1969,19 @@ export class Builder {
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
     return {
+      search_voices: tool({
+        description: "Find real voices by sound or character. Use returned IDs only; show 2–3 preview links or choose if asked. Save name, previewUrl and publicOwnerId.",
+        input: schema.Object({
+          query: schema.String({ maxLength: 500 }),
+          provider: schema.Optional(schema.Union([schema.Literal("elevenlabs"), schema.Literal("grok"), schema.Literal("openai"), schema.Literal("gemini")])),
+          category: schema.Optional(schema.Union([schema.Literal("professional"), schema.Literal("famous"), schema.Literal("high_quality")])),
+        }),
+        execute: async (args, context) => {
+          await this.actor(context.identity);
+          const result = await new CamelRun(this.config.camelRun).searchVoices({ provider: args.provider ?? "elevenlabs", q: args.query, category: args.category, limit: 10 });
+          return { voices: result.voices.map(({ name, id, description, previewUrl, provider, publicOwnerId }) => ({ name, id, description: description?.slice(0, 180) ?? null, previewUrl, provider, publicOwnerId })) };
+        },
+      }),
       list_bots: tool({
         description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot`,
         input: schema.Object({}),

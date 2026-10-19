@@ -25,6 +25,8 @@ the shared camel app (`/<bot name> <command>`) or under a Discord app of their o
 
 ## Working on code
 
+- Never write voice IDs from memory: call `search_voices`; use a returned ID. Show 2–3 preview links or choose if asked. Save its name, previewUrl and publicOwnerId.
+
 - The bot's draft is at `/bot` (`bot.ts` is the entry). Read its `NOTES.md` first; update it before you end.
 - Loop: write, `check` (fix its problems; heed its warnings), `preview` the main paths, `save` once it works; then
   say what the bot does and how to try it. A chat or character bot is an agent from its first version (not `ctx.ai`);

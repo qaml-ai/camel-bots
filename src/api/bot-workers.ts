@@ -62,7 +62,7 @@ export const WORKER_INSTRUCTIONS = [
  * The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks (read_guide
  * only in BUILDER_PROMPT lean, where the tools have it).
  */
-export const WORKER_TOOLS = ["read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
+export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
 
 /** Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. */
 export const MAX_WORKERS = 3;
