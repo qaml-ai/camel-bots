@@ -52,8 +52,13 @@ export interface Api {
   confirmEmailCode(code: string): Promise<Me>;
   /** A help request for the camel bots team; again with the same `requestId`, that same request (`created: false`). */
   sendHelp(request: HelpRequest): Promise<HelpSent>;
-  /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
-  signIn(): void;
+  /**
+   * Sign in with Discord, and come back to this page (lib/sign-in.ts). `agree`: the Terms' version the person agrees to
+   * by signing in (only the sign-in page's button, under its line saying so).
+   */
+  signIn(options?: { agree?: string }): void;
+  /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */
+  agreeToTerms(version: string): Promise<Me>;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;
   /** camelBot, Camel's app's own Discord user (`GET /api/camel-bot`). */

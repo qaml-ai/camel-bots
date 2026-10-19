@@ -91,7 +91,7 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Email · rowan@example.com", "Get help in our Discord", "Sign out", "Privacy", "Terms"]);
   // The privacy policy and terms, under Sign out, each in a new tab.
   await expect(menu.getByRole("menuitem", { name: "Privacy" })).toHaveAttribute("href", "https://camelai.com/bot/privacy");
-  await expect(menu.getByRole("menuitem", { name: "Terms" })).toHaveAttribute("href", "https://camelai.com/terms");
+  await expect(menu.getByRole("menuitem", { name: "Terms" })).toHaveAttribute("href", "https://camelai.com/bot/terms");
   await expect(menu.getByRole("menuitem", { name: "Privacy" })).toHaveAttribute("target", "_blank");
   // The camelAI Discord, in a new tab.
   const discord = menu.getByRole("menuitem", { name: "Get help in our Discord" });
@@ -146,8 +146,8 @@ test("signing in comes back to the page it started from", { tag: "@smoke" }, asy
   await page.goto("/new?mock=new&fast");
   await expect(page.getByText("You're signed out.")).toBeVisible();
   await expect(page.getByRole("link", { name: "camelAI Discord" })).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
-  await expect(page.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "https://camelai.com/bot/privacy");
-  await expect(page.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "https://camelai.com/terms");
+  // Under the button, that signing in agrees to the Terms and Privacy Policy (e2e/terms.spec.ts has the rest).
+  await expect(page.getByText("By signing in, you agree to our Terms and Privacy Policy.")).toBeVisible();
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
   await expect(page).toHaveURL(/\/new(\?|$)/);
   await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();

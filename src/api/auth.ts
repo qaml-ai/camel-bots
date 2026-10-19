@@ -6,6 +6,7 @@ import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
 import { clip, opsEvent } from "../ops/events.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
+import { TERMS_VERSION } from "../shared/legal.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -34,6 +35,12 @@ export interface AuthConfig {
 export interface User { id: string; name: string; avatarUrl: string | null }
 export interface Session { id: string; user: User }
 type Tokens = { access: string; refresh: string | null; expiresAt: number };
+/**
+ * Where someone agreed to the Terms and Privacy Policy (terms_agreements.via): `signin`, the sign-in page's button;
+ * `dialog`, the web app's one-time dialog; `mcp`, Allow on the MCP consent page. (`discord`, the table's fourth, is for
+ * a later way in Discord itself.)
+ */
+export type TermsVia = "signin" | "dialog" | "mcp";
 
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
@@ -140,13 +147,14 @@ export class Auth {
    * GET /auth/discord: where to send the browser, with a new state and PKCE challenge. `next`: a path of this app to go
    * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), or
    * the source alone (GET /auth/discord?ref=, from the sign-in page), kept with the sign-in until it finishes; the
-   * source becomes the account's `signup_ref` when the sign-in makes it.
+   * source becomes the account's `signup_ref` when the sign-in makes it. `agreed`: the sign-in page's button, which
+   * says they agree to the Terms as they are now (TERMS_VERSION), recorded once the sign-in finishes.
    */
-  async start(next?: string, from?: { prompt: string | null; ref: string | null }): Promise<string> {
+  async start(next?: string, from?: { prompt: string | null; ref: string | null }, agreed = false): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
-    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref) values ($1, $2, $3, $4, $5)",
-      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null]);
+    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, terms_version) values ($1, $2, $3, $4, $5, $6)",
+      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null, agreed ? TERMS_VERSION : null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
       client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds email", state,
@@ -185,7 +193,7 @@ export class Auth {
       if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
       stage = "state";
       const { rows } = await this.config.db.query(
-        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref", [state, STATE_MS / 1000]);
+        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, terms_version", [state, STATE_MS / 1000]);
       if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
       ref = rows[0].idea_ref ?? null;
       stage = "token";
@@ -207,6 +215,8 @@ export class Auth {
         on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
           email = case when $6 then excluded.email else users.email end
         returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
+      // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
+      if (rows[0].terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
       const id = base64url(randomBytes(32));
       await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
         [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
@@ -285,14 +295,32 @@ export class Auth {
    * where help replies and bot alerts go, and where it came from; and whether they're told when a bot of theirs has a
    * problem (src/ops/owner-notices.ts: offline, or sends refused for Missing Permissions; `notifyOffline` and
    * users.notify_offline keep the name from when it covered going offline only). `notifyOffline` changes it first. The email stays a plain address, as
-   * before its source was sent: a page already open still reads it.
+   * before its source was sent: a page already open still reads it. And whether they agreed to the Terms as they are
+   * now (`termsAgreed`): the web app asks them while not.
    */
-  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean }> {
+  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean }> {
+    const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
     const { rows } = change.notifyOffline === undefined
-      ? await this.config.db.query("select email, contact_email, notify_offline from users where id = $1", [user])
-      : await this.config.db.query("update users set notify_offline = $2, updated_at = now() where id = $1 returning email, contact_email, notify_offline", [user, change.notifyOffline]);
+      ? await this.config.db.query(`select email, contact_email, notify_offline, ${agreed} from users where id = $1`, [user, TERMS_VERSION])
+      : await this.config.db.query(`update users set notify_offline = $3, updated_at = now() where id = $1 returning email, contact_email, notify_offline, ${agreed}`, [user, TERMS_VERSION, change.notifyOffline]);
     const email = emailOf(rows[0]);
-    return { email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true };
+    return { email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false };
+  }
+
+  /** Whether `user` agreed to the Terms and Privacy Policy as they are now (TERMS_VERSION, src/shared/legal.ts). */
+  async termsAgreed(user: string): Promise<boolean> {
+    const { rowCount } = await this.config.db.query("select 1 from terms_agreements where user_id = $1 and version = $2", [user, TERMS_VERSION]);
+    return !!rowCount;
+  }
+
+  /**
+   * Record that `user` agreed to the Terms and Privacy Policy as they are now, and where (`via`). The first agreement to
+   * a version stays, with its time and way; again changes nothing. A new one is an ops event (terms_agreed), written
+   * after, never waited for.
+   */
+  async agreeToTerms(user: string, via: TermsVia): Promise<void> {
+    const { rowCount } = await this.config.db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, $3) on conflict do nothing", [user, TERMS_VERSION, via]);
+    if (rowCount) void opsEvent(this.config.db, "terms_agreed", user, { version: TERMS_VERSION, via });
   }
 
   async logout(request: Request) {

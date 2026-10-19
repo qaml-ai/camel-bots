@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { useMe } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { TermsDialog } from "@/components/discord/terms-dialog";
 import { SignedOut } from "./discord/signed-out";
 
 /**
  * Renders its children with the signed-in person, or the page to sign in on. `notice`: why the last sign-in didn't
- * finish.
+ * finish. Someone who hasn't agreed to the Terms as they are now gets the page with a dialog over it that asks.
  */
 export function RequireMe({ children, notice }: { children: (me: Me) => ReactNode; notice?: string }) {
   const me = useMe();
@@ -21,6 +22,12 @@ export function RequireMe({ children, notice }: { children: (me: Me) => ReactNod
         </div>
       </div>
     );
-  if (me.data) return children(me.data);
+  if (me.data)
+    return (
+      <>
+        {children(me.data)}
+        {me.data.termsAgreed ? null : <TermsDialog />}
+      </>
+    );
   return <SignedOut notice={notice} />;
 }

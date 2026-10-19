@@ -22,6 +22,23 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/me/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version */
+        post: operations["postApiMeTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/create-flow": {
         parameters: {
             query?: never;
@@ -1039,6 +1056,8 @@ export interface components {
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
+            /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms) or on the MCP consent page. While false, the web app asks them to agree */
+            termsAgreed: boolean;
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
@@ -1060,6 +1079,10 @@ export interface components {
         };
         UpdateMe: {
             notifyOffline?: boolean;
+        };
+        AgreeToTerms: {
+            /** @description The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken */
+            version: string;
         };
         CreateFlowStep: {
             /**
@@ -2062,6 +2085,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateMe"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgreeToTerms"];
             };
         };
         responses: {

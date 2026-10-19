@@ -33,7 +33,7 @@ export function mockEmailOf(state: MockState, search: string): MeEmail | null {
  */
 export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}): MeResponse {
   const email = state.email === undefined ? DISCORD_EMAIL : state.email;
-  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, ...extra };
+  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, ...extra };
 }
 /** That answer, read as the real client reads it. */
 export const mockMe = (state: MockState, extra: Partial<MeResponse> = {}): Me => meSchema.parse(mockMeResponse(state, extra));

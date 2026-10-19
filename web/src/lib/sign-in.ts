@@ -28,10 +28,15 @@ export function signInReturn(at: { pathname: string; search: string }): string {
 
 /**
  * The sign-in link that comes back to `at` (signInReturn), with the page's source (signInRef), which becomes the
- * account's `signup_ref` when this sign-in makes it.
+ * account's `signup_ref` when this sign-in makes it. `agree`: the Terms' version the person agrees to by signing in
+ * (the sign-in page's button, under its line saying so), which the server records once the sign-in finishes.
  */
-export function signInUrl(at: { pathname: string; search: string }): string {
+export function signInUrl(at: { pathname: string; search: string }, { agree }: { agree?: string } = {}): string {
   const next = signInReturn(at), ref = signInRef(at.search);
-  const query = [...(next === "/" ? [] : [`next=${encodeURIComponent(next)}`]), ...(ref ? [`ref=${encodeURIComponent(ref)}`] : [])];
+  const query = [
+    ...(next === "/" ? [] : [`next=${encodeURIComponent(next)}`]),
+    ...(ref ? [`ref=${encodeURIComponent(ref)}`] : []),
+    ...(agree ? [`agree=${encodeURIComponent(agree)}`] : []),
+  ];
   return query.length ? `/auth/discord?${query.join("&")}` : "/auth/discord";
 }

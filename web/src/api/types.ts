@@ -31,8 +31,17 @@ export const meSchema = z
     notifyOffline: z.boolean().optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
+    /**
+     * Agreed to the Terms and Privacy Policy as they are now: while false, a dialog asks (TermsDialog). A node from
+     * before it sends none: agreed, so a page newer than its server never asks what that server can't record.
+     */
+    termsAgreed: z.boolean().optional(),
   })
-  .transform(({ email, emailSource, ...me }) => ({ ...me, email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null }));
+  .transform(({ email, emailSource, termsAgreed, ...me }) => ({
+    ...me,
+    email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
+    termsAgreed: termsAgreed ?? true,
+  }));
 export type Me = z.infer<typeof meSchema>;
 /** /api/me as the server sends it (the mock answers it so too). */
 export type MeResponse = z.input<typeof meSchema>;

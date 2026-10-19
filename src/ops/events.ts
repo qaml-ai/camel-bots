@@ -29,7 +29,10 @@ export type OpsEventKind =
   | "definitions_swept"
   // camelRun refused a run for the tenant's busy agents at once (429 BUSY_AGENT_LIMIT): where (bot turn, preview, the
   // builder's DM). The watcher's camelrun_busy_refused.
-  | "busy_agent_limit";
+  | "busy_agent_limit"
+  // Someone agreed to the Terms and Privacy Policy (src/shared/legal.ts): the version, and where (sign-in, the web
+  // app's dialog, the MCP consent page). Once per person and version.
+  | "terms_agreed";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
