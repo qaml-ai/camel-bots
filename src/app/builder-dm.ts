@@ -103,15 +103,16 @@ export const GREETING = "What do you want your bot to do? Describe it in a sente
 /**
  * The card a DM for camel-builder (or /camel create) gets from someone who hasn't agreed to the Terms and Privacy
  * Policy as they are now (src/shared/legal.ts): their links, what happens once they agree, and I agree, whose custom id
- * carries the version it showed (`cb:t:<version>`). Links without previews (SUPPRESS_EMBEDS). `greet`: /camel create
- * without an idea, so nothing of theirs waits (`cb:t:<version>:g`: its greeting follows the click).
+ * carries the version it showed (`cb:t:<version>`). Links without previews (SUPPRESS_EMBEDS). `kind`: what waits, which
+ * its second line says: their DM (`message`), /camel create's idea (`idea`), or nothing of theirs (`greet`, /camel
+ * create without an idea: `cb:t:<version>:g`, its greeting follows the click).
  */
-export function termsCard(greet: boolean): { content: string; flags: number; components: Component[] } {
+export function termsCard(kind: "message" | "idea" | "greet"): { content: string; flags: number; components: Component[] } {
+  const next = { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind];
   return {
-    content: `Before we start, please read our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).\n`
-      + (greet ? "-# Then tell camel-builder what your bot should do." : "-# camel-builder answers your message once you agree."),
+    content: `Before we start, please read our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).\n-# ${next}`,
     flags: MessageFlags.SUPPRESS_EMBEDS,
-    components: [row([button("I agree", ButtonStyle.success, { customId: `cb:t:${TERMS_VERSION}${greet ? ":g" : ""}` })])],
+    components: [row([button("I agree", ButtonStyle.success, { customId: `cb:t:${TERMS_VERSION}${kind === "greet" ? ":g" : ""}` })])],
   };
 }
 /** The card once its I agree was clicked (or they had agreed elsewhere): what they agreed to, without the button. */
@@ -122,8 +123,8 @@ export const TERMS_CHANGED = "-# The Terms changed.";
 export const TERMS_FIRST = "-# Click **I agree** above first.";
 /** I agree clicked, but what it waited for is gone (a day old, or never kept), or couldn't be passed on. */
 export const SEND_AGAIN = "-# Please send your message again.";
-/** /camel create's answer, in the DM itself, under the card. */
-export const CREATE_CARD_ABOVE = "Check the card above to get started.";
+/** /camel create's answer, in the DM itself, beside the card (above or below it, as Discord shows the answer). */
+export const CREATE_CARD_ABOVE = "Check the card in this DM to get started.";
 
 /** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
@@ -525,7 +526,7 @@ export class BuilderDm {
     if (held.remind) await this.say(given.channel, TERMS_FIRST);
     if (held.card) {
       // Its row keeps the card's id; one that couldn't be posted leaves none, so the next DM posts one.
-      const card = await this.termsCard(given.channel, given.kind === "greet");
+      const card = await this.termsCard(given.channel, given.kind ?? "message");
       await db.query("update builder_dm_waiting set card = $2 where id = coalesce($3, (select max(id) from builder_dm_waiting where owner = $1))", [author.id, card, held.id]);
     }
     return null;
@@ -544,8 +545,8 @@ export class BuilderDm {
   }
 
   /** The Terms card in `channel` (termsCard), recorded as camel-builder's, as `say`'s messages are. Its message id. */
-  private async termsCard(channel: Snowflake, greet: boolean): Promise<Snowflake> {
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(greet), allowed_mentions: NONE } });
+  private async termsCard(channel: Snowflake, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind), allowed_mentions: NONE } });
     await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
     return sent.id;
   }
@@ -1512,8 +1513,8 @@ export class BuilderDm {
     await this.options.builder.discordUser(user);
     if (version !== TERMS_VERSION && !await termsAgreed(db, user.id)) {
       // The new card first: should it fail, the old one still has its button.
-      const { rows: [waits] } = await db.query("select count(*) filter (where kind <> 'greet')::int as sent from builder_dm_waiting where owner = $1", [user.id]);
-      const card = await this.termsCard(channel, !waits?.sent);
+      const { rows: [waits] } = await db.query("select count(*) filter (where kind = 'message')::int as messages, count(*) filter (where kind = 'idea')::int as ideas from builder_dm_waiting where owner = $1", [user.id]);
+      const card = await this.termsCard(channel, waits?.messages ? "message" : waits?.ideas ? "idea" : "greet");
       await db.query("update builder_dm_waiting set card = $2 where owner = $1", [user.id, card]);
       await edit(TERMS_CHANGED);
       console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));

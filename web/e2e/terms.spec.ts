@@ -112,6 +112,8 @@ test("an idea's link makes nothing until I agree, then makes its bot and starts 
   // Back from Discord with the idea the link carried (the server's /new?idea=<id>), never having seen the sign-in page.
   await page.goto(`/new?mock=empty&fast&mockTerms=ask&mockIdea=${encodeURIComponent("Roll dice for our D&D group")}&idea=idea_link`);
   await expect(dialog(page)).toBeVisible();
+  // It says what agreeing starts here.
+  await expect(dialog(page)).toContainText("Please read our Terms of Service and Privacy Policy. To start making your bot, you need to agree to them.");
   await page.waitForTimeout(800);
   expect(await serverNames(page)).toEqual([]);
   await expect(page.getByText("Making your bot…")).toHaveCount(0);

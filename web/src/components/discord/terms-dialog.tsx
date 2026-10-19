@@ -14,9 +14,10 @@ const link = "whitespace-nowrap text-dc-link underline underline-offset-2 hover:
  * everyone with an account from before them, and anyone who signed in another way than the sign-in page's button.
  * Over whatever page they're on, until they agree (POST /api/me/terms: it goes, for good) or sign out. Escape and a
  * click beside it do nothing. A dialog the page opens itself after it (Add to Discord, back from Discord) shows over
- * it, and this one is there again once that one closes.
+ * it, and this one is there again once that one closes. `next`: what agreeing starts, when the page knows (an idea's
+ * link: making its bot); otherwise using camelBot.
  */
-export function TermsDialog() {
+export function TermsDialog({ next = "use camelBot" }: { next?: string }) {
   const agree = useAgreeToTerms();
   const signOut = useSignOut();
   return (
@@ -33,7 +34,7 @@ export function TermsDialog() {
             <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={link}>
               Privacy Policy
             </a>
-            . To use camelBot, you need to agree to them.
+            . To {next}, you need to agree to them.
           </AlertDialogDescription>
           {agree.isError ? (
             <p role="alert" className="text-[13px] text-dc-red-text">

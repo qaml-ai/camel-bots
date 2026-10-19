@@ -1012,11 +1012,11 @@ test("DMs sent close together are one message: a long paste Discord split, then 
 // --- The Terms first ---
 
 /** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button. */
-const termsCard = (greet: boolean, version = TERMS_VERSION) => ({
-  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n"
-    + (greet ? "-# Then tell camel-builder what your bot should do." : "-# camel-builder answers your message once you agree."),
+const termsCard = (kind: "message" | "idea" | "greet", version = TERMS_VERSION) => ({
+  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n-# "
+    + { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind],
   flags: 4,
-  components: [{ type: 1, components: [{ type: 2, label: "I agree", style: 3, custom_id: `cb:t:${version}${greet ? ":g" : ""}` }] }],
+  components: [{ type: 1, components: [{ type: 2, label: "I agree", style: 3, custom_id: `cb:t:${version}${kind === "greet" ? ":g" : ""}` }] }],
   allowed_mentions: { parse: [] },
 });
 const cards = (who: Who) => posts(who).filter(request => request.body.components?.[0]?.components?.[0]?.custom_id?.startsWith("cb:t:"));
@@ -1034,7 +1034,7 @@ const agreedCard = { content: TERMS_AGREED, components: [], allowed_mentions: { 
 test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to camelRun; what they send meanwhile waits, and I agree sends it all as one message, once", async () => {
   dm("jo", "make me a dice bot");
   await until(() => cards("jo").length === 1, 5000);
-  assert.deepEqual(cards("jo")[0].body, termsCard(false));
+  assert.deepEqual(cards("jo")[0].body, termsCard("message"));
   // Recorded as camel-builder's (once its post is answered), as its other messages are.
   await eventually(async () => await node.directory.sentBy(DMS.jo, idOf(cards("jo")[0])) === BUILDER);
   // Nothing reached camelRun: no agent, no turn.
@@ -1105,7 +1105,7 @@ test("a card whose Terms changed: a new card with the current version first, the
   assert.deepEqual(await agree("mo", "2026-01-01"), { content: TERMS_CHANGED, components: [], allowed_mentions: { parse: [] } });
   // The first card, the one that failed, and the new one.
   assert.equal(cards("mo").length, 3);
-  assert.deepEqual(cards("mo")[2].body, termsCard(false));
+  assert.deepEqual(cards("mo")[2].body, termsCard("message"));
   // Posted before the old card was edited.
   const order = (request: object) => rest.requests.indexOf(request as never);
   assert.ok(order(cards("mo")[2]) < order(rest.find("PATCH", /\/messages\/@original$/).filter(edit => edit.body.content === TERMS_CHANGED).at(-1)!));
@@ -1121,7 +1121,7 @@ test("/camel create from someone who hasn't agreed: the card first; without an i
   const here = await create({ channel_id: DMS.ny, user: USERS.ny });
   assert.equal(here.data.content, CREATE_CARD_ABOVE);
   await until(() => cards("ny").length === 1, 5000);
-  assert.deepEqual(cards("ny")[0].body, termsCard(true));
+  assert.deepEqual(cards("ny")[0].body, termsCard("greet"));
   assert.ok(!posts("ny").some(request => request.body.content === GREETING));
   assert.deepEqual(await waiting("ny"), [{ kind: "greet", text: "" }]);
   assert.deepEqual(await agree("ny", TERMS_VERSION, true), agreedCard);
@@ -1129,12 +1129,12 @@ test("/camel create from someone who hasn't agreed: the card first; without an i
   assert.equal(agentOf("ny"), undefined, "nothing for camel-builder yet: they tell it next");
   assert.deepEqual(await waiting("ny"), []);
 
-  // With an idea, in a server: the card says camel-builder answers once they agree; the idea goes then.
+  // With an idea, in a server: the card says camel-builder starts on it once they agree; the idea goes then.
   const inServer = { channel_id: "800000000000000001", guild_id: "810000000000000001", member: { user: USERS.ol, permissions: "0" } };
   const answer = await create(inServer, "a trivia bot");
   assert.equal(answer.data.content, `Check your DMs: https://discord.com/channels/@me/${DMS.ol}`);
   await until(() => cards("ol").length === 1, 5000);
-  assert.deepEqual(cards("ol")[0].body, termsCard(false));
+  assert.deepEqual(cards("ol")[0].body, termsCard("idea"));
   assert.ok(!posts("ol").some(request => /^On it/.test(request.body.content ?? "")));
   assert.equal(agentOf("ol"), undefined);
   assert.deepEqual(await agree("ol"), agreedCard);
