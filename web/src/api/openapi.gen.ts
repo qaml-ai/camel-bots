@@ -1049,6 +1049,12 @@ export interface components {
             summary?: {
                 [key: string]: unknown;
             };
+            /** @description journey_account: the tracked account and scrubbed attribution snapshots */
+            account?: {
+                [key: string]: unknown;
+            };
+            /** @description journey lists: whether more records matched than the returned limit */
+            truncated?: boolean;
             /** @description spend only: who drove the most, with their camel-builder, previews and bots' AI */
             people?: {
                 [key: string]: unknown;

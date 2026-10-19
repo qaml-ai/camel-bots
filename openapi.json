@@ -3131,6 +3131,15 @@
             "type": "object",
             "additionalProperties": {}
           },
+          "account": {
+            "description": "journey_account: the tracked account and scrubbed attribution snapshots",
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "truncated": {
+            "description": "journey lists: whether more records matched than the returned limit",
+            "type": "boolean"
+          },
           "people": {
             "description": "spend only: who drove the most, with their camel-builder, previews and bots' AI",
             "type": "array",
