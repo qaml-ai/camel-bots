@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { authorize } from "./mock-discord";
+import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
 
@@ -493,8 +493,9 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
 });
 
 test("Add to a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
-  const pick = async (mode: string) => {
+  const pick = async (mode: string, before?: () => Promise<void>) => {
     await page.goto(`/bots/bot_penny?mock=seeded&fast&mockChannels=${mode}`);
+    await before?.();
     await page.getByRole("tab", { name: "Channels" }).click();
     await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
     const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
@@ -503,9 +504,28 @@ test("Add to a channel: when a server's channels don't load, it says why and wha
     return dialog;
   };
 
-  // Rate limited: why, and Try again brings the channels.
+  // Rate limited for a moment: the app asks again by itself (a 429 whose wait is 10 s or less), and the channels come.
   let dialog = await pick("limited");
-  await expect(dialog.getByRole("alert")).toContainText("Discord asked us to slow down. Try again in 2 s.");
+  await dialog.getByRole("combobox", { name: "Channel" }).click();
+  await expect(page.getByRole("option", { name: "general" })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  // Rate limited for longer (the server's 429 with a Retry-After past 10 s): no asking again by itself, but why, and
+  // Try again brings the channels.
+  dialog = await pick("limited", () =>
+    page.evaluate(() => {
+      const { api } = window as unknown as MockWindow;
+      const channels = api.channels;
+      api.channels = async (...args) => {
+        api.channels = channels;
+        // The mock's own 429 (mockChannels=limited), sent on as a 30 s one.
+        const limited = await channels(...args).catch((error: Error) => error);
+        const ApiError = limited.constructor as new (status: number, code: string, message: string, retryAfter: number) => Error;
+        throw new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 30 s", 30);
+      };
+    }),
+  );
+  await expect(dialog.getByRole("alert")).toContainText("Discord asked us to slow down. Try again in 30 s.");
   await dialog.getByRole("button", { name: "Try again" }).click();
   await dialog.getByRole("combobox", { name: "Channel" }).click();
   await expect(page.getByRole("option", { name: "general" })).toBeVisible();

@@ -336,7 +336,7 @@ test("the account menu's email: Add email or Email · address, opening Your emai
   await avatar.click();
   const menu = page.getByRole("menu");
   // Between who you are and the offline alert.
-  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Add email", "Get help in our Discord", "Sign out"]);
+  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Add email", "Get help in our Discord", "Sign out", "Privacy", "Terms"]);
   await expect(menu.getByRole("menuitemcheckbox")).toContainText("A DM from camelBot");
   await menu.getByRole("menuitem", { name: "Add email" }).click();
   const yours = page.getByRole("dialog", { name: "Your email" });
