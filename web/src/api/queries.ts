@@ -46,8 +46,9 @@ const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, 
  */
 export const useGuildIcons = (enabled = true) =>
   useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled, staleTime: 5 * 60_000, retry: false, select: iconsById });
+/** A server's channels: asked again by itself after Discord's short limits or failures (the client's retry), not after a refusal. */
 export const useChannels = (guildId: string | null, botId?: string) =>
-  useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId, retry: false });
+  useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId });
 export const useBots = (enabled = true) => useQuery({ queryKey: keys.bots, queryFn: () => api.bots(), enabled });
 export function useBot(id: string) {
   const client = useQueryClient();

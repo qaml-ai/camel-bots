@@ -41,6 +41,7 @@ import {
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { BUILDER_BUCKET, botCredit } from "./credits.ts";
+import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
 import { botVoice, DEFAULT_VOICE, speechVoices } from "../shared/voices.ts";
@@ -89,9 +90,9 @@ export interface VoiceOptions {
    * The bot's agent a call's realtime brain asks (camelRun's ask_agent; its first agent, keyed by the server), and its
    * persona (that agent's instructions). No agent: the model only talks.
    */
-  realtimeAgent?(bot: string, guild: Snowflake): Promise<{ agent: string | null; instructions: string | null }>;
-  /** A live voice test's agent and persona: the tested code's first agent, as a preview agent (BotAgents.previewVoiceAgent). */
-  previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<{ agent: string | null; instructions: string | null }>;
+  realtimeAgent?(bot: string, guild: Snowflake): Promise<VoiceAgent>;
+  /** A live voice test's agent and persona: the tested code's, as a preview agent (BotAgents.previewVoiceAgent). */
+  previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
 }
 
 /** A row of voice_calls. */
@@ -122,11 +123,12 @@ export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
 
 /**
  * Whether a bot with this manifest joins `channel` by itself when a person enters it: `autoJoin` true or naming the
- * channel; left out, when it talks (`speak`). Never without `listen`.
+ * channel. Left out, it doesn't: bots made before auto-join keep joining only when their code does (camel-builder
+ * writes `autoJoin: true` for a bot that talks). Never without `listen`.
  */
 export function joinsByItself(manifest: { listen?: boolean; speak?: boolean; autoJoin?: boolean | string[] }, channel: Snowflake): boolean {
   if (manifest.listen !== true) return false;
-  const auto = manifest.autoJoin ?? manifest.speak === true;
+  const auto = manifest.autoJoin ?? false;
   return Array.isArray(auto) ? auto.includes(channel) : auto;
 }
 
@@ -262,7 +264,7 @@ export class VoiceCalls {
       console.error(JSON.stringify({ type: "voice_realtime_agent_failed", bot, error: (error as Error).message.slice(0, 200) }));
       return null;
     });
-    return realtimePersona({ name, description: row?.description ?? null, instructions: found?.instructions ?? null, style, agent: found?.agent ?? null, wakeWords });
+    return realtimePersona({ name, description: row?.description ?? null, instructions: found?.instructions ?? null, style, agent: found?.agent ?? null, abilities: found?.abilities, wakeWords });
   }
 
   /**
@@ -353,7 +355,7 @@ export class VoiceCalls {
       console.error(JSON.stringify({ type: "voice_test_agent_failed", bot: input.bot, error: (error as Error).message.slice(0, 200) }));
       return null;
     }) ?? null;
-    const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, wakeWords: input.wakeWords });
+    const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, abilities: agent?.abilities, wakeWords: input.wakeWords });
     const common = {
       subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
@@ -666,7 +668,7 @@ export class VoiceCalls {
   /**
    * Auto-join: a person came into `channel` on this node's connection for `app`. With no call of the app in that server
    * (on the shared app one bot at a time; never moving a bot that is in another channel there), the first of the app's
-   * bots there whose released manifest joins by itself (`autoJoin`, by default with `speak`) into that channel, and
+   * bots there whose released manifest joins by itself (`autoJoin`) into that channel, and
    * isn't held (it was told to leave, disconnected, or its join failed lately), joins it. Once at a time per server.
    */
   async #autoJoin(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {
@@ -1059,13 +1061,28 @@ async function listening<T, B extends object>(create: (body: B & { brain?: "list
 }
 
 /**
- * A realtime brain's persona (camelRun's `realtime.instructions`, 8,000 characters at most): who the bot is by name and
- * description, its agent's instructions, and how it speaks (ctx.voice.join's `style`); with wake words, the names that
- * address it (its name, a longer name's first word, its wake words).
+ * A realtime brain's persona (camelRun's `realtime.instructions`, 8,000 characters at most). With an agent, the model is
+ * the bot's voice: who the bot is by name and description, its character (its agent's instructions), what its agent
+ * can do (ask_agent: so the model knows what to ask it for), and how it speaks (ctx.voice.join's `style`). Without one
+ * it is the bot. With wake words, the names that address it (its name, a longer name's first word, its wake words).
  */
-export function realtimePersona(input: { name: string; description: string | null; instructions: string | null; style?: string; agent: string | null; wakeWords?: string[] }): RealtimeJoin {
-  const who = `You are ${input.name.replace(/[-_]+/g, " ")}, a Discord bot${input.description ? `: ${input.description}` : ""}.`;
+export function realtimePersona(input: { name: string; description: string | null; instructions: string | null; style?: string; agent: string | null; abilities?: string[]; wakeWords?: string[] }): RealtimeJoin {
+  const name = input.name.replace(/[-_]+/g, " ");
+  const about = input.description ? `: ${input.description}` : "";
   const how = input.style ? `How you speak: ${input.style}` : "";
-  const instructions = [who, input.instructions ?? "", how].filter(Boolean).join("\n\n").slice(0, 8_000);
-  return { agent: input.agent, instructions, ...(input.wakeWords?.length ? { names: addressNames(input.name, input.wakeWords).slice(0, 20) } : {}) };
+  const names = input.wakeWords?.length ? { names: addressNames(input.name, input.wakeWords).slice(0, 20) } : {};
+  if (!input.agent) {
+    const instructions = [`You are ${name}, a Discord bot${about}.`, input.instructions ?? "", how].filter(Boolean).join("\n\n").slice(0, 8_000);
+    return { agent: null, instructions, ...names };
+  }
+  const who = `You are the voice of ${name}, a Discord bot${about}. You speak as ${name}${input.instructions ? ", in its character:" : "."}`;
+  const abilities = input.abilities?.length ? [
+    `${name}'s agent (ask_agent) is its brain and does the work behind your voice. It can:`,
+    ...input.abilities.map(ability => `- ${ability}`),
+    "Ask it whenever a request touches any of these, and for any fact you would otherwise guess.",
+  ].join("\n") : "";
+  // The character gives way first: the rest says what the call needs.
+  const room = 8_000 - [who, abilities, how].join("\n\n\n\n").length;
+  const character = (input.instructions ?? "").slice(0, Math.max(0, room));
+  return { agent: input.agent, instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000), ...names };
 }

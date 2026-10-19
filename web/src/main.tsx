@@ -28,7 +28,9 @@ const client: QueryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
-      retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+      retry: (count, error) => count < 2 && (!(error instanceof ApiError) || error.status >= 500 || (error.status === 429 && (error.retryAfter ?? 1) <= 10)),
+      // A 429's or 503's Retry-After (Discord's limits, a database failover), else the usual backoff.
+      retryDelay: (count, error) => error instanceof ApiError && error.retryAfter ? error.retryAfter * 1000 : Math.min(1000 * 2 ** count, 30_000),
       refetchOnWindowFocus: false,
     },
   },

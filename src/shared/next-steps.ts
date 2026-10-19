@@ -23,7 +23,7 @@ export interface StepsManifest {
 export interface VoiceUse {
   /** The command that brings it into a call, as typed (`/mochi join`), or null when its code joins by itself or none was found. */
   joinCommand: string | null;
-  /** It joins by itself when someone joins a voice channel: its manifest's `autoJoin` (by default with `speak`), or a `voice` handler and no join command. */
+  /** It joins by itself when someone joins a voice channel: its manifest's `autoJoin`, or a `voice` handler and no join command. */
   joinsByItself: boolean;
   /** What addresses it: its name, a longer name's first word, its wake words, as written. */
   names: string[];
@@ -76,7 +76,7 @@ export function voiceUse(bot: { name: string; sharedApp: boolean }, manifest: St
   const names = [...new Set([name, ...(first !== name && first.length >= 3 ? [first] : []), ...(manifest.wakeWords ?? []).map(word => word.trim()).filter(Boolean)])];
   return {
     joinCommand: join ? typedCommand(bot, join) : null,
-    joinsByItself: (manifest.autoJoin ?? manifest.speak === true) !== false || (!join && !!handlers?.includes("voice") && script.includes("voice.join")),
+    joinsByItself: (manifest.autoJoin !== undefined && manifest.autoJoin !== false) || (!join && !!handlers?.includes("voice") && script.includes("voice.join")),
     names,
     addressedOnly: !!manifest.wakeWords?.length,
     speaks: manifest.speak === true,

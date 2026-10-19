@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { migrate, type Db } from '../src/db.ts';
 import { Auth } from '../src/api/auth.ts';
+import { createApi, type ApiConfig } from '../src/api/api.ts';
 import { BotJourney, signedHeaders, signatureValid } from '../src/journey/journey.ts';
 import { botPath, campaign, consent, makeTouch, type Touch } from '../src/journey/policy.ts';
 
@@ -91,9 +92,17 @@ test('OAuth entry captures before redirect and carries a new shared cookie witho
 });
 
 test('the real Discord OAuth state restores attribution when the callback has no visitor cookie; cancellation creates no conversion', async t => {
-  const prepared = await journey.prepareAuth(new Request('https://bots.camelai.com/new?gclid=oauth-click', { headers: { cookie: cookies(null) } }));
   const auth = new Auth({ db, journey, publicUrl: 'https://bots.camelai.com', clientId: 'test-app', clientSecret: 'public-test-secret', sessionSecret: 'public-session-test-secret-at-least-32-characters' });
-  const authorization = new URL(await auth.start('/new', undefined, prepared.request));
+  const api = createApi({ auth, journey, publicUrl: 'https://bots.camelai.com', discord: { clientId: 'test-app', clientSecret: 'public-test-secret' },
+    bots: {} as ApiConfig['bots'], ideas: {} as ApiConfig['ideas'], directory: {} as ApiConfig['directory'] });
+  const redirect = await api(new Request('https://bots.camelai.com/auth/discord?next=/new&ref=Nav-Login&gclid=oauth-click', { headers: { cookie: cookies(null) } }));
+  assert.equal(redirect!.status, 302);
+  assert.match(redirect!.headers.get('set-cookie')!, /camel_attribution_id=/);
+  const authorization = new URL(redirect!.headers.get('location')!);
+  const waiting = (await db.query('select next, idea_ref, journey_visitor_id from oauth_states where state = $1', [authorization.searchParams.get('state')])).rows[0];
+  assert.equal(waiting.next, '/new');
+  assert.equal(waiting.idea_ref, 'nav-login');
+  assert.ok(waiting.journey_visitor_id);
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   globalThis.fetch = async input => {
@@ -105,10 +114,26 @@ test('the real Discord OAuth state restores attribution when the callback has no
   const callback = new URL(`https://bots.camelai.com/auth/discord/callback?state=${authorization.searchParams.get('state')}&code=public-code`);
   const signed = await auth.finish(callback, new Request(callback));
   assert.equal(signed.isNew, true);
+  assert.equal(signed.ref, 'nav-login');
+  assert.equal((await db.query('select signup_ref from users where id = $1', [signed.user.id])).rows[0].signup_ref, 'nav-login');
   assert.equal((await exported())[0].payload.latest_ad_touch.campaign.gclid, 'oauth-click');
   const before = (await exported()).length;
   await assert.rejects(auth.finish(new URL('https://bots.camelai.com/auth/discord/callback?error=access_denied')), /cancelled/);
   assert.equal((await exported()).length, before);
+});
+
+test('the sign-in route keeps clean link sources when journey tracking is off', async () => {
+  const auth = new Auth({ db, publicUrl: 'https://bots.camelai.com', clientId: 'test-app', clientSecret: 'public-test-secret', sessionSecret: 'public-session-test-secret-at-least-32-characters' });
+  const api = createApi({ auth, publicUrl: 'https://bots.camelai.com', discord: { clientId: 'test-app', clientSecret: 'public-test-secret' },
+    bots: {} as ApiConfig['bots'], ideas: {} as ApiConfig['ideas'], directory: {} as ApiConfig['directory'] });
+  for (const [ref, expected] of [['Footer-Login', 'footer-login'], ['a/b', null]]) {
+    const redirect = await api(new Request(`https://bots.camelai.com/auth/discord?ref=${encodeURIComponent(ref!)}&prompt=not-an-idea`));
+    assert.equal(redirect!.status, 302);
+    assert.equal(redirect!.headers.get('set-cookie'), null);
+    const state = new URL(redirect!.headers.get('location')!).searchParams.get('state');
+    const waiting = (await db.query('select idea_ref, idea_prompt, journey_visitor_id from oauth_states where state = $1', [state])).rows[0];
+    assert.deepEqual(waiting, { idea_ref: expected, idea_prompt: null, journey_visitor_id: null });
+  }
 });
 
 test('a draft cannot count as created, and a released bot cannot count as installed until a real binding exists', async () => {

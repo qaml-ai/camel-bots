@@ -25,6 +25,26 @@ test("the shipped build loads the sign-in page", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("from a link with a source (the sales site's LOG IN, /?ref=nav-login), Sign in with Discord takes it to the server", async ({ page }) => {
+  await signedOut(page);
+  const asked: string[] = [];
+  await page.route((url) => url.pathname === "/auth/discord", (route) => {
+    const url = new URL(route.request().url());
+    asked.push(url.pathname + url.search);
+    return route.fulfill({ contentType: "text/html", body: "<p>Discord's sign-in</p>" });
+  });
+  const signIn = async (path: string) => {
+    await page.goto(path);
+    await page.getByRole("button", { name: "Sign in with Discord" }).click();
+    await expect(page.getByText("Discord's sign-in")).toBeVisible();
+  };
+  await signIn("/?ref=nav-login");
+  // Not a source the server would keep: as without one, the address to come back to and nothing more.
+  await signIn("/?ref=a%2Fb");
+  await signIn("/");
+  expect(asked).toEqual(["/auth/discord?ref=nav-login", "/auth/discord?next=%2F%3Fref%3Da%252Fb", "/auth/discord"]);
+});
+
 test("a signed-in install return opens the channel picker, and home still renders", async ({ page }) => {
   const errors: string[] = [];
   const unexpected: string[] = [];

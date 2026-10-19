@@ -1130,8 +1130,8 @@ declare module "camel-bots" {
     speak?: boolean;
     /**
      * With `listen`: it joins a voice channel by itself when a person enters one in its servers, and leaves once nobody
-     * else is there: `true`, `false`, or only these voice channels' ids. Left out: on for a bot that talks (`speak`), off
-     * for one that only listens. It never moves from a channel it is in, waits 10 minutes after /leave or being
+     * else is there: `true`, or only these voice channels' ids; off when left out. Give a bot that talks
+     * `autoJoin: true` unless asked otherwise. It never moves from a channel it is in, waits 10 minutes after /leave or being
      * disconnected, and needs Connect (and Speak) there and AI budget. /join and /leave commands still work alongside.
      */
     autoJoin?: boolean | Snowflake[];

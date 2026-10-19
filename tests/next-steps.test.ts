@@ -29,7 +29,7 @@ test("a voice bot's join command, names and how it answers come from its manifes
   const script = "export default { command: async (e, ctx) => { await ctx.voice.join(); } }";
   // The command with a voice channel option, whatever it's called; never a leave.
   const summon = { ...JOIN, name: "summon" };
-  assert.deepEqual(voiceUse(mochi, { listen: true, speak: true, wakeWords: ["hey mochi"], commands: [LEAVE, summon] }, script, ["command"]), {
+  assert.deepEqual(voiceUse(mochi, { listen: true, speak: true, autoJoin: true, wakeWords: ["hey mochi"], commands: [LEAVE, summon] }, script, ["command"]), {
     joinCommand: "/mochi summon", joinsByItself: true, names: ["mochi", "hey mochi"], addressedOnly: true, speaks: true,
   });
   // Else one named like it, else one whose description says so.
@@ -43,7 +43,8 @@ test("a voice bot's join command, names and how it answers come from its manifes
   assert.equal(voiceUse(mochi, { listen: true, wakeWords: ["mochi"], commands: [JOIN] }, "ctx.voice.join()", [])!.addressedOnly, true);
   // Joins by itself (its voice handler) with no join command.
   assert.deepEqual([voiceUse(mochi, { listen: true, commands: [] }, "voice: (e, ctx) => ctx.voice.join(e.channel)", ["voice", "speech"])!.joinsByItself], [true]);
-  // A bot that talks joins by itself unless its manifest says not to.
+  // A bot joins by itself only when its manifest says so (bots made before auto-join don't).
+  assert.equal(voiceUse(mochi, { listen: true, speak: true, commands: [JOIN] }, "ctx.voice.join()", [])!.joinsByItself, false);
   assert.equal(voiceUse(mochi, { listen: true, speak: true, autoJoin: false, commands: [JOIN] }, "ctx.voice.join()", [])!.joinsByItself, false);
   assert.match(voiceChecklist({ joinCommand: "/mochi join", joinsByItself: true, names: ["mochi"], addressedOnly: false, speaks: true })[2]!, /^It joins your voice channel by itself once you're in one \(or type \/mochi join\)\.$/);
   // Code that never joins has no join command, whatever the names.

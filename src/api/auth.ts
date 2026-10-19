@@ -40,6 +40,8 @@ type Tokens = { access: string; refresh: string | null; expiresAt: number };
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
 const STATE_MS = 10 * 60_000;
+/** When to ask again after Discord failed a call as the user (a 5xx, or no answer). */
+const DISCORD_RETRY_AFTER_S = 2;
 
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
 
@@ -57,8 +59,8 @@ export type SigninStage = "callback" | "state" | "token" | "me" | "save";
 class DiscordAnswerError extends ApiError {
   readonly discordStatus: number | null;
   readonly discordError: string | null;
-  constructor(status: number, code: string, message: string, discord: { status?: number; error?: string | null }) {
-    super(status, code, message);
+  constructor(status: number, code: string, message: string, discord: { status?: number; error?: string | null }, retryAfter?: number) {
+    super(status, code, message, undefined, retryAfter);
     this.name = "DiscordAnswerError";
     this.discordStatus = discord.status ?? null;
     this.discordError = discord.error ? clip(discord.error, 40) : null;
@@ -98,6 +100,8 @@ export class Auth {
   private readonly config: AuthConfig;
   private readonly key: Buffer;
   private readonly apiBase: string;
+  /** Discord calls as a user under way, by token and path: the same one asked again meanwhile shares its answer. */
+  private readonly asking = new Map<string, Promise<unknown>>();
   readonly redirectUri: string;
 
   constructor(config: AuthConfig) {
@@ -136,8 +140,9 @@ export class Auth {
 
   /**
    * GET /auth/discord: where to send the browser, with a new state and PKCE challenge. `next`: a path of this app to go
-   * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), kept
-   * with the sign-in until it finishes; the source becomes the account's `signup_ref` when the sign-in makes it.
+   * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), or
+   * the source alone (GET /auth/discord?ref=, from the sign-in page), kept with the sign-in until it finishes; the
+   * source becomes the account's `signup_ref` when the sign-in makes it.
    */
   async start(next?: string, from?: { prompt: string | null; ref: string | null }, request?: Request): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
@@ -315,24 +320,52 @@ export class Auth {
 
   /**
    * GET a Discord API path as the user. A user's routes have tight limits (/users/@me/guilds: about one call a second),
-   * so a short wait is waited out once, and a longer one comes back as 429.
+   * so the same call asked again while one is under way (two tabs, a page and its retry) shares that one's answer; a
+   * short wait (up to 3 s) is waited out once, and a longer one comes back as 429 with its Retry-After. Discord failing
+   * (a 5xx, no answer) is a 503 to ask again shortly; any other answer a 502. Each failure is logged as
+   * `discord_user_failed`, with Discord's status, error code, message and wait, never the token.
    */
-  async discord<T>(accessToken: string, path: string, retries = 1): Promise<T> {
+  async discord<T>(accessToken: string, path: string): Promise<T> {
+    const key = `${accessToken}\n${path}`;
+    const pending = this.asking.get(key);
+    if (pending) return await pending as T;
+    const asked = this.askDiscord<T>(accessToken, path);
+    this.asking.set(key, asked);
+    try { return await asked; }
+    finally { if (this.asking.get(key) === asked) this.asking.delete(key); }
+  }
+
+  private async askDiscord<T>(accessToken: string, path: string, attempt = 1): Promise<T> {
+    const started = Date.now();
+    const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) =>
+      console.error(JSON.stringify({
+        type: "discord_user_failed", path, attempt, ms: Date.now() - started, status,
+        code: typeof answer?.code === "number" ? answer.code : null, message: typeof answer?.message === "string" ? clip(answer.message, 120) : null,
+        ...(answer?.retry_after !== undefined ? { retryAfter: Number(answer.retry_after) } : {}), ...(answer?.global === true ? { global: true } : {}), ...extra,
+      }));
     let response: Response;
     try { response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }); }
-    catch { throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"); }
+    catch (error) {
+      failed(null, null, { error: (error as Error).name });
+      throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
+    }
+    if (response.ok) return await response.json() as T;
+    // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
+    const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;
+    const scope = response.headers.get("x-ratelimit-scope");
+    failed(response.status, answer, { ...(scope ? { scope } : {}), ...(answer === null ? { json: false } : {}) });
     if (response.status === 401) throw new DiscordAnswerError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again", { status: 401 });
     if (response.status === 429) {
-      const body = await response.json().catch(() => null) as { retry_after?: number } | null;
-      const wait = Math.max(0, Number(body?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000);
-      if (retries > 0 && wait <= 3000) {
+      const wait = Math.max(0, Number(answer?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000) || 1000;
+      if (attempt === 1 && wait <= 3000) {
         await new Promise(resolve => setTimeout(resolve, wait));
-        return this.discord<T>(accessToken, path, retries - 1);
+        return this.askDiscord<T>(accessToken, path, attempt + 1);
       }
-      throw new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${Math.max(1, Math.ceil(wait / 1000))} s`, { status: 429 });
+      const seconds = Math.max(1, Math.ceil(wait / 1000));
+      throw new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${seconds} s`, { status: 429 }, seconds);
     }
-    if (!response.ok) throw new DiscordAnswerError(502, "discord_error", `Discord answered ${response.status}`, { status: response.status });
-    return await response.json() as T;
+    if (response.status >= 500) throw new DiscordAnswerError(503, "discord_unavailable", "Discord is having trouble right now; try again", { status: response.status }, DISCORD_RETRY_AFTER_S);
+    throw new DiscordAnswerError(502, "discord_error", `Discord answered ${response.status}`, { status: response.status });
   }
 }
 

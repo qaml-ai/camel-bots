@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressNames, joinOptions, names, transcriptionPrompt } from "../src/app/voice-options.ts";
 import { joinsByItself, realtimePersona } from "../src/app/voice.ts";
+import { voiceAgentConfig } from "../src/app/agents.ts";
 import { removedVoiceCalls } from "../src/runtime/voice-removed.ts";
 import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, botVoice, isVoiceName, speechVoices } from "../src/shared/voices.ts";
 
@@ -33,14 +34,38 @@ test("addressed: the bot's name, the first word of a longer one, or a wake word,
 });
 
 test("a realtime call's persona: who the bot is, its agent's instructions and the join's style; wake words make it answer only its names", () => {
-  const persona = realtimePersona({ name: "mochi-bot", description: "A cat", instructions: "You are Mochi.", style: "Warm.", agent: "agt_1", wakeWords: ["hey chef"] });
-  assert.equal(persona.instructions, "You are mochi bot, a Discord bot: A cat.\n\nYou are Mochi.\n\nHow you speak: Warm.");
+  const persona = realtimePersona({ name: "mochi-bot", description: "A cat", instructions: "You are Mochi.", style: "Warm.", agent: "agt_1", abilities: ["search the web", "roll: Roll dice"], wakeWords: ["hey chef"] });
+  assert.equal(persona.instructions, [
+    "You are the voice of mochi bot, a Discord bot: A cat. You speak as mochi bot, in its character:",
+    "You are Mochi.",
+    "mochi bot's agent (ask_agent) is its brain and does the work behind your voice. It can:\n- search the web\n- roll: Roll dice\nAsk it whenever a request touches any of these, and for any fact you would otherwise guess.",
+    "How you speak: Warm.",
+  ].join("\n\n"));
   assert.equal(persona.agent, "agt_1");
   assert.deepEqual(persona.names, ["mochi-bot", "hey chef"]);
   // No agent, no description, no wake words: who it is alone, and the model judges who talks to it.
   const plain = realtimePersona({ name: "Pebble", description: null, instructions: null, agent: null });
   assert.deepEqual(plain, { agent: null, instructions: "You are Pebble, a Discord bot." });
   assert.equal(realtimePersona({ name: "x", description: null, instructions: "y".repeat(9_000), agent: null }).instructions.length, 8_000);
+  // A long character gives way to what the agent can do.
+  const long = realtimePersona({ name: "x", description: null, instructions: "y".repeat(9_000), agent: "agt_1", abilities: ["search the web"] });
+  assert.ok(long.instructions.length <= 8_000);
+  assert.match(long.instructions, /- search the web\nAsk it whenever/);
+});
+
+test("a call's agent: the bot's first agent with web search added; a bot without agents gets one that answers for it", () => {
+  const tools = [{ name: "roll", description: "Roll  dice\nfor a game", input: {} }, { name: "ban", description: "Ban a member", input: {} }];
+  const voice = voiceAgentConfig({ agents: { cat: { instructions: "You are Mochi.", tools: ["roll"] }, mod: { instructions: "Moderate." } }, tools }, "mochi", "A cat");
+  assert.equal(voice.name, "cat");
+  assert.deepEqual(voice.config.builtins, ["web"]);
+  assert.equal(voice.persona, "You are Mochi.");
+  assert.deepEqual(voice.manifest.agents!.cat!.builtins, ["web"], "the manifest the agent is made from has it too");
+  assert.deepEqual(voice.abilities, ["search the web and read pages (news, weather, prices, scores, anything current)", "roll: Roll dice for a game", "remember what was asked in this server's earlier calls"]);
+  const plain = voiceAgentConfig({ tools }, "pebble", null);
+  assert.equal(plain.name, "voice:default");
+  assert.equal(plain.persona, null);
+  assert.match(plain.config.instructions, /^You answer for pebble\./);
+  assert.equal(plain.abilities.length, 4, "web, both tools, memory");
 });
 
 test("the voice APIs realtime voice removed are found in code, each saying what to do instead", () => {
@@ -50,9 +75,10 @@ test("the voice APIs realtime voice removed are found in code, each saying what 
   assert.match(converse!, /^ctx\.voice\.converse was removed: .*persona/);
 });
 
-test("auto-join: on with speak unless the manifest says, only with listen, limited to the channels it names", () => {
-  assert.equal(joinsByItself({ listen: true, speak: true }, "1"), true);
+test("auto-join: only when the manifest says (true or the channels it names), only with listen", () => {
+  assert.equal(joinsByItself({ listen: true, speak: true }, "1"), false, "bots made before auto-join keep joining by code");
   assert.equal(joinsByItself({ listen: true }, "1"), false);
+  assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: true }, "1"), true);
   assert.equal(joinsByItself({ listen: true, autoJoin: true }, "1"), true);
   assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: false }, "1"), false);
   assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: ["2"] }, "1"), false);

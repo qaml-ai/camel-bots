@@ -1,5 +1,6 @@
 // Links to share, on a real node (Postgres, v8-exec) with Discord faked at its HTTP boundary: a new bot from an idea
-// (/new?prompt=…&ref=…, through sign-in when signed out, its bot made once) and Add to Discord (/add).
+// (/new?prompt=…&ref=…, through sign-in when signed out, its bot made once), Add to Discord (/add), and the sign-in
+// page's source (/?ref=…, which its button passes on as /auth/discord?ref=…).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -20,6 +21,9 @@ const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
   cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null, email: "cy@example.com", verified: true },
+  dee: { id: "300000000000000004", username: "dee", global_name: null, avatar: null },
+  eve: { id: "300000000000000005", username: "eve", global_name: null, avatar: null },
+  fay: { id: "300000000000000006", username: "fay", global_name: null, avatar: null },
 };
 
 test("an idea from a link is plain text, cut to 2,000 characters; a ref is a short name", () => {
@@ -34,7 +38,7 @@ test("an idea from a link is plain text, cut to 2,000 characters; a ref is a sho
   for (const bad of ["", "a b", "x".repeat(65), "<b>", "a/b", null]) assert.equal(cleanRef(bad), null);
 });
 
-test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 120_000 }, async () => {
+test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's source", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 1 });
@@ -194,4 +198,46 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
   assert.ok(!JSON.stringify((await db.query("select subject, detail from ops_events")).rows).includes("cy@example.com"));
   // Plain /new is the web app's page, not answered here.
   assert.notEqual((await open("/new")).status, 302);
+
+  // The sign-in page, opened from a link with a source (the sales site's LOG IN: `/?ref=nav-login`): its button
+  // (web/src/lib/sign-in.ts) passes the source on, and GET /auth/discord keeps it with the sign-in as /new does,
+  // cleaned. Only the source: a prompt there is no idea.
+  const started = async (query: string) => {
+    const start = await open(`/auth/discord${query}`);
+    assert.equal(start.status, 302);
+    const authorize = start.headers.get("location")!;
+    assert.ok(authorize.startsWith("https://discord.test/oauth2/authorize?"), authorize);
+    const state = new URL(authorize).searchParams.get("state");
+    return { authorize, waiting: (await db.query("select next, idea_prompt, idea_ref from oauth_states where state = $1", [state])).rows[0] };
+  };
+  const navLogin = await started(`?ref=Nav-Login&prompt=${encodeURIComponent("A dice bot")}`);
+  assert.deepEqual(navLogin.waiting, { next: null, idea_prompt: null, idea_ref: "nav-login" });
+  const dee = await back(navLogin.authorize, "dee");
+  assert.equal(dee.location, "/", "home, as any sign-in without an idea");
+  assert.deepEqual(dee.signin, { isNew: true, ref: "nav-login" });
+  // With the page to come back to.
+  const footerLogin = await started(`?next=${encodeURIComponent("/bots/b1?tab=logs")}&ref=footer-login`);
+  assert.deepEqual(footerLogin.waiting, { next: "/bots/b1?tab=logs", idea_prompt: null, idea_ref: "footer-login" });
+  const eve = await back(footerLogin.authorize, "eve");
+  assert.equal(eve.location, "/bots/b1?tab=logs");
+  assert.deepEqual(eve.signin, { isNew: true, ref: "footer-login" });
+  // A source cleanRef refuses is dropped: the sign-in is as without one.
+  for (const bad of ["", "a%20b", "%3Cb%3E", "a%2Fb", "x".repeat(65), "a%26next%3D%2F%2Fevil.example"]) {
+    assert.equal((await started(`?ref=${bad}`)).waiting.idea_ref, null, bad);
+  }
+  const fay = await back((await started("?ref=a%20b")).authorize, "fay");
+  assert.equal(fay.location, "/");
+  assert.deepEqual(fay.signin, { isNew: true, ref: null });
+  // An account there already keeps the source it signed up with (the event has this sign-in's).
+  const anaAgain = await back((await started("?ref=login-page")).authorize, "ana");
+  assert.deepEqual(anaAgain.signin, { isNew: false, ref: "login-page" });
+  // Signed in, the same link is the web app's page: no sign-in starts, nothing is written.
+  const states = await count("oauth_states");
+  assert.notEqual((await open("/?ref=nav-login", anaAgain.cookie)).status, 302);
+  assert.equal(await count("oauth_states"), states);
+  const sources = Object.fromEntries((await db.query("select id, signup_ref from users")).rows.map(row => [row.id, row.signup_ref]));
+  assert.deepEqual(sources, {
+    [USERS.ana.id]: "discord-landing", [USERS.bo.id]: null, [USERS.cy.id]: "sales-hero",
+    [USERS.dee.id]: "nav-login", [USERS.eve.id]: "footer-login", [USERS.fay.id]: null,
+  });
 });

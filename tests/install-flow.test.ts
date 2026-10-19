@@ -304,7 +304,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
       manifest = manifest || '{"listen": true, "speak": true, "wakeWords": ["computer"], "commands": [{"name": "join", "description": "Join your voice channel", "options": [{"name": "channel", "description": "A voice channel", "type": "channel", "channelTypes": ["voice"]}]}]}'
     where bot = $1`, [echo.id]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${echo.id}/next-steps`)).body, {
-    needsChannel: false, voice: { joinCommand: "/echo join", joinsByItself: true, names: ["echo", "computer"], addressedOnly: true, speaks: true },
+    needsChannel: false, voice: { joinCommand: "/echo join", joinsByItself: false, names: ["echo", "computer"], addressedOnly: true, speaks: true },
   });
   const voiceLink = new URL((await call(ana, "GET", `/api/bots/${echo.id}/install`)).body.url);
   install = { guild: GUILD, system: GENERAL };
@@ -319,7 +319,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.match(voiceText, /@echo is in Test server/);
   assert.match(voiceText, /It&#39;s a voice bot, so it needs no text channel/);
   assert.match(voiceText, /<h2>What next<\/h2><ol><li>Join a voice channel/);
-  assert.match(voiceText, /It joins your voice channel by itself once you&#39;re in one \(or type \/echo join\)/);
+  assert.match(voiceText, /Type \/echo join/);
   assert.match(voiceText, /Start with its name: &quot;Echo, …&quot; \(or &quot;Computer&quot;\)/);
   // A bot that reads messages too picks its channel, voice or not.
   await pool().query("update bot_versions set handlers = '{command,speech,message}' where bot = $1", [echo.id]);
