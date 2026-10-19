@@ -28,7 +28,7 @@ export const Me = z.object({
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
-  termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms) or on the MCP consent page. While false, the web app asks them to agree"),
+  termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),

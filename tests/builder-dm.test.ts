@@ -8,7 +8,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, GREETING, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -28,10 +29,24 @@ const USERS = {
   gu: { id: "300000000000000007", username: "gu", global_name: "Gu", avatar: null },
   hy: { id: "300000000000000008", username: "hy", global_name: "Hy", avatar: null },
   iz: { id: "300000000000000009", username: "iz", global_name: "Iz", avatar: null },
+  // Who hasn't agreed to the Terms (the card's tests).
+  jo: { id: "300000000000000010", username: "jo", global_name: "Jo", avatar: null },
+  ka: { id: "300000000000000011", username: "ka", global_name: "Ka", avatar: null },
+  lu: { id: "300000000000000012", username: "lu", global_name: "Lu", avatar: null },
+  mo: { id: "300000000000000013", username: "mo", global_name: "Mo", avatar: null },
+  ny: { id: "300000000000000014", username: "ny", global_name: "Ny", avatar: null },
+  ol: { id: "300000000000000015", username: "ol", global_name: "Ol", avatar: null },
+  pa: { id: "300000000000000016", username: "pa", global_name: "Pa", avatar: null },
+  qu: { id: "300000000000000017", username: "qu", global_name: "Qu", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009" };
+const DMS: Record<Who, string> = {
+  ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
+  jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
+};
+/** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -85,6 +100,12 @@ const node = await start("dm-a", true);
 // late (heartbeats are 50 ms apart here) has it identify again on a new session, 5 s on (identifies are spaced), and the
 // first session is dead.
 await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 1 && p.d !== null)), 15_000);
+
+// They agreed already (on the web, say): their DMs go straight to camel-builder.
+for (const who of AGREED) {
+  await db.query("insert into users (id, name) values ($1, $2) on conflict do nothing", [USERS[who].id, USERS[who].username]);
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS[who].id, TERMS_VERSION]);
+}
 
 const signIn = async (user: Who) => {
   const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
@@ -973,6 +994,159 @@ test("DMs sent close together are one message: a long paste Discord split, then 
     await gathering.drain();
     files.close();
   }
+});
+
+// --- The Terms first ---
+
+/** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button. */
+const termsCard = (greet: boolean, version = TERMS_VERSION) => ({
+  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n"
+    + (greet ? "-# Then tell camel-builder what your bot should do." : "-# camel-builder answers your message once you agree."),
+  flags: 4,
+  components: [{ type: 1, components: [{ type: 2, label: "I agree", style: 3, custom_id: `cb:t:${version}` }] }],
+  allowed_mentions: { parse: [] },
+});
+const cards = (who: Who) => posts(who).filter(request => request.body.components?.[0]?.components?.[0]?.custom_id?.startsWith("cb:t:"));
+const waiting = async (who: Who) => (await db.query("select text, greet from builder_dm_waiting where owner = $1 order by id", [USERS[who].id])).rows;
+const agreements = async (who: Who) => (await db.query("select version, via from terms_agreements where user_id = $1", [USERS[who].id])).rows;
+/** I agree clicked: the card edited in place (the interaction's own message), once that edit came. */
+const agree = async (who: Who, version = TERMS_VERSION) => {
+  const click = await interact(who, `cb:t:${version}`);
+  assert.equal(click.body.type, 6);
+  await until(() => rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`).length === 1, 8000);
+  return rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`)[0].body;
+};
+const agreedCard = { content: TERMS_AGREED, components: [], flags: 4, allowed_mentions: { parse: [] } };
+
+test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to camelRun; what they send meanwhile waits, and I agree sends it all as one message, once", async () => {
+  dm("jo", "make me a dice bot");
+  await until(() => cards("jo").length === 1, 5000);
+  assert.deepEqual(cards("jo")[0].body, termsCard(false));
+  assert.equal(await node.directory.sentBy(DMS.jo, idOf(cards("jo")[0])), BUILDER);
+  // Nothing reached camelRun: no agent, no turn.
+  assert.equal(agentOf("jo"), undefined);
+  assert.equal((await db.query("select count(*)::int as n from builder_dm_turns where owner = $1", [USERS.jo.id])).rows[0].n, 0);
+  assert.deepEqual(await waiting("jo"), [{ text: "make me a dice bot", greet: false }]);
+
+  // Another DM while the card waits: no second card, a line, and it waits too (its file with it).
+  const before = posts("jo").length;
+  dm("jo", "with a reroll button", { attachments: [{ id: "2", filename: "look.png", url: "https://cdn.discordapp.com/look.png", content_type: "image/png", size: 2000 }] });
+  await until(() => posts("jo").length > before, 5000);
+  assert.equal(posts("jo").at(-1)!.body.content, TERMS_FIRST);
+  assert.equal(cards("jo").length, 1);
+  assert.equal((await waiting("jo")).length, 2);
+  assert.equal(agentOf("jo"), undefined);
+
+  // I agree, clicked twice at once: recorded via discord, the card says so without its button, and both DMs go to
+  // camel-builder as one message, once.
+  assert.deepEqual(await Promise.all([agree("jo"), agree("jo")]), [agreedCard, agreedCard]);
+  assert.deepEqual(await agreements("jo"), [{ version: TERMS_VERSION, via: "discord" }]);
+  const prompt = await prompted("jo", "make me a dice bot\n\nwith a reroll button");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(agentOf("jo")!.prompts.length, 1);
+  assert.deepEqual(prompt.files, [{ url: "https://cdn.discordapp.com/look.png", name: "look.png", contentType: "image/png" }]);
+  assert.deepEqual(await waiting("jo"), []);
+  camelRun.end(agentOf("jo")!.id, prompt.requestId, { reply: "On it." });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+
+  // A second click (twice, or on another node) sends nothing again.
+  const prompts = agentOf("jo")!.prompts.length;
+  assert.deepEqual(await agree("jo"), agreedCard);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(agentOf("jo")!.prompts.length, prompts);
+  assert.deepEqual(await agreements("jo"), [{ version: TERMS_VERSION, via: "discord" }]);
+
+  // Agreed now: the next DM goes straight on, with no card.
+  dm("jo", "and a /stats command");
+  await prompted("jo", "and a /stats command");
+  assert.equal(cards("jo").length, 1);
+});
+
+test("someone who agreed elsewhere gets no card; one who agreed after their card was posted: clicking it records nothing new and sends what waited", async () => {
+  // Agreed in the web app's dialog first.
+  const ka = await signIn("ka");
+  assert.equal((await call(ka, "POST", "/api/me/terms", { version: TERMS_VERSION })).status, 200);
+  dm("ka", "hello there");
+  await prompted("ka", "hello there");
+  assert.equal(cards("ka").length, 0);
+
+  dm("lu", "a poll bot");
+  await until(() => cards("lu").length === 1, 5000);
+  const lu = await signIn("lu");
+  assert.equal((await call(lu, "POST", "/api/me/terms", { version: TERMS_VERSION })).status, 200);
+  assert.deepEqual(await agree("lu"), agreedCard);
+  await prompted("lu", "a poll bot");
+  assert.deepEqual(await agreements("lu"), [{ version: TERMS_VERSION, via: "dialog" }]);
+});
+
+test("a card whose Terms changed says so, and a new card with the current version follows; what waited keeps waiting", async () => {
+  dm("mo", "a welcome bot");
+  await until(() => cards("mo").length === 1, 5000);
+  assert.deepEqual(await agree("mo", "2026-01-01"), { content: TERMS_CHANGED, components: [], flags: 4, allowed_mentions: { parse: [] } });
+  await until(() => cards("mo").length === 2, 5000);
+  assert.deepEqual(cards("mo")[1].body, termsCard(false));
+  assert.deepEqual(await agreements("mo"), []);
+  assert.deepEqual(await waiting("mo"), [{ text: "a welcome bot", greet: false }]);
+  assert.equal(agentOf("mo"), undefined);
+  assert.deepEqual(await agree("mo"), agreedCard);
+  await prompted("mo", "a welcome bot");
+});
+
+test("/camel create from someone who hasn't agreed: the card first; without an idea the greeting follows I agree, with one the idea goes then", async () => {
+  // No idea, in the DM itself: the card, saying what comes next, and no greeting yet.
+  const here = await create({ channel_id: DMS.ny, user: USERS.ny });
+  assert.equal(here.data.content, "camel-builder is listening: just write here.");
+  await until(() => cards("ny").length === 1, 5000);
+  assert.deepEqual(cards("ny")[0].body, termsCard(true));
+  assert.ok(!posts("ny").some(request => request.body.content === GREETING));
+  assert.deepEqual(await waiting("ny"), [{ text: "", greet: true }]);
+  assert.deepEqual(await agree("ny"), agreedCard);
+  await until(() => posts("ny").some(request => request.body.content === GREETING), 5000);
+  assert.equal(agentOf("ny"), undefined, "nothing for camel-builder yet: they tell it next");
+  assert.deepEqual(await waiting("ny"), []);
+
+  // With an idea, in a server: the card says camel-builder answers once they agree; the idea goes then.
+  const inServer = { channel_id: "800000000000000001", guild_id: "810000000000000001", member: { user: USERS.ol, permissions: "0" } };
+  const answer = await create(inServer, "a trivia bot");
+  assert.equal(answer.data.content, `Check your DMs: https://discord.com/channels/@me/${DMS.ol}`);
+  await until(() => cards("ol").length === 1, 5000);
+  assert.deepEqual(cards("ol")[0].body, termsCard(false));
+  assert.ok(!posts("ol").some(request => /^On it/.test(request.body.content ?? "")));
+  assert.equal(agentOf("ol"), undefined);
+  assert.deepEqual(await agree("ol"), agreedCard);
+  await prompted("ol", "a trivia bot");
+});
+
+test("a bot token from someone who hasn't agreed is refused before any card", async () => {
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  dm("pa", `my token is Bot ${token}`);
+  await until(() => posts("pa").length === 1, 5000);
+  assert.equal(posts("pa")[0].body.content, DM_TOKEN_REFUSED(publicUrl));
+  assert.equal(cards("pa").length, 0);
+  assert.deepEqual(await waiting("pa"), []);
+  // From /camel create's idea too.
+  await create({ channel_id: DMS.pa, user: USERS.pa }, `here: ${token}`);
+  await until(() => posts("pa").length === 2, 5000);
+  assert.equal(posts("pa")[1].body.content, DM_TOKEN_REFUSED(publicUrl));
+  assert.equal(cards("pa").length, 0);
+});
+
+test("cards from before still work for someone who hasn't agreed to the Terms as they are now", async () => {
+  // A question's card posted while they had agreed (or before the Terms): the Terms changed since.
+  await db.query("insert into users (id, name) values ($1, 'qu') on conflict do nothing", [USERS.qu.id]);
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'signin')", [USERS.qu.id, TERMS_VERSION]);
+  dm("qu", "a bot for my server");
+  const prompt = await prompted("qu", "a bot for my server");
+  const agent = agentOf("qu")!;
+  const question = { question: "What should it do?", options: [{ label: "Roll dice" }, { label: "Count" }], multiSelect: false, allowOther: true };
+  const [asked] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "question", message: "What should it do?", detail: { questions: [question] } }]);
+  await carded(prompt.requestId, asked.id);
+  await db.query("delete from terms_agreements where user_id = $1", [USERS.qu.id]);
+  const click = await interact("qu", `cb:q:${asked.id}:0:0`);
+  assert.equal(click.body.type, 6);
+  await until(() => asked.state === "answered", 5000);
+  assert.deepEqual(asked.answer!.content, { answers: { "What should it do?": "Roll dice" } });
+  assert.equal(cards("qu").length, 0);
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

@@ -3145,7 +3145,7 @@
           },
           "termsAgreed": {
             "type": "boolean",
-            "description": "Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms) or on the MCP consent page. While false, the web app asks them to agree"
+            "description": "Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"
           }
         },
         "required": [

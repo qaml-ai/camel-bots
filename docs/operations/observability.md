@@ -119,7 +119,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
 | `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
-| `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`) |
+| `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are

@@ -8,6 +8,7 @@ import { recordActiveDay } from "../ops/activity.ts";
 import { clip, opsEvent } from "../ops/events.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
+import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -37,12 +38,6 @@ export interface AuthConfig {
 export interface User { id: string; name: string; avatarUrl: string | null }
 export interface Session { id: string; user: User }
 type Tokens = { access: string; refresh: string | null; expiresAt: number };
-/**
- * Where someone agreed to the Terms and Privacy Policy (terms_agreements.via): `signin`, the sign-in page's button;
- * `dialog`, the web app's one-time dialog; `mcp`, Allow on the MCP consent page. (`discord`, the table's fourth, is for
- * a later way in Discord itself.)
- */
-export type TermsVia = "signin" | "dialog" | "mcp";
 
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
@@ -310,21 +305,11 @@ export class Auth {
     return { email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false };
   }
 
-  /** Whether `user` agreed to the Terms and Privacy Policy as they are now (TERMS_VERSION, src/shared/legal.ts). */
-  async termsAgreed(user: string): Promise<boolean> {
-    const { rowCount } = await this.config.db.query("select 1 from terms_agreements where user_id = $1 and version = $2", [user, TERMS_VERSION]);
-    return !!rowCount;
-  }
+  /** Whether `user` agreed to the Terms and Privacy Policy as they are now (src/api/terms.ts). */
+  termsAgreed(user: string): Promise<boolean> { return termsAgreed(this.config.db, user); }
 
-  /**
-   * Record that `user` agreed to the Terms and Privacy Policy as they are now, and where (`via`). The first agreement to
-   * a version stays, with its time and way; again changes nothing. A new one is an ops event (terms_agreed), written
-   * after, never waited for.
-   */
-  async agreeToTerms(user: string, via: TermsVia): Promise<void> {
-    const { rowCount } = await this.config.db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, $3) on conflict do nothing", [user, TERMS_VERSION, via]);
-    if (rowCount) void opsEvent(this.config.db, "terms_agreed", user, { version: TERMS_VERSION, via });
-  }
+  /** Record that `user` agreed to the Terms and Privacy Policy as they are now, and where (src/api/terms.ts). */
+  async agreeToTerms(user: string, via: TermsVia): Promise<void> { await agreeToTerms(this.config.db, user, via); }
 
   async logout(request: Request) {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);

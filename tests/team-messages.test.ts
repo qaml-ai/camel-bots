@@ -10,6 +10,7 @@ import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { ownWords, teamMessageBlock } from "../src/api/team-messages.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -92,10 +93,12 @@ const send = (cookie: string, text: string) => call(cookie, "POST", CHAT_PATH, {
 const dm = (who: Who, content: string) => gateway.broadcast("MESSAGE_CREATE", { id: snowflake(), channel_id: DMS[who], author: USERS[who], content });
 const posts = (who: Who) => rest.find("POST", `/channels/${DMS[who]}/messages`);
 
-// Each signs in (a user), and Ana's and Cy's chats open.
+// Each signs in (a user), and Ana's and Cy's chats open. They agreed to the Terms: their DMs go straight to
+// camel-builder, with no card first (tests/builder-dm.test.ts has the card).
 const ana = await signIn("ana");
 const cy = await signIn("cy");
 await signIn("bo");
+for (const who of Object.keys(USERS) as Who[]) await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS[who].id, TERMS_VERSION]);
 
 test("only the operator's token stores a reply; a bad one is refused with why", async () => {
   const anaReport = await report("ana", "The test channel froze");
