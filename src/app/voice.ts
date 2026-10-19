@@ -364,7 +364,8 @@ export class VoiceCalls {
       return null;
     }) ?? null;
     const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, abilities: agent?.abilities, wakeWords: input.wakeWords });
-    const selectedVoice = sessionVoice(options.voice ?? input.manifest.voiceCharacter ?? await savedVoice(db, input.bot));
+    const voice = options.voice ?? input.manifest.voiceCharacter ?? await savedVoice(db, input.bot);
+    const selectedVoice = sessionVoice(voice);
     const common = {
       subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true }, metadata: { preview: true, botId: input.bot }, emptySeconds: 300, maxMinutes: 30,
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}),
@@ -375,7 +376,7 @@ export class VoiceCalls {
       created = speaks ? await this.#camelRun.createBrowserVoiceSession({
         ...common, deliver: { webhooks: false, ...(realtime.agent ? { agent: realtime.agent } : {}) },
         // As live: a join option, the manifest character, then the saved Voice setting.
-        voice: selectedVoice.voice, ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+        ...(typeof voice === "string" ? { voice: selectedVoice.voice } : {}), ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
         brain: "realtime", realtime: { instructions: realtime.instructions, ...selectedVoice }, ...(realtime.names ? { addressing: { names: realtime.names } } : {}),
       }) : await listening(body => this.#camelRun.createBrowserVoiceSession(body), { ...common, deliver: { webhooks: false as const } });
     } catch (error) {
@@ -559,7 +560,8 @@ export class VoiceCalls {
     const options = request.options ?? {};
     // Other bots, and the members it was told to ignore: never transcribed (nor billed).
     const ignore = [...new Set([...this.#bots.get(guild) ?? [], ...options.ignore ?? []])].filter(user => user !== link.botUserId).slice(0, 50);
-    const selectedVoice = speak ? sessionVoice(options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(db, bot)) : undefined;
+    const voice = speak ? options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(db, bot) : undefined;
+    const selectedVoice = voice === undefined ? undefined : sessionVoice(voice);
     const body: VoiceSessionInput = {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
@@ -567,7 +569,7 @@ export class VoiceCalls {
       notice: noticeText(request.name, speak),
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
       // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in.
-      ...(selectedVoice ? { voice: selectedVoice.voice } : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
+      ...(typeof voice === "string" ? { voice: selectedVoice!.voice } : {}), ...(speak && options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
       // The model answers aloud as the bot's persona, asking its agent; it hears who speaks by name.
       ...(speak && request.realtime ? {
         brain: "realtime" as const, realtime: { instructions: request.realtime.instructions, ...selectedVoice },

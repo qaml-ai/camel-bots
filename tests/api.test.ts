@@ -604,6 +604,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(next.status, 200, JSON.stringify(next.body));
     const session = camelRun.voiceSessions.get(next.body.session)!;
     assert.deepEqual([session.body.realtime.provider, session.body.realtime.voice], voice ? [voice.provider, voice.id] : ["gemini", "Kore"]);
+    assert.equal(session.body.voice, undefined, "native IDs are only sent in realtime.voice");
     await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${next.body.session}`);
   }
   const badVoice = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: { provider: "bad", id: "cat" } });
