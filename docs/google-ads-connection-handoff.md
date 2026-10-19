@@ -56,6 +56,17 @@ Production changes still go through the operator. A merge to bots `main` deploys
 
 For a staging builder, configure its hostname explicitly in sales `JOURNEY_BOT_HOSTS` (comma-separated; production default `bots.camelai.com`). The sales URL must use HTTPS on a camelAI subdomain, or localhost for development. Keep staging credentials and conversion destinations separate.
 
+The Terraform setting is `bot_journey_enabled` (default false). It supplies the flag, sales URL and both Secrets Manager references to both ECS services, and grants the task execution role access. The secrets must already exist at `camel-bots/BOT_JOURNEY_SALES_SECRET` and `camel-bots/BOT_JOURNEY_EXPORT_SECRET`; Terraform reads metadata only. The apply guard requires an `AWSCURRENT` value for each.
+
+After this configuration is merged, the operator enables it with:
+
+```sh
+CONFIRM=apply ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh bot_journey_enabled=true
+infra/ecs-deploy.sh <current-image-tag>
+```
+
+The settings apply registers revisions; the deploy rolls both services and waits for the production smoke. Check `/journey/config` for `{"enabled":true}` afterward. Roll back with `bot_journey_enabled=false` through the same apply and roll.
+
 5. Verify the complete sales → builder → Discord sign-in → publish → server-placement journey before enabling campaign optimization. Do not manufacture a real Google click ID or use a synthetic one to assert attribution success.
 
 ## Consent and eligibility
