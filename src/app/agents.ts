@@ -165,6 +165,38 @@ function preamble(botName: string, images: boolean) {
 /** camelRun's builtins for a bot agent's. */
 const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image"] } satisfies Record<string, Builtin[]>;
 
+/** A voice call's agent, as the call's realtime brain gets it: its id, the persona, and what it can do. */
+export type VoiceAgent = { agent: string | null; instructions: string | null; abilities: string[] };
+
+/** What a voice call's agent is told about the requests its voice sends. */
+const VOICE_NOTE = "You also answer for the bot's voice in Discord voice calls: those requests say so. Do the work they need with your tools first, then answer in a few plain spoken sentences (no markdown, lists, links or emoji): your reply is read aloud.";
+
+/**
+ * A voice call's agent (ask_agent): the bot's first declared agent with web search added, so a call can look things up
+ * however the bot's text agents are set up; a bot without agents gets one that answers for it, with web search and its
+ * tools. The persona is the agent's instructions (none for a bot without agents: the bot's name and description say
+ * who it is). Its abilities are what the voice model is told the agent can do.
+ */
+export function voiceAgentConfig(manifest: BotManifest, botName: string, description: string | null): { name: string; config: BotAgentConfig; manifest: BotManifest; persona: string | null; abilities: string[] } {
+  const [declared] = Object.keys(manifest.agents ?? {});
+  const base: BotAgentConfig = declared ? manifest.agents![declared]! : {
+    instructions: `You answer for ${botName}${description ? `: ${description}` : ""}. Be friendly and brief.`,
+  };
+  const name = declared ?? VOICE_AGENT;
+  const config: BotAgentConfig = { ...base, builtins: [...new Set([...base.builtins ?? [], "web" as const])] };
+  const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
+  const abilities = [
+    "search the web and read pages (news, weather, prices, scores, anything current)",
+    ...tools.slice(0, 20).map(tool => `${tool.name}: ${tool.description.replace(/\s+/g, " ").trim().slice(0, 160)}`),
+    ...config.builtins!.includes("code") ? ["run code and do calculations"] : [],
+    ...config.builtins!.includes("files") ? ["keep and read notes and files"] : [],
+    "remember what was asked in this server's earlier calls",
+  ];
+  return { name, config, manifest: { ...manifest, agents: { ...manifest.agents, [name]: config } }, persona: declared ? base.instructions ?? null : null, abilities };
+}
+/** The voice agent's name for a bot without agents (bot_agents.name); a manifest agent's name never has a colon. */
+const VOICE_AGENT = "voice:default";
+
 /** The manifest agent `name` names (its only one, when null), and its configuration. */
 function pickAgent(manifest: BotManifest, name: string | null): { name: string; config: BotAgentConfig; manifest: BotManifest } {
   const agents = manifest.agents ?? {};
@@ -527,28 +559,54 @@ export class BotAgents {
   }
 
   /**
-   * The agent a realtime voice call in `guild` asks (camelRun's ask_agent): the bot's first declared agent, keyed by the
-   * server (`voice-<guild>`), made from its definition on first use like any of its agents, with its instructions (the
-   * call's persona). None when the bot declares no agents.
+   * The agent a realtime voice call in `guild` asks (camelRun's ask_agent), keyed by the server (`voice-<guild>`): the
+   * bot's first declared agent with web search added (voiceAgentConfig), or, for a bot without agents, one that answers
+   * for it with web search and its tools. Its configuration is its own (no definition), set again at each call, so it
+   * follows the released code. With its instructions (the call's persona) and what it can do (said to the voice model).
    */
-  async voiceAgent(bot: string, guild: Snowflake): Promise<{ agent: string | null; instructions: string | null }> {
-    const version = await this.options.versions.released(bot);
-    const manifest = version?.manifest ?? {};
-    const name = Object.keys(manifest.agents ?? {})[0];
-    if (!name) return { agent: null, instructions: null };
-    const { config } = pickAgent(manifest, name);
-    return { agent: await this.agentFor(bot, name, `voice-${guild}`, manifest), instructions: config.instructions ?? null };
+  async voiceAgent(bot: string, guild: Snowflake): Promise<VoiceAgent> {
+    const { db } = this.options;
+    const manifest = (await this.options.versions.released(bot))?.manifest ?? {};
+    const { rows: [row] } = await db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
+    const botName = row?.name ?? bot;
+    const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
+    const key = `voice-${guild}`;
+    const tenant = await this.tenant();
+    const { name: _name, ...configuration } = this.definitionInput(bot, botName, voice.name, voice.config, voice.manifest, tenant);
+    const known = await db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, voice.name, key]);
+    if (!known.rows[0]) {
+      const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
+      if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+    }
+    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
+    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), {
+      ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
+      subject: botSubject(bot, owner), context: { bot, agent: voice.name, key }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: botBucket(bot),
+    });
+    // @camelai/run's upsert does not carry dataCollection yet: set it on the agent as camelRun has it (DATA_POLICY).
+    if ((session as { dataCollection?: string | null }).dataCollection !== DATA_POLICY.dataCollection) await this.camelRun.configure(session.id, DATA_POLICY);
+    await db.query(`
+      insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
+      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, voice.name, key, session.id]);
+    // One made from the agent's definition before: replaced by this one.
+    const before = known.rows[0]?.agent_id;
+    if (before && before !== session.id) {
+      console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "voice_inline" }));
+      await this.camelRun.deleteAgent(before).catch(() => undefined);
+    }
+    return { agent: session.id, instructions: voice.persona, abilities: voice.abilities };
   }
 
   /**
-   * A live voice test's agent (its realtime brain's ask_agent): the tested code's first agent as a preview agent on the
-   * owner's camel-builder day, keyed `voice-test`, with its instructions (the persona). None when the code declares none.
+   * A live voice test's agent (its realtime brain's ask_agent): as a call's (voiceAgent), from the tested code, as a
+   * preview agent on the owner's camel-builder day, keyed `voice-test`.
    */
-  async previewVoiceAgent(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<{ agent: string | null; instructions: string | null }> {
-    const name = Object.keys(manifest.agents ?? {})[0];
-    if (!name) return { agent: null, instructions: null };
-    const botName = (await this.options.db.query("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
-    return { agent: await this.previewAgentFor(bot, botName, preview, name, "voice-test", manifest), instructions: manifest.agents![name]!.instructions ?? null };
+  async previewVoiceAgent(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent> {
+    const { rows: [row] } = await this.options.db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
+    const botName = row?.name ?? bot;
+    const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
+    return { agent: await this.previewAgentFor(bot, botName, preview, voice.name, "voice-test", voice.manifest), instructions: voice.persona, abilities: voice.abilities };
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */

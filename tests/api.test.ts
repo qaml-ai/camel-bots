@@ -585,8 +585,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.match(liveTest.url, /^wss:\/\/camelrun\.test\/v1\/voice\/sessions\/vs_[0-9a-f]+\/socket\?token=vt_vs_/);
   assert.equal(liveTest.speaks, true);
   const made = camelRun.voiceSessions.get(liveTest.session)!;
-  assert.deepEqual([made.body.provider, made.body.bucket, made.body.brain, made.body.voice, made.body.silenceMs, made.body.deliver], ["browser", "builder", "realtime", "coral", 1200, { webhooks: false }]);
-  assert.match(made.body.realtime.instructions, /^You are counter bot, a Discord bot: .*\n\nHow you speak: Warm\.$/s);
+  // A bot without agents: its call asks one that answers for it (web search, its tools), as a preview agent.
+  assert.deepEqual([made.body.provider, made.body.bucket, made.body.brain, made.body.voice, made.body.silenceMs], ["browser", "builder", "realtime", "coral", 1200]);
+  assert.equal(made.body.deliver.webhooks, false);
+  assert.match(made.body.deliver.agent, /^client_/);
+  assert.match(made.body.realtime.instructions, /^You are the voice of counter bot, a Discord bot: .*\n- search the web.*\n\nHow you speak: Warm\.$/s);
   assert.deepEqual(made.body.addressing, { names: ["counter-bot", "mochi"] });
   assert.match(made.body.prompt, /mochi/);
   const heardLive = (await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "Mochi, what's for dinner?" })).body;

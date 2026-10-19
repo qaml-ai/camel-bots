@@ -257,11 +257,17 @@ test("voice is realtime: an agent answering a transcript writes in the voice cha
   assert.match(rest.find("POST", `/channels/${VOICE}/messages`)[0]!.body.content, /\*\*Sure\.\*\*/);
   assert.equal(camelRun.calls.filter(call => call.path.endsWith("/speak")).length, 0);
 
-  // A call's realtime brain asks the bot's first agent (its ask_agent), keyed by the server; its instructions are the persona.
+  // A call's realtime brain asks the bot's first agent (its ask_agent), keyed by the server, with web search added; its
+  // instructions are the persona.
   const asked = await a.agents.voiceAgent("voicey", GUILD);
   assert.equal(asked.instructions, "You are Helper. Short spoken answers.");
+  assert.match(asked.abilities[0]!, /search the web/);
   assert.ok(asked.agent);
   assert.deepEqual((await a.db.query("select name, key, agent_id from bot_agents where bot = 'voicey' and key = $1", [`voice-${GUILD}`])).rows, [{ name: "helper", key: `voice-${GUILD}`, agent_id: asked.agent }]);
+  const made = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/agents" && (call.body as { context?: { key?: string } }).context?.key === `voice-${GUILD}`).at(-1)!;
+  assert.deepEqual((made.body as { builtins?: string[] }).builtins, ["web_search", "web_fetch"]);
+  assert.equal((made.body as { definition?: string }).definition, undefined, "its own configuration, not a definition's");
+  assert.match((made.body as { systemPrompt: string }).systemPrompt, /voice calls/);
   assert.equal((await a.agents.voiceAgent("voicey", GUILD)).agent, asked.agent, "the same agent for the server's next call");
 });
 
