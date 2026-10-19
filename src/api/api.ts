@@ -164,8 +164,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
-  // Sign-in.
-  route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
+  // Sign-in. `ref`: where the link that opened the sign-in page came from (the sales site's LOG IN, `/?ref=nav-login`,
+  // which the page's button passes on: web/src/lib/sign-in.ts), kept with the sign-in as /new's is, so an account it
+  // makes gets it as `signup_ref`. Anything cleanRef refuses is dropped.
+  route("GET", "/auth/discord", async request => {
+    const url = new URL(request.url), ref = cleanRef(url.searchParams.get("ref"));
+    return new Response(null, { status: 302, headers: { location: await auth.start(url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined) } });
+  });
   // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
   // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {

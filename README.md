@@ -91,6 +91,9 @@ Links to share (the sales site's, say), with the web API on:
   opening it makes nothing until the person is signed in, and the bot is made once (`src/api/ideas.ts`). Without
   `prompt`, the create flow. `ref` is kept with the idea, and as the account's `signup_ref` when that sign-in made it
   (no cookie, nothing sent elsewhere).
+- `/?ref=<source>`: the app as ever (the sales site's LOG IN links: `nav-login`, `footer-login`, `login-page`).
+  Signed out, its Sign in with Discord passes the source on (`/auth/discord?ref=<source>`, web/src/lib/sign-in.ts),
+  and it is the account's `signup_ref` when that sign-in made it, as with `/new`. Signed in, nothing is recorded.
 - `/add?ref=<source>`: Discord's screen adding the shared camel app to the person's apps (a user install), for
   `/camel create` anywhere.
 
