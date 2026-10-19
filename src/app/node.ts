@@ -368,6 +368,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(config.voice.speakRetryMs !== undefined ? { speakRetryMs: config.voice.speakRetryMs } : {}),
     manifest: async bot => (await versions.released(bot))?.manifest ?? null,
+    realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
   }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,

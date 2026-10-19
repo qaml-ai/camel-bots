@@ -120,6 +120,7 @@ export const Bot = z.object({
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
+  realtimeVoice: z.boolean().describe("Realtime voice (beta): in voice calls it talks through a speech-to-speech model that hears the call and answers aloud, asking the bot's agent for anything beyond talk; its speech handler isn't called. Off by default"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
@@ -164,6 +165,7 @@ export const UpdateBot = z.object({
   avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
   picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
   voice: botVoice.optional().describe("The voice it speaks in, in voice calls"),
+  realtimeVoice: z.boolean().optional().describe("Realtime voice (beta): talk in voice calls through a speech-to-speech model. It applies from the next call it joins"),
 }).meta({ id: "UpdateBot" });
 
 export const VoicePreviewRequest = z.object({

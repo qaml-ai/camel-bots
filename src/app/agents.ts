@@ -546,6 +546,20 @@ export class BotAgents {
     return id;
   }
 
+  /**
+   * The agent a realtime voice call in `guild` asks (camelRun's ask_agent): the bot's first declared agent, keyed by the
+   * server (`voice-<guild>`), made from its definition on first use like any of its agents, with its instructions (the
+   * call's persona). None when the bot declares no agents.
+   */
+  async voiceAgent(bot: string, guild: Snowflake): Promise<{ agent: string | null; instructions: string | null }> {
+    const version = await this.options.versions.released(bot);
+    const manifest = version?.manifest ?? {};
+    const name = Object.keys(manifest.agents ?? {})[0];
+    if (!name) return { agent: null, instructions: null };
+    const { config } = pickAgent(manifest, name);
+    return { agent: await this.agentFor(bot, name, `voice-${guild}`, manifest), instructions: config.instructions ?? null };
+  }
+
   /** The bot's live voice call in `guild` that speaks: its camelRun session. */
   private async voiceSession(bot: string, guild: Snowflake): Promise<{ session: string } | null> {
     const { rows } = await this.options.db.query("select session from voice_calls where bot = $1 and guild = $2 and state = 'live' and speak and session is not null", [bot, guild]);
