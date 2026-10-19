@@ -1128,6 +1128,13 @@ declare module "camel-bots" {
      * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks.
      */
     speak?: boolean;
+    /**
+     * With `listen`: it joins a voice channel by itself when a person enters one in its servers, and leaves once nobody
+     * else is there: `true`, `false`, or only these voice channels' ids. Left out: on for a bot that talks (`speak`), off
+     * for one that only listens. It never moves from a channel it is in, waits 10 minutes after /leave or being
+     * disconnected, and needs Connect (and Speak) there and AI budget. /join and /leave commands still work alongside.
+     */
+    autoJoin?: boolean | Snowflake[];
     /** With `listen`: names it answers to besides its own (10 at most, 40 characters each): in a group call it then answers only turns that name it, or come from someone already talking with it. */
     wakeWords?: string[];
     /**

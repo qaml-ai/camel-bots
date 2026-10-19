@@ -107,6 +107,9 @@ plays no music or sound files.
   instructions as who it is and how it talks ("You are Mochi, a cheerful cat who loves fish. Short, playful answers.").
   For anything beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per
   server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
+- **It joins by itself**: a bot that talks joins the voice channel a person enters, and leaves once nobody else is
+  there. `autoJoin`: `false` (only when its code joins), `true`, or voice channel ids; left out, on with `speak`. It
+  never moves from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
   is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
   which calls it is in (one per server, any number of servers). Joining another channel in the same server moves it.
@@ -127,23 +130,23 @@ plays no music or sound files.
 - Gone with realtime voice (check refuses them, saying so): `ctx.voice.say`, `ctx.voice.converse`, a spoken
   `ctx.reply`, and the manifest's `voiceReplies`, `speechEvents` and `followUpSeconds`.
   `ctx.voice.stop()` cuts off what it is saying.
-- Previews: kind `speech` with `content` (what was said; `as`: who) runs the speech handler on a transcript; nothing
-  is spoken. To hear the bot, the person starts a live voice test in the test channel (the voice model, its persona and
-  agent, as live).
+- Previews: kind `speech` (`content`, `as`) runs the speech handler on a transcript. To hear the bot, the person
+  starts a live voice test in the test channel.
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
   up, or someone disconnecting it; the bot's logs and the voice chat say which. Talking is paid from its AI budget.
 
 ## Voice bots: characters, hosts, companions
 
-- Ask once, in one `ask_user` when the request doesn't say: which voice channel (or the caller's), who it is (its
-  persona: the agent's instructions), the name it answers to (its name, `wakeWords`), and whether it talks (`speak`) or
-  just listens.
-- Always give it `/join` and `/leave`: nobody can drag a bot into a call. `/join`'s `channel` option is optional,
-  `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts in the
-  voice chat that it is listening (always), and leaves by itself, saying why there.
+- Ask once, in one `ask_user` when the request doesn't say: who it is (its persona: the agent's instructions), the name
+  it answers to (its name, `wakeWords`), whether it talks (`speak`) or just listens, and whether it should join any
+  voice channel by itself (the default for one that talks) or only some (`autoJoin: [ids]`) or only on `/join`.
+- A talking bot joins by itself: tell them to just join a voice channel. `/join` and `/leave` are optional extras
+  (give them by default; a bot that only listens needs `/join`, or `autoJoin: true`): `/join`'s `channel` option is
+  optional, `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts
+  in the voice chat that it is listening (always), and leaves by itself, saying why there.
 - Test: preview `/join` (`channel: lounge`, or none); tell the person to start a live voice test in the test channel
-  to talk with it. After publishing: `/join` from a voice channel. A server that added it before it listened
-  (or talked) grants Connect (or Speak) (its page: Grant).
+  to talk with it. After publishing: join a voice channel in the server (or `/join`). A server that added it before it
+  listened (or talked) grants Connect (or Speak) (its page: Grant).
 
 A voice character (the shape for "a bot I can talk to in voice"):
 
@@ -161,7 +164,7 @@ export default {
     if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "I'm not in voice.");
     try {
       await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { voice: "aria", style: "Playful and warm, a little purr in it." });
-      await ctx.reply("Joined! Say “Mochi” to talk to me.");
+      await ctx.reply("Joined! Say “Mochi” to talk to me. (I also join by myself when you come into a voice channel.)");
     } catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
   },
 } satisfies Bot;

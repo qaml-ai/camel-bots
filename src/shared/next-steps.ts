@@ -15,6 +15,7 @@ export interface StepsManifest {
   listen?: boolean;
   speak?: boolean;
   wakeWords?: string[];
+  autoJoin?: boolean | string[];
   commands?: Array<{ name: string; description?: string; group?: string; options?: Array<{ type?: string; channelTypes?: string[] }> }>;
 }
 
@@ -22,7 +23,7 @@ export interface StepsManifest {
 export interface VoiceUse {
   /** The command that brings it into a call, as typed (`/mochi join`), or null when its code joins by itself or none was found. */
   joinCommand: string | null;
-  /** It joins by itself when someone joins a voice channel (a `voice` handler, and no join command). */
+  /** It joins by itself when someone joins a voice channel: its manifest's `autoJoin` (by default with `speak`), or a `voice` handler and no join command. */
   joinsByItself: boolean;
   /** What addresses it: its name, a longer name's first word, its wake words, as written. */
   names: string[];
@@ -75,7 +76,7 @@ export function voiceUse(bot: { name: string; sharedApp: boolean }, manifest: St
   const names = [...new Set([name, ...(first !== name && first.length >= 3 ? [first] : []), ...(manifest.wakeWords ?? []).map(word => word.trim()).filter(Boolean)])];
   return {
     joinCommand: join ? typedCommand(bot, join) : null,
-    joinsByItself: !join && !!handlers?.includes("voice") && script.includes("voice.join"),
+    joinsByItself: (manifest.autoJoin ?? manifest.speak === true) !== false || (!join && !!handlers?.includes("voice") && script.includes("voice.join")),
     names,
     addressedOnly: !!manifest.wakeWords?.length,
     speaks: manifest.speak === true,
@@ -92,9 +93,10 @@ export function voiceChecklist(use: VoiceUse): string[] {
   return [
     "Join a voice channel in that server.",
     "Check your mic isn't muted (the microphone under your name in Discord, bottom left) and you aren't deafened.",
-    use.joinCommand
+    use.joinsByItself ? `It joins your voice channel by itself once you're in one${use.joinCommand ? ` (or type ${use.joinCommand})` : ""}.`
+      : use.joinCommand
       ? `Type ${use.joinCommand} (in any channel, or the voice channel's chat): it joins the voice channel you're in. Nothing joins until you do.`
-      : use.joinsByItself ? "It joins your voice channel by itself once you're in one." : "Use its commands (type / in Discord) to bring it into the call.",
+      : "Use its commands (type / in Discord) to bring it into the call.",
     use.addressedOnly
       ? `Start with its name: "${called}, …"${others.length ? ` (or ${others.map(other => `"${spoken(other)}"`).join(", ")})` : ""}. ${use.speaks ? "With others in the call it answers what's said to it, aloud." : "It hears what's said to it."}`
       : use.speaks ? `Just talk: it answers aloud when you talk to it, and stays quiet while people talk to each other.` : "Just talk: it hears everything said in the call.",

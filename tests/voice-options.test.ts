@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressNames, joinOptions, names, transcriptionPrompt } from "../src/app/voice-options.ts";
-import { realtimePersona } from "../src/app/voice.ts";
+import { joinsByItself, realtimePersona } from "../src/app/voice.ts";
 import { removedVoiceCalls } from "../src/runtime/voice-removed.ts";
 import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, botVoice, isVoiceName, speechVoices } from "../src/shared/voices.ts";
 
@@ -48,6 +48,16 @@ test("the voice APIs realtime voice removed are found in code, each saying what 
   const [say, converse] = removedVoiceCalls("await ctx.voice.say('hi', { interrupt: true }); speech: (e, ctx) => ctx.voice . converse(e)");
   assert.match(say!, /^ctx\.voice\.say was removed: voice calls are realtime now.*ctx\.discord\.send/);
   assert.match(converse!, /^ctx\.voice\.converse was removed: .*persona/);
+});
+
+test("auto-join: on with speak unless the manifest says, only with listen, limited to the channels it names", () => {
+  assert.equal(joinsByItself({ listen: true, speak: true }, "1"), true);
+  assert.equal(joinsByItself({ listen: true }, "1"), false);
+  assert.equal(joinsByItself({ listen: true, autoJoin: true }, "1"), true);
+  assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: false }, "1"), false);
+  assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: ["2"] }, "1"), false);
+  assert.equal(joinsByItself({ listen: true, speak: true, autoJoin: ["2"] }, "2"), true);
+  assert.equal(joinsByItself({ speak: true, autoJoin: true }, "1"), false);
 });
 
 test("the transcription expects the bot's names and words", () => {

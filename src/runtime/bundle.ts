@@ -89,6 +89,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   speak: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
   wakeWords: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+  autoJoin: z.union([z.boolean(), z.array(z.string().regex(/^\d{17,20}$/, "a voice channel's id")).min(1).max(25)]).optional(),
   speechEvents: z.enum(["all", "addressed"]).optional(),
   followUpSeconds: z.number().int().min(0).max(120).optional(),
   audit: z.boolean().optional(),
@@ -197,6 +198,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   // Listening only, what is heard goes nowhere but its speech handler; talking, the voice model answers.
   if (manifest.data.listen === true && manifest.data.speak !== true && !handlers.includes("speech")) paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model)");
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined)");
+  if (manifest.data.autoJoin !== undefined && manifest.data.listen !== true) paired.push("manifest.autoJoin needs `listen: true` (it is about joining voice calls)");
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
