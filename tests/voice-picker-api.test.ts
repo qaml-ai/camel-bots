@@ -140,7 +140,7 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   assert.equal(Number((await db.query("select count(*)::int as n from voice_previews where owner = $1", [USERS.ana.id])).rows[0].n), 1, "older ones are deleted");
 
   // The settings API carries the released character and its preview metadata to the browser.
-  const character = { provider: "elevenlabs" as const, id: "cat-library-id", name: "Cartoon Cat", previewUrl: "https://example.com/cat.mp3" };
+  const character = { provider: "elevenlabs" as const, id: "cat-library-id", name: "Cartoon Cat", publicOwnerId: "library-owner", previewUrl: "https://example.com/cat.mp3" };
   const version = await node.versions.create(bot, "export default {};", { listen: true, speak: true, voiceCharacter: character });
   await node.release(bot, version.version);
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}`)).body.voiceCharacter, character);

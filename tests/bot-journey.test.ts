@@ -6,7 +6,7 @@ import { migrate, type Db } from '../src/db.ts';
 import { Auth } from '../src/api/auth.ts';
 import { createApi, type ApiConfig } from '../src/api/api.ts';
 import { BotJourney, signedHeaders, signatureValid } from '../src/journey/journey.ts';
-import { botPath, campaign, consent, makeTouch, type Touch } from '../src/journey/policy.ts';
+import { botPath, campaign, cookieValue, makeTouch, type Touch } from '../src/journey/policy.ts';
 
 const secret = `whsec_${Buffer.from('public-test-key-never-use-in-production').toString('base64')}`;
 let pg: PGlite, db: Db, journey: BotJourney;
@@ -26,8 +26,6 @@ before(async () => {
       if (offline) throw new Error('network_down');
       assert.equal(signatureValid(secret, String(options!.body), new Headers(options!.headers)), true);
       const input = JSON.parse(String(options!.body));
-      if (input.consent_checks) return new Response(JSON.stringify({ eligible: input.consent_checks.map((check: { event_id: string }) => check.event_id), withdrawn: [] }));
-      if (input.measurement_context) return new Response(JSON.stringify({}));
       const touch = input.touch;
       const entry = makeTouch(new URL(`https://${touch.page_host}${touch.page_path}?${new URLSearchParams(touch.campaign)}`),
         touch.referrer_host ? `https://${touch.referrer_host}/` : null, Date.parse(touch.occurred_at));
@@ -44,10 +42,10 @@ beforeEach(async () => {
   await db.query('truncate bot_journey_events, bot_journey_accounts, bot_journey_visitors cascade');
   await db.query("insert into users (id, name) values ('one', 'One'), ('two', 'Two'), ('staff', 'Staff') on conflict do nothing");
 });
-const cookies = (id: string | null, analytics = 'granted', ads = 'granted') => `${id ? `camel_attribution_id=${id}; ` : ''}camel_consent=${analytics}; camel_ads_consent=${ads}`;
-const request = (id: string | null, url = 'https://bots.camelai.com/', analytics = 'granted', ads = 'granted', extra: Record<string, unknown> = {}) =>
+const cookies = (id: string | null) => id ? `camel_attribution_id=${id}` : '';
+const request = (id: string | null, url = 'https://bots.camelai.com/', extra: Record<string, unknown> = {}) =>
   new Request('https://bots.camelai.com/journey/capture', { method: 'POST', headers: {
-    origin: 'https://bots.camelai.com', cookie: cookies(id, analytics, ads), 'content-type': 'application/json',
+    origin: 'https://bots.camelai.com', cookie: cookies(id), 'content-type': 'application/json',
   }, body: JSON.stringify({ page_url: url, referrer: null, arrival_id: randomUUID(), ...extra }) });
 const exportRequest = (value: unknown, signing = secret) => {
   const body = JSON.stringify(value);
@@ -155,32 +153,56 @@ test('a draft cannot count as created, and a released bot cannot count as instal
   assert.equal((await exported()).length, 3);
 });
 
-test('unknown, denied, GPC, foreign origins and fabricated identity cannot create a visitor', async () => {
-  for (const analytics of ['unknown', 'denied']) assert.equal((await journey.capture(request(null, undefined, analytics), null)).status, 200);
-  const gpc = request(null); gpc.headers.set('sec-gpc', '1'); await journey.capture(gpc, null);
+test('capture and milestones work with no permission cookies or legacy declined choices', async () => {
+  for (const legacy of ['', '; camel_consent=denied; camel_ads_consent=denied', '; camel_consent=unknown; camel_ads_consent=unknown']) {
+    const visitor = randomUUID();
+    const capture = request(visitor, 'https://bots.camelai.com/?gclid=automatic-click');
+    capture.headers.set('cookie', cookies(visitor) + legacy);
+    capture.headers.set('sec-gpc', '1');
+    assert.equal((await journey.capture(capture, null)).status, 200);
+    await journey.signedIn('one', visitor, false);
+    await journey.milestone('one', 'bot_created');
+    const events = await exported();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].payload.schema_version, 2);
+    assert.equal(events[0].payload.latest_ad_touch.campaign.gclid, 'automatic-click');
+    assert.equal('analytics_consent' in events[0].payload, false);
+    assert.equal('ads_consent' in events[0].payload, false);
+    assert.equal('consent_observed_at' in events[0].payload, false);
+    assert.equal((await db.query('select count(*) as count from bot_journey_funnel')).rows[0].count, 1);
+    await db.query('truncate bot_journey_events, bot_journey_accounts, bot_journey_visitors cascade');
+  }
+});
+
+test('foreign origins and fabricated identity cannot create a visitor', async () => {
   const foreign = request(null); foreign.headers.set('origin', 'https://evil.example');
   assert.equal((await journey.capture(foreign, null)).status, 403);
   const cross = request(null); cross.headers.set('sec-fetch-site', 'cross-site');
   assert.equal((await journey.capture(cross, null)).status, 403);
-  assert.equal((await journey.capture(request(null, undefined, undefined, undefined, { user_id: 'staff' }), null)).status, 400);
+  assert.equal((await journey.capture(request(null, undefined, { user_id: 'staff' }), null)).status, 400);
   assert.equal((await db.query('select count(*) as count from bot_journey_visitors')).rows[0].count, 0);
 });
 
-test('advertising consent is separate; withdrawal removes eligibility permanently, including after a regrant', async () => {
+test('exports do not call sales or require legacy permission values, and retain historical withdrawals', async () => {
   const visitor = randomUUID();
-  await journey.capture(request(visitor, undefined, 'granted', 'unknown'), null);
+  await journey.capture(request(visitor), null);
   await journey.signedIn('one', visitor, true);
-  assert.equal((await exported()).length, 0);
-  await journey.capture(request(visitor), 'one');
   await journey.milestone('one', 'bot_created');
-  assert.equal((await exported()).length, 1);
-  await journey.capture(request(visitor, undefined, 'granted', 'denied'), 'one');
-  assert.equal((await exported()).length, 0);
-  await journey.capture(request(visitor), 'one');
-  await journey.milestone('one', 'bot_created');
-  assert.equal((await exported()).length, 0);
-  await journey.milestone('one', 'bot_added_to_server');
-  assert.equal((await exported()).length, 1);
+  await db.query("update bot_journey_accounts set analytics_consent = 'denied', ads_consent = 'unknown'");
+  await db.query("update bot_journey_visitors set analytics_consent = 'unknown', ads_consent = 'denied'");
+  await db.query("update bot_journey_events set payload = payload || '{\"analytics_consent\":\"granted\",\"ads_consent\":\"granted\",\"consent_observed_at\":\"old\"}'::jsonb");
+  await db.query("update bot_journey_events set withdrawn_at = now() where name = 'bot_account_created'");
+  offline = true;
+  const response = await journey.export(exportRequest({ action: 'list' }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.schema_version, 2);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].name, 'bot_created');
+  assert.equal('analytics_consent' in result.events[0].payload, false);
+  assert.equal('ads_consent' in result.events[0].payload, false);
+  assert.equal('consent_observed_at' in result.events[0].payload, false);
+  assert.equal(result.events[0].payload.schema_version, 2);
 });
 
 test('a delayed resolver keeps capture pending and later fills pre-signup acquisition without inventing direct', async () => {
@@ -189,7 +211,7 @@ test('a delayed resolver keeps capture pending and later fills pre-signup acquis
   await journey.signedIn('one', visitor, true);
   const pending = (await db.query("select payload from bot_journey_events where name = 'bot_account_created'")).rows[0];
   let events = [pending];
-  assert.equal((await journey.export(exportRequest({ action: 'list' }))).status, 503);
+  assert.equal((await journey.export(exportRequest({ action: 'list' }))).status, 200);
   assert.equal(events[0].payload.first_touch, null);
   assert.equal(events[0].payload.capture_quality, 'pending');
   offline = false;
@@ -201,7 +223,7 @@ test('a delayed resolver keeps capture pending and later fills pre-signup acquis
 test('organic returns retain the latest ad click and pending export pages do not starve newer events', async () => {
   const visitor = randomUUID();
   await journey.capture(request(visitor, 'https://bots.camelai.com/?gclid=retained-click'), null);
-  await journey.capture(request(visitor, 'https://bots.camelai.com/', 'granted', 'granted', { referrer: 'https://google.com/' }), null);
+  await journey.capture(request(visitor, 'https://bots.camelai.com/', { referrer: 'https://google.com/' }), null);
   await journey.signedIn('one', visitor, true); await journey.milestone('one', 'bot_created');
   const first = await (await journey.export(exportRequest({ action: 'list', limit: 1 }))).json();
   assert.equal(first.events[0].payload.latest_touch.medium, 'organic');
@@ -257,25 +279,41 @@ test('signed exports reject altered bodies, wrong keys, stale timestamps and ove
   assert.equal((await journey.export(exportRequest({ action: 'list', limit: 1000 }))).status, 400);
 });
 
-test('paths, referrers, campaign fields and consent are normalized without leaking prompts or identifiers', () => {
+test('paths, referrers, campaign fields and cookie identity are normalized without leaking prompts or identifiers', () => {
   assert.equal(botPath('/bots/secret-name/settings'), '/bots/:bot_id');
   assert.equal(botPath('/auth/discord/callback'), '/*');
   assert.deepEqual(campaign(new URL('https://bots.camelai.com/new?prompt=private&code=token&gclid=ok&utm_source=user@example.com')), { gclid: 'ok' });
-  assert.equal(consent('camel_consent=granted; camel_consent=denied', 'camel_consent'), 'unknown');
-  assert.equal(consent('camel_consent=granted', 'camel_consent', true), 'denied');
+  assert.equal(cookieValue('camel_attribution_id=one; camel_attribution_id=two', 'camel_attribution_id'), null);
   assert.equal(makeTouch(new URL('https://bots.camelai.com/new'), 'https://camelai.com/').referrer_host, null);
 });
 
-// Deploying the new contract must not strand already-consented queue entries.
-test('legacy pending events remain exportable after a canonical policy capture', async () => {
-  const visitor = randomUUID();
-  await journey.capture(request(visitor), null);
-  await journey.signedIn('one', visitor, true);
-  assert.equal((await exported()).length, 1);
-  const original = journey.measurement;
-  journey.measurement = async () => ({ version: 1, allowed: true, preference: 'granted', basis: 'explicit', region: null, policy_version: 'camel-ads-v1', observed_at: new Date().toISOString() });
-  try {
-    await journey.capture(request(visitor), 'one');
-    assert.equal((await exported()).length, 1);
-  } finally { journey.measurement = original; }
+test('capture links a pre-existing signed-in session without inventing a signup', async () => {
+  await db.query("update users set created_at = now() - interval '1 day' where id = 'one'");
+  const response = await journey.capture(request(null, 'https://bots.camelai.com/new?gclid=session-recovery-click'), 'one');
+  assert.equal(response.status, 200);
+  const visitor = response.headers.get('set-cookie')!.match(/camel_attribution_id=([^;]+)/)![1]!;
+  const account = (await db.query(`select a.*, u.created_at as original_signup_at from bot_journey_accounts a
+    join users u on u.id = a.user_id where a.user_id = 'one'`)).rows[0];
+  assert.equal(account.active_visitor_id, visitor);
+  assert.equal(account.visitor_id, null);
+  assert.equal(account.acquisition_known, false);
+  assert.equal(account.first_touch, null);
+  assert.equal(account.signup_at.toISOString(), account.original_signup_at.toISOString());
+  assert.equal((await exported()).length, 0);
+  await journey.milestone('one', 'bot_created');
+  await journey.milestone('one', 'bot_created');
+  await journey.milestone('one', 'bot_added_to_server');
+  const events = await exported();
+  assert.deepEqual(events.map((event: { name: string }) => event.name), ['bot_created', 'bot_added_to_server']);
+  assert.equal(events[0].payload.schema_version, 2);
+  assert.equal(events[0].payload.latest_ad_touch.campaign.gclid, 'session-recovery-click');
+  assert.equal('ads_consent' in events[0].payload, false);
+  assert.equal('analytics_consent' in events[0].payload, false);
+  await journey.capture(request(visitor), 'one');
+  await journey.milestone('one', 'bot_created');
+  assert.equal((await exported()).length, 2);
+  const after = (await db.query("select account_ref, first_touch, acquisition_known from bot_journey_accounts where user_id = 'one'")).rows[0];
+  assert.equal(after.account_ref, account.account_ref);
+  assert.equal(after.first_touch, null);
+  assert.equal(after.acquisition_known, false);
 });

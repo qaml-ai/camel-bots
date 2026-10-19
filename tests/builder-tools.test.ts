@@ -551,7 +551,7 @@ test("search_voices defaults to ElevenLabs, returns compact metadata and reports
 });
 
 
-test("check and save reject undiscovered voice IDs; a lookup outage warns and still saves", { skip: !existsSync(v8ExecBinary()) }, async () => {
+test("check and save warn about ElevenLabs access and preserve searched ownership", { skip: !existsSync(v8ExecBinary()) }, async () => {
   const made = await tool("create_bot", { name: "voice-check", description: "Voice validation" });
   assert.equal(made.error, false);
   const bot = made.value.bot.id;
@@ -560,17 +560,20 @@ test("check and save reject undiscovered voice IDs; a lookup outage warns and st
   const write = (id: string) => files.files.set("/bot.ts", { content: Buffer.from(`export const manifest = { voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`), version: ++files.seq });
   write("retired");
   const checked = await tool("check", { bot });
-  assert.equal(checked.value.ok, false);
-  assert.match(checked.value.problems[0].message, /isn't available; use search_voices/);
-  assert.equal((await tool("save", {})).error, true);
-  assert.equal((await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot, null);
+  assert.equal(checked.value.ok, true);
+  assert.ok(checked.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
+  assert.equal((await tool("save", {})).error, false);
   write("cat_voice");
   assert.equal((await tool("save", {})).error, false);
+  const snapshot = (await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot;
+  const savedSource = files.snapshots.get(snapshot)!.files.get("/bot.ts")!.content.toString();
+  assert.match(savedSource, /publicOwnerId: "owner"/);
+  assert.match(savedSource, /id: "cat_voice"/);
   voiceLookupDown = true;
   try {
     write("retired");
     const saved = await tool("save", {});
     assert.equal(saved.error, false);
-    assert.ok(saved.value.warnings.some((warning: string) => warning.includes("Couldn't verify the voice")));
+    assert.ok(saved.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
   } finally { voiceLookupDown = false; }
 });

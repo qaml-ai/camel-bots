@@ -1,72 +1,59 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-function browser(captureAllowed = false, gpc = false) {
-  const elements: any[] = [];
-  const writes: string[] = [];
-  const cookies = new Map<string, string>();
-  const document: any = {
-    referrer: 'https://camelai.com/discord', activeElement: { focus: vi.fn() },
-    getElementById: (id: string) => elements.find(element => element.id === id && !element.removed),
-    createElement: (tag: string) => {
-      const handlers = new Map<string, () => void>();
-      const element: any = { tag, style: {}, children: [], setAttribute: vi.fn(), showModal: vi.fn(),
-        append: (...children: any[]) => element.children.push(...children),
-        addEventListener: (name: string, callback: () => void) => handlers.set(name, callback),
-        close: () => handlers.get('close')?.(), remove: () => { element.removed = true; } };
-      elements.push(element); return element;
-    },
-    body: { append: vi.fn() },
-  };
-  Object.defineProperty(document, 'cookie', {
-    get: () => [...cookies].map(([name, value]) => `${name}=${value}`).join('; '),
-    set: (value: string) => {
-      writes.push(value); const pair = value.split(';')[0]!; const index = pair.indexOf('=');
-      const name = pair.slice(0, index), choice = pair.slice(index + 1);
-      if (value.includes('Max-Age=0')) cookies.delete(name); else cookies.set(name, choice);
-    },
+const createElement = vi.fn();
+const captures: Record<string, unknown>[] = [];
+let trackingEnabled = true;
+let navigate: (() => void) | undefined;
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubEnv('VITE_GA4_MEASUREMENT_ID', '');
+  captures.length = 0;
+  trackingEnabled = true;
+  navigate = undefined;
+  createElement.mockReset();
+  vi.stubGlobal('location', new URL('https://bots.camelai.com/new?gclid=browser-click'));
+  vi.stubGlobal('document', {
+    referrer: 'https://camelai.com/discord',
+    cookie: 'camel_consent=denied; camel_ads_consent=denied; _ga=GA1.1.123.456',
+    createElement,
   });
-  vi.stubGlobal('document', document);
-  vi.stubGlobal('location', { href: 'https://bots.camelai.com/new', pathname: '/new', search: '', hostname: 'bots.camelai.com', protocol: 'https:' });
-  vi.stubGlobal('navigator', { globalPrivacyControl: gpc });
-  vi.stubGlobal('window', new EventTarget());
-  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/journey/config'
-    ? { enabled: true } : { captured: captureAllowed || cookies.get('camel_ads_consent') === 'granted', advertising_allowed: captureAllowed || cookies.get('camel_ads_consent') === 'granted' })));
-  vi.stubGlobal('fetch', fetch);
-  return { elements, writes, fetch };
-}
-
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
-
-it('a native dialog receives Allow, shares only the advertising choice, and retries capture without GA4 identity', async () => {
-  const page = browser();
-  const { startBotJourney } = await import('./bot-journey');
-  await startBotJourney(() => {});
-  const dialog = page.elements.find(element => element.tag === 'dialog');
-  expect(dialog.showModal).toHaveBeenCalledOnce();
-  expect(dialog.style.pointerEvents).toBe('auto');
-  page.elements.find(element => element.textContent === 'Allow measurement').onclick();
-  await vi.waitFor(() => expect(page.fetch).toHaveBeenCalledTimes(3));
-  expect(dialog.removed).toBe(true);
-  expect(page.writes.some(value => value.startsWith('camel_ads_consent=granted;') && value.includes('Domain=camelai.com'))).toBe(true);
-  expect(page.writes.some(value => value.startsWith('camel_consent='))).toBe(false);
-  const requests = page.fetch.mock.calls as unknown as [string, RequestInit][];
-  expect(JSON.parse(String(requests.at(-1)![1].body))).not.toHaveProperty('ga_client_id');
+  vi.stubGlobal('navigator', { globalPrivacyControl: true });
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/journey/config') return new Response(JSON.stringify({ enabled: trackingEnabled }));
+    expect(url).toBe('/journey/capture');
+    captures.push(JSON.parse(String(options?.body)));
+    return new Response(JSON.stringify({ captured: true }));
+  }));
 });
 
-it.each([[true, false], [false, true]])('does not automatically prompt when allowed=%s or GPC=%s', async (allowed, gpc) => {
-  const page = browser(allowed, gpc);
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+test('captures automatically without reading permission choices or mounting consent controls', async () => {
   const { startBotJourney } = await import('./bot-journey');
-  await startBotJourney(() => {});
-  expect(page.elements.some(element => element.tag === 'dialog')).toBe(false);
+  await startBotJourney(callback => { navigate = callback; });
+  await vi.waitFor(() => expect(captures).toHaveLength(1));
+  expect(captures[0]).toMatchObject({
+    page_url: 'https://bots.camelai.com/new?gclid=browser-click',
+    referrer: 'https://camelai.com/discord', ga_client_id: '123.456',
+  });
+  expect(createElement).not.toHaveBeenCalled();
+  vi.stubGlobal('location', new URL('https://bots.camelai.com/bots/example'));
+  navigate!();
+  await vi.waitFor(() => expect(captures).toHaveLength(2));
+  expect(captures[1].page_url).toBe('https://bots.camelai.com/bots/example');
+  expect(captures[1].arrival_id).not.toBe(captures[0].arrival_id);
+  expect(captures[1].referrer).toBe(captures[0].page_url);
+  expect(createElement).not.toHaveBeenCalled();
 });
 
-it('Decline closes the dialog and sends the shared advertising refusal', async () => {
-  const page = browser();
-  const { startBotJourney } = await import('./bot-journey');
-  await startBotJourney(() => {});
-  const dialog = page.elements.find(element => element.tag === 'dialog');
-  page.elements.find(element => element.textContent === 'Decline').onclick();
-  await vi.waitFor(() => expect(page.fetch).toHaveBeenCalledTimes(3));
-  expect(dialog.removed).toBe(true);
-  expect(page.writes.some(value => value.startsWith('camel_ads_consent=denied;'))).toBe(true);
+test('the tracking feature flag still stops capture when disabled', async () => {
+  trackingEnabled = false;
+  const { startBotJourney, flushBotJourney } = await import('./bot-journey');
+  await startBotJourney(callback => { navigate = callback; });
+  await flushBotJourney();
+  expect(captures).toEqual([]);
+  expect(navigate).toBeUndefined();
+  expect(createElement).not.toHaveBeenCalled();
 });

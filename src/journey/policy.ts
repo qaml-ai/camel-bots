@@ -1,14 +1,9 @@
 /** Browser and server use the same small allowlist. Never collect prompts, tokens or resource names. */
-export type Consent = 'granted' | 'denied' | 'unknown';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'gbraid', 'wbraid', 'gad_source'] as const;
 export const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 export function cookieValue(raw: string, name: string): string | null {
   const parts = raw.split(';').map(part => part.trim()).filter(part => part.startsWith(`${name}=`));
   return parts.length === 1 ? parts[0]!.slice(name.length + 1) : null;
-}
-export function consent(raw: string, name: string, gpc = false): Consent {
-  const value = cookieValue(raw, name);
-  return gpc ? 'denied' : value === 'granted' || value === 'denied' ? value : 'unknown';
 }
 export function botPath(path: string): string {
   if (path === '/' || path === '/new' || path === '/chat') return path;

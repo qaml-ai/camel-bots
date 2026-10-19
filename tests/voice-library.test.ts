@@ -15,28 +15,30 @@ test("voice search uses platform credentials and encodes the camelRun contract",
   } });
   assert.deepEqual(await client.searchVoices({ provider: "elevenlabs", q: "cat & fun", category: "professional" }), { voices: [voice] });
 });
-test("voice validation matches exact returned IDs and rejects retired and mismatched voices", async () => {
-  const client = { searchVoices: async () => ({ voices: [voice] }) };
-  assert.deepEqual(await validateVoice(client, { provider: "elevenlabs", id: voice.id, name: voice.name }), { problems: [], warnings: [] });
-  for (const id of ["AZnzlk1XvdvUeBnXmlld", "cat"]) {
-    const result = await validateVoice(client, { provider: "elevenlabs", id, name: "Domi" });
-    assert.match(result.problems[0].message, /isn't available; use search_voices/);
-  }
+test("fixed voice catalogs validate exact native IDs", async () => {
   for (const provider of ["grok", "openai", "gemini"] as const) {
-    const result = await validateVoice({ searchVoices: async input => {
-      assert.equal(input.provider, provider); assert.equal(input.q, "native");
-      return { voices: [{ ...voice, provider, id: "native" }] };
-    } }, { provider, id: "native" });
-    assert.deepEqual(result.problems, []);
-    assert.ok((await validateVoice(client, { provider, id: "invalid" })).problems.length);
+    const client = { searchVoices: async (input: { provider: string; q?: string }) => {
+      assert.equal(input.provider, provider);
+      return { voices: input.q === "native" ? [{ ...voice, provider, id: "native" }] : [] };
+    } };
+    assert.deepEqual(await validateVoice(client, { provider, id: "native" }), { problems: [], warnings: [] });
+    assert.match((await validateVoice(client, { provider, id: "invalid" })).problems[0].message, /isn't available; use search_voices/);
   }
 });
-test("voice validation allows saves during lookup outages, but refuses a missing provider key", async () => {
+test("ElevenLabs saves warn until camelRun can verify exact account access without starting a call", async () => {
+  const client = { searchVoices: async () => { throw new Error("text search cannot verify access"); } };
+  for (const id of [voice.id, "retired", "renamed", "not-in-first-page"]) {
+    const result = await validateVoice(client, { provider: "elevenlabs", id, name: "Cat", publicOwnerId: "owner" });
+    assert.deepEqual(result.problems, []);
+    assert.match(result.warnings[0], /checked when the call starts/);
+  }
+});
+test("voice validation allows saves during lookup outages, but refuses an unavailable fixed catalog", async () => {
   for (const error of [new Error("offline"), new CamelRunError(502, "search failed"), new CamelRunError(404, "not deployed")]) {
     const result = await validateVoice({ searchVoices: async () => { throw error; } }, { id: "marin" });
     assert.deepEqual(result.problems, []); assert.equal(result.warnings.length, 1);
   }
-  assert.ok((await validateVoice({ searchVoices: async () => { throw new CamelRunError(400, "unavailable", "VOICE_SEARCH_UNAVAILABLE"); } }, { provider: "elevenlabs", id: "bad" })).problems.length);
+  assert.ok((await validateVoice({ searchVoices: async () => { throw new CamelRunError(400, "unavailable", "VOICE_SEARCH_UNAVAILABLE"); } }, { provider: "openai", id: "bad" })).problems.length);
   assert.deepEqual(await validateVoice({ searchVoices: async () => { throw new Error("unused"); } }), { problems: [], warnings: [] });
   assert.equal(VoiceCharacterSchema.parse({ id: voice.id, publicOwnerId: "owner" }).publicOwnerId, "owner");
 });

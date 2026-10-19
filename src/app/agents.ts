@@ -584,8 +584,6 @@ export class BotAgents {
       ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
       subject: botSubject(bot, owner), context: { bot, agent: voice.name, key }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: botBucket(bot),
     });
-    // @camelai/run's upsert does not carry dataCollection yet: set it on the agent as camelRun has it (DATA_POLICY).
-    if ((session as { dataCollection?: string | null }).dataCollection !== DATA_POLICY.dataCollection) await this.camelRun.configure(session.id, DATA_POLICY);
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
       on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, voice.name, key, session.id]);
@@ -771,8 +769,6 @@ export class BotAgents {
       const status = (error as { status?: number }).status ?? 0;
       throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
     });
-    // @camelai/run's upsert does not carry dataCollection yet: set it on the agent as camelRun has it (DATA_POLICY).
-    if ((session as { dataCollection?: string | null }).dataCollection !== DATA_POLICY.dataCollection) await this.camelRun.configure(session.id, DATA_POLICY);
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (bot, generation, code, name, key) do update set agent_id = excluded.agent_id, tools = excluded.tools, last_used_at = now()`,

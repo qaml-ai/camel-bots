@@ -20,7 +20,7 @@
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
 import type pg from "pg";
-import { Agents, type EndUser, type EndUsers } from "@camelai/run";
+import { Agents, endUserCredit, type EndUser, type EndUsers } from "@camelai/run";
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 
@@ -37,13 +37,10 @@ export interface Credit { subject: string; bucket: string }
 export const botSubject = (bot: string, owner: string | null | undefined) => owner ?? `bot:${bot}`;
 
 /** Whether camelRun refused work for its end user's credit: a 402 END_USER_CREDIT (a run, a call, a prompt). */
-export const creditRefused = (error: unknown) => {
-  const { status, code } = (error ?? {}) as { status?: number; code?: string };
-  return status === 402 && code === "END_USER_CREDIT";
-};
+export const creditRefused = (error: unknown) => endUserCredit(error) !== undefined;
 
-/** Whether a run ended for its end user's credit (code end_user_credit; stopped spend_limit, limit end_user). */
-export const creditStopped = (result: { code?: unknown } | null | undefined) => result?.code === "end_user_credit";
+/** Whether a run ended for its end user's credit, as read by the SDK. */
+export const creditStopped = (result: unknown) => endUserCredit(result) !== undefined;
 
 /**
  * Why camelRun refused a queued run as it came to start it, from its record's outcome.error (camelRun gives words only,
