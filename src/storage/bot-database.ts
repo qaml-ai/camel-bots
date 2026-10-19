@@ -68,6 +68,7 @@ export class BotDatabase implements BotStorage, BotSql {
   private event?: EventState;
   private turn: Promise<void> = Promise.resolve();
   private endTurn?: () => void;
+  private turns = 0;
   /** Set when the local file may not match the log (an append failed, the worker died): rebuilt before the next event. */
   private stale = false;
   private closed = false;
@@ -130,13 +131,17 @@ export class BotDatabase implements BotStorage, BotSql {
     if (this.closed || !this.options.ownership.holds(this.claim)) throw new LostClaim(this.bot);
   }
 
+  /** Events running or waiting their turn (`beginEvent`): how many a new one would wait behind. */
+  get queued() { return this.turns; }
+
   /** Start an event: waits for the one before to finish, then opens its transaction. */
   async beginEvent(): Promise<void> {
     const previous = this.turn;
     let endTurn!: () => void;
     this.turn = new Promise(resolve => { endTurn = resolve; });
+    this.turns++;
     await previous;
-    this.endTurn = endTurn;
+    this.endTurn = () => { this.turns--; endTurn(); };
     try {
       this.owned();
       // A bot whose statements keep hitting their deadline moves to a worker of its own (worker-pool.ts).

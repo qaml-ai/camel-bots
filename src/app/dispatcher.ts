@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
@@ -21,6 +21,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
+import { INBOX_LIMITS } from "./inbox.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -41,6 +42,8 @@ const MAX_HOPS = 2;
  * seconds. Before (2026-10-18's deploy), each such event failed at once and waited out the inbox's backoff.
  */
 export const FORWARD_WAIT_MS = 30_000;
+/** An event that waited longer than this for its bot's turn (its events before it, its database) is logged, once a minute per bot at most. */
+export const TURN_WAIT_LOG_MS = 10_000;
 
 /** The owner a forward went to is draining or gone: worth asking again where the bot is. */
 class OwnerAway extends Error {}
@@ -185,6 +188,10 @@ export class Dispatcher {
   private readonly unlearned = new Map<string, number>();
   /** Log lines each bot wrote here since its logs were last trimmed (`record`). */
   private readonly untrimmed = new Map<string, number>();
+  /** Deliveries running here or waiting their bot's turn, by bot and delivery (`runOnce`). */
+  private readonly delivering = new Map<string, Promise<Dispatched>>();
+  /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
+  private readonly waitLogged = new Map<string, number>();
 
   constructor(options: DispatcherOptions) { this.options = options; }
 
@@ -216,7 +223,7 @@ export class Dispatcher {
       return { ran: false, reason: `the bot's own Discord app ${status}` };
     }
     try {
-      return await this.onOwner(event.bot, hops, () => this.runHere(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
+      return await this.onOwner(event.bot, hops, () => this.runOnce(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
     } catch (error) {
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
@@ -358,6 +365,23 @@ export class Dispatcher {
     return new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline });
   }
 
+  /**
+   * runHere, once per delivery at a time: a delivery already running here, or waiting its bot's turn, is joined, not
+   * queued again. Its sender's forward times out when the bot's events before it take long (a burst of clicks), and the
+   * inbox retries it while it still waits here; before (2026-10-19's backlog), each retry queued one more copy behind
+   * them, to find it delivered already, and the bot's queue grew with every round of retries.
+   */
+  private runOnce(event: BotEvent): Promise<Dispatched> {
+    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    if (!delivery) return this.runHere(event);
+    const key = `${event.bot}\n${delivery}`;
+    const running = this.delivering.get(key);
+    if (running) return running;
+    const run = this.runHere(event).finally(() => this.delivering.delete(key));
+    this.delivering.set(key, run);
+    return run;
+  }
+
   private async runHere(event: BotEvent): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     const database = await store.open(event.bot);
@@ -413,7 +437,9 @@ export class Dispatcher {
         warn: message => { hostLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       });
     }
+    const waiting = database.queued, asked = Date.now();
     await database.beginEvent();
+    this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
     const delivery = event.kind === "tool" ? undefined : event.delivery;
@@ -429,6 +455,12 @@ export class Dispatcher {
         await done();
         return { ran: false, reason: "the event was delivered already" };
       }
+    }
+    // An interaction that waited for its turn past the inbox's deadline was given up on, its person told it failed
+    // (Inbox, onGiveUp), and its token is about to lapse: it is not run late, to act after "failed" and answer no one.
+    if ("interaction" in event && event.interaction && Date.now() - snowflakeTime(event.interaction.id) > INBOX_LIMITS.maxAgeMs) {
+      database.abortEvent();
+      return { ran: false, reason: "the interaction waited too long for the bot's turn: it was given up on" };
     }
     let outcome: EventOutcome;
     try {
@@ -460,6 +492,16 @@ export class Dispatcher {
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome, discord.acted || startedTurn || joinedVoice, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
+  }
+
+  /** A long wait for the bot's turn, logged (TURN_WAIT_LOG_MS) with how many events were ahead of it. */
+  private noteWait(event: BotEvent, waitMs: number, ahead: number) {
+    if (waitMs < TURN_WAIT_LOG_MS) return;
+    const now = Date.now();
+    if (now - (this.waitLogged.get(event.bot) ?? 0) < 60_000) return;
+    this.waitLogged.set(event.bot, now);
+    for (const [bot, at] of this.waitLogged) if (now - at >= 60_000) this.waitLogged.delete(bot);
+    console.log(JSON.stringify({ type: "event_turn_wait", bot: event.bot, kind: event.kind, waitMs, ahead }));
   }
 
   /**
