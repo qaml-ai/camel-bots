@@ -70,15 +70,25 @@ async function setup() {
 test("a retry of a delivery still running or waiting its turn joins that run: the handler runs once, and both are told it ran", { skip, timeout: 60_000 }, async () => {
   const { node, message, runs } = await setup();
   await node.dispatcher.dispatch(message("first"));
-  // Three events of the bot at once, the last a retry of the second while that one still waits its turn.
-  const ahead = node.dispatcher.dispatch(message("ahead"));
+  // The original is held before it runs (as behind the bot's other events) until its retry has reached the owner too.
+  // Concurrent events of a bot have no order among them: a test that relied on one was flaky (2026-10-19, CI).
+  const dispatcher = node.dispatcher as unknown as { runHere(event: MessageEvent): Promise<unknown>; runOnce(event: MessageEvent): Promise<unknown> };
+  const runHere = dispatcher.runHere.bind(dispatcher), runOnce = dispatcher.runOnce.bind(dispatcher);
+  let release!: () => void, arrived!: () => void, ranHere = 0, asked = 0;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const bothArrived = new Promise<void>(resolve => { arrived = resolve; });
+  dispatcher.runHere = async event => { ranHere++; await held; return runHere(event); };
+  dispatcher.runOnce = event => { if (++asked === 2) arrived(); return runOnce(event); };
   const original = message("clicked");
   const run = node.dispatcher.dispatch(original);
   const retry = node.dispatcher.dispatch({ ...original });
-  const [, ran, retried] = await Promise.all([ahead, run, retry]);
+  await bothArrived;
+  release();
+  const [ran, retried] = await Promise.all([run, retry]);
+  assert.equal(ranHere, 1);
   assert.equal(ran.ran, true);
   assert.deepEqual(retried, ran);
-  assert.deepEqual(await runs(), ["first", "ahead", "clicked"]);
+  assert.deepEqual(await runs(), ["first", "clicked"]);
   // Once it has run, a later retry finds it delivered, as before.
   assert.deepEqual(await node.dispatcher.dispatch({ ...original }), { ran: false, reason: "the event was delivered already" });
 });
