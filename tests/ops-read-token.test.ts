@@ -65,6 +65,10 @@ const miguel = await signIn("miguel");
 const eve = await signIn("eve");
 await db.query("insert into issue_reports (id, owner, kind, summary, details, context) values ('rpt_0123456789abcd', $1, 'bug', 'It broke', 'DETAILS', '{}')", [EVE.id]);
 
+await db.query(`insert into bot_journey_accounts (user_id, account_ref, signup_at, analytics_consent, ads_consent, acquisition_known)
+  values ($1, 'a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1', now(), 'granted', 'unknown', false)`, [EVE.id]);
+const queryOf = (name: string) => name === "journey_account" ? `?account=${EVE.id}` : "";
+
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const get = (path: string, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { headers });
 /** The `ops_read_token` lines logged while `run` runs. */
@@ -100,8 +104,8 @@ test("a read token answers every tool, the same rows as the team's session, and 
   }
   for (const name of OPS_TOOL_NAMES.filter(tool => !READ_TOKEN_EXCLUDED.includes(tool))) {
     // The session first: its first request marks the user seen.
-    const viaSession = await (await get(`/api/ops/${name}`, { cookie: miguel })).json();
-    const viaToken = await get(`/api/ops/${name}`, bearer(READ));
+    const viaSession = await (await get(`/api/ops/${name}${queryOf(name)}`, { cookie: miguel })).json();
+    const viaToken = await get(`/api/ops/${name}${queryOf(name)}`, bearer(READ));
     assert.equal(viaToken.status, 200, name);
     assert.equal(viaToken.headers.get("cache-control"), "no-store");
     assert.equal(viaToken.headers.get("access-control-allow-origin"), null);

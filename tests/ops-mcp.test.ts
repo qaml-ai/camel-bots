@@ -162,8 +162,11 @@ await db.query("update triage_issues set closed_at = now() - interval '80 days' 
 await db.query(`insert into triage_occurrences (finding, problem, "check", class, severity, summary, first_seen, opened_at, last_seen, count, source, detail, event_at)
   values ('alarm:us-east-1:bots-5xx', 'alarm:bots-5xx', 'aws_alarm', 'platform_fault', 'warn', 'bots-5xx is in ALARM', now() - interval '1 hour', now() - interval '1 hour', now(), 1, 'alarm', $1, now() - interval '1 hour')`,
   [JSON.stringify({ reason: `Threshold crossed (Bearer ${SECRETS.bearer})` })]);
+await db.query(`insert into bot_journey_accounts (user_id, account_ref, signup_at, analytics_consent, ads_consent, acquisition_known)
+  values ($1, 'a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1', now(), 'granted', 'unknown', false)`, [EVE.id]);
+
 /** Arguments for the tools that need some, in the loops over every tool. */
-const ARGS: Record<string, Record<string, string>> = { triage_problem: { key: "bot_failures:handler" } };
+const ARGS: Record<string, Record<string, string>> = { journey_account: { account: EVE.id }, triage_problem: { key: "bot_failures:handler" } };
 const argsOf = (name: string) => ARGS[name] ?? {};
 const queryOf = (name: string) => ARGS[name] ? `?${new URLSearchParams(ARGS[name])}` : "";
 
@@ -411,6 +414,19 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     [["600000000000000001", "Mochi App", "failed", "postgres://[credentials removed]@db.internal/bots unreachable"]]);
   assert.deepEqual(by("http_5xx").map((entry: any) => [entry.subject, entry.kind, entry.reason, entry.count]), [["/api/bots/:id", "GET", "502", 1]]);
   assert.equal((await call(access_token, "errors", { hours: 721 })).isError, true);
+});
+
+test("journey tools retain numeric identities in HTTP queries and coerce only declared primitive fields", async () => {
+  const account = await (await page(`/api/ops/journey_account?account=${EVE.id}`, miguel)).json();
+  assert.equal(account.account.user_id, EVE.id);
+  const listed = await page("/api/ops/journey_accounts?include_internal=true&limit=1&days=30", miguel);
+  assert.equal(listed.status, 200);
+  assert.equal((await page("/api/ops/journey?toString=ignored", miguel)).status, 200);
+  assert.equal((await page("/api/ops/journey_accounts?include_internal=maybe", miguel)).status, 400);
+  assert.equal((await page("/api/ops/journey_account?account=not-tracked", miguel)).status, 404);
+  const status = await (await page("/api/ops/journey", miguel)).json();
+  assert.equal(status.summary.enabled, false);
+  assert.equal(status.summary.export_configured, false);
 });
 
 test("no tool answers message text, tokens, secrets or sessions", async () => {
