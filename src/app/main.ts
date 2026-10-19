@@ -126,7 +126,14 @@ const node = await createNode({
   },
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), ...(env.BUILDER_DAILY_USD ? { builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD) } } : {}) },
   // The web app's API, when PUBLIC_URL is set.
-  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
+  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET"),
+    ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {
+      salesUrl: env.BOT_JOURNEY_SALES_URL ?? "https://camelai.com",
+      salesSecret: required("BOT_JOURNEY_SALES_SECRET"),
+      ...(env.BOT_JOURNEY_EXPORT_SECRET ? { exportSecret: env.BOT_JOURNEY_EXPORT_SECRET } : {}),
+      internalUsers: (env.BOT_JOURNEY_INTERNAL_USERS ?? "").split(",").map(value => value.trim()).filter(Boolean),
+    } } : {}),
+  } } : {}),
   ...(vault ? { apps: { vault } } : {}),
   // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
   // ISSUE_REPORT_FROM and SES send the watcher's, the owner notices', Get help's and email codes' email, each in the SES

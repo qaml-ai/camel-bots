@@ -35,6 +35,7 @@ import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
+import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
 import { OAuth } from "../api/oauth.ts";
 import { Auth } from "../api/auth.ts";
@@ -127,6 +128,7 @@ export interface NodeConfig {
     publicUrl: string;
     /** Other URLs it answers at (https://bots-next.camelai.com); the builder's tools accept tokens for them too. */
     publicAliases?: string[];
+    journey?: { salesUrl: string; salesSecret: string; exportSecret?: string; internalUsers: string[] };
     clientSecret: string;
     sessionSecret: string;
     /** Discord's site, for the authorize page (tests use a fake). */
@@ -470,6 +472,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let reports: IssueReports | undefined;
   let help: Help | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
+  let journey: BotJourney | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
@@ -484,7 +487,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
-    const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
+    const auth = new Auth({ db, journey, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
@@ -492,7 +496,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
-      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
+      db, journey, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
@@ -568,7 +572,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
+    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -882,6 +886,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing.
   const flushAiStats = () => void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
   const aiStatsTimer = setInterval(flushAiStats, 60_000);
+  const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
+  journeyTimer?.unref();
   aiStatsTimer.unref();
   let filesSweptAt = 0;
   const previewAlarms = setInterval(() => {
@@ -916,6 +922,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     clearTimeout(sharedTimer);
     clearInterval(previewAlarms);
     clearInterval(aiStatsTimer);
+    if (journeyTimer) clearInterval(journeyTimer);
     flushAiStats();
     scheduler.stop();
     serverProfiles?.stop();

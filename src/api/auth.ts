@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
@@ -21,6 +22,7 @@ export const lastSeenDue = (lastSeen: string, now: string) =>
  * derived from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
  */
 export interface AuthConfig {
+  journey?: BotJourney;
   db: Db;
   /** Where browsers reach the app: the OAuth redirect and the Origin check are built from it. */
   publicUrl: string;
@@ -150,11 +152,11 @@ export class Auth {
    * source becomes the account's `signup_ref` when the sign-in makes it. `agreed`: the sign-in page's button, which
    * says they agree to the Terms as they are now (TERMS_VERSION), recorded once the sign-in finishes.
    */
-  async start(next?: string, from?: { prompt: string | null; ref: string | null }, agreed = false): Promise<string> {
+  async start(next?: string, from?: { prompt: string | null; ref: string | null }, request?: Request, agreed = false): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
-    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, terms_version) values ($1, $2, $3, $4, $5, $6)",
-      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null, agreed ? TERMS_VERSION : null]);
+    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version) values ($1, $2, $3, $4, $5, $6, $7)",
+      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null, request ? this.config.journey?.visitor(request) ?? null : null, agreed ? TERMS_VERSION : null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
       client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds email", state,
@@ -185,7 +187,7 @@ export class Auth {
    * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
    * (`isNew`), and its ref (the link it came from), for operations. A failure is a SigninError with the step it got to.
    */
-  async finish(url: URL): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
+  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
     let stage: SigninStage = "callback", ref: string | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
@@ -193,7 +195,7 @@ export class Auth {
       if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
       stage = "state";
       const { rows } = await this.config.db.query(
-        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, terms_version", [state, STATE_MS / 1000]);
+        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version", [state, STATE_MS / 1000]);
       if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
       ref = rows[0].idea_ref ?? null;
       stage = "token";
@@ -220,6 +222,7 @@ export class Auth {
       const id = base64url(randomBytes(32));
       await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
         [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
+      if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, rows[0].journey_visitor_id ?? null, saved.inserted, request));
       return {
         cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
         idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,

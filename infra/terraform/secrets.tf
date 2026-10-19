@@ -48,6 +48,7 @@ locals {
     var.inject_ops_read_token ? { OPS_READ_TOKEN = aws_secretsmanager_secret.optional["OPS_READ_TOKEN"].arn } : {},
     # The triage tool server's (src/ops/triage.ts): the three together, and it stays off without TRIAGE=on in app_env.
     var.inject_github_app ? { for name in local.github_app_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
+    var.bot_journey_enabled ? { for name, secret in data.aws_secretsmanager_secret.bot_journey : name => secret.arn } : {},
     # Listening in voice: VOICE=on in app_env needs it, and a node with VOICE=on doesn't start without it.
     var.inject_camelrun_webhook_secret ? { CAMELRUN_WEBHOOK_SECRET = aws_secretsmanager_secret.optional["CAMELRUN_WEBHOOK_SECRET"].arn } : {},
   )
@@ -122,4 +123,16 @@ resource "aws_secretsmanager_secret_version" "generated" {
   secret_id                = aws_secretsmanager_secret.generated[each.key].id
   secret_string_wo         = ephemeral.random_password.generated[each.key].result
   secret_string_wo_version = local.generated_secret_versions[each.key]
+}
+
+# Provision these values before enabling tracking. Read metadata only; values stay out of Terraform state.
+data "aws_secretsmanager_secret" "bot_journey" {
+  for_each = var.bot_journey_enabled ? toset(["BOT_JOURNEY_SALES_SECRET", "BOT_JOURNEY_EXPORT_SECRET"]) : toset([])
+  name     = "${var.secret_prefix}/${each.key}"
+}
+
+variable "bot_journey_enabled" {
+  description = "Enable bot journey tracking and inject its sales and export signing secrets. Set both values first, deploy the sales resolver, then apply and roll both services."
+  type        = bool
+  default     = false
 }

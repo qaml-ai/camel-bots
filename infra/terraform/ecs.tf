@@ -42,6 +42,10 @@ locals {
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
     },
+    var.bot_journey_enabled ? {
+      BOT_JOURNEY_ENABLED   = "true"
+      BOT_JOURNEY_SALES_URL = "https://camelai.com"
+    } : { BOT_JOURNEY_ENABLED = "false" },
     # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
   )
