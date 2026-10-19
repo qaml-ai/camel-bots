@@ -72,8 +72,8 @@ export interface MockState {
   /** The person's email (`?mockEmail`, or added with a code); not set yet: Discord's (mock/help.ts). */
   email?: MeEmail | null;
   /**
-   * Whether they agreed to the Terms as they are now (/api/me's termsAgreed): `?mockTerms=ask` (or `fail`) false, so
-   * the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
+   * Whether they agreed to the Terms as they are now (/api/me's termsAgreed): `?mockTerms=ask` (`fail`, `changed`)
+   * false, so the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
    */
   termsAgreed?: boolean;
 }
@@ -549,9 +549,9 @@ export function load(): MockState {
   }
   const state = loadState(params);
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
-  // (the dialog asks); `fail`, the same, and its first I agree fails.
+  // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how).
   const terms = params.get("mockTerms");
-  if (terms === "ask" || terms === "fail") {
+  if (terms === "ask" || terms === "fail" || terms === "changed") {
     state.termsAgreed = false;
     save(state);
   }

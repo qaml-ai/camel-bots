@@ -5,7 +5,7 @@ import { useSignOut } from "@/components/user-menu";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
 import { cn } from "@/lib/utils";
 import { focusSignInNext } from "@/pages/discord/signed-out";
-import { modalContent, modalFooter } from "./get-help-dialog";
+import { modalContent, modalFooter } from "./modal";
 
 const link = "whitespace-nowrap text-dc-link underline underline-offset-2 hover:decoration-2 focus-visible:decoration-2 focus-visible:outline-none";
 

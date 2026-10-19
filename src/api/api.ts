@@ -177,11 +177,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Sign-in. `ref`: where the link that opened the sign-in page came from (the sales site's LOG IN, `/?ref=nav-login`,
   // which the page's button passes on: web/src/lib/sign-in.ts), kept with the sign-in as /new's is, so an account it
   // makes gets it as `signup_ref`. Anything cleanRef refuses is dropped. `agree`: the sign-in page's button, under its
-  // line "By signing in, you agree to our Terms and Privacy Policy", sends the Terms' version; the current one is
-  // recorded as their agreement once the sign-in finishes (any other, or none, records nothing).
+  // line "By signing in, you agree to our Terms and Privacy Policy", sends the Terms' version; the current one, from a
+  // page of this app (Sec-Fetch-Site same-origin), is recorded as their agreement once the sign-in finishes. Any other
+  // version, none, or the same link opened from another site or an email records nothing: they're asked in the web app.
   route("GET", "/auth/discord", async request => {
     const url = new URL(request.url), ref = cleanRef(url.searchParams.get("ref"));
-    const agreed = url.searchParams.get("agree") === TERMS_VERSION;
+    const agreed = url.searchParams.get("agree") === TERMS_VERSION && request.headers.get("sec-fetch-site") === "same-origin";
     return signin(request, url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined, agreed);
   });
   // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the

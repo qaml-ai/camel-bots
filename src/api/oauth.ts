@@ -54,6 +54,12 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The consent form's field with the Terms' version it showed (TERMS_VERSION), when it asked them to agree. */
 const TERMS_FIELD = "terms_version";
+/**
+ * The authorization request's parameters (what `authorization()` reads): the consent form carries these, once each,
+ * and nothing else of the address. Anything else there (a `decision=allow` someone put in a link, say) would be sent
+ * with the form ahead of the button pressed.
+ */
+const AUTHORIZATION_PARAMS = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"];
 
 /** A rotated refresh token's successor, sealed with a key only that refresh token derives. */
 const sealKey = (refreshToken: string) => createHash("sha256").update(`mcp-successor:${refreshToken}`).digest();
@@ -381,13 +387,17 @@ export class OAuth {
 <p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
 <p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
 <p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>
-<form method="post" action="/oauth/authorize">${[...url.searchParams].filter(([key]) => key !== TERMS_FIELD).map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}
+<form method="post" action="/oauth/authorize">${AUTHORIZATION_PARAMS.filter(key => url.searchParams.has(key)).map(key => `<input type="hidden" name="${key}" value="${escapeHtml(url.searchParams.get(key)!)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}
 <button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button>${terms ? `
 <p class="terms">By allowing, you agree to our <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a> and <a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>` : ""}</form>`);
     }
     if (path === "/oauth/authorize" && method === "POST") {
       if (!this.sameOrigin(request)) return this.forbidden();
       const params = new URLSearchParams(await request.text());
+      // One button pressed, and the one version the page showed, if any: more is a form someone made up.
+      if (params.getAll("decision").length !== 1 || params.getAll(TERMS_FIELD).length > 1) {
+        return this.page(400, "Cannot connect", "<h1>Can't connect this application</h1><p>This form was changed. Start connecting again from the application.</p>");
+      }
       const decision = params.get("decision"), terms = params.get(TERMS_FIELD);
       params.delete("decision");
       params.delete(TERMS_FIELD);

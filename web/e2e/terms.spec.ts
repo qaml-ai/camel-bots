@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /**
  * Agreeing to the Terms and Privacy Policy: the sign-in page's line under its button (signing in agrees), and the
@@ -9,6 +10,9 @@ const TERMS_URL = "https://camelai.com/bot/terms";
 const PRIVACY_URL = "https://camelai.com/bot/privacy";
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const dialog = (page: Page) => page.getByRole("alertdialog", { name: "Our Terms and Privacy Policy" });
+/** The bots the pretend server has, by name. */
+const serverNames = (page: Page) =>
+  page.evaluate(async () => ((await (window as unknown as MockWindow).api.bots()) as Array<{ name: string }>).map((bot) => bot.name));
 
 test("the sign-in page says signing in agrees to the Terms and Privacy Policy, and its button's sign-in does", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast&mockTerms=ask");
@@ -95,4 +99,26 @@ test("when I agree doesn't go through, the dialog says so and stays; again, it g
   await expect(dialog(page)).toBeVisible();
   await agree.click();
   await expect(dialog(page)).toHaveCount(0);
+});
+
+test("when the Terms changed since the page loaded, I agree says to reload, and the dialog stays", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockTerms=changed");
+  await dialog(page).getByRole("button", { name: "I agree" }).click();
+  await expect(dialog(page).getByRole("alert")).toHaveText("The Terms changed. Reload the page to read the new ones.");
+  await expect(dialog(page)).toBeVisible();
+});
+
+test("an idea's link makes nothing until I agree, then makes its bot and starts camel-builder on it", async ({ page }) => {
+  // Back from Discord with the idea the link carried (the server's /new?idea=<id>), never having seen the sign-in page.
+  await page.goto(`/new?mock=empty&fast&mockTerms=ask&mockIdea=${encodeURIComponent("Roll dice for our D&D group")}&idea=idea_link`);
+  await expect(dialog(page)).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(await serverNames(page)).toEqual([]);
+  await expect(page.getByText("Making your bot…")).toHaveCount(0);
+
+  await dialog(page).getByRole("button", { name: "I agree" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => serverNames(page)).toHaveLength(1);
+  await expect(page.getByRole("article", { name: "Rowan" })).toContainText(/@\S+ Roll dice for our D&D group/);
 });

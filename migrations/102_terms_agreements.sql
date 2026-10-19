@@ -3,11 +3,13 @@
 --   terms_agreements.via: signin, the sign-in page's button (src/api/auth.ts); dialog, the web app's one-time dialog
 --     (POST /api/me/terms); mcp, Allow on the MCP consent page (src/api/oauth.ts); discord, kept for a later way in
 --     Discord itself. Nothing else about the request is kept (no IP address).
---   oauth_states.terms_version: the version the sign-in page's button agreed to (GET /auth/discord?agree=), until
---     Discord sends the person back and it is recorded; null for every other sign-in.
+--   oauth_states.terms_version: the version the sign-in page's button agreed to (GET /auth/discord?agree=, from a page of
+--     the app itself), until Discord sends the person back and it is recorded; null for every other sign-in.
 
--- The alter table takes an access exclusive lock on oauth_states, which every sign-in writes: waiting 5 s at most,
--- a deploy behind a long transaction fails fast instead (072_get_help.sql says how).
+-- Two brief locks: the create table's foreign key takes a share row exclusive lock on users (every request that writes
+-- users.last_seen_at waits behind it, and it behind any long transaction on users), and the alter table an access
+-- exclusive lock on oauth_states, which every sign-in writes. lock_timeout covers both: waiting 5 s at most, a deploy
+-- behind a long transaction fails fast instead (072_get_help.sql says how).
 set local lock_timeout = '5s';
 
 create table terms_agreements (

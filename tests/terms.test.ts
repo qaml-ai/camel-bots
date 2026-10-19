@@ -53,9 +53,11 @@ after(async () => {
 });
 const base = node.url;
 
-/** Sign in as `name` from `/auth/discord<query>`: the session cookie. */
-const signIn = async (name: string, query = "") => {
-  const start = await fetch(`${base}/auth/discord${query}`, { redirect: "manual" });
+/** What the browser says of a navigation from a page of the app itself (the sign-in page's button), and from elsewhere. */
+const FROM_APP = { "sec-fetch-site": "same-origin" }, FROM_ELSEWHERE = { "sec-fetch-site": "cross-site" };
+/** Sign in as `name` from `/auth/discord<query>` (by default, as the app's own button does): the session cookie. */
+const signIn = async (name: string, query = "", headers: Record<string, string> = FROM_APP) => {
+  const start = await fetch(`${base}/auth/discord${query}`, { redirect: "manual", headers });
   assert.equal(start.status, 302);
   const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
   const callback = await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" });
@@ -84,7 +86,7 @@ const events = async (count: number) => {
 };
 
 test("the sign-in page's button: signing in with agree=<the current version> records it, via signin", async () => {
-  const start = await fetch(`${base}/auth/discord?next=%2Fnew&agree=${TERMS_VERSION}`, { redirect: "manual" });
+  const start = await fetch(`${base}/auth/discord?next=%2Fnew&agree=${TERMS_VERSION}`, { redirect: "manual", headers: FROM_APP });
   const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
   // Kept with the sign-in until Discord sends them back; nothing is recorded before.
   assert.deepEqual((await db.query("select next, terms_version from oauth_states where state = $1", [state])).rows, [{ next: "/new", terms_version: TERMS_VERSION }]);
@@ -103,20 +105,31 @@ test("the sign-in page's button: signing in with agree=<the current version> rec
   assert.equal((await db.query("select count(*)::int as n from ops_events where kind = 'terms_agreed'")).rows[0].n, 1);
 });
 
-test("any other sign-in records nothing: no agree (an install link, /new?prompt=, the MCP page's link), an old version, or the Terms changed meanwhile", async () => {
+test("any other sign-in records nothing: no agree (an install link, /new?prompt=, the MCP page's link), agree from a link elsewhere, an old version, or the Terms changed meanwhile", async () => {
   const bo = await signIn("bo");
   assert.deepEqual(await agreements("bo"), []);
   assert.equal((await call(bo, "GET", "/api/me")).body.termsAgreed, false);
 
+  // The button's own link, opened from another site or an email (or a browser that doesn't say where it came from):
+  // nobody saw the line there, so it says nothing. They're asked in the web app.
+  for (const headers of [FROM_ELSEWHERE, { "sec-fetch-site": "none" }, {}]) {
+    const elsewhere = await fetch(`${base}/auth/discord?agree=${TERMS_VERSION}`, { redirect: "manual", headers });
+    const pending = new URL(elsewhere.headers.get("location")!).searchParams.get("state")!;
+    assert.equal((await db.query("select terms_version from oauth_states where state = $1", [pending])).rows[0].terms_version, null);
+  }
+  const linked = await signIn("bo", `?agree=${TERMS_VERSION}`, FROM_ELSEWHERE);
+  assert.deepEqual(await agreements("bo"), []);
+  assert.equal((await call(linked, "GET", "/api/me")).body.termsAgreed, false);
+
   // A version that isn't the current one isn't even kept with the sign-in.
-  const start = await fetch(`${base}/auth/discord?agree=${OLD_VERSION}`, { redirect: "manual" });
+  const start = await fetch(`${base}/auth/discord?agree=${OLD_VERSION}`, { redirect: "manual", headers: FROM_APP });
   const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
   assert.equal((await db.query("select terms_version from oauth_states where state = $1", [state])).rows[0].terms_version, null);
   await fetch(`${base}/auth/discord/callback?code=cy:${state}&state=${state}`, { redirect: "manual" });
   assert.deepEqual(await agreements("cy"), []);
 
   // From the button, but the Terms changed before Discord sent them back (a deploy meanwhile): not these Terms.
-  const before = await fetch(`${base}/auth/discord?agree=${TERMS_VERSION}`, { redirect: "manual" });
+  const before = await fetch(`${base}/auth/discord?agree=${TERMS_VERSION}`, { redirect: "manual", headers: FROM_APP });
   const waiting = new URL(before.headers.get("location")!).searchParams.get("state")!;
   await db.query("update oauth_states set terms_version = $2 where state = $1", [waiting, OLD_VERSION]);
   await fetch(`${base}/auth/discord/callback?code=dee:${waiting}&state=${waiting}`, { redirect: "manual" });
@@ -211,6 +224,50 @@ test("the MCP consent page: the line under Allow only for someone who hasn't agr
   // Someone who agreed already never sees it.
   const ana = await signIn("ana");
   assert.doesNotMatch(await page(ana, query()), /By allowing/);
+});
+
+test("the MCP consent form carries the authorization request and nothing else of its address: a link can't press Allow or agree for them", async () => {
+  const client = await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+    client_name: "Test client", redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_post",
+  }) })).json();
+  const request = new URLSearchParams({
+    response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, scope: "bots", state: "s1",
+    code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"), code_challenge_method: "S256", resource: `${publicUrl}/mcp`,
+  });
+  const dee = await signIn("dee");
+  assert.deepEqual(await agreements("dee"), []);
+
+  // A link with a decision, a version and something else of its own in its address.
+  const link = new URLSearchParams(request);
+  link.append("decision", "allow");
+  link.append("terms_version", TERMS_VERSION);
+  link.append("terms_version", OLD_VERSION);
+  link.append("extra", "x");
+  const html = await (await fetch(`${base}/oauth/authorize?${link}`, { headers: { cookie: dee } })).text();
+  const hidden = [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, name, value]) => [name, value]);
+  // Each of the request's parameters once, in order, then the version the page showed.
+  assert.deepEqual(hidden, [...request, ["terms_version", TERMS_VERSION]]);
+
+  // Deny, as the browser sends the form: denied, and nothing recorded.
+  const post = (body: URLSearchParams) => fetch(`${base}/oauth/authorize`, { method: "POST", redirect: "manual", headers: { cookie: dee, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body });
+  const deny = new URLSearchParams(hidden);
+  deny.append("decision", "deny");
+  const denied = await post(deny);
+  assert.equal(denied.status, 302);
+  assert.equal(new URL(denied.headers.get("location")!).searchParams.get("error"), "access_denied");
+  assert.deepEqual(await agreements("dee"), []);
+
+  // A form with two decisions, or two versions, is one someone made: refused, nothing granted or recorded.
+  for (const extra of [[["decision", "allow"], ["decision", "deny"]], [["decision", "allow"], ["terms_version", TERMS_VERSION], ["terms_version", TERMS_VERSION]]]) {
+    const forged = new URLSearchParams(request);
+    for (const [name, value] of extra) forged.append(name, value);
+    const refused = await post(forged);
+    assert.equal(refused.status, 400);
+    assert.equal(refused.headers.get("location"), null);
+    assert.match(await refused.text(), /This form was changed/);
+  }
+  assert.deepEqual(await agreements("dee"), []);
+  assert.equal((await db.query("select count(*)::int as n from mcp_tokens where kind = 'code' and data->>'owner' = $1", [USERS.dee.id])).rows[0].n, 0);
 });
 
 test("an account's agreements go with it", async () => {

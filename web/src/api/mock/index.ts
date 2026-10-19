@@ -42,6 +42,10 @@ export function mockIdea(prompt: string): string {
   ideas.set(id, { prompt, botId: null });
   return id;
 }
+// `?mockIdea=<idea>`: an idea's link the server kept at sign-in, as `idea_link` (open `/new?idea=idea_link`), for this
+// page load.
+const linkIdea = new URLSearchParams(window.location.search).get("mockIdea");
+if (linkIdea) ideas.set("idea_link", { prompt: linkIdea, botId: null });
 /**
  * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
  * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
@@ -302,8 +306,11 @@ const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLog
 let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
-/** `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached. */
-let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms") === "fail";
+/**
+ * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
+ * Terms changed since the page loaded (409 terms_changed).
+ */
+let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms");
 
 export const mockApi: Api = {
   ...apps,
@@ -341,11 +348,10 @@ export const mockApi: Api = {
   },
   async agreeToTerms(version) {
     await latency();
-    if (termsFailNext) {
-      termsFailNext = false;
-      throw new ApiError(500, "internal", "Something went wrong");
-    }
-    if (version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
+    const failing = termsFailNext;
+    termsFailNext = null;
+    if (failing === "fail") throw new ApiError(500, "internal", "Something went wrong");
+    if (failing === "changed" || version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
     state.termsAgreed = true;
     save(state);
     return mockMe(state, { ops: onTeam });
