@@ -391,7 +391,7 @@ export interface BrowserVoiceSessionInput {
   deliver: { webhooks: false; agent?: string }; voice?: string; bargeIn?: boolean; silenceMs?: number; language?: string; prompt?: string;
   emptySeconds?: number; maxMinutes?: number;
   /** Its brain, as a Discord call's (VoiceSessionInput): realtime for a bot that talks, listen (only transcribing) else. */
-  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string }; addressing?: { names: string[] };
+  brain?: "realtime" | "listen"; realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs" }; addressing?: { names: string[] };
 }
 export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
 
@@ -419,7 +419,7 @@ export interface VoiceSessionInput {
    * (`realtime.instructions`), asking `deliver.agent` (ask_agent) for anything beyond talk; `speakers` names who speaks.
    */
   brain?: "realtime" | "listen";
-  realtime?: { instructions?: string; voice?: string };
+  realtime?: { instructions?: string; voice?: string; provider?: "openai" | "gemini" | "grok" | "elevenlabs" };
   deliver?: { agent?: string; webhooks?: boolean };
   speakers?: Record<string, string>;
   /** The names that address the bot in a group (its wake words): other turns it only hears. */

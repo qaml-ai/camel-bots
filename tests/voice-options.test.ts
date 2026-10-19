@@ -110,3 +110,20 @@ test("voices: one list, each an ElevenLabs voice with an OpenAI fallback; OpenAI
   assert.deepEqual(speechVoices(DEFAULT_VOICE), { elevenlabs: "21m00Tcm4TlvDq8ikWAM", openai: "alloy" });
   assert.ok(isVoiceName("aria") && isVoiceName("coral") && !isVoiceName("darth") && !isVoiceName(7));
 });
+
+
+test("voice characters: check/save schema and join options accept native IDs and reject unknown providers", async () => {
+  const { BotManifestSchema } = await import("../src/runtime/bundle.ts");
+  for (const provider of ["openai", "gemini", "grok", "elevenlabs"] as const) {
+    const character = { provider, id: "native-voice-id", name: "Cartoon Cat", previewUrl: "https://example.com/cat.mp3" };
+    assert.deepEqual(BotManifestSchema.parse({ listen: true, speak: true, voiceCharacter: character }).voiceCharacter, character);
+    assert.deepEqual(joinOptions({ voice: character }), { voice: character });
+  }
+  assert.deepEqual(joinOptions({ voice: { id: "marin" } }), { voice: { id: "marin" } });
+  assert.equal(BotManifestSchema.safeParse({ voice: true }).success, true, "voice remains a boolean capability");
+  for (const character of [{ provider: "unknown", id: "cat" }, { id: " " }, { id: "cat", previewUrl: "javascript:alert(1)" }, { id: "cat", previewUrl: "http://example.com/cat.mp3" }]) {
+    assert.equal(BotManifestSchema.safeParse({ voiceCharacter: character }).success, false);
+    assert.throws(() => joinOptions({ voice: character }));
+  }
+  assert.throws(() => joinOptions({ voice: { provider: "unknown", id: "cat" } }), /voice provider must be openai, gemini, grok or elevenlabs/);
+});

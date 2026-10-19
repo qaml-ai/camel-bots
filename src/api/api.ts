@@ -151,7 +151,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, config.ops.triage ? { triage: config.ops.triage } : {}) : [];
+  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);
@@ -509,7 +509,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const opsTool = async (request: Request, params: Params) => {
     const tool = tools.find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
-    const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => [key, /^-?\d+$/.test(value) ? Number(value) : value]));
+    // Preserve identifiers as strings (Discord snowflakes exceed Number's precision). Coerce only when the
+    // field's schema rejects text and accepts that primitive, such as days or include_internal.
+    const fields = (tool.input as z.ZodObject).shape;
+    const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => {
+      const field = Object.hasOwn(fields, key) ? fields[key] : undefined;
+      if (!field || field.safeParse(value).success) return [key, value];
+      if (/^-?\d+$/.test(value) && field.safeParse(Number(value)).success) return [key, Number(value)];
+      if ((value === "true" || value === "false") && field.safeParse(value === "true").success) return [key, value === "true"];
+      return [key, value];
+    }));
     const parsed = tool.input.safeParse(args);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];

@@ -88,7 +88,7 @@ export interface DispatcherOptions {
 /** ctx.voice.join's options as a preview's note says them ("" with none). */
 function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string {
   return [
-    talks && options.voice ? `voice ${options.voice}` : "", talks && options.style ? `style: ${options.style.slice(0, 80)}` : "",
+    talks && options.voice ? `voice ${typeof options.voice === "string" ? options.voice : `${options.voice.provider ?? "openai"}/${options.voice.name ?? options.voice.id}`}` : "", talks && options.style ? `style: ${options.style.slice(0, 80)}` : "",
     talks && options.bargeIn === false ? "talks on when interrupted" : "", options.pauseMs ? `a ${options.pauseMs} ms pause ends what someone says` : "",
     options.language ? `language ${options.language}` : "", options.vocabulary?.length ? `expects ${options.vocabulary.slice(0, 5).join(", ")}` : "",
     options.only?.length ? `hears only ${options.only.length} member${options.only.length === 1 ? "" : "s"} or roles` : "",

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_VOICE } from "@shared/voices";
+import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
 
@@ -407,6 +407,10 @@ export const botSchema = z.object({
   app: botAppSchema.nullable().optional().transform((app) => app ?? null),
   /** Its voice in voice calls (@shared/voices); absent from older servers: the default. */
   voice: z.string().optional().transform((voice) => voice ?? DEFAULT_VOICE),
+  voiceCharacter: z.object({
+    provider: z.enum(["openai", "gemini", "grok", "elevenlabs"]).optional(), id: z.string(),
+    name: z.string().optional(), previewUrl: z.url().refine(value => new URL(value).protocol === "https:").optional(),
+  }).optional(),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
   notAddedChannels: z
     .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
@@ -780,7 +784,7 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
 export const voiceTestSchema = z.object({ session: z.string(), url: z.string(), expiresAt: z.union([z.number(), z.string()]), speaks: z.boolean() });
 export type VoiceTest = z.infer<typeof voiceTestSchema>;
 /** How the bot is in the live call: ctx.voice.join's options. */
-export interface VoiceTestOptions { voice?: string; style?: string; bargeIn?: boolean; pauseMs?: number; language?: string; vocabulary?: string[] }
+export interface VoiceTestOptions { voice?: string | VoiceCharacter; style?: string; bargeIn?: boolean; pauseMs?: number; language?: string; vocabulary?: string[] }
 
 /** A file uploaded to a test channel, to attach to a message there. */
 export const previewFileSchema = z.object({

@@ -241,10 +241,23 @@ test("a bot joins voice with a realtime brain, gets transcripts, follows Discord
   assert.equal(refused, "no: listener is in voice in this server already, and on camel's shared app one bot at a time can be. Free it with /listener leave (or wait for it to leave), or give other its own Discord app, which has no such limit");
   assert.equal(camelRun.calls.filter(call => call.method === "POST").length, 1);
 
+  // A credentials request delivered to node B reaches node A's owning gateway, and Discord's fresh answers go to camelRun.
+  const credentialError = { id: "evt_credentials", type: "voice.session.error", data: { session: "vs_1", code: "credentials_needed" } };
+  const beforeRefresh = w.voiceOps().length;
+  assert.equal((await w.webhook(b, credentialError)).status, 204);
+  await until(() => w.voiceOps().length > beforeRefresh, 10_000);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: VOICE, self_mute: true, self_deaf: false });
+  w.answer(VOICE, "vsess-refreshed", "fresh-test-token");
+  await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.token === "fresh-test-token"), 10_000);
+  const afterRefresh = w.voiceOps().length;
+  assert.equal((await w.webhook(b, { ...credentialError, data: { session: "stale", code: "credentials_needed" } })).status, 204);
+  assert.equal((await w.webhook(b, { ...credentialError, data: { session: "vs_1", code: "media_crashed" } })).status, 204);
+  assert.equal(w.voiceOps().length, afterRefresh);
+
   // Discord moves the call to another voice server, and someone drags the bot to another channel: both forwarded.
   gateway.dispatchTo(w.session(), "VOICE_SERVER_UPDATE", { guild_id: GUILD, token: "vtoken-2", endpoint: "c-fra1-9z.discord.media:443" });
   await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.token === "vtoken-2"), 10_000);
-  assert.deepEqual(camelRun.calls.find(call => call.method === "PATCH")!.body, { discord: { endpoint: "c-fra1-9z.discord.media:443", token: "vtoken-2" } });
+  assert.deepEqual(camelRun.calls.find(call => call.method === "PATCH" && call.body.discord?.token === "vtoken-2")!.body, { discord: { endpoint: "c-fra1-9z.discord.media:443", token: "vtoken-2" } });
   gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: LOUNGE, user_id: APP_USER, session_id: "vsess-1", member: { user: { id: APP_USER, username: "camel", bot: true } } });
   await until(() => camelRun.calls.some(call => call.method === "PATCH" && call.body.discord?.channelId === LOUNGE), 10_000);
   assert.equal(camelRun.calls.filter(call => call.method === "PATCH").at(-1)!.path, "/v1/voice/sessions/vs_1");
@@ -550,9 +563,11 @@ test("a release: speak turned on joins again realtime, the same manifest changes
   const legacy = (await w.calls())[0]!.session as string;
   const said = (id: string) => ({ id, type: "voice.utterance", created: 1, data: { session: legacy, provider: "discord", guildId: GUILD, channelId: VOICE, botUserId: APP_USER, speakerId: USER.id, seq: 1, text: "hello?", language: "en", seconds: 1, startedAt: 1, endedAt: 2, ended: "silence", costUsd: 0, subject: "bot:mochi", metadata: { botId: "mochi" } } });
   const before = sessions();
+  const beforeRejoinOps = w.voiceOps().length;
   assert.equal((await w.webhook(w.b, said("evt_legacy_1"))).status, 204);
   assert.equal((await w.webhook(w.b, said("evt_legacy_2"))).status, 204);
-  await until(() => w.voiceOps().slice(-1)[0]?.channel_id === VOICE && w.voiceOps().slice(-1)[0]?.self_mute === false && sessions() === before, 20_000).catch(() => {});
+  // The previous join has the same OP 4 body. Wait for a new one before answering with fresh credentials.
+  await until(() => w.voiceOps().slice(beforeRejoinOps).some(op => op.channel_id === VOICE && op.self_mute === false), 20_000);
   w.answer(VOICE, "vsess-3", "vtoken-3");
   await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_3" && call.state === "live"), 20_000);
   assert.equal(sessions(), before + 1, "joined again once");
@@ -651,7 +666,7 @@ export default {
   async schedule(event, ctx) {
     for (const step of event.data.steps) {
       try {
-        if (step.join !== undefined) ctx.log("joined " + (await ctx.voice.join(step.join ?? undefined)).channel);
+        if (step.join !== undefined) ctx.log("joined " + (await ctx.voice.join(step.join ?? undefined, step.character ? { voice: { provider: "elevenlabs", id: "cat-library-id", name: "Cartoon Cat" } } : undefined)).channel);
         if (step.stop) ctx.log("stopped " + (await ctx.voice.stop()).stopped);
         if (step.leave) ctx.log("left " + (await ctx.voice.leave()).left);
       } catch (error) { ctx.log("no: " + error.message); }
@@ -668,6 +683,8 @@ export default {
     return { logs: previewed.outcome.logs.map(line => line.message), notes: previewed.actions.map(action => action.type === "discord" ? action.note : action.type) };
   };
   const { PREVIEW_CHANNELS, PREVIEW_VOICE } = await import("../src/api/bots.ts");
+  const character = await run([{ join: PREVIEW_VOICE.games, character: true }]);
+  assert.ok(character.notes.some(note => note?.includes("voice elevenlabs/Cartoon Cat")), JSON.stringify(character.notes));
   // Stop before any join: refused as live.
   assert.deepEqual((await run([{ stop: true }])).logs, ["no: The bot isn't in a voice channel there: ctx.voice.join first"]);
   // A text channel isn't joined; Games is; leave leaves.
@@ -724,4 +741,18 @@ test("camelRun's webhook signatures: Standard Webhooks, within 5 minutes, either
   assert.ok(!verifyWebhook(`${body} `, headers(sign(SECRET)), SECRET, now));
   assert.ok(!verifyWebhook(body, headers(sign(SECRET, now - 600_000), now - 600_000), SECRET, now));
   assert.ok(!verifyWebhook(body, new Headers(), SECRET, now));
+});
+
+
+test("released voice characters reach Discord realtime sessions for every provider", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  for (const [provider, id] of [["openai", "marin"], ["gemini", "Kore"], ["grok", "ara"], ["elevenlabs", "21m00Tcm4TlvDq8ikWAM"]]) {
+    await w.release("character", TALKER.replace("autoJoin: false,", `autoJoin: false, voiceCharacter: ${JSON.stringify({ provider, id })},`));
+    assert.equal(await w.join("character"), "listening");
+    const body = w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body;
+    assert.equal(body.realtime.provider, provider);
+    assert.equal(body.realtime.voice, id);
+    assert.equal(body.voice, undefined, "native IDs belong only in realtime.voice: top-level voice only accepts lowercase legacy names");
+    assert.equal(await w.command("character", "leave"), "left");
+  }
 });

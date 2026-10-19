@@ -232,14 +232,24 @@ declare module "camel-bots" {
     startedAt?: number;
   }
 
+  /** A native realtime provider voice, with optional library display metadata. */
+  export interface VoiceCharacter {
+    /** OpenAI when absent. ElevenLabs takes a library voice_id; Grok takes an xAI voice name. */
+    provider?: "openai" | "gemini" | "grok" | "elevenlabs";
+    id: string;
+    name?: string;
+    /** Public HTTPS preview from the voice library. */
+    previewUrl?: string;
+  }
+
   /** How the bot is in a call: ctx.voice.join's options. */
   export interface VoiceJoinOptions {
     /**
      * The voice it speaks in: rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel or charlie
      * (OpenAI's names, alloy, coral…, still work); the voice model speaks in its nearest. By default the bot's Voice
-     * setting, which its owner picks in its Settings; give one only when the code needs another.
+     * setting after the manifest's voiceCharacter. A VoiceCharacter object selects a native provider voice.
      */
-    voice?: string;
+    voice?: string | VoiceCharacter;
     /** How it speaks in this call: tone, pace, accent, character (1,000 characters), added to its persona. */
     style?: string;
     /** Someone starting to talk stops what it is saying (true, the default); false talks on (an announcer). */
@@ -1128,6 +1138,8 @@ declare module "camel-bots" {
      * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks.
      */
     speak?: boolean;
+    /** Its realtime character voice. A join option overrides this; otherwise the saved Voice setting applies. */
+    voiceCharacter?: VoiceCharacter;
     /**
      * With `listen`: it joins a voice channel by itself when a person enters one in its servers, and leaves once nobody
      * else is there: `true`, or only these voice channels' ids; off when left out. Give a bot that talks

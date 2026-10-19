@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
+import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
 /**
@@ -33,6 +34,8 @@ export const Me = z.object({
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
   summary: z.record(z.string(), z.unknown()).optional().describe("health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used"),
+  account: z.record(z.string(), z.unknown()).optional().describe("journey_account: the tracked account and scrubbed attribution snapshots"),
+  truncated: z.boolean().optional().describe("journey lists: whether more records matched than the returned limit"),
   people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
@@ -124,6 +127,7 @@ export const Bot = z.object({
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
+  voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
@@ -287,7 +291,7 @@ export const PreviewSchedule = z.object({
 }).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
 export const VoiceTestRequest = z.object({
-  voice: z.string().max(32).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
+  voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
   pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
 }).meta({ id: "VoiceTestRequest" });
 export const VoiceTest = z.object({

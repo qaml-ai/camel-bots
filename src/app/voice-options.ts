@@ -11,7 +11,8 @@
 import { HostError, isSnowflake } from "../discord/index.ts";
 import type { Snowflake } from "../types.ts";
 
-import { isVoiceName, VOICE_LIST } from "../shared/voices.ts";
+import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
+import { isVoiceName, VOICE_LIST, type VoiceCharacter } from "../shared/voices.ts";
 
 export const VOICE_OPTION_LIMITS = Object.freeze({
   styleChars: 1_000, vocabulary: 50, vocabularyChars: 1_000, people: 50,
@@ -20,7 +21,7 @@ export const VOICE_OPTION_LIMITS = Object.freeze({
 
 /** ctx.voice.join's options, checked. */
 export interface VoiceJoinOptions {
-  voice?: string;
+  voice?: string | VoiceCharacter;
   style?: string;
   bargeIn?: boolean;
   pauseMs?: number;
@@ -40,8 +41,14 @@ export function joinOptions(given: unknown): VoiceJoinOptions {
   if (extra) throw new HostError(`ctx.voice.join has no option ${extra}: ${known.join(", ")}${extra === "wakeWords" ? " (wake words are the manifest's `wakeWords`)" : ""}`);
   const out: VoiceJoinOptions = {};
   if (input.voice !== undefined) {
-    if (!isVoiceName(input.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral…); the bot's Voice setting by default`);
-    out.voice = input.voice;
+    if (typeof input.voice === "object" && input.voice !== null) {
+      const parsed = VoiceCharacterSchema.safeParse(input.voice);
+      if (!parsed.success) throw new HostError(parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; "));
+      out.voice = parsed.data;
+    } else {
+      if (!isVoiceName(input.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral…); the bot's Voice setting by default`);
+      out.voice = input.voice;
+    }
   }
   if (input.style !== undefined) {
     if (typeof input.style !== "string" || !input.style.trim() || input.style.length > VOICE_OPTION_LIMITS.styleChars) throw new HostError(`style says how the bot speaks (tone, pace, accent), ${VOICE_OPTION_LIMITS.styleChars} characters at most`);

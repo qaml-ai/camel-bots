@@ -135,6 +135,25 @@ plays no music or sound files.
 - camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
   up, or someone disconnecting it; the bot's logs and the voice chat say which. Talking is paid from its AI budget.
 
+- For a character voice or another realtime provider, `read_guide` voice-character.
+
+## Voice characters
+
+- Character voices: set `manifest.voiceCharacter: { provider: "elevenlabs", id: "<voice_id>", name: "<library name>", previewUrl: "<public HTTPS preview>" }`.
+  Providers: `openai` (default), `gemini`, `grok`, `elevenlabs`. The ID is the provider's native voice: an ElevenLabs
+  library `voice_id`, a Grok/xAI name (for example `ara`), a Gemini name (`Kore`), or an OpenAI name (`marin`).
+  For “a cute cartoon cat voice”, use ElevenLabs with a real library ID; persona/style alone does not select that voice.
+  `ctx.voice.join(channel, { voice: { provider, id, name, previewUrl } })` overrides the manifest for that call.
+  Otherwise the manifest wins over Settings → Voice. With neither, the existing voice names and OpenAI default apply.
+  Live browser tests use the saved manifest; Discord uses the released manifest. Changes apply on the next call.
+- Voice search belongs in camelRun, which holds the ElevenLabs provider key. It does not expose a library search tool
+  yet: never invent a voice ID or promise you searched. Ask for the voice ID (and optionally its name and preview URL)
+  from the person's ElevenLabs library, or use an existing voice until they provide one. Never request their API key.
+  The server-side search to add in camelRun is `GET https://api.elevenlabs.io/v1/shared-voices?search=cat&category=professional`,
+  with `xi-api-key` resolved server-side, returning only `name`, `description`, `preview_url`, `voice_id` (bounded results).
+  See [ElevenLabs shared voices](https://elevenlabs.io/docs/api-reference/voices/voice-library/get-shared).
+  Keys must never enter bot code, browser responses or logs.
+
 ## Voice bots: characters, hosts, companions
 
 - Ask once, in one `ask_user` when the request doesn't say: who it is (its persona: the agent's instructions), the name
@@ -163,7 +182,7 @@ export default {
   async command(event, ctx) {
     if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "I'm not in voice.");
     try {
-      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { voice: "aria", style: "Playful and warm, a little purr in it." });
+      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { style: "Playful and warm, a little purr in it." });
       await ctx.reply("Joined! Say “Mochi” to talk to me. (I also join by myself when you come into a voice channel.)");
     } catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
   },

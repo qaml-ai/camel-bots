@@ -3174,6 +3174,15 @@
             "type": "object",
             "additionalProperties": {}
           },
+          "account": {
+            "description": "journey_account: the tracked account and scrubbed attribution snapshots",
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "truncated": {
+            "description": "journey lists: whether more records matched than the returned limit",
+            "type": "boolean"
+          },
           "people": {
             "description": "spend only: who drove the most, with their camel-builder, previews and bots' AI",
             "type": "array",
@@ -3681,6 +3690,39 @@
           "voice": {
             "type": "string",
             "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
+          },
+          "voiceCharacter": {
+            "description": "The released manifest voice character, overriding the saved Voice setting",
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "gemini",
+                  "grok",
+                  "elevenlabs"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,100}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "previewUrl": {
+                "type": "string",
+                "maxLength": 2048,
+                "format": "uri"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
           },
           "updatedAt": {
             "type": "string",
@@ -4790,8 +4832,44 @@
         "type": "object",
         "properties": {
           "voice": {
-            "type": "string",
-            "maxLength": 32
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "openai",
+                      "gemini",
+                      "grok",
+                      "elevenlabs"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,100}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "previewUrl": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "uri"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
           "style": {
             "type": "string",

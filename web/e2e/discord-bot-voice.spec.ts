@@ -37,3 +37,22 @@ test("Settings → Voice: play a voice, stop it, pick another, and a line of its
     await voices.locator("xpath=..").screenshot({ path: process.env.VOICE_SHOT });
   }
 });
+
+
+test("Settings shows the released character provider, name and library preview", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.evaluate(() => {
+    const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
+    const mochi = state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi");
+    mochi.bot.voiceCharacter = { provider: "elevenlabs", id: "cat-library-id", name: "Cartoon Cat", previewUrl: "https://example.com/cat.mp3" };
+    sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  });
+  await page.goto("/bots/bot_mochi");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByText("elevenlabs · Cartoon Cat")).toBeVisible();
+  await expect(panel.getByLabel("Preview Cartoon Cat")).toHaveAttribute("src", "https://example.com/cat.mp3");
+  await expect(panel.getByLabel("Preview Cartoon Cat")).toHaveAttribute("controls", "");
+  await expect(panel.getByRole("radiogroup", { name: /voice$/ })).toHaveCount(0);
+  await panel.getByLabel("Preview Cartoon Cat").locator("..").screenshot({ path: "/tmp/voice-character-settings.png" });
+});
