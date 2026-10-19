@@ -664,7 +664,7 @@ export default {
   async schedule(event, ctx) {
     for (const step of event.data.steps) {
       try {
-        if (step.join !== undefined) ctx.log("joined " + (await ctx.voice.join(step.join ?? undefined)).channel);
+        if (step.join !== undefined) ctx.log("joined " + (await ctx.voice.join(step.join ?? undefined, step.character ? { voice: { provider: "elevenlabs", id: "cat-library-id", name: "Cartoon Cat" } } : undefined)).channel);
         if (step.stop) ctx.log("stopped " + (await ctx.voice.stop()).stopped);
         if (step.leave) ctx.log("left " + (await ctx.voice.leave()).left);
       } catch (error) { ctx.log("no: " + error.message); }
@@ -681,6 +681,8 @@ export default {
     return { logs: previewed.outcome.logs.map(line => line.message), notes: previewed.actions.map(action => action.type === "discord" ? action.note : action.type) };
   };
   const { PREVIEW_CHANNELS, PREVIEW_VOICE } = await import("../src/api/bots.ts");
+  const character = await run([{ join: PREVIEW_VOICE.games, character: true }]);
+  assert.ok(character.notes.some(note => note?.includes("voice elevenlabs/Cartoon Cat")), JSON.stringify(character.notes));
   // Stop before any join: refused as live.
   assert.deepEqual((await run([{ stop: true }])).logs, ["no: The bot isn't in a voice channel there: ctx.voice.join first"]);
   // A text channel isn't joined; Games is; leave leaves.
