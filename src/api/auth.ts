@@ -212,7 +212,7 @@ export class Auth {
       const id = base64url(randomBytes(32));
       await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
         [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
-      if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, rows[0].journey_visitor_id ?? null, saved.inserted, request));
+      if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, rows[0].journey_visitor_id ?? null, saved.inserted));
       return {
         cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
         idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,
