@@ -563,9 +563,11 @@ test("a release: speak turned on joins again realtime, the same manifest changes
   const legacy = (await w.calls())[0]!.session as string;
   const said = (id: string) => ({ id, type: "voice.utterance", created: 1, data: { session: legacy, provider: "discord", guildId: GUILD, channelId: VOICE, botUserId: APP_USER, speakerId: USER.id, seq: 1, text: "hello?", language: "en", seconds: 1, startedAt: 1, endedAt: 2, ended: "silence", costUsd: 0, subject: "bot:mochi", metadata: { botId: "mochi" } } });
   const before = sessions();
+  const beforeRejoinOps = w.voiceOps().length;
   assert.equal((await w.webhook(w.b, said("evt_legacy_1"))).status, 204);
   assert.equal((await w.webhook(w.b, said("evt_legacy_2"))).status, 204);
-  await until(() => w.voiceOps().slice(-1)[0]?.channel_id === VOICE && w.voiceOps().slice(-1)[0]?.self_mute === false && sessions() === before, 20_000).catch(() => {});
+  // The previous join has the same OP 4 body. Wait for a new one before answering with fresh credentials.
+  await until(() => w.voiceOps().slice(beforeRejoinOps).some(op => op.channel_id === VOICE && op.self_mute === false), 20_000);
   w.answer(VOICE, "vsess-3", "vtoken-3");
   await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_3" && call.state === "live"), 20_000);
   assert.equal(sessions(), before + 1, "joined again once");
