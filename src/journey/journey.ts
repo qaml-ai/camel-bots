@@ -193,8 +193,17 @@ export class BotJourney {
   }
   /** New accounts alone acquire this browser's history. A returning login never rewrites acquisition. */
   async signedIn(user: string, visitor: string | null, isNew: boolean, currentRequest?: Request): Promise<void> {
-    if (!visitor || !uuid(visitor)) return;
     if (currentRequest && consent(currentRequest.headers.get('cookie') ?? '', 'camel_consent', currentRequest.headers.get('sec-gpc') === '1') === 'denied') return;
+    if (!visitor || !uuid(visitor)) {
+      // Keep authenticated product milestones observable without creating a browser
+      // identity, assuming consent, or sending them to advertising destinations.
+      await this.config.db.query(`insert into bot_journey_accounts
+        (user_id, account_ref, signup_at, analytics_consent, ads_consent, acquisition_known, is_internal)
+        select id, $2, created_at, 'unknown', 'unknown', false, $3 from users where id = $1
+        on conflict (user_id) do nothing`, [user, randomUUID(), this.config.internalUsers.includes(user)]);
+      if (isNew) await this.milestone(user, 'bot_account_created');
+      return;
+    }
     if (isNew) {
       await this.config.db.query(`insert into bot_journey_accounts (user_id, account_ref, visitor_id, active_visitor_id, acquisition_after, first_touch, signup_touch, signup_ad_touch, conversion_touch, conversion_ad_touch, ga_client_id, ga_session_id, signup_at, consent_observed_at, analytics_consent, ads_consent, is_internal)
         select $1, $2, v.visitor_id, v.visitor_id, previous.boundary,
@@ -233,8 +242,8 @@ export class BotJourney {
         'first_touch', a.first_touch, 'signup_touch', a.signup_touch, 'latest_touch', a.conversion_touch,
         'latest_ad_touch', a.conversion_ad_touch, 'capture_quality', case when not a.acquisition_known then 'unavailable' when a.first_touch is null then 'pending' else v.capture_quality end,
         'ga_client_id', a.ga_client_id, 'ga_session_id', a.ga_session_id, 'analytics_consent', a.analytics_consent, 'ads_consent', a.ads_consent, 'consent_observed_at', a.consent_observed_at)
-      from bot_journey_accounts a join bot_journey_visitors v on v.visitor_id = a.active_visitor_id
-      where a.user_id = $3 and a.analytics_consent = 'granted' and v.analytics_consent = 'granted' and not a.is_internal
+      from bot_journey_accounts a left join bot_journey_visitors v on v.visitor_id = a.active_visitor_id
+      where a.user_id = $3 and a.analytics_consent <> 'denied' and coalesce(v.analytics_consent, 'unknown') <> 'denied' and not a.is_internal
       on conflict (user_id, name) do nothing`, [randomUUID(), name, user]);
   }
   /** A signed project can read/ack the outbox. It cannot submit conversions or change event bodies. */
