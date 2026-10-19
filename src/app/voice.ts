@@ -79,8 +79,11 @@ export interface VoiceOptions {
   publicUrl?: string;
   /** For forwarding to other nodes (tests). */
   fetch?: typeof globalThis.fetch;
-  /** Which handlers the bot's released version has (undefined: not worked out yet), for each utterance: a speech handler's. */
-  handlers?(bot: string): Promise<string[] | undefined>;
+  /**
+   * The bot's released version, for each utterance: whether it has a speech handler (`handlers` undefined: not worked
+   * out yet), and its manifest (a call from before realtime voice joins again with its wake words).
+   */
+  released?(bot: string): Promise<{ handlers?: string[]; manifest: { listen?: boolean; wakeWords?: string[] } } | null>;
   /**
    * The bot's agent a call's realtime brain asks (camelRun's ask_agent; its first agent, keyed by the server), and its
    * persona (that agent's instructions). No agent: the model only talks.
@@ -738,7 +741,11 @@ export class VoiceCalls {
     const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
     const text = typeof data.text === "string" ? data.text : "";
     if (!call || String(data.metadata?.botId) !== call.bot || !text.trim() || !isSnowflake(data.speakerId)) return;
-    const handlers = await this.#options.handlers?.(call.bot);
+    const released = await this.#options.released?.(call.bot) ?? null;
+    // A call from before realtime voice was the only voice (the bot answering through text to speech, now gone): it
+    // joins again, realtime, so its people hear it answer. Its utterances until then are still transcripts.
+    if (!call.realtime && released?.manifest.listen === true) this.#rejoinRealtime(call, released.manifest.wakeWords ?? []);
+    const handlers = released?.handlers;
     const { user, roles } = await this.#speaker(call.bot, call.guild, data.speakerId);
     const only = call.options?.only;
     const heard = handlers?.includes("speech") !== false && (!only?.length || only.includes(user.id) || roles.some(role => only.includes(role)));
@@ -752,6 +759,29 @@ export class VoiceCalls {
       if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
     } else if (!(await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, 0) on conflict do nothing", [id, call.bot])).rowCount) return;
     await this.#spent(call.bot, Number(data.costUsd) || 0);
+  }
+
+  /** Calls being joined again realtime (by session), so a burst of utterances rejoins once. */
+  readonly #rejoining = new Set<string>();
+
+  /** Join a call from before realtime voice again, realtime, as a release would (`released`): in the background. */
+  #rejoinRealtime(call: Call, wakeWords: string[]): void {
+    if (!call.session || this.#rejoining.has(call.session)) return;
+    const session = call.session;
+    this.#rejoining.add(session);
+    this.#track((async () => {
+      try {
+        await this.leave(call.bot, call.guild);
+        await this.join(call.bot, call.channel, { options: call.options ?? {}, wakeWords });
+        await this.#botLog(call.bot, "info", `camel: joined voice channel ${call.channel} again to talk: voice calls are realtime now`);
+        log("voice_rejoined", { bot: call.bot, guild: call.guild, channel: call.channel, from: session });
+      } catch (error) {
+        await this.#botLog(call.bot, "warn", `camel: couldn't join voice channel ${call.channel} again with realtime voice: ${(error as Error).message}`);
+        log("voice_rejoin_failed", { bot: call.bot, guild: call.guild, from: session, error: (error as Error).message.slice(0, 200) });
+      } finally {
+        setTimeout(() => this.#rejoining.delete(session), 60_000).unref();
+      }
+    })());
   }
 
   /** What a call cost the bot, on its day for the dashboard (bot_ai_spend). */

@@ -494,6 +494,20 @@ test("a release: a call from before realtime voice joins again realtime, the sam
   const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message);
   await w.eventually(async () => (await logs()).includes(`camel: joined voice channel ${VOICE} again to talk: voice calls are realtime now`));
 
+  // A call from before realtime voice that someone talks in: it joins again, realtime, at its first utterance (once).
+  await w.a.db.query("update voice_calls set speak = false, realtime = false where bot = 'mochi'");
+  const legacy = (await w.calls())[0]!.session as string;
+  const said = (id: string) => ({ id, type: "voice.utterance", created: 1, data: { session: legacy, provider: "discord", guildId: GUILD, channelId: VOICE, botUserId: APP_USER, speakerId: USER.id, seq: 1, text: "hello?", language: "en", seconds: 1, startedAt: 1, endedAt: 2, ended: "silence", costUsd: 0, subject: "bot:mochi", metadata: { botId: "mochi" } } });
+  const before = sessions();
+  assert.equal((await w.webhook(w.b, said("evt_legacy_1"))).status, 204);
+  assert.equal((await w.webhook(w.b, said("evt_legacy_2"))).status, 204);
+  await until(() => w.voiceOps().slice(-1)[0]?.channel_id === VOICE && w.voiceOps().slice(-1)[0]?.self_mute === false && sessions() === before, 20_000).catch(() => {});
+  w.answer(VOICE, "vsess-3", "vtoken-3");
+  await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_3" && call.state === "live"), 20_000);
+  assert.equal(sessions(), before + 1, "joined again once");
+  assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${legacy}`));
+  assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body.brain, "realtime");
+
   // A version that doesn't listen: it leaves.
   await w.release("mochi", "export default { async message() {} };");
   await w.eventually(async () => (await w.calls()).length === 0, 20_000);

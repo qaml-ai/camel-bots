@@ -365,7 +365,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     restOf: bot => restOf(bot), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
-    handlers: async bot => (await versions.released(bot))?.handlers,
+    released: async bot => {
+      const version = await versions.released(bot);
+      return version ? { ...(version.handlers ? { handlers: version.handlers } : {}), manifest: version.manifest } : null;
+    },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
   }) : undefined;
