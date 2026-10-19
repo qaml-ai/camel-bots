@@ -298,10 +298,10 @@ export class VoiceCalls {
     const askedAt = Date.now();
     try {
       // A 503 is the session moving between camelRun's nodes: once more, shortly after.
-      const { speechId } = await this.#speak(call.session!, body).catch(async error => {
+      const { speechId } = await this.#camelRun.speak(call.session!, body).catch(async error => {
         if ((error as CamelRunError).status !== 503) throw error;
         await new Promise(resolve => setTimeout(resolve, this.#options.speakRetryMs ?? 1_000));
-        return this.#speak(call.session!, body);
+        return this.#camelRun.speak(call.session!, body);
       });
       // An answer to someone's speech: timed from when they stopped talking (ops' voice latency).
       const speechEndAt = options.answering?.speechEndAt;
@@ -396,26 +396,11 @@ export class VoiceCalls {
     if (!row) throw new HostError("The live call ended: start it again to hear the bot");
     const style = options.style ?? (row.options as VoiceJoinOptions).style;
     try {
-      const { speechId } = await this.#speak(session, { text: text.slice(0, SAY_LIMITS.characters), ...(options.voice && isVoiceName(options.voice) ? speechVoice(options.voice) : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
+      const { speechId } = await this.#camelRun.speak(session, { text: text.slice(0, SAY_LIMITS.characters), ...(options.voice && isVoiceName(options.voice) ? speechVoice(options.voice) : {}), ...(style ? { instructions: style } : {}), ...(options.interrupt ? { interrupt: true } : {}) });
       return { speechId };
     } catch (error) {
       const { status } = error as CamelRunError;
       throw new HostError(status === 404 || status === 409 ? "The live call ended: start it again to hear the bot" : status === 429 ? "The bot has 20 things queued to say already" : "camel couldn't speak that in the live call; try again");
-    }
-  }
-
-  /**
-   * POST …/speak. A speech's `voices` (each provider's voice for it) is camelRun's since run#255: a camelRun from before
-   * refuses the field (400), and the speech goes again with OpenAI's voice alone, as before. Drop the retry once
-   * run#255 is deployed.
-   */
-  async #speak(session: string, body: Parameters<CamelRun["speak"]>[1]) {
-    try {
-      return await this.#camelRun.speak(session, body);
-    } catch (error) {
-      if (!body.voices || (error as CamelRunError).status !== 400 || !/voices/.test((error as Error).message)) throw error;
-      const { voices: _voices, ...before } = body;
-      return this.#camelRun.speak(session, before);
     }
   }
 

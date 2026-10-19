@@ -52,7 +52,7 @@ export default {
 async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
-  const state = { refuse: null as null | { status: number; code: string }, speakRefusals: [] as Array<{ status: number; code?: string; error?: string }>, muteSpeakers: false };
+  const state = { refuse: null as null | { status: number; code: string }, speakRefusals: [] as Array<{ status: number; code: string }>, muteSpeakers: false };
   const server = createServer(async (req: IncomingMessage, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -66,7 +66,7 @@ async function fakeCamelRun() {
     }
     if (req.method === "POST" && /^\/v1\/voice\/sessions\/vs_\d+\/speak$/.test(req.url!)) {
       const refused = state.speakRefusals.shift();
-      if (refused) return send(refused.status, { error: refused.error ?? "refused", code: refused.code });
+      if (refused) return send(refused.status, { error: "refused", code: refused.code });
       return send(202, { speechId: `sp_${next++}`, session: req.url!.split("/")[4], state: "queued", position: 0, voice: body.voice ?? "alloy", characters: body.text.length });
     }
     if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(200, { stopped: true });
@@ -407,15 +407,6 @@ test("a bot that talks: joins unmuted, says its answers in the call (and writes 
   camelRun.state.speakRefusals.push({ status: 429, code: "VOICE_SPEECH_QUEUE_FULL" });
   assert.equal((await w.webhook(b, utterance("evt_7", "mochi wait now"))).status, 204);
   await w.eventually(async () => (await a.db.query("select count(*)::int as n from bot_events where bot = 'mochi' and kind = 'speech' and error like '%20 things queued%'")).rows[0].n === 1, 20_000);
-  // A camelRun from before a speech's `voices` (run#255) refuses the field: the speech goes again with OpenAI's voice alone.
-  const asked = spoken().length;
-  camelRun.state.speakRefusals.push({ status: 400, error: "body.voices is not a field: text, voice, instructions, interrupt" });
-  assert.equal((await w.webhook(b, utterance("evt_8", "mochi again now"))).status, 204);
-  await until(() => spoken().length === asked + 2, 20_000);
-  assert.deepEqual(spoken().slice(asked).map(call => call.body), [
-    { text: "stopping again now", voice: "verse", voices: { elevenlabs: "bIHbv24MWmeRgasZH58o", openai: "verse" }, interrupt: true },
-    { text: "stopping again now", voice: "verse", interrupt: true },
-  ]);
 
   // What it said is recorded once per event on its day, for the dashboard: camelRun's end-user credit keeps the budget
   // (and ends the session, `budget`, once it is used), so a big bill takes nobody out here.
