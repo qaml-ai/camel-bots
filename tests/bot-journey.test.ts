@@ -27,6 +27,7 @@ before(async () => {
       assert.equal(signatureValid(secret, String(options!.body), new Headers(options!.headers)), true);
       const input = JSON.parse(String(options!.body));
       if (input.consent_checks) return new Response(JSON.stringify({ eligible: input.consent_checks.map((check: { event_id: string }) => check.event_id), withdrawn: [] }));
+      if (input.measurement_context) return new Response(JSON.stringify({}));
       const touch = input.touch;
       const entry = makeTouch(new URL(`https://${touch.page_host}${touch.page_path}?${new URLSearchParams(touch.campaign)}`),
         touch.referrer_host ? `https://${touch.referrer_host}/` : null, Date.parse(touch.occurred_at));
@@ -263,4 +264,18 @@ test('paths, referrers, campaign fields and consent are normalized without leaki
   assert.equal(consent('camel_consent=granted; camel_consent=denied', 'camel_consent'), 'unknown');
   assert.equal(consent('camel_consent=granted', 'camel_consent', true), 'denied');
   assert.equal(makeTouch(new URL('https://bots.camelai.com/new'), 'https://camelai.com/').referrer_host, null);
+});
+
+// Deploying the new contract must not strand already-consented queue entries.
+test('legacy pending events remain exportable after a canonical policy capture', async () => {
+  const visitor = randomUUID();
+  await journey.capture(request(visitor), null);
+  await journey.signedIn('one', visitor, true);
+  assert.equal((await exported()).length, 1);
+  const original = journey.measurement;
+  journey.measurement = async () => ({ version: 1, allowed: true, preference: 'granted', basis: 'explicit', region: null, policy_version: 'camel-ads-v1', observed_at: new Date().toISOString() });
+  try {
+    await journey.capture(request(visitor), 'one');
+    assert.equal((await exported()).length, 1);
+  } finally { journey.measurement = original; }
 });
