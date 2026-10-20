@@ -22,7 +22,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
 | [data-handling.md](data-handling.md) | What we keep of Discord message content, where, how long, who reads it, and deletion (the Message Content intent answer) |
-| [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry` |
+| [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry`; attempts in shadow mode (`HEAL_MODE`), `heal --attempts` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
 | [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
@@ -165,6 +165,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
+| `HEAL_MODE` | unset (`off`) | Self-healing ([self-heal.md](self-heal.md), "Phase 1"): `shadow` has each bot's heal worker (camel-builder's worker model, `BUILDER_MODEL`) fix a scratch copy of live bots' failures, verifies and records them, never releasing; `off` attempts nothing; anything else stops the node |
 | `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.

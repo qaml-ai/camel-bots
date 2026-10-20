@@ -5,7 +5,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { clip, opsEvent } from "./events.ts";
-import { healCandidates } from "./heal.ts";
+import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -96,9 +96,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "triage": return config.triage ? json(await config.triage.written(Q.sinceSeconds(query.get("since"), "24h"))) : json({ error: "the triage tool server is off on this node" }, 404);
-        case "heal": return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
+        case "heal": {
+          if (rest[0] === "attempts" && rest[1]) {
+            const attempt = await healAttempt(db, rest[1]);
+            return attempt ? json({ attempt }) : json({ error: `no attempt ${rest[1]}` }, 404);
+          }
+          if (rest[0] === "attempts") return json(await healAttempts(db, Q.sinceSeconds(query.get("since"), "7d")));
+          return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
+        }
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

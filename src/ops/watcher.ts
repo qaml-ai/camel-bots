@@ -5,7 +5,7 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
-import { prunePayloads } from "./heal.ts";
+import { pruneHealAttempts, prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
@@ -88,6 +88,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   privileged_intents: "product_signal",
   silent_bot: "quiet",
   slow_drain: "quiet",
+  /** Self-healing attempts failing for our reasons (camelRun, the database, unreadable code), not the fixes' (src/ops/healer.ts). */
+  heal_errors: "product_signal",
 });
 
 /**
@@ -138,6 +140,8 @@ export const THRESHOLDS = Object.freeze({
   platformWide: { windowMin: 15, failures: 5, bots: 3, owners: 2, rate: 0.5, botFailures: 2 },
   /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
+  /** Self-healing attempts ending in `error` in 24 hours: at least `errors`, and over `rate` of those that ended. */
+  healErrors: { errors: 3, rate: 0.5 },
   /**
    * camel-builder's mistakes: tool calls refused for what they asked (a 4xx), at least `calls` in `windowMin`, and at
    * least `rate` of the messages people sent it then (a mistake every fourth message is the builder, not one person).
@@ -334,8 +338,27 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
   return results.flat();
+}
+
+/**
+ * Self-healing attempts (src/ops/healer.ts) ending in `error`, ours rather than the fixes' (camelRun failing the heal
+ * worker's run, the bot's code unreadable): at least THRESHOLDS.healErrors.errors in 24 hours, and over its rate of
+ * the attempts that ended then.
+ */
+async function healErrors(db: Db): Promise<Finding[]> {
+  const { errors, rate } = THRESHOLDS.healErrors;
+  const { rows: [row] } = await db.query(`
+    select count(*)::int as ended, count(*) filter (where state = 'error')::int as failed,
+      (array_agg(reason order by id desc) filter (where state = 'error'))[1] as latest
+    from heal_attempts where finished_at > now() - interval '24 hours'`);
+  if (!row || row.failed < errors || row.failed / row.ended <= rate) return [];
+  return [{
+    key: "heal_errors", check: "heal_errors", severity: "warn",
+    summary: `${row.failed} of ${row.ended} self-healing attempts in 24 h failed for our reasons (latest: ${clip(String(row.latest ?? "unknown"), 160)})`,
+    detail: { ended: row.ended, errors: row.failed },
+  }];
 }
 
 /** The post-deploy smoke (src/ops/smoke.ts) failed for the release the newest live node runs, in the last 6 hours. */
@@ -1223,6 +1246,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
+    case "heal_errors": return "scripts/ops.ts heal --attempts";
     case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";
     case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
@@ -1384,6 +1408,11 @@ export interface WatcherOptions {
    * of its own, so a refresh that takes minutes holds up no check. `stop` stops it between requests.
    */
   servers?: (signal: AbortSignal) => Promise<ServersRefreshed>;
+  /**
+   * Self-healing (src/ops/healer.ts): a round of attempts, each watcher round on the lease's node, in the background so
+   * the checks never wait on it (an attempt takes minutes). Absent, or HEAL_MODE=off, nothing is attempted.
+   */
+  heal?: (signal: AbortSignal) => Promise<unknown>;
 }
 
 /**
@@ -1409,6 +1438,8 @@ export class OpsWatcher {
   private capturing?: Promise<void>;
   /** Bots' lives and days in use (rollUpBots): a round's rollup, under way. */
   private rolling?: Promise<void>;
+  /** Self-healing's round (options.heal), under way. */
+  private healing?: Promise<void>;
   private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
@@ -1438,7 +1469,7 @@ export class OpsWatcher {
 
   /** Once a servers refresh, the backfill, the spend reads and the bot rollup under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill, this.capturing, this.rolling]);
+    await Promise.all([this.refreshing, this.backfill, this.capturing, this.rolling, this.healing]);
   }
 
   /**
@@ -1475,6 +1506,7 @@ export class OpsWatcher {
     this.startBackfill();
     this.startSpendCapture();
     this.startBotRollup();
+    this.startHeal();
     const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -1488,6 +1520,7 @@ export class OpsWatcher {
       this.prunedAt = Date.now();
       await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
       await prunePayloads(db).catch(error => console.error(JSON.stringify({ type: "event_payloads_prune_failed", error: (error as Error).message })));
+      await pruneHealAttempts(db).catch(error => console.error(JSON.stringify({ type: "heal_attempts_prune_failed", error: (error as Error).message })));
       await pruneBotLogs(db)
         .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
@@ -1539,6 +1572,16 @@ export class OpsWatcher {
       .then(rollup => { if (rollup.days > 2 || rollup.anonymized || rollup.removed) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
       .catch(error => console.error(JSON.stringify({ type: "bot_rollup_failed", error: clip(error, 200) })))
       .finally(() => { this.rolling = undefined; });
+  }
+
+  /** Self-healing's round, by the lease holder, in the background; one at a time (an attempt can outlast a round). */
+  private startHeal() {
+    const { heal } = this.options;
+    if (!heal || this.healing) return;
+    this.healing = heal(this.stopping.signal)
+      .then(() => undefined)
+      .catch(error => console.error(JSON.stringify({ type: "heal_round_failed", error: clip(error, 200) })))
+      .finally(() => { this.healing = undefined; });
   }
 
   /**

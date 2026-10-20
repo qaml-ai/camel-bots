@@ -665,6 +665,8 @@ export class Bots {
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
     // What its events held (src/ops/heal.ts), kept 3 days for a fix: there's nothing to fix now.
     await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);
+    // Its self-healing attempts (their diffs are its code).
+    await this.deps.db.query("delete from heal_attempts where bot = $1", [bot]);
     // Its logs (what its code logged, message text included) and its events' rows (who, where, an error's text).
     await this.deps.db.query("delete from bot_logs where bot = $1", [bot]);
     // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions

@@ -16,6 +16,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 |---|---|---|---|
 | `event_inbox` (src/app/inbox.ts) | The full event while it is delivered (seconds; retries up to 14 minutes) | Once delivered, only the bots and kinds it went to, and its key for de-duplication, a day at most. An event given up on keeps its payload a day at most, to be looked into | n/a (no bot owns a row) |
 | `bot_event_payloads` (self-heal, [self-heal.md](self-heal.md)) | Yes: failed events, and the first 2 successful events a day per bot, kind and name. Tokens, emails and keys scrubbed; strings cut at 2,000 characters; attachment URLs dropped | Failed: 3 days, to reproduce and fix the failure. A successful message or edit: 24 hours. Other successful samples: 3 days | Yes |
+| `heal_attempts` (self-heal phase 1, [self-heal.md](self-heal.md)) | No message text; the heal worker's prompt and answer, the fix's diff of the bot's code, and each replayed event's error first line (scrubbed of secrets) | 30 days (the watcher's hourly prune) | Yes |
 | `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (up to 100 more between trims; src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
 | `bot_events` | No text field: kind, user id and name, channel, server, and a failure's error text (which can quote text) | The member's user id and name: **90 days**, then cleared (set to null) by the watcher's daily job (src/ops/events.ts `forgetEventMembers`; it looks 7 days past the 90, so after a watcher outage longer than a week run it once with a longer `lookbackDays`). The rest of the row (kind, channel, server, outcome, times): no time limit, for usage figures; people-reached counts stop at 90 days back | Yes |
 | `bot_days`, `bot_lifetimes` (src/ops/activity.ts) | No: the bot's id, its owner's user id, the UTC days it was used, and when it was made, went live and was deleted. No Discord member's id | No time limit, for the team's retention figures | Anonymized: within one watcher round (about 5 minutes) the rows lose the bot's id (a random one instead) and its owner, and their times are cut to the UTC day; the team's bots' are deleted. A row with an owner goes with their account |
@@ -36,7 +37,12 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   which goes to the builder's model.
 - **The team**: the ops dashboard, ops MCP and `scripts/ops.ts` show counts, never payloads, logs or inbox events; they
   show `bot_events.error` with secrets scrubbed ([observability.md](observability.md), "What it never shows").
-  `bot_event_payloads` are read by hand, by an operator, only to diagnose a failure.
+  `bot_event_payloads` are read by hand, by an operator, only to diagnose a failure, and by self-healing's replays
+  (HEAL_MODE=shadow), which run them on our nodes and send them to no model.
+- **The owner's agents** (camel-builder, its workers, and self-healing's heal workers) read a bot's failures with the
+  `failures` tool: grouped errors, and up to 2 inputs a group in a safe shape (src/ops/heal.ts `safeInput`): a command's
+  options, a button's or form's values and fields, a schedule's name and data, files as name, type and size; a message
+  as its length and attachments' metadata only, never its text; never who sent it. Raw payloads stay team only.
 - **Operators** (production AWS access): the database, through IAM only. RDS is not public; storage is encrypted at
   rest (RDS, S3 AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
 - **Model providers**, only when a bot uses `ctx.ai` or agents, and camel-builder's conversations: the bots' model

@@ -8,7 +8,11 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { Agents } from "@camelai/run";
+import { Drafts } from "../src/api/drafts.ts";
+import { draftKey } from "../src/api/builder.ts";
+import { HEAL_SUBJECT } from "../src/ops/heal-verdict.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -222,6 +226,33 @@ test("a worker's tools: its draft's only, about its own bot only, in its camel-b
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent))).value, /only in a task its person's camel-builder gave it/);
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, asBo.agent))).value, /not the worker of one of its person's bots/);
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent, USERS.bo.id))).value, /not the worker of one of its person's bots/);
+});
+
+test("a self-healing attempt's worker: the team's, on a scratch copy, with the tools that read and check only, answered only while its attempt runs", async () => {
+  const drafts = new Drafts(db, new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch }).runtime, bot => draftKey(publicUrl, bot));
+  const broken = "export default { message( {} };\n";
+  const scratch = await drafts.scratch(dice, "1", { "bot.ts": broken });
+  const heal = { subject: HEAL_SUBJECT, context: { builder: "worker", bot: dice, heal: true }, agent: "heal-agent-dice" } satisfies Identity;
+  assert.deepEqual(await listed(heal), [...HEAL_TOOLS].sort());
+  // No attempt runs: refused.
+  assert.match((await tool("failures", { bot: "dice" }, heal)).value, /not a running self-healing attempt's worker/);
+  const { rows: [attempt] } = await db.query(`insert into heal_attempts (bot, version, class, kind, signature, mode, agent, volume)
+    values ($1, 1, 'validation', 'validation:invalid_message', 's1', 'shadow', $2, $3) returning id`, [dice, heal.agent, scratch.id]);
+  // Its check reads the scratch copy, not the draft.
+  const checked = await tool("check", { bot: "dice" }, heal);
+  assert.equal(checked.error, false, checked.value);
+  assert.equal(checked.value.ok, false);
+  assert.deepEqual(await scratch.files(), { "bot.ts": broken });
+  assert.equal((await tool("failures", { bot: "dice" }, heal)).value.groups.length, 0);
+  assert.match((await tool("failures", { bot: "mochi" }, heal)).value, /your own bot only, not mochi/);
+  // Not another subject, another agent, or once its attempt ended.
+  assert.match((await tool("failures", { bot: "dice" }, { ...heal, subject: USERS.ana.id })).value, /not a running self-healing attempt's worker/);
+  assert.match((await tool("failures", { bot: "dice" }, { ...heal, agent: "someone-else" })).value, /not a running self-healing attempt's worker/);
+  await db.query("update heal_attempts set state = 'fix_failed', finished_at = now() where id = $1", [attempt.id]);
+  assert.match((await tool("check", { bot: "dice" }, heal)).value, /not a running self-healing attempt's worker/);
+  await scratch.remove();
+  // The person's camel-builder has the failures tool too.
+  assert.deepEqual((await tool("failures", { bot: "dice" })).value.groups, []);
 });
 
 test("the chat's per-bot Stop stops that worker only, for its own person", async () => {

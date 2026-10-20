@@ -26,6 +26,8 @@
 //                                              sends for Missing Permissions, by which channel (sends nothing)
 //   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
 //                                              fix them, payloads captured, owner idle, and why each would not be attempted
+//   scripts/ops.ts heal --attempts [--since 7d]   self-healing attempts (HEAL_MODE=shadow): how each ended, cost, fix size
+//   scripts/ops.ts heal --show <id>            one attempt: its prompt, the worker's answer, check, replay and the diff
 //   scripts/ops.ts triage [--since 24h]        the alert-triage agent: its problems and their issues, draft replies, and what it wrote or would have
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
@@ -41,7 +43,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { healReport } from "../src/ops/heal-report.ts";
+import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -61,6 +63,8 @@ const messages = flag("messages");
 const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
 const days = flag("days");
+const attempts = flag("attempts") !== undefined;
+const show = flag("show");
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -333,7 +337,17 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (placement[0]) console.log(`\n--- message (${placement[0].kind}, for @${placement[0].bot.name}) ---\nSubject (email): ${placement[0].message.subject}\n\n${placement[0].message.text}`);
   },
   async heal() {
-    if (!dry) die("usage: scripts/ops.ts heal --dry [--since 3d]: phase 0 only lists candidates; nothing is attempted (docs/operations/self-heal.md)");
+    if (attempts) {
+      const body = await get(`heal/attempts?since=${encodeURIComponent(since || "7d")}`);
+      if (asJson) return void console.log(JSON.stringify(body, null, 2));
+      return void console.log(healAttemptsReport(body));
+    }
+    if (show) {
+      const { attempt } = await get(`heal/attempts/${encodeURIComponent(show)}`);
+      if (asJson) return void console.log(JSON.stringify(attempt, null, 2));
+      return void console.log(healAttemptReport(attempt));
+    }
+    if (!dry) die("usage: scripts/ops.ts heal --dry [--since 3d] | --attempts [--since 7d] | --show <id> (docs/operations/self-heal.md)");
     const body = await get(`heal?since=${encodeURIComponent(since || "3d")}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
     console.log(healReport(body));

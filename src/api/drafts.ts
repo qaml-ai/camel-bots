@@ -209,6 +209,20 @@ export class Drafts {
   }
 
 
+  /**
+   * A scratch copy of `files` for a self-healing attempt (src/ops/healer.ts): a camelRun project of its own, keyed by
+   * the bot and the attempt, never the bot's draft. Its files as they are now (what can be the bot's), and its removal.
+   */
+  async scratch(bot: string, attempt: string, files: Record<string, string>): Promise<{ id: string; files(): Promise<Record<string, string>>; remove(): Promise<void> }> {
+    const project = await reach(() => this.runtime.projects.create({ key: `heal-${this.keyOf(bot)}-${attempt}`, name: `camel-bots heal ${bot} ${attempt}`, template: files }));
+    const volume = this.runtime.volume(project.id);
+    return {
+      id: project.id,
+      files: async () => draftOf((await reach(() => volume.readAll())).files).files,
+      remove: () => volume.delete().catch((error: { status?: number }) => { if (error.status !== 404) throw error; }),
+    };
+  }
+
   /** The draft as of one change number, read at once. */
   async read(bot: string): Promise<Draft> {
     const volume = await this.volume(bot);

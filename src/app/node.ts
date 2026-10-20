@@ -55,6 +55,8 @@ import { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
 import { BotProfiler } from "../ops/profiler.ts";
+import { Healer } from "../ops/healer.ts";
+import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
@@ -185,6 +187,12 @@ export interface NodeConfig {
    * first when listed; then `camelRun.botModel` when it is GPT-6 Luna, then Azure's, OpenAI's and OpenRouter's.
    */
   profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
+  /**
+   * Self-healing (src/ops/healer.ts; docs/operations/self-heal.md), with the web API: HEAL_MODE `shadow` attempts and
+   * verifies fixes (by each bot's heal worker) on the watcher's rounds, records them, and never releases; `off` (the
+   * default, and without this) attempts nothing.
+   */
+  heal?: { mode: HealMode };
   /**
    * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
    * and email through issueReports' mailer and sender. Nothing is sent unless `send` (true unless OWNER_NOTICES=off); `watch:
@@ -485,6 +493,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
   let triage: Triage | undefined;
+  let healer: Healer | undefined;
   const triageReader = () => triage;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
@@ -581,6 +590,25 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
+    // Self-healing in shadow mode (HEAL_MODE=shadow): each bot's heal worker on a scratch copy; its draft, versions and
+    // data are only read.
+    if (config.heal && config.heal.mode !== "off") {
+      const healCamelRun = new CamelRun(camelRunConfig);
+      const workers = builder.workers;
+      healer = new Healer({
+        db, mode: config.heal.mode, team, node: config.node, pool, ai,
+        sources: (bot, version) => drafts.version(bot, version),
+        scratch: (bot, attempt, files) => drafts.scratch(bot, attempt, files),
+        worker: (bot, scratch) => workers.ensureHeal(bot, scratch),
+        prompt: async (agent, input) => { await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, history: "none", spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000)); },
+        request: (agent, requestId) => healCamelRun.requestOrNull(agent, requestId, AbortSignal.timeout(30_000)),
+        abort: async agent => { await healCamelRun.abort(agent); },
+        bundle: files => bots.bundle("", Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")))),
+        check: files => bots.checkDraft({ files, problems: [], ignored: [] }),
+        exportDatabase: async bot => new Uint8Array(await dispatcher.exportDatabase(bot)),
+        fetch: (bot, url, init) => outbound.fetch(bot, url, init),
+      });
+    }
     api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
 
@@ -870,6 +898,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.ops?.camelRunDefinitionsLimit ? { definitionsLimit: config.ops.camelRunDefinitionsLimit } : {}),
     },
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
+    ...(healer ? { heal: (signal: AbortSignal) => healer!.round(signal) } : {}),
   });
   if (config.ops?.watch !== false) watcher.start();
   // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.
@@ -963,6 +992,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await Promise.allSettled([...handling, ...voice?.running ?? []]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
+      await healer?.close();
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
       await builderDm?.stop();
@@ -995,6 +1025,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       reports?.close();
       help?.close();
       await closeServer(0);
+      await healer?.close();
       if (!config.pool) (pool as V8Exec).close();
     },
   };

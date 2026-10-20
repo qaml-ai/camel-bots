@@ -13,9 +13,10 @@ export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
 
 /**
  * Who pays for a call: a bot (its id), from its daily budget; or a bot's preview, from its owner's camel-builder budget
- * for the day, never the bot's. `spent` hears each cost.
+ * for the day, never the bot's; or a self-healing replay (src/ops/heal-replay.ts), from the team's: no end user's credit,
+ * within what the attempt has `left` (src/ops/healer.ts). `spent` hears each cost.
  */
-export type AiPayer = string | { bot: string; preview?: { owner: string }; spent?(usd: number): void };
+export type AiPayer = string | { bot: string; preview?: { owner: string }; heal?: { left(): number }; spent?(usd: number): void };
 
 /** `ctx.ai`, `ctx.transcribe` and `ctx.images` for a bot: what the dispatcher calls. */
 export interface Ai {
@@ -30,7 +31,8 @@ export interface Ai {
  */
 interface Wallet {
   bot: string;
-  credit: Credit;
+  /** None for a heal replay: the tenant pays, within the attempt's own cap. */
+  credit: Credit | Record<string, never>;
   record(usd: number): Promise<void>;
   used: string;
 }
@@ -49,6 +51,9 @@ export function resetsIn(now = Date.now()): string {
 /** camel-builder's own daily limit, used up by AI in previews: what it is, apart from the bots' AI budget, and when it starts again. */
 export const previewBudgetUsed = (usd: number, now = Date.now()) =>
   `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
+
+/** What a heal replay's ctx.ai says once the attempt's own cap is spent (src/ops/healer.ts). */
+export const HEAL_BUDGET_USED = "The self-healing attempt's AI budget is used";
 
 /** One transcription, waited for past the event's end so its cost is still recorded (camelRun gives up at 5 minutes). */
 const TRANSCRIBE_TIMEOUT_MS = 310_000;
@@ -249,7 +254,11 @@ export class CamelRunAi implements Ai {
   /** The budget a payer's calls come out of, the bot's or (a preview's) its owner's camel-builder's. */
   private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
-    const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
+    const { bot, preview, heal, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, heal: undefined, spent: undefined } : payer;
+    if (heal) {
+      if (!(heal.left() > 0)) throw new HostError(HEAL_BUDGET_USED);
+      return { bot, credit: {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: HEAL_BUDGET_USED };
+    }
     if (preview) {
       // A preview with nobody to pay for it (no owner).
       if (!preview.owner) throw new HostError("AI is not available in previews here");

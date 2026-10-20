@@ -6,6 +6,7 @@ import { BUILDER_BUCKET } from "../app/credits.ts";
 import { mountDraft } from "./drafts.ts";
 import { LEAN_WORKER_INSTRUCTIONS, type PromptMode } from "./guides.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
+import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 
 /**
  * camel-builder's workers: one camelRun agent per bot (`bot-worker-<bot>`), which camel-builder hands a task with
@@ -62,7 +63,19 @@ export const WORKER_INSTRUCTIONS = [
  * The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks (read_guide
  * only in BUILDER_PROMPT lean, where the tools have it).
  */
-export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "versions", "read_version_file"] as const;
+export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "failures", "versions", "read_version_file"] as const;
+
+/**
+ * A self-healing attempt's worker (src/ops/healer.ts): the bot's worker as it is for camel-builder (its definition,
+ * instructions and tools), but its own agent, `bot-heal-<bot>`, on a scratch copy of the released version at /bot, the
+ * team's (subject HEAL_SUBJECT, bucket HEAL_BUCKET), with only the tools that read and check: no save, no preview.
+ */
+export const HEAL_TOOLS = ["read_sdk_reference", "read_guide", "check", "logs", "failures", "versions", "read_version_file"] as const;
+
+/** A bot's heal worker's key in camelRun, as workerKey: `bot-heal-<bot>` for production. */
+export function healKey(publicUrl: string, bot: string): string {
+  return new URL(publicUrl).origin === PRODUCTION_URL ? `bot-heal-${bot}` : `bot-heal-${envPart(publicUrl)}-${bot}`;
+}
 
 /** Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. */
 export const MAX_WORKERS = 3;
@@ -150,6 +163,18 @@ export class BotWorkers {
   }
 
   /**
+   * The bot's heal worker (HEAL_TOOLS), made or brought up to date, with `scratch` at /bot: the context
+   * `{ builder: "worker", bot, heal: true }` is set when it is made, and the tools answer it only during an attempt.
+   */
+  async ensureHeal(bot: string, scratch: { id: string }): Promise<string> {
+    const { session } = await this.config.agents.runtime.upsertAgent(healKey(this.config.publicUrl, bot), {
+      definition: await this.definitionId(), subject: HEAL_SUBJECT, context: { builder: "worker", bot, heal: true }, name: "bot-heal", bucket: HEAL_BUCKET,
+    });
+    await mountDraft(this.config.agents.runtime, session.id, scratch);
+    return session.id;
+  }
+
+  /**
    * Whether a worker holds its bot, as camelRun says: it runs a task now, or has one queued. `handed`: when it was just
    * handed one (within STARTING_SECONDS), which holds it until camelRun shows that task's run, which may already have
    * ended. One camelRun no longer has holds nothing.
@@ -182,8 +207,13 @@ export class BotWorkers {
     return true;
   }
 
-  /** A bot is being deleted: its worker goes, in camelRun and here. */
+  /** A bot is being deleted: its worker (and heal worker) goes, in camelRun and here. */
   async remove(bot: string) {
+    const { rows: heal } = await this.config.db.query("select distinct agent from heal_attempts where bot = $1 and agent is not null", [bot]);
+    for (const { agent } of heal) {
+      try { await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "delete the heal worker"); }
+      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+    }
     const { rows: [row] } = await this.config.db.query("select agent from bot_workers where bot = $1", [bot]);
     if (!row) return;
     try { await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(row.agent)}`, undefined, CALL_MS, "delete the worker"); }

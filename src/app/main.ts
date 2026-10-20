@@ -10,6 +10,7 @@ import { mailFromEnv } from "../api/mail.ts";
 import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
+import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
@@ -110,6 +111,10 @@ const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.tr
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
 const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
+// HEAL_MODE: self-healing (docs/operations/self-heal.md). `off` (the default) attempts nothing; `shadow` attempts and
+// verifies fixes of live bots' failures on the watcher's rounds and records them (scripts/ops.ts heal --attempts),
+// never releasing one. Anything else stops the node. The bots' heal workers use camel-builder's model (BUILDER_MODEL).
+const heal = { mode: healMode(env.HEAL_MODE) };
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
@@ -169,6 +174,7 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  heal,
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

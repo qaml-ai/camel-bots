@@ -151,7 +151,7 @@ export function commitReason(error: unknown): "code" | "host" {
 }
 
 /** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
-function toolLimits(manifest: BotManifest, name: string) {
+export function toolLimits(manifest: BotManifest, name: string) {
   const tool = manifest.tools?.find(entry => entry.name === name);
   return { wallMs: tool?.timeoutMs ?? AGENT_LIMITS.toolTimeoutMs.default, ...(tool?.cpuMs ? { cpuMs: tool.cpuMs } : {}) };
 }

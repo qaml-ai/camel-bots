@@ -138,6 +138,11 @@ export async function prunePayloads(db: Db): Promise<void> {
     or (ok and kind = any($1) and at < now() - interval '${MESSAGE_SAMPLE_RETENTION_HOURS} hours')`, [MESSAGE_KINDS]);
 }
 
+/** Remove self-healing attempts past their retention (src/ops/heal-verdict.ts HEAL_LIMITS.keepDays). */
+export async function pruneHealAttempts(db: Db, keepDays = 30): Promise<void> {
+  await db.query(`delete from heal_attempts where started_at < now() - make_interval(days => $1)`, [keepDays]);
+}
+
 /** The thresholds an attempt waits for (the memo's section 3 and 4). */
 export const HEAL_RULES = Object.freeze({
   /** No builder activity on the bot (messages, saves, previews, publishes, its worker) for this long. */
@@ -243,4 +248,138 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
   const { rows: [payloads] } = await db.query(`
     select count(*) filter (where not ok)::int as failed, count(*) filter (where ok)::int as sampled from bot_event_payloads where at > now() - make_interval(secs => $1)`, [seconds]);
   return { since: new Date(now - seconds * 1000).toISOString(), rules: HEAL_RULES, candidates, payloads };
+}
+
+/** One self-healing attempt as the ops views list it (src/ops/healer.ts), without its diff and replays. */
+export interface HealAttemptRow {
+  id: string; bot: string; name: string | null; version: number; fixedVersion: number | null; kind: string; mode: string; state: string;
+  reason: string | null; costUsd: number; filesChanged: number | null; linesAdded: number | null; linesRemoved: number | null;
+  checkOk: boolean | null; summary: string | null; startedAt: string; finishedAt: string | null;
+}
+
+const attemptRow = (row: Record<string, any>): HealAttemptRow => ({
+  id: row.id, bot: row.bot, name: row.name ?? null, version: row.version, fixedVersion: row.fixed_version ?? null, kind: row.kind,
+  mode: row.mode, state: row.state, reason: row.reason ?? null, costUsd: Number(row.cost_usd), filesChanged: row.files_changed ?? null,
+  linesAdded: row.lines_added ?? null, linesRemoved: row.lines_removed ?? null, checkOk: row.check_ok ?? null, summary: row.summary ?? null,
+  startedAt: (row.started_at as Date).toISOString(), finishedAt: row.finished_at ? (row.finished_at as Date).toISOString() : null,
+});
+
+/**
+ * Self-healing attempts since `seconds` ago, newest first, with the day's spend and counts by state: what `heal
+ * --attempts` and /ops/heal/attempts show.
+ */
+export async function healAttempts(db: Db, seconds: number): Promise<{ since: string; attempts: HealAttemptRow[]; states: Record<string, number>; spentTodayUsd: number }> {
+  const { rows } = await db.query(`
+    select a.*, a.id::text as id, d.name from heal_attempts a left join discord_bots d on d.bot = a.bot
+    where a.started_at > now() - make_interval(secs => $1) order by a.id desc limit 500`, [seconds]);
+  const { rows: [today] } = await db.query(`
+    select coalesce(sum(cost_usd), 0)::float8 as usd from heal_attempts where started_at >= (now() at time zone 'utc')::date at time zone 'utc'`);
+  const attempts = rows.map(attemptRow);
+  const states: Record<string, number> = {};
+  for (const attempt of attempts) states[attempt.state] = (states[attempt.state] ?? 0) + 1;
+  return { since: new Date(Date.now() - seconds * 1000).toISOString(), attempts, states, spentTodayUsd: Number(today.usd) };
+}
+
+/** One attempt with its diff, replays and the failed events it was about; null when there is none. */
+export async function healAttempt(db: Db, id: string): Promise<(HealAttemptRow & { signature: string; eventIds: string[]; prompt: string | null; diff: string | null; replay: Json | null }) | null> {
+  if (!/^\d{1,18}$/.test(id)) return null;
+  const { rows: [row] } = await db.query(`
+    select a.*, a.id::text as id, a.event_ids::text[] as event_ids, d.name from heal_attempts a left join discord_bots d on d.bot = a.bot where a.id = $1`, [id]);
+  if (!row) return null;
+  return { ...attemptRow(row), signature: row.signature, eventIds: row.event_ids, prompt: row.prompt ?? null, diff: row.diff ?? null, replay: row.replay ?? null };
+}
+
+/** An attachment as an example input shows it: its name, type and size (never its URL). */
+const fileMeta = (file: unknown): Json => {
+  const { name, contentType, size, voice } = (file ?? {}) as { name?: unknown; contentType?: unknown; size?: unknown; voice?: { seconds?: unknown } };
+  return { file: typeof name === "string" ? name : null, contentType: typeof contentType === "string" ? contentType : null, size: typeof size === "number" ? size : null, ...(voice ? { voiceSeconds: typeof voice.seconds === "number" ? voice.seconds : null } : {}) };
+};
+const isFile = (value: unknown) => !!value && typeof value === "object" && "size" in (value as object) && "name" in (value as object);
+
+/**
+ * A captured event's input as its bot's owner and their agents may see it (the `failures` tool;
+ * docs/operations/data-handling.md): what the bot was asked, never who asked or what a message said.
+ * - a command: its name and options (an attachment option as its file's name, type and size);
+ * - a button, select or form: its customId, the values chosen, the form's fields and choices, files as metadata;
+ * - a schedule: its name and data; a reaction: its emoji; a member event: its action;
+ * - a message (or an edit): its length, whether it mentioned the bot, came from a bot or replied, and its attachments'
+ *   metadata. Never its text;
+ * - an agent's tool call: the tool and its arguments' names; anything else: its kind.
+ * No user, member or channel names or ids.
+ */
+export function safeInput(payload: Json): Record<string, Json> {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return { kind: null };
+  const event = payload as Record<string, any>;
+  if ("truncated" in event) return { kind: event.kind ?? null, truncated: true };
+  switch (event.kind) {
+    case "command":
+      return { kind: "command", command: event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
+    case "interaction":
+      return {
+        kind: "interaction", customId: event.customId ?? null,
+        ...(event.values ? { values: event.values } : {}), ...(event.modal ? { modal: event.modal } : {}), ...(event.fields ? { fields: event.fields } : {}),
+        ...(event.selected ? { selected: event.selected } : {}), ...(event.checked ? { checked: event.checked } : {}),
+        ...(event.files ? { files: Object.fromEntries(Object.entries(event.files as Record<string, unknown[]>).map(([key, files]) => [key, (files ?? []).map(fileMeta)])) } : {}),
+      };
+    case "schedule": return { kind: "schedule", schedule: event.name, ...(event.data !== undefined ? { data: event.data } : {}), ...(event.once ? { once: true } : {}) };
+    case "message": case "messageEdited": {
+      const message = event.message ?? {};
+      return {
+        kind: event.kind, length: typeof message.content === "string" ? message.content.length : null, mentionsBot: !!message.mentionsBot,
+        fromBot: !!message.fromBot, reply: !!message.replyTo, attachments: (message.attachments ?? []).map(fileMeta),
+      };
+    }
+    case "tool": return { kind: "tool", tool: event.name, args: Object.keys(event.args ?? {}) };
+    case "reaction": return { kind: "reaction", action: event.action ?? null, emoji: event.emoji ?? null };
+    case "member": case "voice": return { kind: event.kind, action: event.action ?? null };
+    default: return { kind: event.kind ?? null };
+  }
+}
+
+/** A failure's error, its first line with numbers folded: what one group of failures shares. */
+export const errorShape = (error: string | null | undefined) => (error ?? "").split("\n")[0].replace(/\d+/g, "N").replace(/\s+/g, " ").trim().slice(0, 300);
+
+export interface FailureGroup {
+  version: number;
+  /** Whether that version is the one live now. */
+  live: boolean;
+  /** The event's kind and name (a command's name, a component's customId, a schedule's name). */
+  event: string;
+  name: string | null;
+  /** The newest one's error, first line, and its `class:kind` (classifyFailure). */
+  error: string;
+  class: string;
+  count: number;
+  firstAt: string;
+  lastAt: string;
+  /** Up to 2 of their inputs (safeInput), newest first, of those whose event was kept (3 days). */
+  examples: Array<Record<string, Json>>;
+}
+
+/**
+ * A bot's failed events in the last `hours`, grouped by version, event kind and name, and error (first line, numbers
+ * folded), most failures first: what camel-builder, its workers and self-healing read with the `failures` tool. Only
+ * safe inputs (safeInput), never raw payloads.
+ */
+export async function failureGroups(db: Db, bot: string, hours = 72, limit = 10): Promise<{ since: string; groups: FailureGroup[] }> {
+  const { rows } = await db.query(`
+    select e.id, e.version, e.kind, e.name, e.reason, e.error, e.at, p.payload, r.version as live
+    from bot_events e left join bot_event_payloads p on p.event_id = e.id left join bot_releases r on r.bot = e.bot
+    where e.bot = $1 and not e.ok and e.at > now() - make_interval(hours => $2) order by e.id desc limit 1000`, [bot, hours]);
+  const groups = new Map<string, FailureGroup>();
+  for (const row of rows) {
+    const key = `${row.version}\n${row.kind}\n${row.name ?? ""}\n${errorShape(row.error ?? row.reason)}`;
+    let group = groups.get(key);
+    if (!group) {
+      groups.set(key, group = {
+        version: row.version, live: row.live === row.version, event: row.kind, name: row.name ?? null,
+        error: clip(redactSecrets((row.error ?? row.reason ?? "").split("\n")[0]), 300), class: kindKey(classifyFailure(row.reason, row.error)),
+        count: 0, firstAt: (row.at as Date).toISOString(), lastAt: (row.at as Date).toISOString(), examples: [],
+      });
+    }
+    group.count++;
+    group.firstAt = (row.at as Date).toISOString();
+    if (row.payload && group.examples.length < 2) group.examples.push(safeInput(row.payload));
+  }
+  return { since: new Date(Date.now() - hours * 3600_000).toISOString(), groups: [...groups.values()].sort((a, b) => b.count - a.count).slice(0, limit) };
 }

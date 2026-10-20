@@ -14,7 +14,9 @@ import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { failureGroups } from "../ops/heal.ts";
+import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
 import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
@@ -1483,7 +1485,9 @@ export class Builder {
       const tools = recordToolErrors(this.toolset(), this.config.db);
       // A worker gets the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      return serveTools(identity => identity.context?.builder === "worker" ? workerTools : tools, {
+      // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
+      const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
+      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : workerTools : tools, {
         runtime: this.config.camelRun.url, tenant,
         // The stable names current definitions use (camel-builder's and its workers'), and the URLs that agents on older
         // revisions still name.
@@ -1510,9 +1514,19 @@ export class Builder {
    * and only in a task its person's camel-builder started (the chain's first agent, which the runtime signs): then
    * `bot`, the only one it may name.
    */
-  private async actor(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; bot?: string }> {
+  private async actor(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; bot?: string; heal?: { volume: string } }> {
     if (identity?.context?.builder !== "worker") return this.caller(identity);
     const bot = identity.context.bot;
+    // A self-healing attempt's worker (src/ops/healer.ts): the team's, answered only while its attempt runs, about the
+    // scratch copy it was given, as its bot's owner's for reading.
+    if (identity.context.heal === true) {
+      const { rows: [row] } = await this.config.db.query(`
+        select h.volume, b.owner from heal_attempts h join app_bots b on b.bot = h.bot
+        where h.bot = $1 and h.agent = $2 and h.state = 'attempted' and h.finished_at is null and h.volume is not null order by h.id desc limit 1`,
+        [typeof bot === "string" ? bot : "", identity.agent]);
+      if (identity.subject !== HEAL_SUBJECT || !row) throw new Error("This agent is not a running self-healing attempt's worker, so these tools don't answer it");
+      return { owner: row.owner, agent: identity.agent, bot: bot as string, heal: { volume: row.volume } };
+    }
     const { rows: [row] } = await this.config.db.query(`
       select w.agent, a.agent as builder from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
         left join builder_agents a on a.owner = w.owner
@@ -1571,6 +1585,8 @@ export class Builder {
   private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
     const actor = await this.actor(identity);
     const { owner, agent } = actor;
+    // A heal worker's /bot is its attempt's scratch copy, never a draft.
+    if (actor.heal) return { owner, agent, bot: await this.actorBot(actor, ref), heal: actor.heal };
     const [bot, open] = await Promise.all([this.actorBot(actor, ref), this.mounted(owner, agent)]);
     if (typeof open === "object" && open.id === bot.id) {
       await this.notHeld(actor, bot);
@@ -2042,8 +2058,9 @@ export class Builder {
         description: "Bundle and typecheck the open bot's draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
-          const { bot: found } = await this.openBot(context.identity, args.bot);
-          const draft = await this.drafts.read(found.id);
+          const opened = await this.openBot(context.identity, args.bot);
+          const found = opened.bot;
+          const draft = "heal" in opened && opened.heal ? draftOf((await this.agents.runtime.volume(opened.heal.volume).readAll()).files) : await this.drafts.read(found.id);
           return { bot: found, ...capped(this.linted(await bots.check(found.id, draft), draft)) };
         },
       }),
@@ -2167,6 +2184,14 @@ export class Builder {
             events: events.items.slice(0, 20).map(event => ({ ...event, error: clip(event.error, LOG_LENGTH) })),
             logs: logs.items.map(line => ({ ...line, message: clip(line.message, LOG_LENGTH) })),
           };
+        },
+      }),
+      failures: tool({
+        description: "A bot's failed live events of the last 3 days, grouped: by version (and whether it is live), event kind and name, and error (first line), most first, with how many, when first and last, and up to 2 of their inputs (a command's options, a button's or form's values, a schedule's name and data; a message's length and attachments, never its text). Use it to find and fix what fails.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          return { bot: found, ...await failureGroups(db, found.id, 72) };
         },
       }),
       versions: tool({

@@ -35,7 +35,9 @@ export type OpsEventKind =
   | "terms_agreed"
   // The camelAI community card's A/B test (src/api/community-card.ts): each once per person, with their bucket (shown,
   // holdout) and the bot. A person's are written once each, so they need no limit of their own.
-  | "community_card_eligible" | "community_card_shown" | "community_card_join_clicked" | "community_card_dismissed";
+  | "community_card_eligible" | "community_card_shown" | "community_card_join_clicked" | "community_card_dismissed"
+  // A self-healing attempt began, and how it ended (src/ops/healer.ts): verified, or failed with its state and reason.
+  | "heal_attempted" | "heal_verified" | "heal_failed";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

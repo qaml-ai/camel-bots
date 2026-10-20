@@ -43,7 +43,7 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 }]);
+  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
   assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
@@ -163,7 +163,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 });
 
   const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
   const cookie = (await fetch(`${node.url}/auth/discord/callback?code=eve:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
@@ -265,7 +265,7 @@ test("every agent's bucket is set as it is made: a run camelRun starts itself (n
   await db.query("delete from bot_agent_turns; delete from app_bots where bot = 'made-bot'");
 });
 
-test("the backfill's buckets, by agent key: camel-builder and workers the builder's, bots' agents their bot's, previews the builder's, triage its own; others untouched", () => {
+test("the backfill's buckets, by agent key: camel-builder and workers the builder's, bots' agents their bot's, previews the builder's, triage and heal workers their own; others untouched", () => {
   const hash = "0123456789abcdef0123456789abcdef";
   const cases: Array<[Parameters<typeof bucketOfAgent>[0], string | null]> = [
     [{ id: "a", key: "camel-builder-300000000000000001", name: "camel-builder" }, "builder"],
@@ -276,6 +276,7 @@ test("the backfill's buckets, by agent key: camel-builder and workers the builde
     [{ id: "a", key: `cb-dice-${hash}`, name: "dice/preview/helper/k" }, "builder"],
     [{ id: "a", key: "camel-triage", name: "camel-triage" }, "triage"],
     [{ id: "a", key: "camel-triage-staging-example", name: "camel-triage" }, "triage"],
+    [{ id: "a", key: "bot-heal-dice", name: "bot-heal" }, "heal"],
     [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k", parentAgentId: "p" }, null],
     [{ id: "a", key: null, name: "scratch" }, null],
     [{ id: "a", key: "something-else", name: "x" }, null],
