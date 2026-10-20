@@ -33,7 +33,7 @@ import type { Snowflake } from "../types.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
 import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, ownAboutMe } from "../shared/made-with.ts";
-import { madeWithLineFor, recordBioTest } from "./bio-test.ts";
+import { BIO_TEST, madeWithLineFor, recordBioTest } from "./bio-test.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -307,7 +307,8 @@ export class ServerProfiles {
   readonly #appId: Snowflake | null;
   readonly #tickMs: number;
   readonly #batch: number;
-  readonly #bioTest: boolean;
+  /** The About me line test: BIO_TEST, until settleBioTest finds it stopped for good. */
+  #bioTest: boolean;
   #timer: ReturnType<typeof setInterval> | undefined;
   #secondLook: ReturnType<typeof setTimeout> | undefined;
   #running: Promise<number> | null = null;
@@ -326,13 +327,26 @@ export class ServerProfiles {
     return madeWithLineFor(guild, this.#bioTest);
   }
 
+  /**
+   * The About me line test's start or stop, recorded as this node starts (recordBioTest), and gone by: a test stopped
+   * for good stays off here, even with BIO_TEST on (an old task restarting in the rollout that turned it off). Whether
+   * it is on here.
+   */
+  async settleBioTest(): Promise<boolean> {
+    const on = await recordBioTest(this.#db, this.#bioTest);
+    if (this.#bioTest && !on) console.log(JSON.stringify({ type: "bio_test_stopped", salt: BIO_TEST.salt }));
+    this.#bioTest = on;
+    return on;
+  }
+
   start(): void {
     if (!this.#timer) {
-      // The About me line test's start or stop, for its readout (src/discord/bio-test.ts).
-      void recordBioTest(this.#db, this.#bioTest).catch(error => console.error(JSON.stringify({ type: "bio_test_record_failed", error: (error as Error).message })));
       const backfill = (options?: { delayMs?: number }) =>
         void this.backfill(options).catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
-      backfill();
+      // The About me line test first (a stopped one stays off), then the backfill against each server's own line.
+      void this.settleBioTest()
+        .catch(error => console.error(JSON.stringify({ type: "bio_test_record_failed", error: (error as Error).message })))
+        .finally(() => backfill());
       // And once more, after the deploy's overlap: a server a node of the release before applied meanwhile (a change
       // there then) shows the line that release added. Due at once; a settled server isn't queued again.
       this.#secondLook = setTimeout(() => backfill({ delayMs: 0 }), SECOND_LOOK_MS);

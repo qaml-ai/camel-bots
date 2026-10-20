@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BIO_TEST, BIO_TEST_LINE, DiscordRest, MADE_WITH_LINE, PgBotDirectory, ServerProfiles, bioArm, cleanText, madeWithLineFor, recordBioTest, recordCreateRun,
+  BIO_TEST, BIO_TEST_LINE, DiscordRest, MADE_WITH_LINE, PgBotDirectory, ServerProfiles, bioArm, bioTestFromEnv, cleanText, forgetCreateRunServers, madeWithLineFor,
+  recordBioTest, recordCreateRun,
 } from "../src/discord/index.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { FakeRest } from "./discord/fakes.ts";
@@ -41,25 +42,38 @@ test("the split: 1 in 5 servers by a salted hash of the server's id, the same on
   assert.equal(cleanText(`I keep score.\n\n${BIO_TEST_LINE}`, "bio"), "I keep score.");
 });
 
-test("the test's start and stop: kept once, a start with it off stops it, and on again it goes on from its start", async () => {
+test("BIO_TEST: off, false or 0 turn it off and on, true, 1, empty or unset leave it on, in any case and with spaces; anything else stops the node", () => {
+  for (const value of ["off", "OFF", " Off ", "false", "False", "0", " 0"]) assert.equal(bioTestFromEnv(value), false, JSON.stringify(value));
+  for (const value of [undefined, "", "  ", "on", "ON", " on ", "true", "TRUE", "1"]) assert.equal(bioTestFromEnv(value), true, JSON.stringify(value));
+  for (const value of ["of", "no", "yes", "2", "disabled"]) assert.throws(() => bioTestFromEnv(value), /BIO_TEST is on or off/, value);
+});
+
+test("the test's start and stop: kept once, a start with it off stops it, and the stop is for good", { timeout: 60_000 }, async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const row = async () => (await db.query("select started_at, stopped_at from bio_tests where salt = $1", [BIO_TEST.salt])).rows[0];
   // Off before it ever started: nothing.
-  await recordBioTest(db, false);
+  assert.equal(await recordBioTest(db, false), false);
   assert.equal(await row(), undefined);
-  await recordBioTest(db, true);
+  assert.equal(await recordBioTest(db, true), true);
   const { started_at } = await row();
   assert.equal((await row()).stopped_at, null);
-  await recordBioTest(db, true);
+  assert.equal(await recordBioTest(db, true), true);
   assert.deepEqual(await row(), { started_at, stopped_at: null });
-  await recordBioTest(db, false);
+  assert.equal(await recordBioTest(db, false), false);
   const { stopped_at } = await row();
   assert.ok(stopped_at instanceof Date);
-  await recordBioTest(db, false);
+  assert.equal(await recordBioTest(db, false), false);
   assert.deepEqual(await row(), { started_at, stopped_at });
-  await recordBioTest(db, true);
-  assert.deepEqual(await row(), { started_at, stopped_at: null });
+  // A node with it on after the stop (an old task restarting in the rollout that turned it off): the stop stands, and
+  // it's off there too. Testing again takes a new salt.
+  assert.equal(await recordBioTest(db, true), false);
+  assert.deepEqual(await row(), { started_at, stopped_at });
+  const profiles = new ServerProfiles({ db, rest: new DiscordRest({ token: "bot-token", baseUrl: "http://127.0.0.1:9" }), bioTest: true });
+  assert.equal(profiles.lineFor(T1), BIO_TEST_LINE, "BIO_TEST until it has looked");
+  assert.equal(await profiles.settleBioTest(), false);
+  assert.equal(profiles.lineFor(T1), CONTROL);
+  assert.deepEqual(await row(), { started_at, stopped_at });
 });
 
 test("Camel's app's servers: test servers get the test's line once, control servers keep theirs byte for byte, a restart sends nothing, and off sends the usual line back", { timeout: 60_000 }, async () => {
@@ -155,25 +169,36 @@ test("Camel's app's servers: test servers get the test's line once, control serv
 test("a /camel create run is kept with its server and what its About me showed then", async () => {
   const { pool } = await testDatabase();
   const db = pool();
+  const directory = new PgBotDirectory(db);
   await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
+  for (const guild of [T1, C1, T3, C2]) await directory.guildInstalled(guild, `Server ${guild.slice(-3)}`);
+  await directory.guildRemoved(C2);
   await db.query("insert into guild_bot_profiles (guild, applied) values ($1, $2), ($3, $4), ($5, null)",
     [T1, JSON.stringify({ nick: "Pebble", bio: `I keep score.\n\n${BIO_TEST_LINE}` }), C1, JSON.stringify({ nick: "Kit", bio: CONTROL }), T3]);
-  for (const guild of [T1, C1, T3, "100000000000000199", null]) await recordCreateRun(db, { user: ANA, guild, newAccount: guild === T1 });
-  const runs = (await db.query("select user_id, guild, shown, new_account from camel_create_runs order by id")).rows;
+  for (const guild of [T1, C1, T3, C2, "100000000000000199", null]) await recordCreateRun(db, { user: ANA, guild, newAccount: guild === T1 });
+  const runs = (await db.query("select user_id, guild, app_installed, shown, new_account from camel_create_runs order by id")).rows;
   assert.deepEqual(runs, [
-    { user_id: ANA, guild: T1, shown: "camel-create", new_account: true },
-    { user_id: ANA, guild: C1, shown: "control", new_account: false },
-    // No look there (camelBot's own About me), a server camel never applied, a DM.
-    { user_id: ANA, guild: T3, shown: null, new_account: false },
-    { user_id: ANA, guild: "100000000000000199", shown: null, new_account: false },
-    { user_id: ANA, guild: null, shown: null, new_account: false },
+    { user_id: ANA, guild: T1, app_installed: true, shown: "camel-create", new_account: true },
+    { user_id: ANA, guild: C1, app_installed: true, shown: "control", new_account: false },
+    // No look there (camelBot's own About me).
+    { user_id: ANA, guild: T3, app_installed: true, shown: null, new_account: false },
+    // From someone's own apps (a user install): a server Camel's app left, and one it was never in.
+    { user_id: ANA, guild: C2, app_installed: false, shown: null, new_account: false },
+    { user_id: ANA, guild: "100000000000000199", app_installed: false, shown: null, new_account: false },
+    // A DM.
+    { user_id: ANA, guild: null, app_installed: null, shown: null, new_account: false },
   ]);
+  // After 90 days a run loses its server, as a bot event its member; the rest stays.
+  await db.query("update camel_create_runs set at = now() - interval '91 days' where guild = $1", [T1]);
+  assert.equal(await forgetCreateRunServers(db), 1);
+  assert.equal(await forgetCreateRunServers(db), 0);
+  assert.deepEqual((await db.query("select guild, app_installed, shown from camel_create_runs where new_account")).rows, [{ guild: null, app_installed: true, shown: "camel-create" }]);
   // Their account deleted: the runs stay, without who.
   await db.query("delete from users where id = $1", [ANA]);
   assert.deepEqual((await db.query("select distinct user_id from camel_create_runs")).rows, [{ user_id: null }]);
 });
 
-test("the readout: per arm and per week of the test, servers and members, /camel create's runs and accounts, web sign-ups once signup_servers exists, and bots live within 7 days", { timeout: 60_000 }, async () => {
+test("the readout: per arm and per week of the test, servers and members, /camel create's runs and accounts, web sign-ups once signup_servers exists, bots live within 7 days, and the figure only for weeks web sign-ups cover", { timeout: 60_000 }, async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const directory = new PgBotDirectory(db);
@@ -208,8 +233,8 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   await db.query("insert into bio_tests (salt, started_at) values ($1, $2)", [BIO_TEST.salt, ago(9)]);
   const person = async (id: string, joined: Date, ref: string | null = null) =>
     db.query("insert into users (id, name, created_at, signup_ref) values ($1, $1, $2, $3)", [id, joined, ref]);
-  const run = (user: string, guild: string | null, shown: string | null, at: Date, newAccount: boolean) =>
-    db.query("insert into camel_create_runs (user_id, guild, shown, new_account, at) values ($1, $2, $3, $4, $5)", [user, guild, shown, newAccount, at]);
+  const run = (user: string, guild: string | null, shown: string | null, at: Date, newAccount: boolean, installed = guild !== null) =>
+    db.query("insert into camel_create_runs (user_id, guild, app_installed, shown, new_account, at) values ($1, $2, $3, $4, $5, $6)", [user, guild, guild === null ? null : installed, shown, newAccount, at]);
   /** A bot of `owner`'s, published at `published` and in a server since `bound` (a binding, or only a bot_bound event). */
   let bots = 0;
   const live = async (owner: string, published: Date, bound: Date, how: "binding" | "event" = "binding") => {
@@ -245,6 +270,9 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   await run("u6", null, null, ago(3), true);
   await person(TEAM, ago(5), "camel-create");
   await run(TEAM, T1, "camel-create", ago(5), true);
+  // From u8's own apps in a server Camel's app isn't in (a user install): no About me of ours there, so in no arm.
+  await person("u8", ago(6), "camel-create");
+  await run("u8", "100000000000000199", null, ago(6), true, false);
   // Week 2, in control: u7, new a day ago, nothing live yet. Before the test: not counted.
   await person("u7", ago(1), "camel-create");
   await run("u7", C1, "control", ago(1), true);
@@ -254,18 +282,19 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   readout = await read();
   assert.deepEqual({ ...readout.summary, started_at: undefined }, {
     salt: BIO_TEST.salt, one_in: 5, test_line: BIO_TEST_LINE, control_line: CONTROL, state: "on", started_at: undefined, stopped_at: null,
-    servers: { "camel-create": 2, control: 4, outside: 1 }, showing_test_line: 1, web_signups_tracked: false, dm_runs: 1,
+    servers: { "camel-create": 2, control: 4, outside: 1 }, showing_test_line: 1, web_signups_tracked: false, web_signups_since: null, dm_runs: 1, user_app_runs: 1,
   });
-  const pick = ({ week, complete, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers }: Record<string, any>) =>
-    ({ week, complete, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers });
+  const pick = ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers }: Record<string, any>) =>
+    ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers });
   const zero = { create_runs: 0, create_people: 0, create_accounts: 0, web_signups: null, new_builders: 0, live_7d: 0, waiting_7d: 0 };
+  // Without web sign-ups' servers, no week is comparable: /camel create's accounts alone favour the test, so no figure.
   assert.deepEqual(readout.rows.map(pick), [
-    { week: 1, complete: true, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: null, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: 50 },
-    { week: 1, complete: true, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 0, live_per_100_servers: 0 },
-    { week: 1, complete: true, arm: "outside", servers: 1, members: 900, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 1, live_per_100_servers: 0 },
-    { week: 2, complete: false, arm: "camel-create", servers: 2, members: 150, ...zero, live_per_100_servers: 0 },
-    { week: 2, complete: false, arm: "control", servers: 4, members: 72, ...zero, create_runs: 1, create_people: 1, create_accounts: 1, new_builders: 1, waiting_7d: 1, live_per_100_servers: 0 },
-    { week: 2, complete: false, arm: "outside", servers: 1, members: 900, ...zero, live_per_100_servers: 0 },
+    { week: 1, complete: true, comparable: false, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: null, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: null },
+    { week: 1, complete: true, comparable: false, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 0, live_per_100_servers: null },
+    { week: 1, complete: true, comparable: false, arm: "outside", servers: 1, members: 900, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 1, live_per_100_servers: null },
+    { week: 2, complete: false, comparable: false, arm: "camel-create", servers: 2, members: 150, ...zero, live_per_100_servers: null },
+    { week: 2, complete: false, comparable: false, arm: "control", servers: 4, members: 72, ...zero, create_runs: 1, create_people: 1, create_accounts: 1, new_builders: 1, waiting_7d: 1, live_per_100_servers: null },
+    { week: 2, complete: false, comparable: false, arm: "outside", servers: 1, members: 900, ...zero, live_per_100_servers: null },
   ]);
   const [week1] = readout.rows;
   assert.equal(Date.parse(week1!.to) - Date.parse(week1!.from), 7 * 86_400_000);
@@ -275,13 +304,22 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   // share), not /camel create's own accounts.
   await db.query("create table signup_servers (user_id text not null references users (id) on delete cascade, guild_id text not null, created_at timestamptz not null default now(), primary key (user_id, guild_id))");
   await person("w1", ago(5));
-  await db.query("insert into signup_servers (user_id, guild_id) values ('w1', $1), ('w1', $2), ('u1', $1), ($3, $1)", [T1, C1, TEAM]);
+  await db.query("insert into signup_servers (user_id, guild_id, created_at) values ('w1', $1, $4), ('w1', $2, $4), ('u1', $1, $4), ($3, $1, $4)", [T1, C1, TEAM, ago(5)]);
   await live("w1", ago(4.5), ago(4), "event");
+  // Kept since 5 days ago, inside week 1: week 1 still isn't comparable (its first days have no web sign-ups); week 2 is.
   readout = await read();
   assert.equal(readout.summary.web_signups_tracked, true);
+  assert.ok(Math.abs(Date.parse(readout.summary.web_signups_since) - ago(5).getTime()) < 60_000, readout.summary.web_signups_since);
+  assert.deepEqual(readout.rows.map(row => [row.week, row.arm, row.comparable, row.live_per_100_servers]), [
+    [1, "camel-create", false, null], [1, "control", false, null], [1, "outside", false, null],
+    [2, "camel-create", true, 0], [2, "control", true, 0], [2, "outside", true, 0],
+  ]);
+  // Kept from before the test (an older account's servers): every week is comparable.
+  await db.query("insert into signup_servers (user_id, guild_id, created_at) values ('u3', $1, $2)", [C2, ago(10)]);
+  readout = await read();
   assert.deepEqual(readout.rows.slice(0, 2).map(pick), [
-    { week: 1, complete: true, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: 1, new_builders: 3, live_7d: 2, waiting_7d: 0, live_per_100_servers: 100 },
-    { week: 1, complete: true, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: 1, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: 33.33 },
+    { week: 1, complete: true, comparable: true, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: 1, new_builders: 3, live_7d: 2, waiting_7d: 0, live_per_100_servers: 100 },
+    { week: 1, complete: true, comparable: true, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: 1, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: 33.33 },
   ]);
 
   // Off: its weeks end at the stop.

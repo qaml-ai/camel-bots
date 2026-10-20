@@ -15,13 +15,19 @@ import { TEAM_SQL } from "./queries.ts";
  *   halves of the split, so they're outside the test (counted for scale).
  * - Servers and members are as they are now (Camel's app installed, joined before the week ended; members are
  *   Discord's approximate counts, read every 6 hours), and so is whether a server has a look, except for /camel create
- *   runs, which keep what their server's About me showed when run (camel_create_runs.shown).
+ *   runs, which keep what their server's About me showed when run (camel_create_runs.shown). A run in a server Camel's
+ *   app isn't in (from someone's own apps, a user install) is in no arm: no About me of ours shows there. It's counted
+ *   in the summary (user_app_runs), as DMs are (dm_runs).
  * - Runs, accounts and web sign-ups are outside the team's (TEAM_SQL); accounts deleted since aren't counted
  *   (camel_create_runs.user_id is null then). Web sign-ups who share a server with an arm come from part 2's
- *   signup_servers (claude/signup-context), read only once that table exists: until then `web_signups` is null and new
- *   builders are /camel create's alone. One who shares servers in two arms counts in both.
+ *   signup_servers (PR #454), read only once that table exists: until then `web_signups` is null and new builders are
+ *   /camel create's alone. One who shares servers in two arms counts in both.
+ * - `comparable`: a week whose new builders include web sign-ups from its start (signup_servers' first row at or before
+ *   it). Without them, new builders are /camel create's accounts alone, which the test's line drives, so the figure
+ *   favours the test: live_per_100_servers is null for such a week, in every arm.
  * - A bot live in a server: one of theirs with a published version and in a server (a binding now, or a `bot_bound`
- *   event, kept 14 days), from the later of the two. Within 7 days of their sign-up.
+ *   event, kept 14 days), from the later of the two. Within 7 days of their sign-up, so a week's count is final 14
+ *   days after it starts.
  */
 
 export type BioReadoutArm = BioArm | "outside";
@@ -36,6 +42,7 @@ export interface BioTestRow {
   from: string;
   to: string;
   complete: boolean;
+  comparable: boolean;
   arm: BioReadoutArm;
   servers: number;
   members: number;
@@ -56,6 +63,8 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
   const base = { salt: BIO_TEST.salt, one_in: BIO_TEST.oneIn, test_line: BIO_TEST_LINE, control_line: MADE_WITH_LINE };
   const { rows: [tracked] } = await db.query<{ exists: boolean }>("select to_regclass('signup_servers') is not null as exists");
   const webTracked = tracked?.exists === true;
+  // Since when web sign-ups' servers are kept: a week from before has none of them.
+  const webSince = webTracked ? (await db.query<{ since: Date | null }>("select min(created_at) as since from signup_servers")).rows[0]?.since ?? null : null;
 
   // Camel's app's servers now: which have a look (the only ones the split changes), and which show the test's line.
   const { rows: servers } = await db.query<{ guild: string; members: number | null; joined_at: Date | null; look: boolean; test_line: boolean }>(`
@@ -67,20 +76,23 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
   const armOf = new Map(servers.map(server => [server.guild, server.look ? bioArm(server.guild) : "outside" as BioReadoutArm]));
   const armServers = Object.fromEntries(ARMS.map(arm => [arm, servers.filter(server => armOf.get(server.guild) === arm).length]));
   const showing = servers.filter(server => server.test_line).length;
-  if (!test) return { summary: { ...base, state: "not started", started_at: null, stopped_at: null, servers: armServers, showing_test_line: showing, web_signups_tracked: webTracked, dm_runs: 0 }, rows: [] };
+  const known = {
+    servers: armServers, showing_test_line: showing, web_signups_tracked: webTracked, web_signups_since: webSince ? new Date(webSince).toISOString() : null,
+  };
+  if (!test) return { summary: { ...base, state: "not started", started_at: null, stopped_at: null, ...known, dm_runs: 0, user_app_runs: 0 }, rows: [] };
 
   const start = new Date(test.started_at), end = test.stopped_at ? new Date(Math.min(new Date(test.stopped_at).getTime(), now.getTime())) : now;
   const begun = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / WEEK_MS));
   const weeks = Array.from({ length: begun }, (_, index) => index + 1).slice(-BIO_TEST_MAX_WEEKS).map(week => {
     const from = new Date(start.getTime() + (week - 1) * WEEK_MS);
     const full = new Date(from.getTime() + WEEK_MS);
-    return { week, from, to: full < end ? full : end, complete: full <= end };
+    return { week, from, to: full < end ? full : end, complete: full <= end, comparable: !!webSince && new Date(webSince) <= from };
   });
   const first = weeks[0]!.from;
 
-  // /camel create runs in the test's weeks; DMs (no server) are in the summary only.
-  const { rows: runs } = await db.query<{ user_id: string | null; guild: string | null; shown: string | null; new_account: boolean; at: Date; joined: Date | null }>(`
-    select r.user_id, r.guild, r.shown, r.new_account, r.at, u.created_at as joined
+  // /camel create runs in the test's weeks; in DMs or a server Camel's app isn't in, they're in the summary only.
+  const { rows: runs } = await db.query<{ user_id: string | null; guild: string | null; app_installed: boolean | null; shown: string | null; new_account: boolean; at: Date; joined: Date | null }>(`
+    select r.user_id, r.guild, r.app_installed, r.shown, r.new_account, r.at, u.created_at as joined
     from camel_create_runs r left join users u on u.id = r.user_id
     where r.at >= $2 and r.at < $3 and (r.user_id is null or not ${TEAM_SQL("r.user_id")})`, [team, first, end]);
   // Web sign-ups in those weeks, with the servers of ours they're in (signup_servers), once that table exists.
@@ -89,10 +101,11 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
     from signup_servers s join users u on u.id = s.user_id
     where u.created_at >= $2 and u.created_at < $3 and coalesce(u.signup_ref, '') <> 'camel-create' and not ${TEAM_SQL("u.id")}`, [team, first, end])).rows : [];
 
-  const people = [...new Set([...runs.filter(run => run.new_account && run.user_id).map(run => run.user_id!), ...web.map(row => row.user_id)])];
+  const runArm = (run: { guild: string | null; app_installed: boolean | null; shown: string | null }): BioReadoutArm | null =>
+    !run.guild || !run.app_installed ? null : run.shown === null ? "outside" : bioArm(run.guild);
+  const people = [...new Set([...runs.filter(run => run.new_account && run.user_id && runArm(run)).map(run => run.user_id!), ...web.map(row => row.user_id)])];
   const liveAt = await firstLiveInServer(db, people);
   const weekOf = (at: Date) => weeks.find(week => at >= week.from && at < week.to) ?? null;
-  const runArm = (run: { guild: string | null; shown: string | null }): BioReadoutArm | null => !run.guild ? null : run.shown === null ? "outside" : bioArm(run.guild);
 
   const rows: BioTestRow[] = [];
   for (const week of weeks) {
@@ -108,20 +121,21 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
       const live = [...builders.values()].filter(person => (liveAt.get(person.id)?.getTime() ?? Infinity) <= person.joined.getTime() + WEEK_MS).length;
       const waiting = [...builders.values()].filter(person => !liveAt.has(person.id) && person.joined.getTime() + WEEK_MS > now.getTime()).length;
       rows.push({
-        week: week.week, from: week.from.toISOString(), to: week.to.toISOString(), complete: week.complete, arm,
+        week: week.week, from: week.from.toISOString(), to: week.to.toISOString(), complete: week.complete, comparable: week.comparable, arm,
         servers: here.length, members: here.reduce((sum, server) => sum + (server.members ?? 0), 0),
         create_runs: armRuns.length, create_people: new Set(armRuns.flatMap(run => run.user_id ? [run.user_id] : [])).size,
         create_accounts: accounts.size, web_signups: webTracked ? signups.size : null,
         new_builders: builders.size, live_7d: live, waiting_7d: waiting,
-        live_per_100_servers: here.length ? Math.round(live / here.length * 100 * 100) / 100 : null,
+        live_per_100_servers: week.comparable && here.length ? Math.round(live / here.length * 100 * 100) / 100 : null,
       });
     }
   }
   return {
     summary: {
       ...base, state: test.stopped_at ? "off" : "on", started_at: start.toISOString(), stopped_at: test.stopped_at ? new Date(test.stopped_at).toISOString() : null,
-      servers: armServers, showing_test_line: showing, web_signups_tracked: webTracked,
+      ...known,
       dm_runs: runs.filter(run => !run.guild).length,
+      user_app_runs: runs.filter(run => run.guild && !run.app_installed).length,
     },
     rows,
   };

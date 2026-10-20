@@ -273,25 +273,38 @@ the server, answers privately, and opens camel-builder in their DMs. The servers
 server's id (salt `bio-camel-create-1`), the same on every node. Every other server keeps the usual line word for word.
 So do servers where no bot has a look (they show camelBot's own About me, one for all servers) and own apps.
 
-- **Rollout.** On unless `BIO_TEST=off`. The first node start with it on records the start (`bio_tests`) and queues the
-  test servers through the usual re-send (`ServerProfiles.backfill`): due 5 minutes after the start, a few servers a
-  tick per node, within Discord's rate limits, with a second look 10 minutes on. `server_profiles_backfill` in the logs
-  says how many. A restart queues nothing more: each server is compared with its own line.
+- **Rollout.** On unless `BIO_TEST` is `off` (or `false`, `0`; any case, spaces trimmed; `on`, `true`, `1`, empty or
+  unset is on, and anything else stops the node). The first node start with it on records the start (`bio_tests`) and
+  queues the test servers through the usual re-send (`ServerProfiles.backfill`): due 5 minutes after the start, a few
+  servers a tick per node, within Discord's rate limits, with a second look 10 minutes on. `server_profiles_backfill` in
+  the logs says how many. A restart queues nothing more: each server is compared with its own line.
 - **What's counted.** An account /camel create makes gets `signup_ref` `camel-create` ("/camel create" in the ops
-  dashboard's came-from; before, these showed as direct). Each run is kept in `camel_create_runs`, with its server and
-  what that server's About me showed then. Web sign-ups who share a server count once part 2's `signup_servers` table
-  exists (the readout checks for it).
+  dashboard's came-from; before, these showed as direct). Each run is kept in `camel_create_runs`, with its server
+  (cleared after 90 days), whether Camel's app was in it, and what that server's About me showed then. Web sign-ups who
+  share a server count once part 2's `signup_servers` table exists (PR #454; the readout checks for it).
 - **Reading it.** The ops `bio_test` tool ([observability.md](observability.md)): per week since the start and per arm,
   the servers and members, /camel create's runs and accounts, web sign-ups, how many new builders had a bot live in a
   server within 7 days, and that per 100 servers. `summary.showing_test_line` should reach the camel-create arm's
   servers within half an hour of the deploy. A scheduled check-in reads it a week after launch.
-- **The stop rule.** After 7 days, if camel-create's `live_per_100_servers` is behind control's, turn it off.
+  - A week is `comparable` only when web sign-ups' servers were kept from its start on. Before that, new builders are
+    /camel create's accounts alone, which the test's line drives, so the figure would favour the test:
+    `live_per_100_servers` is null then.
+  - A week's live count is final 14 days after the week starts, once its last sign-ups have had their 7 days
+    (`waiting_7d` is 0).
+  - Runs in DMs, and in servers Camel's app isn't in (from someone's own apps, where no About me of ours shows), are in
+    no arm: `summary.dm_runs` and `user_app_runs`.
+- **The stop rule.** After 7 days, if camel-create's `live_per_100_servers` is behind control's in a comparable week,
+  turn it off.
 - **Turning it off.** `BIO_TEST = "off"` in `var.app_env` (infra/terraform/variables.tf), then apply and roll as in
-  [Model settings](#model-settings) ("To change one", steps 2 to 4). Without an operator, a one-line PR that makes
-  src/app/main.ts read `bioTest: env.BIO_TEST === "on"` does the same when it merges. Each node's start then queues the
+  [Model settings](#model-settings) ("To change one", steps 2 to 4). Without an operator, a one-line PR that passes
+  `bioTest: false` to createNode in src/app/main.ts does the same when it merges. Each node's start then queues the
   test servers back to the usual line (the same re-send), and the first records the stop (`bio_test`'s `state` says
   `off`). Check that `showing_test_line` falls to 0. A revert of the test's PR also sends the usual line back (the code
   before it re-sends any server not ending with the usual line), but loses the `camel-create` ref and the runs.
+- **A stop is for good.** Once a node has started with it off, a node with it on goes by the stop (it logs
+  `bio_test_stopped`) and shows the usual line, so an old task restarting during the rollout can't bring the test back.
+  Testing again takes a new salt in `BIO_TEST.salt` (src/discord/bio-test.ts): a new split, a new row in `bio_tests`,
+  and weeks counted from its own start.
 
 ## Protecting servers and owners
 
