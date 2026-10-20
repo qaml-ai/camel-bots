@@ -139,6 +139,37 @@
         }
       }
     },
+    "/api/front-door": {
+      "post": {
+        "summary": "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",
+        "operationId": "postApiFrontdoor",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrontDoorEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/community-card": {
       "post": {
         "summary": "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
@@ -345,7 +376,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -363,7 +394,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "signups_daily and daily: 1 to 365 (90 by default); dms: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)"
+            "description": "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)"
           },
           {
             "name": "hours",
@@ -3363,6 +3394,33 @@
         "required": [
           "announcement",
           "action"
+        ]
+      },
+      "FrontDoorEvent": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "view",
+              "sign_in"
+            ],
+            "description": "view: bots.camelai.com/ showed signed out (the sign-in page); sign_in: its Sign in with Discord was pressed"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "ref",
+              "referrer",
+              "retry"
+            ],
+            "description": "How the visit came: ref (with a ?ref= the server keeps), referrer (from another site's page), direct (neither), retry (back from a sign-in that didn't finish)"
+          }
+        },
+        "required": [
+          "event",
+          "source"
         ]
       },
       "CreateFlowStep": {
