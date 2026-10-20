@@ -220,16 +220,22 @@ const formValues = (input: Pick<PreviewInput, "fields" | "selected" | "checked">
 
 /**
  * A preview as meant when its kind and its fields disagree (camel-builder's usual slips): an interaction named by
- * `command` alone is that command run (or its form, with values); a command named by `customId` alone, an interaction.
+ * `command` alone is that command run (or its form, with values); `customId` alone, an interaction; text alone, a message.
  * Empty strings are left out, as not given.
  */
 export function previewAsked(input: PreviewInput): PreviewInput {
   const asked = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== "")) as PreviewInput;
-  if (asked.kind === "interaction" && !asked.customId && asked.command) {
+  // Recover only when one field unambiguously names the event. Never invent text, a component or form values.
+  const chat = asked.kind === "message" || asked.kind === "command" || asked.kind === "interaction";
+  const message = !!asked.content?.trim() || !!asked.attachments?.length;
+  if (chat && !asked.customId && asked.command && (asked.kind !== "message" || !message)) {
     const { command, ...rest } = asked;
-    return formValues(asked) ? { ...rest, customId: command } : { ...rest, kind: "command", command };
+    return formValues(asked) ? { ...rest, kind: "interaction", customId: command } : { ...rest, kind: "command", command };
   }
-  if (asked.kind === "command" && !asked.command && asked.customId) return { ...asked, kind: "interaction" };
+  if (chat && asked.customId && !asked.command && !message) return { ...asked, kind: "interaction" };
+  if (chat && message && !asked.command && !asked.customId && !asked.fields && !asked.selected && !asked.checked && !asked.modal && !asked.options && !asked.values) {
+    return { ...asked, kind: "message" };
+  }
   return asked;
 }
 

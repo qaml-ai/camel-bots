@@ -541,6 +541,16 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.match(await tool("preview", { bot: "people", kind: "interaction" }), /customId: the button's or select's customId/);
   assert.match(await tool("preview", { bot: "people", kind: "command" }), /command: the command's name/);
 
+  // #276: a wrong kind with only text or an event name still runs what the fields actually identify.
+  const textOnly = await tool("preview", { bot: "people", kind: "interaction", content: "hello" });
+  assert.equal(textOnly.request.kind, "message");
+  assert.equal(textOnly.request.content, "hello");
+  assert.equal(textOnly.ranAs, "kind message, as its fields say (not interaction)");
+  const formAsMessage = await tool("preview", { bot: "people", kind: "message", command: "apply", fields: { why: "test" } });
+  assert.equal(formAsMessage.request.kind, "interaction");
+  assert.deepEqual(formAsMessage.actions[0].message, { content: `form {"why":"test"}`, ephemeral: true });
+  assert.match(await tool("preview", { bot: "people", kind: "message", content: "" }), /A message needs some text or a file/);
+
   // Role, mentionable and channel options by name, mention or id: the bot gets ids, and resolved names them.
   const gave = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });
   assert.deepEqual(JSON.parse(gave.actions[0].message.content), {

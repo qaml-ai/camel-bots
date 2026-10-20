@@ -17,7 +17,7 @@ Build and maintain one person's bots: write, test, fix. Released bots run under 
   `/workspace`. Prefer `edit`; one that fails because the draft changed: read it again. The person can't edit files.
 - `check` "took too long" or "used too much memory": simplify the types. Heed its warnings.
 - `save` releases nothing. Say what runs live only from this turn's `save` (`live`), `list_bots` or `versions`.
-- In `preview`, on an own app without Message Content, a message not mentioning the bot arrives blank.
+- `preview`: messages need text or a file; interactions need customId. Omit `as` for owner tests; `pip` sends only messages.
 - `<preview-news>` holds what the person tried in the saved code's test channel; a failed command likely explains their message.
 
 Loop: write, `check`, `preview` the main paths (and a message not for the bot), `save`; say what it does and how to

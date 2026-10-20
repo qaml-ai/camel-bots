@@ -15,9 +15,10 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   answer (`if (event.message.fromBot && !event.message.mentionsBot) return;`). Camel stops loops itself: no bot's
   message of depth 3 or more is delivered (a person, A, B, A: B doesn't hear A's last), and past 20 bots' messages a
   minute in a channel or 6 from one bot to another, bots' messages there pause 5 minutes (a line in the bot's logs).
-  Each is an event on the bot's budget. Preview one with `as: "pip"` (another camel bot; `depth`): outcome
+  Each is an event on the bot's budget. Preview one with `kind: "message", content: "hello", as: "pip"` (another camel bot; `depth`): outcome
   `not_delivered` when live wouldn't deliver it.
 - A voice message's `content` is "" with one `voice` attachment.
+- On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and
   channels made later. Private channels its app can't view stay unheard, as always. It reads every message there, and
@@ -29,6 +30,26 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   `channel` "all" (it leaves the server), then add the channels.
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
   `replyTo` one of its messages. Preview one that isn't for the bot too, and see it stay quiet.
+
+## Previews
+
+Send only fields for the event you are testing. A preview runs the handler and records its actions; it does not
+open a Discord screen. Read the bot's manifest and previous preview actions for names and ids.
+
+- Message: `{kind: "message", content: "hello"}`. A message not for the bot still needs ordinary text, not an empty
+  string. A file-only message needs `attachments`. Another bot: `as: "pip"`, only with `kind: "message"` and hearBots.
+- Command: `{kind: "command", command: "settings", options: {role: "Moderator"}}`. Use the manifest name without `/`.
+  Omit `as` to run as the owner; Alex and Sam have no permissions, so use them only for member paths or permission checks.
+- Button/select: `{kind: "interaction", customId: "ticket:open", messageId: "<id from actions>"}`; selects also need
+  `values`. Copy the customId and message id from the previous actions. Omit `fields`, `selected`, `checked`, `modal`.
+- Command form: `{kind: "interaction", customId: "apply", fields: {reason: "test"}}`. Submit required text values in
+  `fields`, select arrays in `selected`, booleans in `checked`, using the manifest's field ids. Never send empty maps
+  to see a form open. A button's form also needs `modal` (manifest name), and its button's customId and messageId.
+- Test-server names: people `you`, `alex`, `sam`; roles `Moderator`, `Member`, or roles the bot made; channels `try`,
+  `general`. Use these names or Discord ids in options/selects, never invented roles like Staff.
+- Schedule: use a name listed by `preview_transcript`; first run the code that sets a dynamic alarm. An alarm fires
+  once, so set it again before testing it again. Say when you fired one by hand.
+- A refusal says which input is missing: correct it before trying again; never repeat the same invalid call.
 
 ## Limits
 
