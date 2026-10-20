@@ -510,7 +510,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
-    const auth = new Auth({ db, journey, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    const auth = new Auth({ db, journey, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.

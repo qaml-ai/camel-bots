@@ -487,15 +487,19 @@ export async function dashboardUsers(db: Db, team: string[]) {
   }));
 }
 
-/** One row per bot: whose, whether and when it was published, where it runs, and its last 7 days (as dashboardUsers). */
+/**
+ * One row per bot: whose, whether and when it was published, where it runs, and its last 7 days (as dashboardUsers), with
+ * the people it reached other than its owner (people_reached_others_7d).
+ */
 export async function dashboardBots(db: Db, team: string[]) {
   const { rows } = await db.query(`
     with week as (
       select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
         count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard,
         count(*) filter (where u.usage = 'untracked')::int as untracked,
-        count(distinct e.user_id) filter (where u.usage = 'used')::int as people
-      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
+        count(distinct e.user_id) filter (where u.usage = 'used')::int as people,
+        count(distinct e.user_id) filter (where u.usage = 'used' and e.user_id <> o.owner)::int as others
+      from bot_events e left join app_bots o using (bot) cross join lateral (select ${USAGE_SQL("e")} as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     )
     select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused,
@@ -503,7 +507,7 @@ export async function dashboardBots(db: Db, team: string[]) {
       (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
       coalesce(w.n, 0) as events_7d, coalesce(w.quiet, 0) as quiet_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d,
       coalesce(w.untracked, 0) as untracked_7d,
-      coalesce(w.people, 0) as people_reached_7d,
+      coalesce(w.people, 0) as people_reached_7d, coalesce(w.others, 0) as people_reached_others_7d,
       (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event
     from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
       left join discord_apps a on a.application_id = d.app left join week w using (bot)
@@ -513,17 +517,29 @@ export async function dashboardBots(db: Db, team: string[]) {
     created: iso(row.created_at), live_version: row.live_version as number | null, published: iso(row.released_at),
     runs_on: row.app_name ? `own app: ${row.app_name as string}` : "shared camel app", servers: row.servers as number,
     events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number,
-    untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, last_event: iso(row.last_event), paused: Boolean(row.paused),
+    untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, people_reached_others_7d: row.people_reached_others_7d as number,
+    last_event: iso(row.last_event), paused: Boolean(row.paused),
   }));
 }
 
-/** Signups by UTC day and source (their ref, or direct), the last `days` days, outside the team only. */
+/**
+ * Signups by UTC day and source (their ref, or direct), the last `days` days, outside the team only, with what their
+ * servers said at sign-up (migrations/112_signup_context.sql): how many managed a server, how many were in a server with
+ * a camel bot of someone outside the team (signup_servers), and how many weren't read (unknown: Discord didn't answer,
+ * the account was made in camel-builder's Discord DMs, or before that was recorded).
+ */
 export async function signupsDaily(db: Db, team: string[], days: number) {
   const { rows } = await db.query(`
-    select to_char(date_trunc('day', created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, coalesce(nullif(signup_ref, ''), 'direct') as source, count(*)::int as count
+    select to_char(date_trunc('day', created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, coalesce(nullif(signup_ref, ''), 'direct') as source, count(*)::int as count,
+      count(*) filter (where u.manages_a_server)::int as manages_a_server,
+      count(*) filter (where exists (select 1 from signup_servers s where s.user_id = u.id))::int as shares_a_server,
+      count(*) filter (where u.manages_a_server is null)::int as unknown
     from users u where u.created_at > now() - make_interval(days => $2) and not ${TEAM_SQL("u.id")}
     group by 1, 2 order by 1, 2`, [team, days]);
-  return rows.map(row => ({ day: row.day as string, source: row.source as string, count: row.count as number }));
+  return rows.map(row => ({
+    day: row.day as string, source: row.source as string, count: row.count as number,
+    manages_a_server: row.manages_a_server as number, shares_a_server: row.shares_a_server as number, unknown: row.unknown as number,
+  }));
 }
 
 /**
@@ -665,9 +681,9 @@ export async function cohorts(db: Db, team: string[], weeks: number) {
  * `bot_days_now`, a CTE of bot, owner and day from `since` (a date, in SQL) on: bot_days, and today's and yesterday's
  * read from bot_events as the rollup reads them (BOT_DAYS_SQL, through bot_events_at), so a bot used since the last
  * rollup (a watcher round, 5 minutes) is in already. A day both have is in it twice: count distinct. A deleted bot's
- * days are bot_days' alone.
+ * days are bot_days' alone. `materialized`: read once, for a query that looks it up per row.
  */
-const botDaysNow = (since: string) => `bot_days_now as (
+const botDaysNow = (since: string, materialized = false) => `bot_days_now as ${materialized ? "materialized " : ""}(
     select bot, owner, day from bot_days where day >= ${since}
     union all select * from (${BOT_DAYS_SQL(`e.at >= ((${UTC_TODAY} - 1)::timestamp at time zone 'utc')`)}) live
   )`;
@@ -794,6 +810,58 @@ export async function botCohorts(db: Db, team: string[], weeks: number) {
   return rows.map(row => ({
     cohort: row.cohort as string, size: row.size as number, week: row.week as number, reached: row.reached as number, active: row.active as number,
     complete: row.complete as boolean, minimum: row.minimum as boolean,
+  }));
+}
+
+/**
+ * Are new bots used by anyone but their owner? Outside bots by the UTC day they first went live (bot_lifetimes, as
+ * botCohorts: deleted ones included), the last `days` days, oldest first, today the last, a day with none all zeros:
+ * bots_first_live; deleted (of them, deleted since); used_7d (in use in their first 7 UTC days, the go-live day
+ * included: a used or quiet event, whoever's, as bot_cohorts' week 0 counts it); used_by_others_7d (in the same days, a
+ * visible use, USAGE_SQL's 'used', by a Discord user other than the bot's owner: the rule of the bots tool's
+ * people_reached_others_7d). A deleted bot's events go with it, so it is never in used_by_others_7d. complete: every
+ * bot's 7 days are over. Events say who for MEMBER_RETENTION_DAYS (90), so `days` stops there.
+ *
+ * Reads bot_days_now once (materialized), and each bot's events through bot_events_bot (bot, id) over its first week's
+ * ids alone, stopping at the first one by someone else: `ids` finds each go-live day's week's first and last event id
+ * through bot_events_at, a minute wider each side (ids follow `at` closely, not exactly), and `at` still decides. Without
+ * the id range a bot with many events is read back to its first: 14 to 19 s on synthetic production-shaped data, 0.3 s
+ * with it.
+ */
+export async function usedByOthers(db: Db, team: string[], days: number) {
+  const first = `(${UTC_TODAY} - ($2::int - 1))`;
+  const { rows } = await db.query(`
+    with span as (select d::date as day from generate_series(${first}, ${UTC_TODAY}, interval '1 day') d),
+    members as (
+      select l.bot, l.owner, (l.first_live_at at time zone 'utc')::date as live, l.deleted_at is not null as deleted
+      from bot_lifetimes l
+      where l.first_live_at >= ${first}::timestamp at time zone 'utc' and ${OUTSIDE_KEPT_SQL("l.owner")}
+    ),
+    ${botDaysNow(first, true)},
+    used as (select distinct m.bot from members m join bot_days_now n on n.bot = m.bot and n.day >= m.live and n.day < m.live + 7),
+    ids as (
+      select s.day,
+        (select id from bot_events where at >= s.day::timestamp at time zone 'utc' - interval '1 minute' order by at limit 1) as lo,
+        (select id from bot_events where at < (s.day + 7)::timestamp at time zone 'utc' + interval '1 minute' order by at desc limit 1) as hi
+      from span s
+    ),
+    counted as (
+      select m.live as day, count(*)::int as bots, count(*) filter (where m.deleted)::int as deleted,
+        count(*) filter (where m.bot in (select bot from used))::int as used,
+        count(*) filter (where not m.deleted and exists (
+          select 1 from bot_events e
+          where e.bot = m.bot and e.id between (select lo from ids where day = m.live) and (select hi from ids where day = m.live)
+            and e.at >= m.live::timestamp at time zone 'utc' and e.at < (m.live + 7)::timestamp at time zone 'utc'
+            and e.user_id <> m.owner and ${USAGE_SQL("e")} = 'used'))::int as others
+      from members m group by m.live
+    )
+    select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(c.bots, 0) as bots_first_live, coalesce(c.deleted, 0) as deleted,
+      coalesce(c.used, 0) as used_7d, coalesce(c.others, 0) as used_by_others_7d, s.day + 7 <= ${UTC_TODAY} as complete
+    from span s left join counted c using (day)
+    order by s.day`, [team, days]);
+  return rows.map(row => ({
+    day: row.day as string, bots_first_live: row.bots_first_live as number, deleted: row.deleted as number, used_7d: row.used_7d as number,
+    used_by_others_7d: row.used_by_others_7d as number, complete: row.complete as boolean,
   }));
 }
 

@@ -372,6 +372,17 @@ export const mockApi: Api = {
   },
   async guilds() {
     await latency();
+    countCall("guilds");
+    // None they manage (`?mockServers`): for good, or this once; or Discord's long rate limit, this once.
+    if (state.servers) {
+      const servers = state.servers;
+      if (servers !== "none") {
+        state.servers = undefined;
+        save(state);
+      }
+      if (servers === "fail") throw new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 30 s", 30);
+      return [];
+    }
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
   },
   // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.

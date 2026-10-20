@@ -215,7 +215,9 @@ function build(now: number): OpsData {
   users.sort((a, b) => (b.joined ?? "").localeCompare(a.joined ?? ""));
   bots.sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
 
-  // Sign-ups over 90 days, by source: a slow start, then the Discord page.
+  // Sign-ups over 90 days, by source: a slow start, then the Discord page. Their servers are known for the last 7 days
+  // (from the website: most of them): direct ones mostly manage no server and were in one with a camel bot; the Discord
+  // page's mostly run one.
   const signups: OpsSignup[] = [];
   const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
   for (let back = 89; back >= 0; back--) {
@@ -223,7 +225,10 @@ function build(now: number): OpsData {
     const lift = back < 30 ? 1 : 0.3;
     for (const [source, rate] of [["discord-page", 2.2], ["direct", 1.1], ["reddit", 0.6], ["x", 0.3]] as const) {
       const count = Math.floor(random() * rate * lift * 1.6);
-      if (count) signups.push({ day, source, count });
+      if (!count) continue;
+      const known = back < 7 ? count - Math.floor(count / 4) : 0;
+      const [manages, shares] = source === "direct" ? [0.3, 0.6] : [0.7, 0.1];
+      signups.push({ day, source, count, manages_a_server: Math.round(known * manages), shares_a_server: Math.round(known * shares), unknown: count - known });
     }
   }
 

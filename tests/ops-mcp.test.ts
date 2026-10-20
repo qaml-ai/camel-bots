@@ -58,6 +58,8 @@ discord.handler = async req => {
   }
   const who = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
   if (req.path === "/users/@me" && who && PEOPLE[who]) return { body: PEOPLE[who] };
+  // Read once, as each account is made (Auth.signupContext): each owns a server of their own.
+  if (req.path === "/users/@me/guilds" && who && PEOPLE[who]) return { body: [{ id: "100000000000000009", name: "Their first", icon: null, owner: true, permissions: "0" }] };
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
@@ -85,6 +87,11 @@ const signIn = async (who: string) => {
 };
 const miguel = await signIn("miguel");
 const eve = await signIn("eve");
+// What her servers said, read after the sign-in's redirect.
+for (let tries = 0; (await db.query("select manages_a_server from users where id = $1", [EVE.id])).rows[0].manages_a_server === null; tries++) {
+  if (tries > 250) throw new Error("Eve's sign-up context wasn't recorded");
+  await new Promise(resolve => setTimeout(resolve, 20));
+}
 
 // Eve came from a link; her bot runs under her own app. This week it answered a command and a message, ran an agent's
 // turn and failed once (a token in its error); it only heard a message and a schedule (acted false), and a message from
@@ -300,6 +307,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual(schema("daily").properties.days, { type: "integer", minimum: 1, maximum: 365, default: 90, description: schema("daily").properties.days.description });
   assert.deepEqual(schema("actives").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("actives").properties.days.description });
   assert.deepEqual(schema("bot_cohorts").properties.weeks, { type: "integer", minimum: 1, maximum: 12, default: 12, description: schema("bot_cohorts").properties.weeks.description });
+  assert.deepEqual(schema("used_by_others").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("used_by_others").properties.days.description });
   assert.deepEqual(schema("users").properties, {});
   assert.equal(schema("users").required, undefined);
 
@@ -329,13 +337,14 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const mochi = row(bots, "name", "mochi");
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
-    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, last_event: true, paused: false,
+    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, people_reached_others_7d: 2,
+    last_event: true, paused: false,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
 
   const today = new Date().toISOString().slice(0, 10);
-  // Outside the team only: Eve (from reddit), not Miguel nor the reviewer.
-  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1 }]);
+  // Outside the team only: Eve (from reddit), not Miguel nor the reviewer. She managed a server when she signed up.
+  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1, manages_a_server: 1, shares_a_server: 0, unknown: 0 }]);
 
   const hourly = (await call(access_token, "events_hourly", { hours: 24 })).structuredContent.rows;
   assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 14);
@@ -491,6 +500,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
+    ["used_by_others", {}], ["used_by_others", { days: 90 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
     ["dms", {}], ["dms", { days: 365 }],
@@ -507,7 +517,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
-    "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
+    "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/used_by_others?days=91", "/api/ops/used_by_others?days=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
     "/api/ops/dms?days=366", "/api/ops/dms?days=0",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);

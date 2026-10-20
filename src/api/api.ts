@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
@@ -18,6 +18,7 @@ import type { OAuth } from "./oauth.ts";
 import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
+import { managesGuild } from "./signup-context.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 
@@ -50,12 +51,6 @@ export interface ApiConfig {
   emails?: ContactEmails;
 }
 
-/**
- * Say over a whole server, which the web asks for since it adds bots to any of its channels: Manage Server, or
- * Administrator, which /users/@me/guilds doesn't expand into the other bits (its `permissions` are the user's roles',
- * "excludes overwrites and implicit permissions"). `/camel add` takes Manage Channels too, for the channel it's run in.
- */
-const MANAGES_SERVER = Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD;
 /** A version number in a path. */
 const versionOf = (params: Params) => {
   if (!/^[1-9]\d{0,8}$/.test(params.version)) throw notFound(`No version ${params.version}`);
@@ -95,10 +90,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return config.builder;
   };
 
-  /** The guilds the user manages (owner, Administrator or Manage Server), as Discord says now. */
+  /** The guilds the user manages (owner, Administrator or Manage Server: `managesGuild`), as Discord says now. */
   const managed = async (session: Session) => {
     const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds");
-    return guilds.filter(guild => guild.owner || (BigInt(guild.permissions ?? "0") & MANAGES_SERVER) !== 0n);
+    return guilds.filter(managesGuild);
   };
   const managedGuild = async (session: Session, guild: string) => {
     if (!(await managed(session)).some(entry => entry.id === guild)) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");

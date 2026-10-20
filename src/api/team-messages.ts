@@ -105,9 +105,9 @@ export function teamMessageBlock(message: TeamMessage): string {
   ].join("\n");
 }
 
-/** The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<app-news>` or `<unpublished>` they typed). */
+/** The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<app-news>`, `<unpublished>` or `<no-server>` they typed). */
 export function ownWords(text: string): string {
-  return text.replace(/<(\/?)(team-message|preview-news|app-news|unpublished)/gi, "‹$1$2");
+  return text.replace(/<(\/?)(team-message|preview-news|app-news|unpublished|no-server)/gi, "‹$1$2");
 }
 
 /** A DM from camel with a message from the team: plain, quoted, and said to be the team's. */

@@ -50,7 +50,8 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
-    if (req.path === "/users/@me/guilds" && user) return { body: [] };
+    // A server of their own (read as the account is made): no word about having none leads their first message.
+    if (req.path === "/users/@me/guilds" && user) return { body: [{ id: "100000000000000009", name: "Theirs", icon: null, owner: true }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
