@@ -160,12 +160,18 @@ const carded = (requestId: string, input: string) => eventually(async () => !!(a
 const postedIds = new Map<object, string>();
 /** DM channels whose next Terms card Discord fails (a 500), once each. */
 const failCard = new Set<string>();
+/** DM channels whose next Try it here card Discord refuses (a 400), once each. */
+const failTry = new Set<string>();
 const prior = rest.handler;
 rest.handler = async req => {
   const card = /^\/channels\/(\d+)\/messages$/.exec(req.path)?.[1];
   if (req.method === "POST" && card && failCard.has(card) && req.body?.components?.[0]?.components?.[0]?.custom_id?.startsWith("cb:t:")) {
     failCard.delete(card);
     return { status: 500, body: { message: "Internal Server Error", code: 0 } };
+  }
+  if (req.method === "POST" && card && failTry.has(card) && req.body?.components?.[0]?.components?.[0]?.custom_id?.startsWith("cb:try:")) {
+    failTry.delete(card);
+    return { status: 400, body: { message: "Invalid Form Body", code: 50035 } };
   }
   const answer = await prior(req);
   if (answer || req.method !== "POST" || !/^\/channels\/\d+\/messages$/.test(req.path)) return answer;
@@ -694,6 +700,46 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   await node.dms.settled();
   assert.equal((await db.query("select coalesce(sum(count), 0)::int as n from dm_counts where kind = 'try_here'")).rows[0].n, 1);
   await call(xy, "DELETE", `/api/bots/${bot.id}`);
+});
+
+test("Try it here after the Publish card's click too; a card Discord refuses there is logged, never said as the publish failing", async () => {
+  const xy = await signIn("xy");
+  /** A bot of xy's that chats in DMs (carried over, as migrations/111 did), saved ahead of what's live: its Publish card. */
+  const saved = async (name: string) => {
+    const made = await call(xy, "POST", "/api/bots", { name, description: "Echoes" });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const bot = made.body as { id: string };
+    await db.query("update discord_bots set dm_chat_carried = true where bot = $1", [bot.id]);
+    dm("xy", `save ${name}`);
+    const prompt = await prompted("xy", `save ${name}`);
+    await db.query("update app_bots set saved_at = now() where bot = $1", [bot.id]);
+    camelRun.tool(agentOf("xy")!.id, prompt.requestId, "save", {});
+    camelRun.end(agentOf("xy")!.id, prompt.requestId, { reply: `Saved ${name}.` });
+    const isCard = (request: { body: any }) => !!request.body.content?.startsWith(`**Publish @${name} as version 1?**`);
+    await until(() => posts("xy").some(isCard), 8000);
+    return { bot, card: posts("xy").find(isCard)! };
+  };
+  const isTry = (bot: { id: string }) => (request: { body: any }) => request.body.components?.[0]?.components?.[0]?.custom_id === `cb:try:${bot.id}`;
+  const published = (token: string) => rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`).map(request => request.body.content as string);
+
+  // The owner's click publishes it; then the card to add it, and Try it here.
+  const echo = await saved("echo");
+  const click = await interact("xy", `cb:p:${echo.bot.id}`, {}, { content: echo.card.body.content });
+  await until(() => posts("xy").some(isTry(echo.bot)), 20_000);
+  assert.match(published(click.token)[0]!, /✅ Published version 1 by Xy$/);
+  assert.equal(posts("xy").find(isTry(echo.bot))!.body.content, "**@echo** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.");
+
+  // Discord refusing the Try it here card: published all the same, and nothing says it failed.
+  const echo2 = await saved("echoes");
+  failTry.add(DMS.xy);
+  const refused = await interact("xy", `cb:p:${echo2.bot.id}`, {}, { content: echo2.card.body.content });
+  await until(() => !failTry.has(DMS.xy), 20_000);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.match(published(refused.token)[0]!, /✅ Published version 1 by Xy$/);
+  assert.deepEqual([followUps(refused.token), posts("xy").filter(isTry(echo2.bot)).length], [[], 1], "no follow-up; the card's one try, refused");
+  assert.equal((await call(xy, "GET", `/api/bots/${echo2.bot.id}`)).body.releasedVersion, 1);
+  await call(xy, "DELETE", `/api/bots/${echo.bot.id}`);
+  await call(xy, "DELETE", `/api/bots/${echo2.bot.id}`);
 });
 
 test("a page to open (a token's, an install's, a client secret's) is a link button, named for what it does; uninstall, publishing an earlier version and any other tool ask first", async () => {

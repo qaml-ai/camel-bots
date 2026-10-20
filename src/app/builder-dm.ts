@@ -1543,8 +1543,11 @@ export class BuilderDm {
     await edit(`${card}\n✅ Published version ${version} by ${user.global_name || user.username}`);
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (channel) {
-      await this.addCard(channel, { id, name: bot.name });
-      await this.tryCard(channel, { id, name: bot.name });
+      // Published either way: a card that fails is logged, never said as the publish failing.
+      await this.addCard(channel, { id, name: bot.name })
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", bot: id, error: (error as Error).message })));
+      await this.tryCard(channel, { id, name: bot.name })
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_try_offer_failed", bot: id, error: (error as Error).message })));
     }
   }
 

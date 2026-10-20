@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { DM_PREFIX, DmChat, dmsClosed, withoutButton } from "../src/discord/dm-chat.ts";
+import { DM_PREFIX, DmChat, dmButtonRow, dmsClosed, withoutButton } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
@@ -638,7 +638,12 @@ const GUILD2 = "100000000000000009";
 const SCENE = "200000000000000009";
 const DM = "700000000000000009";
 let dmCounted: DmKind[] = [];
-const chat = new DmChat({ rest, directory, publicUrl: "https://bots.example", dispatch: (e) => dispatchImpl(e), dms: { add: (kind) => { dmCounted.push(kind); } } });
+/** A second click within this long is a double click (10 s live). */
+const DOUBLE_CLICK = 300;
+const waitOut = () => new Promise((resolve) => setTimeout(resolve, DOUBLE_CLICK + 20));
+const chat = new DmChat({
+  rest, directory, publicUrl: "https://bots.example", dispatch: (e) => dispatchImpl(e), dms: { add: (kind) => { dmCounted.push(kind); } }, doubleClickMs: DOUBLE_CLICK, onError: () => {},
+});
 const nodeHandler = createInteractionHandler({
   publicKey: keys.publicKeyHex, applicationId: APP, directory, rest, dispatch: (e) => dispatchImpl(e), routeBudgetMs: 300, onError: () => {},
   camel: async (interaction) => interaction.type === 3 && interaction.data?.custom_id?.startsWith(DM_PREFIX) ? chat.component(interaction) : null,
@@ -656,10 +661,10 @@ test("Chat in DMs: a click in a server opens the person's DM talking to the bot,
   await directory.upsertBot({ id: "aria1", name: "aria" });
   await directory.bind("aria1", GUILD2, [SCENE]);
   await directory.setManifest("aria1", { dmChat: true });
-  let closed = false;
+  let refusing: { status: number; body: { code: number; message: string } } | null = null;
   fake.handler = (req) => {
     if (req.method === "POST" && req.path === "/users/@me/channels") return { body: { id: DM, type: 1 } };
-    if (req.method === "POST" && req.path === `/channels/${DM}/messages` && closed) return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
+    if (req.method === "POST" && req.path === `/channels/${DM}/messages` && refusing) return refusing;
     return undefined;
   };
   const said = snowflake();
@@ -667,6 +672,7 @@ test("Chat in DMs: a click in a server opens the person's DM talking to the bot,
   const click = (message = said) => component("dm:c:aria1:dm", { guild_id: GUILD2, channel_id: SCENE, message: { id: message } });
   const followUps = (token: string) => fake.find("POST", `/webhooks/${APP}/${token}`).map((r) => r.body);
   const boxes = () => fake.find("POST", `/channels/${DM}/messages`).map((r) => r.body.embeds?.[0]?.description);
+  const check = { content: `Check your DMs: https://discord.com/channels/@me/${DM}`, flags: 64, allowed_mentions: { parse: [] } };
 
   // Acknowledged at once, its message left as it is (the bot's own edits of it work as for any button); then the DM is
   // opened with the switch box, they talk to aria, and "Check your DMs" says where, privately.
@@ -676,7 +682,7 @@ test("Chat in DMs: a click in a server opens the person's DM talking to the bot,
   await chat.settled();
   assert.deepEqual(fake.find("POST", "/users/@me/channels").map((r) => r.body), [{ recipient_id: USER.id }]);
   assert.deepEqual(boxes(), ["You're talking to aria now."]);
-  assert.deepEqual(followUps(first.token), [{ content: `Check your DMs: https://discord.com/channels/@me/${DM}`, flags: 64, allowed_mentions: { parse: [] } }]);
+  assert.deepEqual(followUps(first.token), [check]);
   assert.equal((await directory.dmTalk(USER.id))?.to, "aria1");
   // The bot's event: its own id, where they clicked, and dmOpened, so it can greet them in the DM.
   const event = dispatched[0] as InteractionEvent;
@@ -684,43 +690,85 @@ test("Chat in DMs: a click in a server opens the person's DM talking to the bot,
     [event.kind, event.bot, event.customId, event.guild, event.channel, event.message, event.user.id, event.dmOpened, event.interaction.token],
     ["interaction", "aria1", "dm", GUILD2, SCENE, { id: said }, USER.id, true, first.token],
   );
-  // Already talking to aria: the box again, where the link lands, and the event again.
-  await post(click(), { to: nodeEndpoint });
-  await until(() => dispatched.length === 2);
+  assert.deepEqual(dmCounted, ["chat_button"]);
+  // A double click: "Check your DMs" again, and nothing more (no second box, no second event, not counted).
+  const twice = click();
+  assert.deepEqual((await post(twice, { to: nodeEndpoint })).body, { type: 6 });
+  await until(() => followUps(twice.token).length === 1);
   await chat.settled();
-  assert.deepEqual(boxes(), ["You're talking to aria now.", "You're talking to aria now."]);
-  assert.deepEqual(dmCounted, ["chat_button", "chat_button"]);
+  assert.deepEqual([followUps(twice.token), boxes().length, dispatched.length, dmCounted.length], [[check], 1, 1, 1]);
+  // Two clicks at once, past the double click's time: one opens, the other waits for it and says the same.
+  await waitOut();
+  const [a, b] = [click(), click()];
+  await Promise.all([post(a, { to: nodeEndpoint }), post(b, { to: nodeEndpoint })]);
+  await until(() => followUps(a.token).length === 1 && followUps(b.token).length === 1);
+  await chat.settled();
+  assert.deepEqual([followUps(a.token), followUps(b.token), boxes().length, dispatched.length], [[check], [check], 2, 2]);
+  // Already talking to aria, later: the box again (where the link lands) and the event again.
+  await waitOut();
+  await post(click(), { to: nodeEndpoint });
+  await until(() => dispatched.length === 3);
+  await chat.settled();
+  assert.deepEqual(boxes(), ["You're talking to aria now.", "You're talking to aria now.", "You're talking to aria now."]);
+  assert.deepEqual(dmCounted, ["chat_button", "chat_button", "chat_button"]);
 
-  // Their DMs closed: Discord refuses the box, so they're told how to open them as /camel create tells them; not
-  // switched, and the bot gets nothing.
+  // Their DMs closed (Discord's 50007 for the box): told how to open them as /camel create tells them; not switched,
+  // and the bot gets nothing.
+  await waitOut();
   await directory.switchDm(USER.id, "@builder");
-  closed = true;
+  refusing = { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
   const shut = click();
   assert.deepEqual((await post(shut, { to: nodeEndpoint })).body, { type: 6 });
   await until(() => followUps(shut.token).length === 1);
   await chat.settled();
   assert.equal(followUps(shut.token)[0].content, dmsClosed(APP));
   assert.equal(dmsClosed(APP), "I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (https://discord.com/oauth2/authorize?client_id=500000000000000001&integration_type=1&scope=applications.commands), then try again.");
-  assert.deepEqual([dispatched.length, (await directory.dmTalk(USER.id))?.to, dmCounted.at(-1)], [2, "@builder", "dms_closed"]);
-  closed = false;
+  assert.deepEqual([dispatched.length, (await directory.dmTalk(USER.id))?.to, dmCounted.at(-1)], [3, "@builder", "dms_closed"]);
+  // Any other refusal: "Something went wrong", not the DM help, and not counted as closed DMs.
+  refusing = { status: 403, body: { code: 50001, message: "Missing Access" } };
+  const failed = click();
+  await post(failed, { to: nodeEndpoint });
+  await until(() => followUps(failed.token).length === 1);
+  await chat.settled();
+  assert.equal(followUps(failed.token)[0].content, "Something went wrong. Try again in a moment.");
+  assert.deepEqual([dispatched.length, (await directory.dmTalk(USER.id))?.to, dmCounted.filter((kind) => kind === "dms_closed").length], [3, "@builder", 1]);
+  // Neither opened the DM, so the next click, at once, is no double click: DMs open again, it goes through.
+  refusing = null;
+  const again = click();
+  await post(again, { to: nodeEndpoint });
+  await until(() => dispatched.length === 4);
+  await chat.settled();
+  assert.deepEqual([followUps(again.token), (await directory.dmTalk(USER.id))?.to], [[check], "aria1"]);
+
+  // A message the ledger no longer names (it keeps 30 days: a panel pinned long ago): the id is proof enough.
+  await waitOut();
+  await directory.switchDm(USER.id, "@builder");
+  const old = click(snowflake());
+  await post(old, { to: nodeEndpoint });
+  await until(() => dispatched.length === 5);
+  await chat.settled();
+  assert.deepEqual([followUps(old.token), (await directory.dmTalk(USER.id))?.to], [[check], "aria1"]);
 
   // On aria's own DM message: switched there (the box, as it's a change), the bot's event too, nothing more to say.
+  await waitOut();
+  await directory.switchDm(USER.id, "@builder");
   const inDm = snowflake();
   await directory.recordSent("aria1", DM, inDm);
   const opened = fake.find("POST", "/users/@me/channels").length;
   const there = component("dm:c:aria1:dm", { guild_id: undefined, member: undefined, user: USER, channel_id: DM, message: { id: inDm } });
   assert.deepEqual((await post(there, { to: nodeEndpoint })).body, { type: 6 });
-  await until(() => dispatched.length === 3);
+  await until(() => dispatched.length === 6);
   await chat.settled();
   assert.deepEqual(
     [(await directory.dmTalk(USER.id))?.to, boxes().at(-1), followUps(there.token), fake.find("POST", "/users/@me/channels").length],
     ["aria1", "You're talking to aria now.", [], opened],
   );
-  assert.deepEqual([(dispatched[2] as InteractionEvent).guild, (dispatched[2] as InteractionEvent).dmOpened], [null, true]);
+  assert.deepEqual([(dispatched[5] as InteractionEvent).guild, (dispatched[5] as InteractionEvent).dmOpened], [null, true]);
   await directory.switchDm(USER.id, "@builder");
+  await waitOut();
 });
 
-test("Chat in DMs is refused privately for a bot that doesn't chat in DMs, a server it isn't in, and faked or stale ids; no bot gets one raw", async () => {
+test("Chat in DMs is refused privately for a bot that doesn't chat in DMs, a server it isn't in, and another bot's message; no bot gets one raw", async () => {
   const said = snowflake(), rexSaid = snowflake(), mochiSaid = snowflake();
   await directory.recordSent("aria1", SCENE, said);
   await directory.recordSent("rex1", SCENE, rexSaid);
@@ -731,9 +779,8 @@ test("Chat in DMs is refused privately for a bot that doesn't chat in DMs, a ser
     // aria's button in a server aria isn't in, and a bot that isn't.
     [component("dm:c:aria1:dm", { message: { id: mochiSaid } }), "This button isn't available here any more."],
     [component("dm:c:nobody1:dm", { guild_id: GUILD2, channel_id: SCENE, message: { id: said } }), "This button isn't available here any more."],
-    // aria's id on rex's message (faked), or on a message the ledger doesn't know.
+    // aria's id on a message the ledger says is rex's: faked, or out of date.
     [component("dm:c:aria1:dm", { guild_id: GUILD2, channel_id: SCENE, message: { id: rexSaid } }), "This button is out of date."],
-    [component("dm:c:aria1:dm", { guild_id: GUILD2, channel_id: SCENE, message: { id: snowflake() } }), "This button is out of date."],
   ];
   for (const [interaction, content] of refused) {
     assert.deepEqual((await post(interaction, { to: nodeEndpoint })).body, { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } }, content);
@@ -749,4 +796,22 @@ test("Chat in DMs is refused privately for a bot that doesn't chat in DMs, a ser
   const event = { kind: "interaction", bot: "mochi1", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now(), customId: "x", interaction: { id: "1", token: "tok" } } as InteractionEvent;
   await host(event).send(CHANNEL, { components: [{ type: "row", components: [{ type: "button", dm: true, customId: "dm:c:aria1:x" }] }] });
   assert.equal(fake.requests.at(-1)!.body.components[0].components[0].custom_id, "dm:c:mochi1:dm:c:aria1:x");
+});
+
+test("Talk to and Back work on a bot's DM message the ledger no longer names (over 30 days old); never on one it says is another's", async () => {
+  const old = snowflake(), rexSaid = snowflake();
+  await directory.recordSent("rex1", DM, rexSaid);
+  const dmClick = (customId: string, message: string, components: unknown[]) => chat.component({
+    id: snowflake(), application_id: APP, type: 3, token: `token-${snowflake()}`, channel_id: DM, user: USER,
+    message: { id: message, components }, data: { custom_id: customId, component_type: 2 },
+  }).then((response) => response.json());
+  const aria = { id: "aria1", name: "aria" };
+  assert.deepEqual(await dmClick("dm:t:aria1", old, [dmButtonRow(aria, false)]), { type: 7, data: { components: [dmButtonRow(aria, true)] } });
+  assert.equal((await directory.dmTalk(USER.id))?.to, "aria1");
+  assert.deepEqual(await dmClick("dm:b:aria1", old, [dmButtonRow(aria, true)]), { type: 7, data: { components: [dmButtonRow(aria, false)] } });
+  assert.equal((await directory.dmTalk(USER.id))?.to, "@builder");
+  const stale = await dmClick("dm:t:aria1", rexSaid, [dmButtonRow(aria, false)]);
+  assert.deepEqual([stale.type, stale.data.content], [4, "This button is out of date."]);
+  await chat.settled();
+  assert.equal((await directory.dmTalk(USER.id))?.to, "@builder");
 });

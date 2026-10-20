@@ -23,8 +23,9 @@
  * - **Chat in DMs**, a bot's own button (`dm: true`, custom id `dm:c:<bot>:<its id>`, made only by validate.ts for the
  *   bot sending it) on its server message: the click opens the person's DM talking to the bot, with the switch box,
  *   says "Check your DMs" privately, and then is the bot's event with `dmOpened`, so it can greet them there. Their
- *   DMs closed: how to open them, as `/camel create` says, and no event. On the bot's DM message, it switches them
- *   there. **Try it here**, camel-builder's card after it publishes a bot that chats in DMs, is builder-dm.ts's.
+ *   DMs closed: how to open them, as `/camel create` says, and no event. A double click says "Check your DMs" again,
+ *   nothing more. On the bot's DM message, it switches them there. **Try it here**, camel-builder's card after it
+ *   publishes a bot that chats in DMs, is builder-dm.ts's.
  *
  * Own apps' bots have none of it: their DMs are their own app's.
  */
@@ -67,6 +68,9 @@ export function dmsClosed(applicationId: Snowflake): string {
   const install = `https://discord.com/oauth2/authorize?client_id=${applicationId}&integration_type=1&scope=applications.commands`;
   return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again.`;
 }
+
+/** How soon a second Chat in DMs click by the same person on the same bot is a double click (on this node). */
+export const DOUBLE_CLICK_MS = 10_000;
 
 /** Whether Discord refused a DM because the person can't be messaged (50007). */
 export const isDmsClosed = (error: unknown) => error instanceof DiscordApiError && error.code === 50007;
@@ -170,6 +174,8 @@ export interface DmChatOptions {
   applicationId?: Snowflake;
   /** Where a Chat in DMs click goes on to its bot, as its event (the node's interactions inbox); without it, nowhere. */
   dispatch?: (event: InteractionEvent) => void | Promise<void>;
+  /** How soon a second Chat in DMs click is a double click (DOUBLE_CLICK_MS; tests shorten it). */
+  doubleClickMs?: number;
   onError?: (error: unknown) => void;
 }
 
@@ -179,9 +185,15 @@ export class DmChat {
   readonly #queues = new Map<Snowflake, Promise<void>>();
   /** What clicks set off after their answer (the switch box, a relabel), until done. */
   readonly #after = new Set<Promise<void>>();
+  /** Each person's last Chat in DMs click on each bot (`<user>:<bot>`) that opened, or is opening, their DM. */
+  readonly #clicked = new Map<string, { at: number; done: Promise<{ ok: boolean; said: string | null }> }>();
 
   constructor(options: DmChatOptions) {
     this.#o = options;
+  }
+
+  get #doubleClickMs(): number {
+    return this.#o.doubleClickMs ?? DOUBLE_CLICK_MS;
   }
 
   #error(type: string, error: unknown) {
@@ -380,11 +392,12 @@ export class DmChat {
   }
 
   /**
-   * A click on our button (`dm:…`), answered at once (Discord gives 3 s), only in the person's own DM with the app and
-   * on a message the ledger says is that bot's (else it is out of date). They're switched before the answer, so their
-   * next DM goes there. The answer edits the clicked message, its button flipped: after Talk to aria it says Back to
-   * camel-builder, after Back, Talk to aria, so a mistaken click is one click to undo. When that was a change, the switch
-   * box follows, and the bot they talked to before gets its button's new label. Talk to on a bot that has stopped
+   * A click on our button (`dm:…`), answered at once (Discord gives 3 s), only in the person's own DM with the app, and
+   * never on a message the ledger says is another's (out of date). One the ledger no longer names (it keeps 30 days) is
+   * taken as the bot's: only camelBot makes `dm:` ids, on that bot's messages. They're switched before the answer, so
+   * their next DM goes there. The answer edits the clicked message, its button flipped: after Talk to aria it says Back
+   * to camel-builder, after Back, Talk to aria, so a mistaken click is one click to undo. When that was a change, the
+   * switch box follows, and the bot they talked to before gets its button's new label. Talk to on a bot that has stopped
    * chatting in DMs takes the button off and says so instead.
    */
   async component(interaction: RawInteraction): Promise<Response> {
@@ -396,7 +409,7 @@ export class DmChat {
     const message = interaction.message;
     if (!user || !channel || interaction.guild_id || !kind || !bot || !message) return privately("This button isn't available here.");
     const { directory } = this.#o;
-    if ((await directory.sentBy(channel, message.id)) !== bot) return privately("This button is out of date.");
+    if (await this.#othersMessage(channel, message.id, bot)) return privately("This button is out of date.");
     const profile = await directory.bot(bot);
     const talk = await directory.dmTalk(user.id);
     let then: () => Promise<unknown> = async () => {};
@@ -436,11 +449,21 @@ export class DmChat {
     return json({ type: ResponseType.UPDATE_MESSAGE, data: componentsEdit(next?.components ?? components, shown.flags) });
   }
 
+  /** Whether the ledger names a sender of `message` other than `bot`. One it no longer names (past 30 days) is no one's. */
+  async #othersMessage(channel: Snowflake, message: Snowflake, bot: string): Promise<boolean> {
+    const sender = await this.#o.directory.sentBy(channel, message);
+    return sender !== null && sender !== bot;
+  }
+
   /**
-   * A click on a bot's Chat in DMs button (`dm:c:<bot>:<id>`): only on that bot's own message (the ledger says so, as
-   * for its other buttons), in a server it is in, or in the person's DM with the app. A bot that doesn't chat in DMs now
-   * is said privately, and nothing else happens. Else the click is acknowledged at once (Discord gives 3 s; its message
-   * is left as it is, so the bot's own edits of it work as for any button), and `#opened` follows.
+   * A click on a bot's Chat in DMs button (`dm:c:<bot>:<id>`), in a server the bot is in or in the person's DM with the
+   * app; never on a message the ledger says is another's (out of date). The id is proof enough that the message is the
+   * bot's (validate.ts makes it only for the bot sending it), so a message the ledger no longer names (it keeps 30 days)
+   * works: a pinned panel's button too. A bot that doesn't chat in DMs now is said privately, and nothing else happens.
+   * Else the click is acknowledged at once (Discord gives 3 s; its message is left as it is, so the bot's own edits of
+   * it work as for any button), and `#opened` follows. The same person's second click on the same bot's button within
+   * DOUBLE_CLICK_MS (`doubleClickMs`) of one that opened (or is opening) the DM is a double click: only what the first
+   * said privately is said again ("Check your DMs"), with no second switch box and no second event for the bot.
    */
   async #chatButton(interaction: RawInteraction, bot: string, id: string): Promise<Response> {
     const user = interaction.user ?? interaction.member?.user;
@@ -451,43 +474,58 @@ export class DmChat {
     const guild = interaction.guild_id ?? null;
     const profile = await directory.bot(bot);
     if (!profile || (guild && !(await directory.guildBots(guild)).some((entry) => entry.bot.id === bot))) return privately("This button isn't available here any more.");
-    if ((await directory.sentBy(channel, message.id)) !== bot) return privately("This button is out of date.");
+    if (await this.#othersMessage(channel, message.id, bot)) return privately("This button is out of date.");
     if (!(await directory.dmChats(bot))) return privately(`${escapeMarkdown(profile.name)} can't chat in DMs.`);
-    this.#track(this.#opened(interaction, user.id, channel, guild, { id: bot, name: profile.name }, id));
+    const key = `${user.id}:${bot}`;
+    const now = Date.now();
+    const first = this.#clicked.get(key);
+    if (first && now - first.at < this.#doubleClickMs) {
+      this.#track(first.done.then(async ({ ok, said }) => { if (ok && said) await this.#say(interaction, said); }));
+      return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
+    }
+    for (const [earlier, { at }] of this.#clicked) if (now - at >= this.#doubleClickMs) this.#clicked.delete(earlier);
+    const done = this.#opened(interaction, user.id, channel, guild, { id: bot, name: profile.name }, id);
+    const click = { at: now, done };
+    this.#clicked.set(key, click);
+    // One that didn't open the DM is no first click: the next one tries again.
+    this.#track(done.then(({ ok }) => { if (!ok && this.#clicked.get(key) === click) this.#clicked.delete(key); }));
     return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  /** A private follow-up to a click (its interaction's webhook). */
+  async #say(interaction: RawInteraction, content: string): Promise<void> {
+    const app = interaction.application_id ?? this.#o.applicationId;
+    if (app) await this.#o.rest.post(`/webhooks/${app}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
   }
 
   /**
    * Chat in DMs, once acknowledged. In a server: their DM is opened and the switch box posted there first, as Discord
-   * refusing it is how closed DMs show (then they're told privately how to open them, as `/camel create` tells them,
-   * counted `dms_closed`, and nothing more); then they talk to the bot, and "Check your DMs" with its link is said
+   * refusing it (50007) is how closed DMs show: then they're told privately how to open them, as `/camel create` tells
+   * them, counted `dms_closed`, and nothing more. Then they talk to the bot, and "Check your DMs" with its link is said
    * privately. On the bot's DM message: they're switched there, the box only when it's a change. Either way the bots'
    * buttons get their new labels, it is counted (`chat_button`), and the click goes on to the bot as its event with
-   * `dmOpened`, so it can greet them in the DM.
+   * `dmOpened`, so it can greet them in the DM. Any other failure: "Something went wrong" privately. Whether the DM was
+   * opened, and what was said privately once it was (a double click says it again).
    */
-  async #opened(interaction: RawInteraction, user: Snowflake, channel: Snowflake, guild: Snowflake | null, bot: { id: string; name: string }, id: string) {
+  async #opened(interaction: RawInteraction, user: Snowflake, channel: Snowflake, guild: Snowflake | null, bot: { id: string; name: string }, id: string): Promise<{ ok: boolean; said: string | null }> {
     const { rest, directory } = this.#o;
-    const app = interaction.application_id ?? this.#o.applicationId;
-    let said = false;
+    let said: string | null = null;
     const say = async (content: string) => {
-      said = true;
-      if (app) await rest.post(`/webhooks/${app}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
+      said = content;
+      await this.#say(interaction, content);
     };
     try {
       let dm = channel;
       if (guild) {
-        const closed = async () => {
+        try {
+          dm = await openDm(rest, user);
+          await this.#box(dm, bot.id);
+        } catch (error) {
+          if (!isDmsClosed(error)) throw error;
           this.#count("dms_closed");
-          await say(dmsClosed(app ?? ""));
-        };
-        try { dm = await openDm(rest, user); }
-        catch (error) {
-          this.#error("dm_open_failed", error);
-          return await closed();
+          await say(dmsClosed(interaction.application_id ?? this.#o.applicationId ?? ""));
+          return { ok: false, said };
         }
-        const boxed = await this.#box(dm, bot.id).then(() => null, (error: unknown) => error ?? new Error("the switch box failed"));
-        if (isDmsClosed(boxed)) return await closed();
-        if (boxed) this.#error("dm_switch_box_failed", boxed);
       }
       const was = await directory.switchDm(user, bot.id);
       if (!guild && was !== bot.id) await this.#box(dm, bot.id).catch((error) => this.#error("dm_switch_box_failed", error));
@@ -496,9 +534,11 @@ export class DmChat {
       if (guild) await say(checkYourDms(dm));
       const event = dmButtonEvent(interaction, bot.id, id);
       if (event && this.#o.dispatch) await this.#o.dispatch(event);
+      return { ok: true, said };
     } catch (error) {
       this.#error("dm_chat_button_failed", error);
-      if (!said) await say("Something went wrong. Try again in a moment.").catch(() => {});
+      if (said === null) await say("Something went wrong. Try again in a moment.").catch(() => {});
+      return { ok: false, said };
     }
   }
 

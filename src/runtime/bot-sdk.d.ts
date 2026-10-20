@@ -401,10 +401,11 @@ declare module "camel-bots" {
    * **Chat in DMs** (`dm: true`), for a bot that chats in DMs (the manifest's `dmChat`) on the camel app: a click in a
    * server opens the person's DM with the camel app talking to this bot ("You're talking to mochi now.") and tells them
    * privately "Check your DMs" with a link; then it is the bot's interaction event with `dmOpened`, so it can greet them
-   * there. Their DMs closed: they're told how to open them, and the bot gets nothing. A bot that doesn't chat in DMs
-   * (now): they're told so. On its DM message it switches them to the bot there. `label` "Chat in DMs" and `customId`
-   * "dm" when left out. On its own app (where people DM the app directly) it is a plain button, with a warning in the
-   * logs.
+   * there; a double click (within 10 s) reaches it once. Their DMs closed: they're told how to open them, and the bot
+   * gets nothing. A bot that doesn't chat in DMs (now): they're told so. On its DM message it switches them to the bot
+   * there. In a preview, a click on it (its customId and messageId) has `dmOpened` too. `label` "Chat in DMs" and
+   * `customId` "dm" when left out. On its own app (where people DM the app directly) it is a plain button, with a
+   * warning in the logs.
    */
   export interface DmButton { type: "button"; dm: true; label?: string; customId?: string; style?: "primary" | "secondary" | "success" | "danger"; emoji?: string; disabled?: boolean }
   /**

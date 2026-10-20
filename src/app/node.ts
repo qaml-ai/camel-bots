@@ -1016,6 +1016,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await Promise.allSettled([...inbox.running]);
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
+      // What DM clicks set off after their answer (a Chat in DMs click hands its event to the inbox once the DM is open).
+      await dmChat.settled();
       phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
@@ -1026,7 +1028,6 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       help?.close();
       await reports?.settled();
       await help?.settled();
-      await dmChat.settled();
       await dms.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();

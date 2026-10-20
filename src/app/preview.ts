@@ -294,7 +294,9 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   async dm(user: Snowflake, message: OutgoingMessage | string) {
-    requireCapability(this.manifest, "messages", "dm");
+    // As live: the person of a Chat in DMs click (dmOpened) asked for the DM, so no `messages: true` for them.
+    const e = this.event;
+    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
     const who = this.person(snowflake(user, "user"));
     const written = this.message(message, false, this.dmLine);
     const id = fakeId();
