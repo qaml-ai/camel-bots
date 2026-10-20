@@ -246,9 +246,8 @@ export class Auth {
   /**
    * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
    * (`isNew`), and its ref (the link it came from) and how it went (SigninPath), for operations. A failure is a
-   * SigninError with the step it got to. The account's `signup_via` is `mcp` when the sign-in goes to the MCP consent
-   * page, else `web`. A new account's servers are read after (`signupContext`, which never fails): the callback doesn't
-   * wait for it.
+   * SigninError with the step it got to. A new account's servers are read after (`signupContext`, which never fails):
+   * the callback doesn't wait for it.
    */
   async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; path: SigninPath; signupContext: Promise<void> | null }> {
     let stage: SigninStage = "callback", ref: string | null = null;
@@ -282,10 +281,10 @@ export class Auth {
       // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
       const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
       const { rows: [saved] } = await this.config.db.query(`
-        insert into users (id, name, avatar_url, signup_ref, email, username, signup_via) values ($1, $2, $3, $4, $5, $7, $8)
+        insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
         on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
           email = case when $6 then excluded.email else users.email end
-        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null, path.to === "mcp" ? "mcp" : "web"]);
+        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
       // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
       if (rows[0].terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
       const id = base64url(randomBytes(32));

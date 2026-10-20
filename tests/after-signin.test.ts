@@ -3,13 +3,13 @@
 // failures; and the watcher's funnel_drop and the ops connector's after_signin saying where a new account stopped. A real
 // node on Postgres, with Discord faked (OAuth and who signed in) and camelRun faked (tests/camelrun.ts).
 import { test, after } from "node:test";
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { signinTo } from "../src/api/auth.ts";
 import { browserOf } from "../src/ops/browser.ts";
 import { opsTools } from "../src/ops/mcp.ts";
+import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
 import { detect } from "../src/ops/watcher.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { appPage } from "../src/shared/app-start.ts";
@@ -99,6 +99,8 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 const base = node.url;
+/** An account's source, as every sign-up count reads it (SIGNUP_SOURCE_SQL). */
+const sourceOf = async (id: string) => (await db.query(`select ${SIGNUP_SOURCE_SQL("u")} as source from users u where id = $1`, [id])).rows[0].source;
 
 /** The `nth` ops event of `kind` about `subject`, once written (they're written after the answer). */
 async function eventOf(kind: string, subject: string | null, nth = 1): Promise<Record<string, unknown>> {
@@ -139,7 +141,8 @@ test("a sign-in records where it went, where it started and whether it came back
   assert.deepEqual(await eventOf("signin_completed", people.ana.id), {
     isNew: true, ref: null, to: "app", started: "page", sameBrowser: true, device: "phone", inApp: null, startDevice: "phone", startInApp: null,
   });
-  assert.equal((await db.query("select signup_via from users where id = $1", [people.ana.id])).rows[0].signup_via, "web");
+  // Its source is the sign-in's (SIGNUP_SOURCE_SQL): no ref, a Discord @handle.
+  assert.equal(await sourceOf(people.ana.id), "direct");
 
   // Bo: a link in Instagram's browser (no Sec-Fetch-Site, another site's Referer), finished in Safari: another cookie jar.
   await signIn("bo", "/auth/discord", {
@@ -156,7 +159,7 @@ test("a sign-in records where it went, where it started and whether it came back
   assert.deepEqual(await eventOf("signin_completed", people.ana.id, 2), {
     isNew: false, ref: null, to: "install", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
   });
-  assert.equal((await db.query("select signup_via from users where id = $1", [people.ana.id])).rows[0].signup_via, "web");
+  assert.equal(await sourceOf(people.ana.id), "direct");
 });
 
 test("an account made for the ChatGPT app: the consent page is its only page; its Allow or Deny is recorded", async () => {
@@ -178,7 +181,8 @@ test("an account made for the ChatGPT app: the consent page is its only page; it
   assert.deepEqual(await eventOf("signin_completed", people.cy.id), {
     isNew: true, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
   });
-  assert.equal((await db.query("select signup_via from users where id = $1", [people.cy.id])).rows[0].signup_via, "mcp");
+  // The sign-in page passed the client as its ref (mcpSignupRef): the account's source is ChatGPT.
+  assert.equal(await sourceOf(people.cy.id), "chatgpt");
   // The consent page, then Deny: recorded, never the client's name.
   assert.match(await (await fetch(`${base}${authorize}`, { headers: { cookie: cy.session } })).text(), /Connect an application\?/);
   const denied = await fetch(`${base}/oauth/authorize`, {
@@ -244,22 +248,27 @@ test("a sign-in that fails clears the start cookie too, and a state that isn't o
 
 test("funnel_drop says where a new account stopped, and after_signin counts them", async () => {
   // Accounts made 45 minutes ago that built nothing, each stopped somewhere else.
-  const accounts: Array<[string, string, string | null, Record<string, unknown> | null]> = [
+  // [id, name, how it was made: web (no ref), chatgpt (the sign-in page's ref), dm (DMing camelBot: no handle yet), its
+  // creating sign-in]. A DM-made account that signed in on the website later has a handle, and no creating sign-in.
+  const accounts: Array<[string, string, "web" | "chatgpt" | "dm", Record<string, unknown> | null]> = [
     ["400000000000000001", "Never", "web", { to: "app", started: "page", sameBrowser: true, device: "phone", inApp: null, startDevice: "phone", startInApp: null }],
     ["400000000000000002", "Moved", "web", { to: "app", started: "link", sameBrowser: false, device: "phone", inApp: null, startDevice: "phone", startInApp: "discord" }],
     ["400000000000000003", "Booted", "web", { to: "app", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
     ["400000000000000004", "Failed", "web", { to: "app", started: "page", sameBrowser: true, device: "phone", inApp: "webview", startDevice: "phone", startInApp: "webview" }],
-    ["400000000000000005", "Left", "mcp", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
-    ["400000000000000006", "Unused", "mcp", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
-    ["400000000000000007", "Dm", "discord", null],
+    ["400000000000000005", "Left", "chatgpt", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
+    ["400000000000000006", "Unused", "chatgpt", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
+    ["400000000000000007", "Dm", "dm", null],
     ["400000000000000008", "Installer", "web", { to: "install", started: "link", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
-    ["400000000000000009", "Old", null, null],
-    ["400000000000000010", "DmLater", "discord", null],
-    ["400000000000000011", "DmOpened", "discord", null],
+    ["400000000000000009", "Old", "web", null],
+    ["400000000000000010", "DmLater", "web", null],
+    ["400000000000000011", "DmOpened", "web", null],
+    // Made for ChatGPT, then tried the create flow on the website: still the ChatGPT app's, never a web sign-up's drop.
+    ["400000000000000012", "ChatStep", "chatgpt", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
   ];
-  for (const [id, name, via, signin] of accounts) {
-    await db.query("insert into users (id, name, signup_via, created_at) values ($1, $2, $3, now() - interval '45 minutes')", [id, name, via]);
-    if (signin) await db.query("insert into ops_events (kind, subject, detail) values ('signin_completed', $1, $2)", [id, JSON.stringify({ isNew: true, ref: null, ...signin })]);
+  for (const [id, name, made, signin] of accounts) {
+    const ref = made === "chatgpt" ? "chatgpt" : null;
+    await db.query("insert into users (id, name, username, signup_ref, created_at) values ($1, $2, $3, $4, now() - interval '45 minutes')", [id, name, made === "dm" ? null : name.toLowerCase(), ref]);
+    if (signin) await db.query("insert into ops_events (kind, subject, detail) values ('signin_completed', $1, $2)", [id, JSON.stringify({ isNew: true, ref, ...signin })]);
   }
   await db.query("update users set app_booted_at = now() - interval '44 minutes' where id = '400000000000000003'");
   await db.query(`insert into ops_events (kind, subject, detail) values ('app_booted', '400000000000000003', '{"page":"new","device":"desktop","inApp":null}')`);
@@ -267,6 +276,7 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   await db.query(`insert into ops_events (kind, subject, detail) values ('mcp_consent', '400000000000000006', '{"allowed":true,"resource":"bots"}')`);
   await db.query("insert into mcp_grants (id, owner, client_id, client_name, resource) values ('grt_after', '400000000000000006', 'client', 'ChatGPT', 'bots')");
   // Made in DMs, then signed in on the website (not a new account then); one of them opened the web app too.
+  await db.query(`insert into ops_events (kind, subject, detail) values ('create_flow_step', '400000000000000012', '{"step":"describe"}')`);
   for (const id of ["400000000000000010", "400000000000000011"]) {
     await db.query("insert into ops_events (kind, subject, detail) values ('signin_completed', $1, $2)", [id, JSON.stringify({ isNew: false, ref: null, to: "app", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null })]);
   }
@@ -275,24 +285,25 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
 
   const found = await detect(db);
   const drop = (id: string) => found.find(finding => finding.key === `funnel:${id}`)!;
-  const said = (id: string) => drop(id).summary.replace(/^New user \S+ has not built anything 30 min after signing up; /, "");
+  const said = (id: string) => drop(id).summary.replace(/^New user \S+ has not built anything 30 min after signing up(?: \(ref [\w-]+\))?; /, "");
   assert.equal(said("400000000000000001"), "the web app never started after sign-in (phone)");
   assert.equal(said("400000000000000002"), "the sign-in came back in another browser than it started in, and the web app never started (phone; started on phone, discord's browser)");
   assert.equal(said("400000000000000003"), "the web app started (desktop) but the create flow never reported a step");
   // Its error's text is the browser's: never in the summary (emailed, and written to GitHub by the triage agent).
   assert.equal(said("400000000000000004"), "the web app didn't start (startup error; phone, an app's built-in browser)");
   assert.equal((drop("400000000000000004").detail as { appError: { error: string } }).appError.error, "x is not a function");
-  assert.equal(said("400000000000000005"), "signed in for the ChatGPT app (MCP) and left its Connect page; never opened the web app");
-  assert.equal(said("400000000000000006"), "connected the ChatGPT app (MCP) and hasn't asked it for anything yet; never opened the web app");
+  assert.equal(said("400000000000000005"), "signed in for the ChatGPT app and left its Connect page; never opened the web app");
+  assert.equal(said("400000000000000006"), "connected the ChatGPT app and hasn't asked it for anything yet; never opened the web app");
   assert.equal(said("400000000000000007"), "made in camelBot's DMs and never signed in on the website");
   assert.equal(said("400000000000000008"), "signed in from a bot's install link and never opened the web app");
   assert.equal(said("400000000000000009"), "no create-flow step recorded");
   assert.equal(said("400000000000000010"), "made in camelBot's DMs; signed in on the website later, but the web app never started");
   assert.equal(said("400000000000000011"), "made in camelBot's DMs; opened the web app later (desktop)");
+  assert.equal(said("400000000000000012"), "signed in for the ChatGPT app and left its Connect page; stopped at the create flow's describe step on the website later");
   assert.deepEqual(
     { ...drop("400000000000000003").detail, signedUpAt: undefined },
     {
-      user: "400000000000000003", signedUpAt: undefined, ref: null, flowStep: null, via: "web", viaInferred: false, webSignin: true,
+      user: "400000000000000003", signedUpAt: undefined, ref: null, flowStep: null, source: "direct", webSignin: true,
       signin: { isNew: true, ref: null, to: "app", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null },
       appStarted: (drop("400000000000000003").detail as { appStarted: string }).appStarted, appStartedOn: { page: "new", device: "desktop", inApp: null },
       appErrors: 0, appError: null, mcpConsent: null, mcpConnected: false, termsVia: null, stopped: "app_no_step",
@@ -307,40 +318,11 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   // another browser) and Cy (Deny on the ChatGPT app's page).
   assert.deepEqual(
     Object.fromEntries(["app_never", "other_browser", "app_no_step", "app_failed", "mcp_left", "mcp_denied", "mcp_unused", "discord_dm", "install", "unknown", "built"].map(code => [code, count(code)])),
-    { app_never: 1, other_browser: 2, app_no_step: 2, app_failed: 1, mcp_left: 1, mcp_denied: 1, mcp_unused: 1, discord_dm: 3, install: 1, unknown: 1, built: 0 },
+    { app_never: 1, other_browser: 2, app_no_step: 2, app_failed: 1, mcp_left: 2, mcp_denied: 1, mcp_unused: 1, discord_dm: 3, install: 1, unknown: 1, built: 0 },
   );
   const moved = answer.rows.find(row => row.stopped === "other_browser")!;
-  assert.deepEqual({ ...moved, accounts: undefined }, { via: "web", via_inferred: false, to: "app", started: "link", same_browser: false, device: "phone", in_app: null, stopped: "other_browser", accounts: undefined });
+  assert.deepEqual({ ...moved, accounts: undefined }, { source: "direct", to: "app", started: "link", same_browser: false, device: "phone", in_app: null, stopped: "other_browser", accounts: undefined });
   const stalled = answer.stalled.find(row => row.id === "400000000000000004")!;
   assert.equal(stalled.where, "the web app didn't start (startup error; phone, an app's built-in browser)");
   assert.equal(stalled.appErrors, 1);
-});
-
-test("accounts from before signup_via was recorded: inferred from what is on record (migrations/115), and marked so", async () => {
-  const id = (n: number) => `40000000000000010${n}`;
-  const accounts: Array<[number, string, string | null, boolean]> = [
-    // [n, name, username, seen on the web]: a DM's account has neither.
-    [1, "FromDm", null, false],
-    [2, "Granted", "granted", true],
-    [3, "ChatGptOnly", "chatgpt", true],
-    [4, "Stepped", "stepped", true],
-    [5, "WebChat", "webchat", true],
-    [6, "SeenOnly", "seen", true],
-  ];
-  for (const [n, name, username, seen] of accounts) {
-    await db.query("insert into users (id, name, username, last_seen_at, created_at) values ($1, $2, $3, $4, now() - interval '2 days')", [id(n), name, username, seen ? new Date() : null]);
-  }
-  // Made before 2026-10-13, and one recorded as it was made: neither is touched.
-  await db.query("insert into users (id, name, created_at) values ($1, 'Early', '2026-10-12T12:00:00Z'), ($2, 'Recorded', now())", [id(7), id(8)]);
-  await db.query("update users set signup_via = 'web' where id = $1", [id(8)]);
-  await db.query("insert into mcp_grants (id, owner, client_id, client_name, resource, created_at) values ('grt_inferred', $1, 'c', 'ChatGPT', 'bots', now() - interval '2 days' + interval '3 minutes')", [id(2)]);
-  await db.query("insert into builder_daily (owner, day, source, messages) values ($1, current_date, 'mcp', 2), ($2, current_date, 'web', 1)", [id(3), id(5)]);
-  await db.query(`insert into ops_events (kind, subject, detail) values ('create_flow_step', $1, '{"step":"describe"}')`, [id(4)]);
-  // The migration's inference, run again on these.
-  const migration = readFileSync(new URL("../migrations/115_after_signin.sql", import.meta.url), "utf8");
-  await db.query(migration.slice(migration.indexOf("update users u set signup_via")));
-  const { rows } = await db.query("select id, signup_via, signup_via_inferred from users where id = any($1) order by id", [[1, 2, 3, 4, 5, 6, 7, 8].map(id)]);
-  assert.deepEqual(rows.map(row => [row.signup_via, row.signup_via_inferred]), [
-    ["discord", true], ["mcp", true], ["mcp", true], ["web", true], ["web", true], [null, null], [null, null], ["web", null],
-  ]);
 });

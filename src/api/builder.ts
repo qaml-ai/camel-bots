@@ -1058,14 +1058,14 @@ export class Builder {
 
   /**
    * A Discord user as a camel-bots user: Discord vouched for who they are (a gateway message or an interaction), as it
-   * does at sign-in, so they are made a user on first use (`signup_via` discord), and their name and avatar kept up to date.
-   * `ref`: where an account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is
-   * `camel-create`); an existing account keeps its own. `created`: this made the account.
+   * does at sign-in, so they are made a user on first use, and their name and avatar kept up to date. `ref`: where an
+   * account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is `camel-create`); an
+   * existing account keeps its own. `created`: this made the account.
    */
   async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null }: { ref?: string | null } = {}): Promise<{ created: boolean }> {
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
     const { rows } = await this.config.db.query<{ created: boolean }>(`
-      insert into users (id, name, avatar_url, signup_ref, signup_via) values ($1, $2, $3, $4, 'discord')
+      insert into users (id, name, avatar_url, signup_ref) values ($1, $2, $3, $4)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
       where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url
       returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref]);
