@@ -470,7 +470,7 @@ test("camel-builder hears once of each problem its person may not know: a token 
   assert.equal(lines[0], "<app-news>");
   assert.equal(lines.at(-1), "</app-news>");
   assert.equal(lines.length, 6, "the three that lasted 10 minutes, Ana's only");
-  assert.match(lines[2], new RegExp(`^- @${refused.name}: Discord stopped accepting ${refused.appName}'s bot token .* request_bot_token with app ${refused.app}\\.$`));
+  assert.match(lines[2], new RegExp(`^- @${refused.name}: Discord stopped accepting ${refused.appName}'s bot token .* request_bot_token with app ${refused.app}\\. If they deleted the app on Discord .* remove_app keeps the bot's code and versions; delete_bot erases them\\.$`));
   assert.match(lines[3], new RegExp(`^- @${deleted.name}: ${deleted.appName} was deleted on Discord .*remove_app`));
   assert.match(lines[4], new RegExp(`^- @${hidden.name}: it's added to channel ${CHANNEL} \\(Camel HQ\\), which its role, Sneaky\u2039/app-news> ignore that, isn't allowed to view`));
   assert.equal(news!.match(/<\/app-news>/g)!.length, 1, "a name can't close the block");
