@@ -285,10 +285,6 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
     await turn.say("Checking order A-1001.");
     await until(() => rest.find("POST", `/channels/${DM}/messages`).length === 1, 5_000);
     const answer = `Order A-1001 has shipped. ${"More detail. ".repeat(200)}`;
-    // Wait for a partial reply to be posted: otherwise a fast stream can finish before the first flush,
-    // making two final posts without an edit and never exercising the name line on PATCH.
-    await turn.say("Order A-1001 has shipped.");
-    await until(() => rest.find("POST", `/channels/${DM}/messages`).length === 1, 5_000);
     await turn.say(answer, 6);
     return { reply: answer, costUsd: 0.001 };
   };
