@@ -5,7 +5,7 @@ import { announcementsFor, type Announcement, type AnnouncementAction } from "..
 /**
  * Announcements (src/shared/announcements.ts) on the server: who gets each now (/api/me's `announcements`), and what the
  * page says happened (POST /api/me/announcement), each the first time only: a user_announcements row
- * (migrations/108_user_announcements.sql) and an ops event (announcement_shown, _tried, _dismissed) with the
+ * (migrations/110_user_announcements.sql) and an ops event (announcement_shown, _tried, _dismissed) with the
  * announcement's id. Nothing else about the person. Everyone it's for sees it: no holdout.
  */
 
