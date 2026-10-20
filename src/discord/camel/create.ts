@@ -1,7 +1,7 @@
 /**
  * `/camel create [idea]`: build a bot by talking to camel-builder in DMs (src/app/builder-dm.ts), without the website.
- * Anyone may, anywhere `/camel` can be used: the camel app DMs them, and their DMs to it go to camel-builder from then
- * on (until they use one of their bots' commands, whose DMs go to that bot).
+ * Anyone may, anywhere `/camel` can be used: the camel app DMs them, and they talk to camel-builder there from then on
+ * (switched from a bot they talked to, if any: src/discord/dm-chat.ts).
  */
 
 import type { Snowflake } from "../../types.ts";

@@ -805,6 +805,13 @@ export interface BotManifest {
    */
   hearBots?: boolean | "camel";
   /**
+   * It chats in DMs with the shared camel app (needs a message handler): people can talk to it there, and their DMs
+   * reach its message handler (src/discord/messages.ts dmRoute). Not the per-command `dms`; an own app's bot ignores it
+   * (every DM to its own app is its). Left out: what migrations/111 carried over (a bot that answered in a DM in its
+   * last 30 days), else off.
+   */
+  dmChat?: boolean;
+  /**
    * It gives and takes roles, makes roles, and changes who may use the channels it made (ctx.discord.addRole and the
    * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
    */

@@ -85,6 +85,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   messages: z.boolean().optional(),
   edits: z.boolean().optional(),
   hearBots: z.union([z.boolean(), z.literal("camel")]).optional(),
+  dmChat: z.boolean().optional(),
   voice: z.boolean().optional(),
   boosts: z.boolean().optional(),
   listen: z.boolean().optional(),
@@ -212,6 +213,8 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
+  // So do people's DMs with the shared app.
+  if (manifest.data.dmChat && !handlers.includes("message")) paired.push("manifest.dmChat needs a message handler (it is people's DMs to the bot)");
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));
   return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };
 }

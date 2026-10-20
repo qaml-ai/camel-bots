@@ -125,6 +125,20 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
   assert.ok(performance.now() - started < 1_000, `${Math.round(performance.now() - started)} ms`);
 });
 
+test("the manifest's dmChat (chatting in DMs with the camel app) is a boolean, and the SDK says what it does", async () => {
+  const source = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { dmChat: true } satisfies Manifest;
+    export default { async message(event, ctx) { if (!event.guild) await ctx.reply("hi in DMs"); } } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  const problems = await typecheck({ "bot.ts": source.replace("dmChat: true", `dmChat: "on"`) });
+  assert.equal(problems.length, 1, JSON.stringify(problems));
+  assert.match(problems[0]!.message, /Type 'string' is not assignable to type 'boolean \| undefined'/);
+  const sdk = readFileSync(new URL("../src/runtime/bot-sdk.d.ts", import.meta.url), "utf8");
+  assert.match(sdk, /dmChat\?: boolean;/);
+  assert.match(sdk, /Talk to/);
+});
+
 test("layout messages typecheck, and the SDK catches mixing them with content, a misplaced component, or a misspelt field", async () => {
   const source = `
     import type { Bot, LayoutComponent, OutgoingMessage } from "camel-bots";

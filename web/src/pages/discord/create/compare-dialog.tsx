@@ -158,7 +158,7 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Direct messages",
       camel: [
         dms(false),
-        `DMs show ${camelBot}, not its look. ${camelBot} answers each person's DMs for the Camel bot they used last.`,
+        `DMs show ${camelBot}, with ${name}'s name on each message. Other DMs to ${camelBot} go to camel-builder.`,
       ],
       own: [dms(true), `People message ${appName} directly, and only ${appName} answers.`],
     },

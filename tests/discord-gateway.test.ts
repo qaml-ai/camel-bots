@@ -265,6 +265,62 @@ test("the dispatch handler routes messages to bots and tracks installs", async (
   ]);
 });
 
+test("a person's DM goes where dmRoute says, once: to a bot that chats in DMs, to camel-builder (switching them there when their bot stopped), or nowhere with a note", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi1", name: "mochi" });
+  await directory.upsertBot({ id: "rex1", name: "rex" });
+  await directory.setManifest("mochi1", { dmChat: true });
+  await directory.setManifest("rex1", {});
+  const ANA = "300000000000000001", DM = "400000000000000001";
+  const events: MessageEvent[] = [];
+  const toBuilder: string[] = [];
+  const counted: string[] = [];
+  const notes: string[] = [];
+  const claimed = new Set<string>();
+  const handle = gatewayHandler({
+    directory, dispatch: (e) => void events.push(e as MessageEvent), builder: (m) => void toBuilder.push(m.content), dms: { add: (kind) => void counted.push(kind) },
+    claim: async (key) => !claimed.has(key) && !!claimed.add(key),
+    dmChat: {
+      refused: async (channel, bot) => void notes.push(`${channel} ${bot} can't read replies`),
+      switchTo: async (user, channel, to) => { notes.push(`${channel} ${user} to ${to}`); return directory.switchDm(user, to); },
+    },
+  });
+  await handle("READY", { user: { id: "999000000000000001" } });
+  const dm = (content: string, extra: object = {}) => ({ id: snowflake(), channel_id: DM, author: { id: ANA, username: "ana" }, content, ...extra });
+  const replyTo = async (sender: string, content: string) => {
+    const sent = snowflake();
+    await directory.recordSent(sender, DM, sent);
+    return dm(content, { message_reference: { message_id: sent } });
+  };
+  // Nobody switched: camel-builder, and when they wrote is kept.
+  await handle("MESSAGE_CREATE", dm("make me a bot"));
+  assert.deepEqual([toBuilder, events.length], [["make me a bot"], 0]);
+  assert.ok((await directory.dmTalk(ANA))!.typedAt);
+  // Talking to mochi: its event, addressed to it.
+  await directory.switchDm(ANA, "mochi1");
+  const toMochi = dm("hi mochi");
+  await handle("MESSAGE_CREATE", toMochi);
+  await handle("MESSAGE_CREATE", toMochi);
+  assert.deepEqual(events.map((e) => [e.bot, e.guild, e.message.content, e.message.mentionsBot]), [["mochi1", null, "hi mochi", true]], "once, though it came twice");
+  // A reply to rex, who doesn't chat in DMs: not sent, and camelBot says so, once.
+  const toRex = await replyTo("rex1", "yes");
+  await handle("MESSAGE_CREATE", toRex);
+  await handle("MESSAGE_CREATE", toRex);
+  assert.deepEqual([events.length, toBuilder.length, notes], [1, 1, [`${DM} rex1 can't read replies`]]);
+  // A reply to camel-builder's message: camel-builder's, just that once; they still talk to mochi.
+  await handle("MESSAGE_CREATE", await replyTo("@builder", "about that"));
+  assert.deepEqual([toBuilder.at(-1), (await directory.dmTalk(ANA))!.to], ["about that", "mochi1"]);
+  // mochi is paused: what they type goes to camel-builder, and they're switched there first.
+  directory.paused.add("mochi1");
+  await handle("MESSAGE_CREATE", dm("hello?"));
+  assert.deepEqual([toBuilder.at(-1), notes.at(-1), (await directory.dmTalk(ANA))!.to], ["hello?", `${DM} ${ANA} to @builder`, "@builder"]);
+  assert.equal(events.length, 1);
+  assert.deepEqual(counted, ["to_builder", "to_bot_target", "reply_refused", "to_builder", "fallback", "to_builder"]);
+  // A bot's DM to the app (never a person's) goes nowhere.
+  await handle("MESSAGE_CREATE", dm("beep", { author: { id: "999000000000000002", username: "other", bot: true } }));
+  assert.deepEqual([events.length, toBuilder.length, counted.length], [1, 3, 6]);
+});
+
 test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failing to record one fails nothing else", async () => {
   const directory = new MemoryBotDirectory();
   const handle = gatewayHandler({ directory, dispatch: () => {} });

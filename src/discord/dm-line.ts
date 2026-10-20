@@ -1,8 +1,9 @@
 /**
  * The name line (docs/discord-ui.md, "DMs with camelBot"). In a DM with the shared app, Discord shows every message as
  * camelBot's, camel-builder's and every bot's alike, so each message a bot posts there starts with its name in Discord's
- * small grey text: `-# mochi`. camel-builder's messages have none: no line means camel-builder. Own apps' bots (their
- * DMs show their own name), server channels and webhook personas get none.
+ * small grey text: `-# mochi`; a bot that doesn't chat in DMs (dm-chat.ts) says so: `-# remindy · can't read replies`.
+ * camel-builder's messages have none: no line means camel-builder. Own apps' bots (their DMs show their own name),
+ * server channels and webhook personas get none.
  *
  * The line takes room from the message (validate.ts, `Context.line`): content that fits Discord's 2,000 characters but
  * not with the line is shortened to fit, ending with "…", with a warning in the bot's logs; a layout over its limits less
@@ -14,9 +15,12 @@ import { isLayout, type DiscordMessagePayload } from "./validate.ts";
 /** Text as markdown shows it, written as it is (a name like `my_bot_x` would turn italic). */
 export const escapeMarkdown = (text: string) => text.replace(/[\\*_~`|<>[\]()#:@]/g, "\\$&");
 
-/** The line a bot's DM messages start with: its handle (`bot.name`), small and grey. */
-export function nameLine(bot: { name: string }): string {
-  return `-# ${escapeMarkdown(bot.name)}`;
+/** What the line of a bot that doesn't chat in DMs adds: a reply to it isn't sent (dm-chat.ts). */
+export const CANT_READ = " · can't read replies";
+
+/** The line a bot's DM messages start with: its handle (`bot.name`), small and grey; `reads` false: it can't read replies. */
+export function nameLine(bot: { name: string }, reads = true): string {
+  return `-# ${escapeMarkdown(bot.name)}${reads ? "" : CANT_READ}`;
 }
 
 type Payload = Omit<DiscordMessagePayload, "files">;
