@@ -678,6 +678,51 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   assert.match(broken.outcome.error, /the manifest has no modal "missing" \(its modals: apply\)/);
 });
 
+const CHATTY = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = { dmChat: true, commands: [{ name: "scene", description: "Start a scene" }] } satisfies Manifest;
+  export default {
+    async message(event, ctx) { await ctx.reply("I hear you"); },
+    async command(event, ctx) {
+      await ctx.reply({ content: "The tavern is quiet.", components: [{ type: "row", components: [{ type: "button", dm: true }, { type: "button", customId: "look", label: "Look around" }] }] });
+    },
+    async interaction(event, ctx) {
+      if (event.customId === "look") return void await ctx.reply("You look around.");
+      await ctx.discord.dm(event.user!.id, event.dmOpened ? "Back at the fire. Where were we?" : "not opened");
+    },
+  } satisfies Bot;`;
+
+test("Chat in DMs in previews: a click on a dm: true button the preview showed is marked dmOpened, and greeting that person by DM needs no messages: true", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "chatty", description: "Role-plays" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "chatty" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(CHATTY), version: ++volume.seq });
+
+  const scene = await tool("preview", { bot: "chatty", kind: "command", command: "scene" });
+  assert.equal(scene.outcome.ok, true, scene.outcome.error);
+  assert.deepEqual(scene.actions[0].message.components[0].components[0], { type: "button", dm: true, label: "Chat in DMs", style: "primary", customId: "dm" }, "drawn as the bot wrote it");
+  const messageId = scene.actions[0].id;
+  // Its click on that message: dmOpened, so the greeting by DM goes, without messages: true.
+  const opened = await tool("preview", { bot: "chatty", kind: "interaction", customId: "dm", messageId });
+  assert.equal(opened.outcome.ok, true, opened.outcome.error);
+  assert.deepEqual(opened.actions.map((action: { type: string }) => action.type), ["discord"]);
+  assert.match(opened.actions[0].note, /^Sent Ana a DM: “Back at the fire\. Where were we\?”/);
+  // Its other button on the same message: a plain click.
+  const looked = await tool("preview", { bot: "chatty", kind: "interaction", customId: "look", messageId });
+  assert.equal(looked.actions[0].message.content, "You look around.");
+  // The same id on no message the preview showed is no Chat in DMs click: a DM needs messages: true then, as live.
+  const unmarked = await tool("preview", { bot: "chatty", kind: "interaction", customId: "dm" });
+  assert.equal(unmarked.outcome.ok, false);
+  assert.match(unmarked.outcome.error, /dm needs `messages: true`/);
+});
+
 const DATA = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;

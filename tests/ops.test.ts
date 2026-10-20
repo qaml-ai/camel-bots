@@ -397,7 +397,9 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   for (let i = 0; i < 5; i++) {
     await db.query(`insert into ops_events (kind, detail) values ('http_5xx', '{"method":"GET","route":"/api/bots/:id","status":500}')`);
   }
-  await db.query("insert into users (id, name, created_at) values ('300000000000000099', 'Quiet', now() - interval '45 minutes')");
+  // Signed up on the website (its Discord @handle recorded), with that sign-in on record.
+  await db.query("insert into users (id, name, username, created_at) values ('300000000000000099', 'Quiet', 'quiet', now() - interval '45 minutes')");
+  await db.query(`insert into ops_events (kind, subject, detail) values ('signin_completed', '300000000000000099', '{"isNew":true,"ref":null,"to":"app"}')`);
   await db.query(`insert into ops_events (kind, subject, detail) values ('builder_budget', '300000000000000099', '{"dailyUsd":50}')`);
   // The create flow's steps it reached: the furthest known one counts, in the flow's order, not the latest.
   for (const step of ["app", "describe", "teleport"]) {

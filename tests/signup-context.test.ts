@@ -226,8 +226,10 @@ test("the readouts: sign-ups by day and source with their servers, people reache
 
   // Sign-ups today: three direct (one manages a server and shares one with a camel bot, one manages none, one unknown),
   // one from the Discord page (unknown: made in camel-builder's DMs), and the team's (in no row).
-  await db.query(`insert into users (id, name, signup_ref, manages_a_server) values
-    ('u1', 'One', null, true), ('u2', 'Two', null, false), ('u3', 'Three', null, null), ('u4', 'Four', 'discord-page', null), ($1, 'Teammate', null, true)`, [TEAM]);
+  // The direct ones signed in on the website, which records their Discord @handle (without one, an account is one made
+  // by DMing camelBot: SIGNUP_SOURCE_SQL's discord-dm).
+  await db.query(`insert into users (id, name, signup_ref, manages_a_server, username) values
+    ('u1', 'One', null, true, 'one'), ('u2', 'Two', null, false, 'two'), ('u3', 'Three', null, null, 'three'), ('u4', 'Four', 'discord-page', null, null), ($1, 'Teammate', null, true, 'teammate')`, [TEAM]);
   await db.query("insert into signup_servers (user_id, guild_id) values ('u1', $1), ('u1', $2), ($3, $1)", [G_ANA, G_OWN, TEAM]);
   assert.deepEqual(await rows("signups_daily"), [
     { day: today, source: "direct", count: 3, manages_a_server: 1, shares_a_server: 1, unknown: 1 },

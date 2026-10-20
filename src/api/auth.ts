@@ -386,8 +386,7 @@ export class Auth {
 
   /**
    * Who signed in (`me`), saved: their account (made, or brought up to date), the Terms they agreed to on the way, and
-   * a new session with their Discord tokens. The account's `signup_via` is `mcp` when the sign-in goes to the MCP
-   * consent page, else `web`. A new account's servers are read after (`signupContext`).
+   * a new session with their Discord tokens. A new account's servers are read after (`signupContext`).
    */
   private async save(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath): Promise<SignedIn> {
     const user = userOf(me), ref = begun.idea_ref ?? null;
@@ -397,10 +396,10 @@ export class Auth {
     // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
     const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
     const { rows: [saved] } = await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_ref, email, username, signup_via) values ($1, $2, $3, $4, $5, $7, $8)
+      insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
         email = case when $6 then excluded.email else users.email end
-      returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null, path.to === "mcp" ? "mcp" : "web"]);
+      returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
     // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
     if (begun.terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
     const id = base64url(randomBytes(32));

@@ -64,15 +64,16 @@ const iso = (value: Date | null | undefined) => value ? value.toISOString() : nu
  * Where user `u` (a users row's alias) came from, the one definition every sign-up count reads: their `signup_ref` (the
  * link's ?ref=, or since 2026-10-20 the MCP client whose sign-in page made the account: src/api/oauth.ts) if set; else,
  * when their earliest /mcp grant (mcp_grants, resource 'bots') came within an hour of the account, that client:
- * 'chatgpt' or 'codex' by its name (case-insensitive, as mcpSignupRef), 'mcp' for any other; else 'direct'. The grant
- * fallback covers accounts from before signup_ref was set for them, with no backfill. Someone who had an account and
- * connected ChatGPT later keeps their own source. A revoked grant is deleted, so an older account whose first grant was
- * revoked reads as direct. mcp_grants is read by its owner index.
+ * 'chatgpt' or 'codex' by its name (case-insensitive, as mcpSignupRef), 'mcp' for any other; else 'discord-dm' with no
+ * Discord @handle (an account made by DMing camelBot has none until its first sign-in on the website, which records it);
+ * else 'direct'. The grant fallback covers accounts from before signup_ref was set for them, with no backfill. Someone
+ * who had an account and connected ChatGPT later keeps their own source. A revoked grant is deleted, so an older account
+ * whose first grant was revoked reads as direct. mcp_grants is read by its owner index.
  */
 export const SIGNUP_SOURCE_SQL = (u: string) => `coalesce(nullif(${u}.signup_ref, ''), (
     select case when lower(f.client_name) like '%chatgpt%' then 'chatgpt' when lower(f.client_name) like '%codex%' then 'codex' else 'mcp' end
     from (select g.client_name, g.created_at from mcp_grants g where g.owner = ${u}.id and g.resource = 'bots' order by g.created_at limit 1) f
-    where f.created_at <= ${u}.created_at + interval '1 hour'), 'direct')`;
+    where f.created_at <= ${u}.created_at + interval '1 hour'), case when ${u}.username is null then 'discord-dm' end, 'direct')`;
 
 /**
  * Every user, last seen first, with their bots' last 24 hours (USAGE_SQL): used events (quiet ones included, and
@@ -485,7 +486,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
       bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
       ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
-      u.signup_via, coalesce(u.signup_via_inferred, false) as signup_via_inferred, u.app_booted_at,
+      u.app_booted_at,
       (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
       -- A grant is deleted when it is revoked (or a refresh token is used twice): then its first message's day.
       coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
@@ -504,7 +505,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
     last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
     first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
-    signup_via: row.signup_via as string | null, signup_via_inferred: row.signup_via_inferred as boolean, terms_via: row.terms_via as string | null,
+    terms_via: row.terms_via as string | null,
     mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at), builder_sources: row.builder_sources as string[],
   }));
 }

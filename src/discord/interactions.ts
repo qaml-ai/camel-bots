@@ -302,7 +302,8 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
  * Which bot of the shared app an interaction is for, as the event its handler gets. Using a bot in a server never
  * changes who the person talks to in their DM with the app (dm-chat.ts). A component's custom id must be a bot's
  * (`b:` or `f:`, validate.ts): anything else, camelBot's own `dm:` and `cb:` buttons among them, is refused here
- * (NOT_OURS), so no bot gets one.
+ * (NOT_OURS), so no bot gets one. A bot's Chat in DMs button (`dm:c:`) reaches it only through dm-chat.ts, which the
+ * node asks first (`dmButtonEvent`).
  */
 export async function route(directory: BotDirectory, interaction: RawInteraction): Promise<Routed> {
   const base = eventBase(interaction);
@@ -349,6 +350,16 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     if (sender && sender !== bot.id) return { ok: false, message: NOT_OURS };
   }
   return component(directory, bot.id, base, interaction);
+}
+
+/**
+ * A click on a bot's Chat in DMs button (validate.ts `dmButtonCustomId`), as its event once dm-chat.ts has opened the
+ * person's DM talking to it: its own id, and `dmOpened`. Null when the interaction has no user or channel.
+ */
+export function dmButtonEvent(interaction: RawInteraction, bot: string, customId: string): InteractionEvent | null {
+  const base = eventBase(interaction);
+  if (!base) return null;
+  return { kind: "interaction", bot, ...base, customId, ...(interaction.message ? { message: { id: interaction.message.id } } : {}), dmOpened: true };
 }
 
 type Base = NonNullable<ReturnType<typeof eventBase>>;

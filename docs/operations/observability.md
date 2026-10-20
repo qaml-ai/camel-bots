@@ -326,16 +326,12 @@ A new account that built nothing shows where it stopped (src/ops/after-signin.ts
 in its summary and detail, and the `after_signin` tool counts it. Not every account starts in the web app, and the
 create flow's steps (`create_flow_step`) only come from there, so these facts are kept too:
 
-- **How the account was made** (`users.signup_via`, migrations/115): `web`, a sign-in with Discord on the website (to
-  the web app or an install link); `mcp`, a sign-in for the MCP consent page (`/oauth/authorize`: the ChatGPT app
-  connecting); `discord`, a DM to camelBot or `/camel create` (src/api/builder.ts `discordUser`), which makes the
-  account before the person agrees to the Terms. For accounts made from 2026-10-13 until it was recorded, 115 inferred
-  it from what was on record, best effort, and marks it so (`users.signup_via_inferred`): `discord` with no Discord
-  @handle and no signed-in web request ever; `mcp` with an MCP grant made within 15 minutes of the account (grants
-  revoked since, or deleted when a refresh token was used twice, are gone), or camel-builder messages from the ChatGPT
-  app and none from the web; `web` with a create-flow step or camel-builder messages from the web chat. Anything else
-  stays null: a last-seen time alone can't tell the website from the ChatGPT app's consent page, which is a signed-in
-  web request too. Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
+- **Where it came from**: its source ([Sign-up source](#sign-up-source)), the one definition every sign-up count reads:
+  a link's ref; `chatgpt`, `codex` or `mcp` for an account made signing in for an MCP client; `discord-dm` for one made
+  by DMing camelBot (src/api/builder.ts `discordUser` makes it before the person agrees to the Terms; `/camel create`'s
+  says `camel-create`); else `direct`. A DM-made account that signs in on the website later gets a handle and reads as
+  `direct` from then on: its first web sign-in didn't make it (`isNew` false), which the readouts still tell.
+  Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
 - **How its sign-in went** (`signin_completed`, above). `started` reads the browser's `Sec-Fetch-Site` at
   `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from the
   cookie set there for that sign-in alone ([Sign-ins with Discord](#sign-ins-with-discord)): false means the callback
@@ -363,10 +359,13 @@ Safari says it is a Mac, and the link browsers Discord's phone apps open (Safari
 Tabs on Android) send their browser's own User-Agent. A sign-in that came back in another browser (`sameBrowser`
 false) is the sign of the second.
 
-Where an account stopped (`stopped`, in this order): `built` (it messaged camel-builder or has a bot), `create_flow`
-(the create flow's furthest step), `discord_dm`, `mcp_left` (left the ChatGPT app's consent page), `mcp_denied`,
-`mcp_unfinished` (allowed, but the client never finished connecting), `mcp_unused` (connected, nothing asked yet),
-`install` (signed in from an install link, never opened the web app), `app_no_step` (the web app started but the
+Where an account stopped (`stopped`, in this order): `built` (it messaged camel-builder or has a bot), `discord_dm`
+(made in camelBot's DMs, and whether it came to the website later), then for an account made for ChatGPT, Codex or
+another MCP client (its source, or a sign-in that went to the consent page; never worded as a web sign-up's)
+`mcp_left` (left the client's Connect page without choosing, which a grant-based source can't see), `mcp_denied`,
+`mcp_unfinished` (allowed, but the client never finished connecting) or `mcp_unused` (connected, nothing asked yet);
+`create_flow` (the create flow's furthest step), `install` (signed in from an install link, never opened the web app),
+`app_no_step` (the web app started but the
 create flow never said so), `app_failed` (the web app said it couldn't start), `other_browser` (the sign-in came back
 in another browser, and the app never started), `app_never` (it never started), or `unknown` (an account from before
 these were recorded).
@@ -445,8 +444,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, signup_via, signup_via_inferred, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
-| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `via, via_inferred, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, via, viaInferred, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it) |
+| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
+| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |
@@ -555,7 +554,9 @@ Where an account came from is one SQL expression, `SIGNUP_SOURCE_SQL` in src/ops
 2. Else, for older accounts: if their earliest `mcp_grants` row with `resource = 'bots'` was created within an hour of
    `users.created_at`, that client: `chatgpt` or `codex` by `client_name`, `mcp` for any other. No backfill. A revoked
    grant is deleted, so an older account whose first grant was revoked reads as direct.
-3. Else `direct`.
+3. Else `discord-dm` when the account has no Discord @handle (`users.username`): one made by DMing camelBot has none
+   until its first sign-in on the website, which records it.
+4. Else `direct`.
 
 Someone who had an account and connected ChatGPT later keeps their own source. `users` answers `ref` (signup_ref as it
 is) and `source` (this). Measured 2026-10-20 from logs: over 30 days 284 people connected from ChatGPT, 280 of them new
