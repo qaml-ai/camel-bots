@@ -47,6 +47,11 @@ password or a token.
   - `publish_bot`: also shows the card.
   - `get_install_link`: Discord's one-screen install link, valid 30 minutes, which works without a camelBots session.
 
+  Incoming messages are text only. Attaching a file to the calling client's conversation does not upload it to
+  camel-builder. A client-local path such as `/mnt/data/picture.gif` is not a path in the builder's workspace.
+  Upload the file in camelBots' web chat or send the builder a public download URL. The test channel is in camelBots,
+  not a channel in the person's Discord server. This applies to GIFs and other images alike (#348).
+
   Everything goes through the web app's code (Bots, Builder): the same budget ($50 a day, 120 messages in 10 minutes),
   the same one conversation with camel-builder (the web chat shows turns started from ChatGPT), and the same install
   link. Publishing, rolling back, deleting and uninstalling never happen through camel-builder here. When it asks to
