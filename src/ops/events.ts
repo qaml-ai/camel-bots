@@ -15,6 +15,9 @@ export type OpsEventKind =
   | "bot_profile_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
   | "create_flow_step"
+  // After a sign-up (src/shared/app-start.ts): the web app started for someone signed in (once an account), it
+  // couldn't start or a page failed, and Allow or Deny on the MCP consent page (the ChatGPT app connecting).
+  | "app_booted" | "app_error" | "mcp_consent"
   // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
   | "smoke_ok" | "smoke_failed"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
@@ -42,7 +45,11 @@ export type OpsEventKind =
   // its id. Written once each, so they need no limit of their own.
   | "announcement_shown" | "announcement_tried" | "announcement_dismissed";
 
-const PER_MINUTE = 120;
+/**
+ * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
+ * together, so a flood of those still leaves room for a 5xx, a smoke test's result or a gateway's trouble.
+ */
+export const PER_MINUTE = 240;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
 /** An error's text in a detail: its first characters, tokens redacted. */
 export const ERROR_CHARS = 300;
@@ -61,8 +68,19 @@ export const SIGNIN_FAILED_PER_MINUTE = 30;
  * so a page sending them in a loop can't crowd out the other kinds. About 25 people sign up a day.
  */
 export const CREATE_FLOW_STEP_PER_MINUTE = 30;
+/**
+ * The web app's errors' own limit a minute on a node: anyone can send one (POST /api/app-error needs no session). One
+ * client gets APP_ERROR_PER_CLIENT of them a minute before a 429 (src/api/client-limit.ts).
+ */
+export const APP_ERROR_PER_MINUTE = 30;
+export const APP_ERROR_PER_CLIENT = 10;
+/** The MCP consent page's Allow and Deny: a signed-in form, but one anyone with an account can post again and again. */
+export const MCP_CONSENT_PER_MINUTE = 30;
 /** The kinds with a limit of their own, and each one's count this minute. */
-const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE };
+const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
+  signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
+  mcp_consent: MCP_CONSENT_PER_MINUTE,
+};
 const kindCount = new Map<OpsEventKind, number>();
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
@@ -82,12 +100,14 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
   [/\b(?:sk|pk|rk)[-_](?:live_|test_|ant-|proj-)?[\w-]{16,}/g, "[key removed]"],
   [/\b(?:gh[pousr]_|github_pat_|xox[abposr]-|AKIA|ASIA|AIza|cb[a-z]_)[\w-]{12,}/g, "[key removed]"],
   [/\b(token|secret|password|passwd|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/gi, (_, name, separator) => `${name}${separator}[removed]`],
+  // A link's or a path's query (an OAuth code or state, an idea's id, a page's search): its address stays.
+  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]*)\?[^\s#"'<>]+/gi, "$1?[query removed]"],
 ];
 
 /**
  * Text with what could be a secret or a person removed: Discord tokens (`redactTokens`), emails, bearer and API keys,
- * JWTs, credentials in URLs and `token=...`-style values. For text bound for the team's tools (src/ops/mcp.ts), which a
- * scheduled agent reads too.
+ * JWTs, credentials in URLs, `token=...`-style values and links' queries. For text bound for the team's tools
+ * (src/ops/mcp.ts), which a scheduled agent reads too.
  */
 export function redactSecrets(text: string): string {
   return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactTokens(text));

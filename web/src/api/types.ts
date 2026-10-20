@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
+import type { APP_ERROR_REASONS, APP_ERROR_STAGES, AppPage } from "@shared/app-start";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
 
@@ -24,6 +25,8 @@ export const COMMUNITY_BUCKETS = ["shown", "holdout"] as const;
 /** What the bot page tells the server about the community card (POST /api/me/community-card), each kept once. */
 export const COMMUNITY_CARD_ACTIONS = ["eligible", "shown", "join_clicked", "dismissed"] as const;
 export type CommunityCardAction = (typeof COMMUNITY_CARD_ACTIONS)[number];
+/** The app couldn't start, or a page showed its error (POST /api/app-error, @shared/app-start), for operations. */
+export type AppErrorReport = { stage: (typeof APP_ERROR_STAGES)[number]; reason: (typeof APP_ERROR_REASONS)[number]; page: AppPage; error?: string | null };
 
 export const meSchema = z
   .object({

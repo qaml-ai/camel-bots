@@ -139,6 +139,68 @@
         }
       }
     },
+    "/api/me/booted": {
+      "post": {
+        "summary": "The web app started for the signed-in user, for operations (where new accounts stop after signing up): the first time is kept, later ones change nothing. 204",
+        "operationId": "postApiMeBooted",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppBooted"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/app-error": {
+      "post": {
+        "summary": "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter)",
+        "operationId": "postApiApperror",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppError"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/front-door": {
       "post": {
         "summary": "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",
@@ -376,7 +438,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -3326,6 +3388,14 @@
               "type": "object",
               "additionalProperties": {}
             }
+          },
+          "stalled": {
+            "description": "after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
           }
         },
         "required": [
@@ -3439,6 +3509,68 @@
         },
         "required": [
           "step"
+        ]
+      },
+      "AppBooted": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string",
+            "enum": [
+              "home",
+              "new",
+              "bot",
+              "other"
+            ],
+            "description": "The page it was on: home (/), new (the create flow), bot (a bot's page) or other"
+          }
+        },
+        "required": [
+          "page"
+        ]
+      },
+      "AppError": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "startup",
+              "render"
+            ],
+            "description": "startup: the app's code never started (the \"Camel couldn't load\" screen); render: a page showed its error instead"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "timeout",
+              "error",
+              "stale"
+            ],
+            "description": "asset: a file of the app didn't load, after its one reload; timeout: 10 seconds without the app starting; error: an exception; stale: a page's code from another build"
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "home",
+              "new",
+              "bot",
+              "other"
+            ],
+            "description": "The page it was on: home (/), new (the create flow), bot (a bot's page) or other"
+          },
+          "error": {
+            "description": "The first error's message, when there was one: kept cut to 200 characters, with anything like a secret removed",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "stage",
+          "reason",
+          "page"
         ]
       },
       "CamelBot": {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
 import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
@@ -46,6 +47,7 @@ export const OpsRows = z.object({
   truncated: z.boolean().optional().describe("journey lists: whether more records matched than the returned limit"),
   people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
+  stalled: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({
@@ -65,6 +67,14 @@ export const FrontDoorEvent = z.object({
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
 }).meta({ id: "CreateFlowStep" });
+const AppPageField = z.enum(APP_PAGES).describe("The page it was on: home (/), new (the create flow), bot (a bot's page) or other");
+export const AppBooted = z.object({ page: AppPageField }).meta({ id: "AppBooted" });
+export const AppError = z.object({
+  stage: z.enum(APP_ERROR_STAGES).describe("startup: the app's code never started (the \"Camel couldn't load\" screen); render: a page showed its error instead"),
+  reason: z.enum(APP_ERROR_REASONS).describe("asset: a file of the app didn't load, after its one reload; timeout: 10 seconds without the app starting; error: an exception; stale: a page's code from another build"),
+  page: AppPageField,
+  error: z.string().max(500).nullable().optional().describe("The first error's message, when there was one: kept cut to 200 characters, with anything like a secret removed"),
+}).meta({ id: "AppError" });
 
 export const CamelBot = z.object({
   name: z.string().describe("Its name as Discord shows it: camelBot"),

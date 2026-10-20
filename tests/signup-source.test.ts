@@ -13,8 +13,9 @@ const { pool } = await testDatabase();
 const db = pool();
 
 const TEAM = "100000000000000000";
-// Each account made `ago` hours back; a grant `grantAfter` hours after it (null: none).
-const PEOPLE: Array<{ id: string; ref: string | null; ago: number; grants: Array<{ client: string; after: number; resource?: string }>; expected: string }> = [
+// Each account made `ago` hours back; a grant `grantAfter` hours after it (null: none). Each signed in on the website
+// (its Discord @handle recorded), but for `dm`: made by DMing camelBot, with no handle until a first web sign-in.
+const PEOPLE: Array<{ id: string; ref: string | null; ago: number; grants: Array<{ client: string; after: number; resource?: string }>; expected: string; dm?: boolean }> = [
   { id: "200000000000000001", ref: null, ago: 30, grants: [{ client: "ChatGPT", after: 0.01 }], expected: "chatgpt" },
   // Connected ChatGPT a day after making the account: they came some other way.
   { id: "200000000000000002", ref: null, ago: 48, grants: [{ client: "ChatGPT", after: 24 }], expected: "direct" },
@@ -30,10 +31,16 @@ const PEOPLE: Array<{ id: string; ref: string | null; ago: number; grants: Array
   // Set going forward by the sign-in page (signup_ref chatgpt) with no grant left.
   { id: "200000000000000009", ref: "chatgpt", ago: 2, grants: [], expected: "chatgpt" },
   { id: "200000000000000010", ref: "", ago: 3, grants: [], expected: "direct" },
+  // Made by DMing camelBot; and by /camel create, whose ref says so.
+  { id: "200000000000000011", ref: null, ago: 4, grants: [], expected: "discord-dm", dm: true },
+  { id: "200000000000000012", ref: "camel-create", ago: 4, grants: [], expected: "camel-create", dm: true },
+  // Made by a DM since this release (its ref says so), then signed in on the website (a handle): still from DMs.
+  { id: "200000000000000014", ref: "discord-dm", ago: 2, grants: [], expected: "discord-dm" },
 ];
 
 for (const person of PEOPLE) {
-  await db.query("insert into users (id, name, signup_ref, created_at) values ($1, $1, $2, now() - make_interval(secs => $3))", [person.id, person.ref, person.ago * 3600]);
+  await db.query("insert into users (id, name, signup_ref, username, created_at) values ($1, $1, $2, $3, now() - make_interval(secs => $4))",
+    [person.id, person.ref, person.dm ? null : `user${person.id.slice(-2)}`, person.ago * 3600]);
   for (const [index, grant] of person.grants.entries()) {
     await db.query(`insert into mcp_grants (id, owner, client_id, client_name, resource, created_at)
       values ($1, $2, 'client', $3, $4, now() - make_interval(secs => $5))`, [`grt_${person.id}_${index}`, person.id, grant.client, grant.resource ?? "bots", (person.ago - grant.after) * 3600]);
@@ -77,4 +84,21 @@ test("signups_daily, users and cohorts say the derived source; the team's accoun
   const chatgpt = (await tools.cohorts!.run({ weeks: 2, source: "chatgpt" })).rows as Array<{ week: number; size: number; sources: Record<string, number> }>;
   assert.equal(chatgpt.filter(row => row.week === 0).reduce((sum, row) => sum + row.size, 0), expected.chatgpt);
   for (const row of chatgpt) assert.deepEqual(Object.keys(row.sources), ["chatgpt"]);
+});
+
+test("no Discord handle means a DM's account only since handles were recorded (migrations/072, 2026-10-13)", async () => {
+  await db.query(`insert into users (id, name, created_at) values ('200000000000000020', 'Before', '2026-10-13T12:00:00Z'),
+    ('200000000000000021', 'After', '2026-10-13T22:30:00Z')`);
+  const { rows } = await db.query(`select u.id, ${SIGNUP_SOURCE_SQL("u")} as source from users u where u.id in ('200000000000000020', '200000000000000021') order by u.id`);
+  assert.deepEqual(rows.map(row => row.source), ["direct", "discord-dm"]);
+  await db.query("delete from users where id in ('200000000000000020', '200000000000000021')");
+});
+
+test("front_door_daily's direct sign-ups leave out accounts made in camelBot's DMs (discord-dm)", async () => {
+  await db.query("insert into front_door_days (day, event, source, count) values ((now() at time zone 'utc')::date, 'view', 'direct', 1) on conflict do nothing");
+  const today = new Date().toISOString().slice(0, 10);
+  const madeToday = (person: (typeof PEOPLE)[number]) => new Date(Date.now() - person.ago * 3600_000).toISOString().slice(0, 10) === today;
+  const tools = Object.fromEntries(opsTools(db, [TEAM]).map(tool => [tool.name, tool]));
+  const front = (await tools.front_door_daily!.run({ days: 1 })) as { rows: Array<{ day: string; direct_signups: number }> };
+  assert.equal(front.rows.find(row => row.day === today)?.direct_signups ?? 0, PEOPLE.filter(person => person.expected === "direct" && madeToday(person)).length);
 });

@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -13,7 +13,8 @@ import { BotsFailed } from "@/pages/discord/bots-failed";
 import { PageError } from "@/pages/page-error";
 import { NotAllowed } from "@/pages/ops/not-allowed";
 import { api, type Me } from "@/api";
-import { keys, useBots } from "@/api/queries";
+import { keys, useBots, useMe } from "@/api/queries";
+import { tellBooted } from "@/lib/app-start";
 
 // The bot page (its dashboard): it loads when first opened.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
@@ -23,9 +24,19 @@ const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((modul
 import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
 
+/** Tells the server the app started for someone signed in (lib/app-start.ts): where new accounts stop, for operations. */
+function BootBeacon() {
+  const user = useMe().data?.id;
+  useEffect(() => {
+    if (user) tellBooted(user, api.booted);
+  }, [user]);
+  return null;
+}
+
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
     <TooltipProvider delayDuration={300}>
+      <BootBeacon />
       <DiscordLayout>
         <Outlet />
       </DiscordLayout>

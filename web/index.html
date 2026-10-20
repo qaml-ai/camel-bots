@@ -27,6 +27,8 @@
         var recovering = false;
         var refreshing = false;
         var failedUrl = null;
+        var firstError = null;
+        var reported = false;
         function ready(run) {
           // #startup-retry is the startup screen's last element: everything run() uses has been parsed.
           if (document.readyState !== "loading" || document.getElementById("startup-retry")) return run();
@@ -37,15 +39,39 @@
             run();
           });
         }
-        function failed() {
+        // Tell the server the app couldn't start (POST /api/app-error, src/shared/app-start.ts), once, for operations: a
+        // new account that never reached the create flow then shows why. The page as one of a few names (appPage there).
+        function report(reason) {
+          if (reported) return;
+          reported = true;
+          try {
+            var path = location.pathname;
+            var page = path === "/" ? "home" : path === "/new" ? "new" : /^\/bots\/[^/]+$/.test(path) ? "bot" : "other";
+            fetch("/api/app-error", {
+              method: "POST", credentials: "same-origin", keepalive: true,
+              headers: { "content-type": "application/json", "x-requested-with": "fetch" },
+              body: JSON.stringify({ stage: "startup", reason: reason === "timeout" && firstError ? "error" : reason, page: page, error: firstError }),
+            }).catch(function () {});
+          } catch (_) {
+            // No fetch: nothing to tell it with.
+          }
+        }
+        function failed(reason) {
           ready(function () {
             var startup = document.getElementById("startup");
             if (!startup) return;
             startup.classList.add("failed");
             startup.querySelector("h1").textContent = "Camel couldn't load";
             document.getElementById("startup-help").hidden = false;
+            report(reason);
           });
         }
+        // The first exception before the app starts, for the report.
+        function noted(error) {
+          if (firstError || !document.getElementById("startup")) return;
+          firstError = String((error && error.message) || error || "").slice(0, 200) || null;
+        }
+        window.addEventListener("unhandledrejection", function (event) { noted(event.reason); });
         function asset(element) {
           if (!element || (element.tagName !== "SCRIPT" && !(element.tagName === "LINK" && /^(stylesheet|modulepreload)$/.test(element.rel)))) return null;
           var value = element.src || element.href;
@@ -90,13 +116,14 @@
           });
         }
         window.addEventListener("error", function (event) {
+          if (!(event.target && event.target.tagName)) noted(event.error || event.message);
           var url = asset(event.target);
           // Later lazy imports have their own error UI and recovery; ignore avatars and third-party scripts too.
           if (!url || recovering || (document.readyState !== "loading" && !document.getElementById("startup"))) return;
           recovering = true;
           failedUrl = url;
           ready(function () {
-            if (!reserveReload()) return failed();
+            if (!reserveReload()) return failed("asset");
             refreshAssets();
           });
         }, true);
@@ -115,7 +142,7 @@
           });
         }, 800);
         // Hangs and exceptions before React mounts still get a readable screen. Never replace a mounted app.
-        setTimeout(failed, 10000);
+        setTimeout(function () { failed("timeout"); }, 10000);
       })();
     </script>
     <!-- Keep this independent of the app's assets: it must work when those files cannot load. React replaces it. -->

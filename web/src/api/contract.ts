@@ -1,8 +1,10 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
+import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
+  AppErrorReport,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
@@ -48,6 +50,10 @@ export interface Api {
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
   /** Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), for operations. */
   createFlowStep(step: CreateFlowStep): Promise<void>;
+  /** Tell the server the app started for the signed-in person, on `page` (it keeps the first time), for operations. */
+  booted(page: AppPage): Promise<void>;
+  /** Tell the server the app couldn't start or a page showed its error, signed in or not, for operations. */
+  appError(report: AppErrorReport): Promise<void>;
   /** Tell the server what happened with the camelAI community card (its A/B test); Join and × close it for good. */
   communityCard(action: CommunityCardAction): Promise<void>;
   /** Tell the server what happened with an announcement above the chat; Try it and × close it for good. */

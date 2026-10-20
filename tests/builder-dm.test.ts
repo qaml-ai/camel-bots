@@ -7,9 +7,10 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
+import { CHAT_PATH, DISCORD_DM_REF, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
+import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
 import { BUILDER, MADE_WITH_LINE, dmButtonRow } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -1235,6 +1236,13 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   assert.equal(agentOf("jo"), undefined);
   assert.equal((await db.query("select count(*)::int as n from builder_dm_turns where owner = $1", [USERS.jo.id])).rows[0].n, 0);
   assert.deepEqual(await waiting("jo"), [{ kind: "message", text: "make me a dice bot" }]);
+  // Their account is made all the same, in Discord, and says so for good (signup_ref), so a later sign-in on the
+  // website (which records their handle) leaves its source as it is (SIGNUP_SOURCE_SQL), not direct.
+  const source = async () => (await db.query(`select u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source from users u where id = $1`, [USERS.jo.id])).rows[0];
+  assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
+  await db.query("update users set username = 'jo' where id = $1", [USERS.jo.id]);
+  assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
+  await db.query("update users set username = null where id = $1", [USERS.jo.id]);
 
   // Another DM while the card waits: no second card, a line, and it waits too (its file with it).
   const before = posts("jo").length;

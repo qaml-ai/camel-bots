@@ -3,12 +3,15 @@ import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTU
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session } from "./auth.ts";
+import { SigninError, type Auth, type Session, type SigninStart } from "./auth.ts";
+import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
+import { ClientLimit } from "./client-limit.ts";
+import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
@@ -149,6 +152,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
+  /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
+  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -164,11 +169,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
+  /**
+   * A sign-in with Discord starting: to Discord's page, with the cookie that marks this browser as the one it started
+   * in (Auth.startCookie). Where it started from is read from this request as the browser sent it: a page of this site
+   * (Sec-Fetch-Site same-origin, or, from a browser that doesn't send that, a Referer of this site) or a link.
+   */
   const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }, agreed = false) => {
+    const site = request.headers.get("sec-fetch-site"), referer = request.headers.get("referer");
+    const fromPage = site !== null ? site === "same-origin" : !!referer && URL.canParse(referer) && new URL(referer).origin === origin;
+    const begun: SigninStart = { started: fromPage ? "page" : "link", ...browserOf(request.headers.get("user-agent")) };
     let prepared = { request, cookie: null as string | null };
     if (config.journey) await config.journey.safely(async () => { prepared = await config.journey!.prepareAuth(request); });
-    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request, agreed), "cache-control": "no-store" } });
+    const location = await auth.start(next, from, prepared.request, agreed, begun);
+    const response = new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
     if (prepared.cookie) response.headers.append("set-cookie", prepared.cookie);
+    const started = auth.startCookie(location);
+    if (started) response.headers.append("set-cookie", started);
     return response;
   };
 
@@ -187,18 +203,23 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {
     let ref: string | null = null;
+    const url = new URL(request.url), cleared = auth.startCookieCleared(url, request);
     try {
-      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url), request);
+      const { cookie, user, isNew, ref: from, next, idea, path } = await auth.finish(url, request);
       ref = from;
       // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
       const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
-      auth.signinCompleted(user.id, isNew, ref);
-      return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
+      auth.signinCompleted(user.id, isNew, ref, path);
+      const response = new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
+      if (cleared) response.headers.append("set-cookie", cleared);
+      return response;
     } catch (error) {
       // What fails after finish (the idea's bot) is its save step's.
       const failure = SigninError.of(error, "save", ref);
       auth.signinFailed(failure);
-      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
+      const response = new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
+      if (cleared) response.headers.append("set-cookie", cleared);
+      return response;
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -446,6 +467,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/me/create-flow", async (request, _params, context) => {
     const { user } = signedIn(context);
     auth.createFlowStep(user.id, (await body(request, S.CreateFlowStep)).step);
+    return new Response(null, { status: 204 });
+  });
+  // After a sign-up (src/shared/app-start.ts), for operations: the web app started for this signed-in person (the
+  // first time is kept), and the app couldn't start or a page failed (signed in or not: the startup screen's report
+  // comes before anyone is known).
+  route("POST", "/api/me/booted", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    await auth.appBooted(user.id, (await body(request, S.AppBooted)).page, request);
+    return new Response(null, { status: 204 });
+  });
+  route("POST", "/api/app-error", async (request, _params, context) => {
+    const report = await body(request, S.AppError);
+    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
   // The camelAI community card's A/B test (src/api/community-card.ts): what happened with it, each the first time only.
@@ -867,6 +902,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",
   },
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
+  { method: "POST", path: "/api/me/booted", summary: "The web app started for the signed-in user, for operations (where new accounts stop after signing up): the first time is kept, later ones change nothing. 204", body: S.AppBooted, status: 204 },
+  { method: "POST", path: "/api/app-error", summary: "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter)", body: S.AppError, status: 204 },
   {
     method: "POST", path: "/api/front-door", body: S.FrontDoorEvent, status: 204,
     summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",
@@ -894,7 +931,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",

@@ -121,15 +121,21 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
 | `builder_spend_backfill` | the spend backfill ([below](#spend-kept-by-day)), once, when it is done | users, days, messages (priced responses), usd, pages, truncated, gaveUp |
 | `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
-| `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
+| `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref, to, started, sameBrowser, device, inApp, startDevice, startInApp |
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
+| `create_flow_step` | the create flow's step reached by someone with no bots yet (`POST /api/me/create-flow`), once a step a visit | (the user) step |
+| `app_booted` | the web app started for someone signed in (`POST /api/me/booted`), the first time only ([below](#after-a-sign-up)) | (the user) page, device, inApp |
+| `app_error` | the web app couldn't start, or a page showed its error (`POST /api/app-error`), signed in or not ([below](#after-a-sign-up)) | (the user, or none) stage, reason, page, device, inApp, error |
+| `mcp_consent` | Allow or Deny on the MCP consent page (src/api/oauth.ts) | (the user) allowed, resource (`bots` or `ops`) |
 | `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
 | `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
 
-Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
+Writes never fail the request, and each node writes at most 240 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
-dropped before they count, and a flood of them can't crowd out the other kinds.
+dropped before they count, and a flood of them can't crowd out the other kinds. So do `create_flow_step`, `app_error` and
+`mcp_consent`, 30 a minute each, for the same reason. Together those take half the minute at most: the other half stays
+for the rest (a 5xx, a smoke test's result, a gateway's trouble).
 
 ### camel-builder use and active days, kept for good
 
@@ -271,8 +277,12 @@ failure still sends them to `/?signinError=<code>`. The event is written after t
 
 - **`signin_completed`**: the subject is the user. `isNew` says this sign-in made their account; `ref` is the link it
   came from (`/new?…&ref=`, or `/?ref=` through the sign-in page's button, `/auth/discord?ref=`), or null. An
-  existing account keeps the ref it signed up with, but the event has this sign-in's. Log line (stdout):
-  `{"type":"signin_completed","user":…,"isNew":…,"ref":…}`.
+  existing account keeps the ref it signed up with, but the event has this sign-in's. How it went
+  ([After a sign-up](#after-a-sign-up)): `to` (where it went: `app`, the web app; `mcp`, the MCP consent page;
+  `install`, a bot's install link), `started` (`page`, from a page of this site; `link`, from anywhere else),
+  `sameBrowser` (it came back to the browser it started in), and the kind of browser that finished it (`device`,
+  `inApp`) and that started it (`startDevice`, `startInApp`). Log line (stdout): the same fields,
+  `{"type":"signin_completed","user":…,"isNew":…,"ref":…,"to":…,…}`.
 - **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
   is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
   40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its
@@ -289,8 +299,62 @@ failure still sends them to `/?signinError=<code>`. The event is written after t
 
 Anyone can open the callback, so a few `callback` and `state` failures are normal (an old tab, a crawler). Failures
 at `token` or `me` are Discord's answer to a real sign-in. A node records at most 30 failures a minute (above); the
-log has every one. Never recorded: the code, the state, the PKCE verifier, tokens, the client secret, emails, or the
-rest of Discord's answer.
+log has every one. Never recorded: the code, the state, the PKCE verifier, tokens, the client secret, emails, the
+User-Agent, or the rest of Discord's answer.
+
+### After a sign-up
+
+A new account that built nothing shows where it stopped (src/ops/after-signin.ts): the watcher's `funnel_drop` says it
+in its summary and detail, and the `after_signin` tool counts it. Not every account starts in the web app, and the
+create flow's steps (`create_flow_step`) only come from there, so these facts are kept too:
+
+- **Where it came from**: its source ([Sign-up source](#sign-up-source)), the one definition every sign-up count reads:
+  a link's ref; `chatgpt`, `codex` or `mcp` for an account made signing in for an MCP client; `discord-dm` for one made
+  by DMing camelBot (src/api/builder.ts `discordUser` makes it before the person agrees to the Terms, with `signup_ref`
+  `discord-dm`; `/camel create`'s says `camel-create`); else `direct`. One made in DMs before that ref was set reads as
+  `direct` once it signs in on the website (a handle): its first web sign-in didn't make it (`isNew` false), which the
+  readouts still tell.
+  Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
+- **How its sign-in went** (`signin_completed`, above). `started` reads the browser's `Sec-Fetch-Site` at
+  `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from a
+  cookie set there for that sign-in alone (`camel_signin_<its state's start>`, sent only to the callback, 10 minutes,
+  cleared there): false means the callback ran in another cookie jar than the start, as when a phone hands the sign-in
+  to another app or browser, or cookies are off. The sign-in works the same either way; the cookie only tells.
+- **Whether the web app started** (`users.app_booted_at`, `app_booted`): once `/api/me` answers signed in, the app tells
+  the server once (`POST /api/me/booted`; web/src/lib/app-start.ts), and once a browser per person. The server keeps
+  the first. An account from before this release gets it at its next visit.
+- **Whether it failed** (`app_error`): the startup screen's "Camel couldn't load" (web/index.html: `stage` startup,
+  `reason` asset, a file that didn't load after its one reload; timeout, 10 seconds without the app starting, which
+  may still start after; error, an exception before it did), and a page showing its error instead (`stage` render,
+  `reason` error, or stale for a page's code of another build). Signed in, it is that person's; the startup screen's
+  may come from someone signed out. The error's first 200 characters, anything like a secret and any link's query
+  removed (`scrub`). One client (its address, hashed in memory for the minute only, src/api/client-limit.ts) sends 10
+  a minute at most, then gets a 429 `app_error_limited`; a node records 30 a minute.
+- **The ChatGPT app**: Allow or Deny on its consent page (`mcp_consent`, 30 a minute a node), and a connection that
+  finished (a grant in `mcp_grants`, made when the client exchanged its code; one revoked since counts once its
+  messages to camel-builder say so, `builder_daily` source `mcp`).
+
+The browser's kind is `device` (phone, tablet, desktop, unknown) and `inApp` (the app whose built-in browser it was,
+when its User-Agent names it: discord, instagram, facebook, tiktok, snapchat, twitter, reddit, line, wechat; or
+`webview` for another app's), read by src/ops/browser.ts and never kept as the User-Agent. Two blind spots: an iPad's
+Safari says it is a Mac, and the link browsers Discord's phone apps open (Safari View Controller on iOS, Chrome Custom
+Tabs on Android) send their browser's own User-Agent. A sign-in that came back in another browser (`sameBrowser`
+false) is the sign of the second.
+
+Where an account stopped (`stopped`, in this order): `built` (it messaged camel-builder or has a bot), `discord_dm`
+(made in camelBot's DMs, and whether it came to the website later), then for an account made for ChatGPT, Codex or
+another MCP client (its source, or a sign-in that went to the consent page; never worded as a web sign-up's)
+`mcp_left` (left the client's Connect page without choosing, which a grant-based source can't see), `mcp_denied`,
+`mcp_unfinished` (allowed, but the client never finished connecting) or `mcp_unused` (connected, nothing asked yet);
+`create_flow` (the create flow's furthest step), `install` (signed in from an install link, never opened the web app),
+`app_no_step` (the web app started but the
+create flow never said so), `app_failed` (the web app said it couldn't start), `other_browser` (the sign-in came back
+in another browser, and the app never started), `app_never` (it never started), or `unknown` (an account from before
+these were recorded).
+
+The summary says where in words of ours only (the stage and reason of a failure, the kinds of browser): it is emailed,
+and the triage agent writes it to GitHub. An error's text stays in the detail (`appError`). The readouts look up one
+person's events of these kinds since their account was made (`ops_events_after_signin`, migrations/115).
 
 ### The servers bots are in
 
@@ -362,7 +426,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published` |
+| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
+| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |
@@ -471,7 +536,12 @@ Where an account came from is one SQL expression, `SIGNUP_SOURCE_SQL` in src/ops
 2. Else, for older accounts: if their earliest `mcp_grants` row with `resource = 'bots'` was created within an hour of
    `users.created_at`, that client: `chatgpt` or `codex` by `client_name`, `mcp` for any other. No backfill. A revoked
    grant is deleted, so an older account whose first grant was revoked reads as direct.
-3. Else `direct`.
+3. Else `discord-dm` when the account has no Discord @handle (`users.username`) and was made from 2026-10-13 22:00 UTC:
+   one made by DMing camelBot has none until its first sign-in on the website, which records it. Handles began with
+   migrations/072 (#176, merged 2026-10-13 20:53 UTC) and were never backfilled, so an older website account has none
+   either. Since #463 a DM's account also has `signup_ref` `discord-dm` from the start (`Builder.discordUser`, step 1),
+   so it keeps that source after a later sign-in on the website.
+4. Else `direct`.
 
 Someone who had an account and connected ChatGPT later keeps their own source. `users` answers `ref` (signup_ref as it
 is) and `source` (this). Measured 2026-10-20 from logs: over 30 days 284 people connected from ChatGPT, 280 of them new
@@ -921,7 +991,7 @@ schedules: a repeating one skips its times, an alarm waits (no attempt used) and
 | `builder_turns` (`builder_turns`; `builder_turns:wide`) | 2+ camel-builder turns ended in an error in 30 min, the provider's safety refusals not counted (`builder_refusals`). `builder_turns:wide`: 5+ in 15 min for 3+ people, and at least half of the messages people sent then: camel-builder failing for everyone. | warn; critical for `:wide` | product_signal; platform_fault for `:wide` | `errors` (failed turns), then `builder <user>` for the stop reason. Model provider errors (overloaded, 5xx) are camelRun's: check its status and logs. |
 | `builder_refusals` (`builder_refusals:<user>:<day>`) | The model provider's safety filter blocked a request of someone's (an error like "This request triggered restrictions on violative ... content" or DeepSeek's "Content Exists Risk", or a refusal stop reason; `src/app/refusal.ts`). The summary counts that person's today. One-off per user per day, never emailed alone: the digest lists them and counts the blocked turns. | warn | product_signal | Not our failure: the person saw "camel-builder can't help with that request: the AI's safety filter blocked it. If that's a mistake, describe what the bot should do in other words." `errors` lists them as "blocked by provider". Many from one person may be someone trying to misuse camel-builder: `users` and `builder <user>` (no content) show what they built. Don't contact the user. |
 | `http_5xx` (`http_5xx`) | 5+ API responses of 500 or more in 10 min (a draining node's 503s excluded). | warn | platform_fault | `errors` (API 5xx) for the route, then the logs (`api_error` lines with the path, in `/ecs/camel-bots`). |
-| `funnel_drop` (`funnel:<user>`) | A user who signed up 30 to 90 min ago has sent camel-builder nothing and has no bot. One-off. Its summary and detail (`flowStep`) say the furthest create-flow step they reached (the web app records it while they have no bots: `create_flow_step` in `ops_events`). | warn | product_signal | `signups` and `users`. Look for a pattern (one ref, a failing sign-in path, the builder erroring at first open: `errors`). Don't contact the user. |
+| `funnel_drop` (`funnel:<user>`) | A user who signed up 30 to 90 min ago has sent camel-builder nothing and has no bot. One-off. Its summary and detail say where they stopped ([After a sign-up](#after-a-sign-up)): the furthest create-flow step they reached (`flowStep`: the web app records it while they have no bots, `create_flow_step` in `ops_events`), or, with none, why (made in camelBot's DMs, for the ChatGPT app, from an install link; the web app started, failed, or never started, and in which kind of browser); `stopped` is its code, and `via`, `signin`, `appStarted`, `appErrors`, `mcpConsent` and `mcpConnected` the facts. | warn | product_signal | `after_signin`, `signups` and `users`. Look for a pattern (one ref, a failing sign-in path, the builder erroring at first open: `errors`). Don't contact the user. |
 | `signin_failures` (`signin_failures`) | Sign-in failed 3+ times in 15 min after reaching Discord, and nobody signed in then (critical); or some did, but the failures were over half the tries (warn). Read from the sign-in callback's `signin_failed` and `signin_completed` events ([Sign-ins with Discord](#sign-ins-with-discord)). Only failures at the `token`, `me` and `save` steps count: they come after a real round trip to Discord. Anyone can call the callback, so failures at its `callback` and `state` steps may be bots or garbage requests, and `signin_cancelled` (also `callback`) is the person backing out on Discord's page. None of those count. The summary names the most common code and what Discord said. The detail counts each code, with the latest one's step, HTTP status and Discord error. It resolves once sign-ins work again. | critical while nobody signs in, else warn | platform_fault | Sign in yourself. Then go by the code. `discord_refused` is Discord refusing our code exchange (`token`): `invalid_client` means the client id or `DISCORD_CLIENT_SECRET` is wrong (say, the secret was reset in the developer portal), and `invalid_grant` means the code was already used or expired. `rate_limited`, `discord_error`, `discord_unavailable` and `unauthenticated` are Discord's answers when we ask who signed in (`me`): check Discord's status. `signin_failed` is our own error, mostly saving the account or session (`save`): see the detail's `error` and the `signin_failed` log lines. |
 | `signups_quiet` (`signups_quiet:<last sign-up's time>`) | No new account outside the team for 4 hours, while the same 4 clock hours on each of the last 7 days averaged 4 or more. Outside the team means as on the dashboard: not on `OPS_MCP_USERS`, and not operator-made (`pw_`). Only days after the first account count, and it waits until there are 3 of them. With 4 expected, getting none by chance happens about 2% of the time (e^-4). Night hours expect fewer, so a night's lull doesn't fire. Checked against 2026-10-09 to 10-12 (about 25 a day, 1 to 2 an hour in US daytime; the usual count for 4 hours peaks near 7.5 in the US afternoon): neither daytime gap (2 h 39 min on 10-11, 3 h 5 min on 10-12) nor the night ones (up to 5 h 20 min) would have fired. One-off per quiet spell: it emails once, and doesn't open again in the same spell (when the usual count dips under 4 and comes back). It closes quietly once someone signs up. | warn | platform_fault | Look for a `signin_failures` finding first (`findings`). That check leaves out failures at the `callback` and `state` steps, so also look for `signin_failed` log lines: many `signin_expired` means sign-ins' states are lost. If there's nothing, sign up yourself in a private window with a Discord account that has no camelBots account yet (it counts as a sign-up and closes this). If that works, it's chance or less traffic: `signups` by ref shows whether one source went quiet. If it fails before Discord's page (the Sign in button, `/auth/discord`), the callback never runs and records nothing, so only this check sees it. |
 | `builder_budget` (`budget:<user>:<day>`) | Someone hit the day's camel-builder budget ($50 by default, `BUILDER_DAILY_USD`; the finding says which). One-off per user per day. | warn | product_signal | `builder <user>`: are the turns real work, or a loop (the same tool failing again and again)? A loop is a builder bug. |

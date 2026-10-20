@@ -35,7 +35,12 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
         signal: closed.signal,
       });
       const response = await handler(request);
-      res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...(closing?.() ? { connection: "close" } : {}) });
+      // Each Set-Cookie on a line of its own (a sign-in's session and its start cookie): as one object's key, all but
+      // the last would be lost.
+      const cookies = response.headers.getSetCookie();
+      res.writeHead(response.status, {
+        ...Object.fromEntries(response.headers), ...(cookies.length > 1 ? { "set-cookie": cookies } : {}), ...(closing?.() ? { connection: "close" } : {}),
+      });
       if (!response.body) return void res.end();
       // Written as it comes: a stream's parts reach the client at once.
       for await (const chunk of response.body) {

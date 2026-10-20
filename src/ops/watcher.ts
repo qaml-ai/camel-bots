@@ -12,6 +12,7 @@ import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -878,7 +879,7 @@ async function http5xx(db: Db): Promise<Finding[]> {
 async function funnel(db: Db): Promise<Finding[]> {
   const { afterMin, untilMin } = THRESHOLDS.funnel;
   const { rows } = await db.query(`
-    select u.id, u.name, u.created_at, u.signup_ref, ${Q.flowStepSql("$3")} as flow_step from users u
+    select u.id, u.name, u.created_at, u.signup_ref, ${AFTER_SIGNUP_COLUMNS("$3")} from users u
     where u.created_at < now() - make_interval(mins => $1) and u.created_at > now() - make_interval(mins => $2)
       -- camel-builder from anywhere: the web, Discord DMs (builder_dm_turns) or the ChatGPT app (MCP); builder_sends
       -- holds every message let through (Builder.admit) for a day, and predates ops_events' builder_send.
@@ -886,13 +887,16 @@ async function funnel(db: Db): Promise<Finding[]> {
       and not exists (select 1 from builder_sends s where s.owner = u.id)
       and not exists (select 1 from builder_dm_turns t where t.owner = u.id)
       and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin, [...CREATE_FLOW_STEPS]]);
-  return rows.map(row => ({
-    key: `funnel:${row.id}`, check: "funnel_drop", severity: "warn", once: true,
-    summary: `New user ${row.name} has not built anything ${afterMin} min after signing up${row.signup_ref ? ` (ref ${row.signup_ref})` : ""}`
-      + `; ${row.flow_step ? `stopped at the create flow's ${row.flow_step} step` : "no create-flow step recorded"}`,
-    // flowStep: the furthest create-flow step they reached (src/shared/create-flow-steps.ts); null: the page never said.
-    detail: { user: row.id, signedUpAt: (row.created_at as Date).toISOString(), ref: row.signup_ref, flowStep: row.flow_step ?? null },
-  }));
+  return rows.map(row => {
+    const after = afterSignupOf(row);
+    return {
+      key: `funnel:${row.id}`, check: "funnel_drop", severity: "warn", once: true,
+      summary: `New user ${row.name} has not built anything ${afterMin} min after signing up${row.signup_ref ? ` (ref ${row.signup_ref})` : ""}; ${stoppedAt(after).text}`,
+      // flowStep: the furthest create-flow step they reached (src/shared/create-flow-steps.ts); null: the page never said.
+      // The rest: how the account was made and what happened after (src/ops/after-signin.ts), `stopped` its code.
+      detail: { user: row.id, signedUpAt: (row.created_at as Date).toISOString(), ref: row.signup_ref, flowStep: after.flowStep, ...afterSignupDetail(after) },
+    };
+  });
 }
 
 /**
