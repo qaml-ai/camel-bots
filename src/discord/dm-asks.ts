@@ -208,8 +208,10 @@ export class DmAsks {
     const now = Date.now();
     // A bot that no longer chats in DMs (the fallback) is never offered: they talk to camel-builder.
     const to = route.via === "fallback" ? BUILDER : talk?.to ?? BUILDER;
+    // When they last wrote, kept before what they wrote went on (gateway.ts): a bot's answer to it is after it, or in
+    // the same millisecond (the times are read to the millisecond).
     const wrote = talk?.typedAt ?? 0;
-    const other = talk?.lastBot && talk.lastBot.bot !== to && talk.lastBot.at > wrote && now - talk.lastBot.at < limits.otherBotMs ? talk.lastBot.bot : null;
+    const other = talk?.lastBot && talk.lastBot.bot !== to && talk.lastBot.at >= wrote && now - talk.lastBot.at < limits.otherBotMs ? talk.lastBot.bot : null;
     // Away: since they last wrote and since they switched to it, whichever is later.
     const away = to !== BUILDER && !!talk && talk.typedAt !== null && now - Math.max(talk.typedAt, talk.since) >= limits.awayMs;
     const offered = other || away ? await this.#offered([other, to]) : [BUILDER];
@@ -217,7 +219,7 @@ export class DmAsks {
     const why = { bot: !!other && offered.includes(other), away: away && offered.includes(to) };
     const asks = why.bot || why.away;
     const mute = talk?.cantRead;
-    const cantRead = !pending && !asks && to === BUILDER && mute && mute.at > wrote && now - mute.at < limits.cantReadMs && !(await directory.dmChats(mute.bot)) ? mute : null;
+    const cantRead = !pending && !asks && to === BUILDER && mute && mute.at >= wrote && now - mute.at < limits.cantReadMs && !(await directory.dmChats(mute.bot)) ? mute : null;
     if (!pending && !asks && !cantRead) return false;
     const taken = { kept: false };
     try {
@@ -326,7 +328,8 @@ export class DmAsks {
       returning user_id, channel, first_message, ask, candidates, talking_to, (select was from before) as was, (select stale from before) as stale`,
       [user, JSON.stringify([kept(message)]), JSON.stringify(writers), this.#limits.askingMs]);
     if (!row) {
-      // Answered (or dropped) just now: it goes to who they talk to now.
+      // Answered (or dropped) just now: it goes to who they talk to now, when they wrote kept first, as the gateway does.
+      await directory.dmTyped(user);
       await this.#direct(kept(message));
       taken.kept = true;
       return;

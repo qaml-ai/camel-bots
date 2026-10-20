@@ -10,7 +10,9 @@ import { Inbox } from "../src/app/inbox.ts";
 import { NOT_SENT, WHO_FOR, DmAsks, cantReadSent, pickOf } from "../src/discord/dm-asks.ts";
 import { DmChat, dmButtonRow } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
+import { nameLine } from "../src/discord/dm-line.ts";
 import { gatewayHandler } from "../src/discord/gateway.ts";
+import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { PgGatewayState } from "../src/discord/gateway-state.ts";
 import { BUILDER, routeAppMessage } from "../src/discord/messages.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
@@ -40,6 +42,8 @@ const whilePosting = new Map<string, () => Promise<unknown>>();
 beforeEach(() => {
   fake.handler = async (req) => {
     const path = req.path.split("?")[0]!;
+    // A person's DM with the app (`person`: 300…n has 400…n).
+    if (req.method === "POST" && path === "/users/@me/channels") return { body: { id: `4${String(req.body.recipient_id).slice(1)}`, type: 1 } };
     const posted = /^\/channels\/(\d+)\/messages$/.exec(path);
     if (req.method === "POST" && posted && refusing.has(posted[1]!) && req.body?.content === WHO_FOR) return { status: 500, body: { message: "Internal Server Error", code: 0 } };
     if (req.method === "POST" && posted && req.body?.content === WHO_FOR) await whilePosting.get(posted[1]!)?.();
@@ -62,12 +66,21 @@ beforeEach(() => {
 const ARIA = { id: "aria1", name: "aria" };
 const MOCHI = { id: "mochi1", name: "mochi" };
 const REMINDY = { id: "remindy1", name: "remindy" };
+/** Answers every DM inside its event's run, as production's dm-test did (`ctx.reply("echo: " + text)`). */
+const ECHO = { id: "echo1", name: "dm-test" };
+const ECHO_GUILD = "100000000000000077";
 if (pg) {
-  for (const bot of [ARIA, MOCHI, REMINDY]) await directory.upsertBot(bot);
+  for (const bot of [ARIA, MOCHI, REMINDY, ECHO]) await directory.upsertBot(bot);
   await directory.setManifest(ARIA.id, { dmChat: true });
   await directory.setManifest(MOCHI.id, { dmChat: true });
   await directory.setManifest(REMINDY.id, {});
+  await directory.setManifest(ECHO.id, { dmChat: true });
+  await directory.bind(ECHO.id, ECHO_GUILD, ["100000000000000078"]);
 }
+
+/** A bot's handler, run through the real host (src/discord/host.ts) for an event its node's inbox runs. */
+type Handler = (host: DiscordBotHost, event: BotEvent) => Promise<unknown>;
+const echo: Handler = (host, event) => event.kind === "message" ? host.reply(event, `echo: ${event.message.content}`) : Promise.resolve();
 
 let people = 0;
 /** A person of their own per test (and their DM channel), so tests share the schema without meeting. */
@@ -81,7 +94,7 @@ type Person = ReturnType<typeof person>;
  * A node: its gateway's dispatch handler, inbox, DM chats and questions, over the shared database. What reached bots
  * (through its inbox) and camel-builder, and what it counted, are its own.
  */
-async function node(name: string, options: { limits?: ConstructorParameters<typeof DmAsks>[0]["limits"]; db?: Pick<Db, "query"> } = {}) {
+async function node(name: string, options: { limits?: ConstructorParameters<typeof DmAsks>[0]["limits"]; db?: Pick<Db, "query">; bots?: Record<string, Handler> } = {}) {
   const counted: DmKind[] = [];
   const dms = { add: (kind: DmKind) => void counted.push(kind) };
   const events: Array<MessageEvent & { delivery?: string }> = [];
@@ -90,7 +103,21 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
   const failing = new Set<string>();
   const chat = new DmChat({ rest, directory, db: pg!.db, publicUrl: "https://bots.example", dms });
   const state = new PgGatewayState(pg!.db);
-  const inbox = new Inbox({ db: pg!.db, node: name, session: () => `${name}-session`, dispatch: async (event: BotEvent) => { events.push(event as MessageEvent); return { ran: true, node: name, outcome: {} } as Dispatched; } });
+  /** `handler` run for `event` through a shared-app bot's host, as the event's owner runs it: its DM messages get their buttons. */
+  const run = async (event: BotEvent, handler: Handler) => {
+    const bot = (await directory.bot(event.bot))!;
+    await handler(new DiscordBotHost({
+      rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter({ limit: 1000 }), event, capabilities: { messages: true },
+      dmLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLine: nameLine(bot), dms, dmChat: { chat, name: bot.name },
+    }), event);
+  };
+  // As production's inbox: an event's bot has run, and answered, before `submit` returns (options.bots; others only recorded).
+  const inbox = new Inbox({ db: pg!.db, node: name, session: () => `${name}-session`, dispatch: async (event: BotEvent) => {
+    events.push(event as MessageEvent);
+    const handler = options.bots?.[event.bot];
+    if (handler) await run(event, handler);
+    return { ran: true, node: name, outcome: {} } as Dispatched;
+  } });
   const submit = async (key: string, sent: BotEvent[]) => {
     if (failing.has(key)) throw new Error("the node stopped");
     return inbox.submit(`shared:${key}`, sent);
@@ -132,7 +159,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
     await chat.settled();
     return response;
   };
-  return { name, counted, events, toBuilder, failing, chat, asks, handle, type, says, pick };
+  return { name, counted, events, toBuilder, failing, chat, asks, handle, type, says, pick, run };
 }
 type Node = Awaited<ReturnType<typeof node>>;
 
@@ -303,6 +330,82 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   await ago(hy, "typed_at", 4 * DAY);
   await a.type(hy, "hello?");
   assert.deepEqual([a.toBuilder.at(-1)!.content, (await talk(hy)).to, questions(hy).length], ["hello?", "@builder", 0]);
+});
+
+/** `who`'s DM messages from the echo bot, oldest first. */
+const echoes = (who: Person) => dmOf(who).filter((message) => typeof message.body.content === "string" && message.body.content.startsWith(`${nameLine(ECHO)}\necho: `));
+
+test("a bot that answers a one-off reply while its event runs: what they type next is asked about (production, 2026-10-20)", { skip }, async () => {
+  const a = await node("echo-a", { bots: { [ECHO.id]: echo } });
+  const fo = person("fo");
+  // Try it here: they talk to dm-test, which answers each DM with Back to camel-builder.
+  await a.chat.switchTo(fo.id, fo.dm, ECHO.id);
+  await a.type(fo, "hello there");
+  await a.type(fo, "second one");
+  await a.chat.settled();
+  assert.deepEqual(echoes(fo).map((m) => m.body.content.split("\n")[1]), ["echo: hello there", "echo: second one"]);
+  // Back to camel-builder; then a reply to "echo: second one" goes to dm-test just that once, and its answer has Talk to.
+  await a.chat.switchTo(fo.id, fo.dm, BUILDER);
+  await a.type(fo, "one-off reply", { message_reference: { message_id: echoes(fo)[1]!.id, channel_id: fo.dm } });
+  await a.chat.settled();
+  const oneOff = echoes(fo)[2]!;
+  assert.deepEqual([oneOff.body.content.split("\n")[1], oneOff.body.components, (await talk(fo)).to], ["echo: one-off reply", [dmButtonRow(ECHO, false)], "@builder"]);
+  assert.deepEqual([questions(fo).length, a.toBuilder.length], [0, 0]);
+
+  // What they type next is held, and asked about: dm-test wrote since they last wrote (their reply).
+  await a.type(fo, "who gets this?");
+  assert.deepEqual([a.toBuilder.map((m) => m.content), questions(fo).length], [[], 1]);
+  assert.deepEqual(labels(questions(fo)[0]!), ["dm-test", "camel-builder"]);
+  await a.pick(fo, "@builder");
+  assert.deepEqual(a.toBuilder.map((m) => m.content), ["who gets this?"]);
+
+  // Again: a reply "ping" to "echo: one-off reply", answered at once, and then what they type is asked about.
+  await a.type(fo, "ping", { message_reference: { message_id: oneOff.id, channel_id: fo.dm } });
+  await a.chat.settled();
+  assert.deepEqual([contents(a.events).at(-1), echoes(fo).at(-1)!.body.content.split("\n")[1]], [["echo1", "ping"], "echo: ping"]);
+  await a.type(fo, "and this one?");
+  assert.deepEqual([a.toBuilder.map((m) => m.content), questions(fo).length], [["who gets this?"], 2]);
+  assert.deepEqual(labels(questions(fo)[1]!), ["dm-test", "camel-builder"]);
+  // Picked: dm-test gets it just that once, and answers.
+  await a.pick(fo, ECHO.id);
+  await a.chat.settled();
+  assert.deepEqual([contents(a.events).at(-1), echoes(fo).at(-1)!.body.content.split("\n")[1], (await talk(fo)).to], [["echo1", "and this one?"], "echo: and this one?", "@builder"]);
+  assert.deepEqual(a.counted.filter((kind) => kind.startsWith("picked_") || kind.startsWith("asked_") || kind === "held"), ["held", "asked_bot", "picked_builder", "held", "asked_bot", "picked_once"]);
+});
+
+test("a bot's own DM (ctx.discord.dm from a schedule) asks at what they type next; one before they last wrote doesn't", { skip }, async () => {
+  const a = await node("echo-dm-a", { bots: { [ECHO.id]: echo } });
+  const go = person("go");
+  await a.type(go, "make me a bot");
+  const remind = (): BotEvent => ({ kind: "schedule", bot: ECHO.id, name: "remind", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });
+  await a.run(remind(), (host) => host.dm(go.id, "Coming tonight?"));
+  await a.chat.settled();
+  assert.deepEqual([(await talk(go)).lastBot?.bot, dmOf(go).at(-1)!.body.components], [ECHO.id, [dmButtonRow(ECHO, false)]]);
+  await a.type(go, "yes!");
+  assert.deepEqual([a.toBuilder.map((m) => m.content), labels(questions(go)[0]!)], [["make me a bot"], ["dm-test", "camel-builder"]]);
+  await a.pick(go, "@builder");
+  // Its DM was before what they last wrote (the held "yes!"): nothing asked.
+  await a.type(go, "and make it blue");
+  assert.deepEqual([a.toBuilder.map((m) => m.content), questions(go).length], [["make me a bot", "yes!", "and make it blue"], 1]);
+});
+
+test("after 3 days away with a bot that answers while its event runs: asked, and talking to it after, unasked", { skip }, async () => {
+  const a = await node("echo-away-a", { bots: { [ECHO.id]: echo } });
+  const hu = person("hu");
+  await a.chat.switchTo(hu.id, hu.dm, ECHO.id);
+  await a.type(hu, "hi");
+  await ago(hu, "typed_at", 4 * DAY);
+  await ago(hu, "since", 5 * DAY);
+  await a.type(hu, "back again");
+  assert.deepEqual(labels(questions(hu)[0]!), ["dm-test", "camel-builder"]);
+  assert.ok(a.counted.includes("asked_away"));
+  await a.pick(hu, ECHO.id);
+  await a.chat.settled();
+  assert.deepEqual([contents(a.events).at(-1), echoes(hu).at(-1)!.body.content.split("\n")[1]], [["echo1", "back again"], "echo: back again"]);
+  // Talking to it, its answers ask nothing: what they type goes to it.
+  await a.type(hu, "how are you?");
+  await a.chat.settled();
+  assert.deepEqual([contents(a.events).at(-1), questions(hu).length, (await talk(hu)).lastBot], [["echo1", "how are you?"], 1, null]);
 });
 
 test("one question at a time: what they type joins it, a bot that wrote since gets a button, and both cases ask once", { skip }, async () => {
