@@ -281,6 +281,9 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
   const { camelRun, rest, a } = env;
   const DM = "200000000000000099";
   camelRun.state.script = async turn => {
+    // Ensure the answer starts before it grows. If the first poll sees the whole turn, no edit is needed.
+    await turn.say("Checking order A-1001.");
+    await until(() => rest.find("POST", `/channels/${DM}/messages`).length === 1, 5_000);
     const answer = `Order A-1001 has shipped. ${"More detail. ".repeat(200)}`;
     await turn.say(answer, 6);
     return { reply: answer, costUsd: 0.001 };
