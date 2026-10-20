@@ -61,6 +61,20 @@ export const BOT_DAYS_SQL = (where: string) => `
 const iso = (value: Date | null | undefined) => value ? value.toISOString() : null;
 
 /**
+ * Where user `u` (a users row's alias) came from, the one definition every sign-up count reads: their `signup_ref` (the
+ * link's ?ref=, or since 2026-10-20 the MCP client whose sign-in page made the account: src/api/oauth.ts) if set; else,
+ * when their earliest /mcp grant (mcp_grants, resource 'bots') came within an hour of the account, that client:
+ * 'chatgpt' or 'codex' by its name (case-insensitive, as mcpSignupRef), 'mcp' for any other; else 'direct'. The grant
+ * fallback covers accounts from before signup_ref was set for them, with no backfill. Someone who had an account and
+ * connected ChatGPT later keeps their own source. A revoked grant is deleted, so an older account whose first grant was
+ * revoked reads as direct. mcp_grants is read by its owner index.
+ */
+export const SIGNUP_SOURCE_SQL = (u: string) => `coalesce(nullif(${u}.signup_ref, ''), (
+    select case when lower(f.client_name) like '%chatgpt%' then 'chatgpt' when lower(f.client_name) like '%codex%' then 'codex' else 'mcp' end
+    from (select g.client_name, g.created_at from mcp_grants g where g.owner = ${u}.id and g.resource = 'bots' order by g.created_at limit 1) f
+    where f.created_at <= ${u}.created_at + interval '1 hour'), 'direct')`;
+
+/**
  * Every user, last seen first, with their bots' last 24 hours (USAGE_SQL): used events (quiet ones included, and
  * counted apart too), failed and heard ones.
  */
@@ -73,7 +87,7 @@ export async function users(db: Db, limit = 100) {
     ),
     -- Every message to camel-builder, for good (builder_daily; ops_events' builder_send is kept 14 days).
     sends as (select owner, sum(messages)::int as n from builder_daily group by owner)
-    select u.id, u.name, u.created_at, u.signup_ref, u.last_seen_at,
+    select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, u.last_seen_at,
       coalesce(s.n, 0) as builder_messages,
       (select count(*)::int from app_bots b where b.owner = u.id) as bots,
       (select count(*)::int from app_bots b join bot_releases r using (bot) where b.owner = u.id) as live,
@@ -87,7 +101,7 @@ export async function users(db: Db, limit = 100) {
     order by coalesce(u.last_seen_at, u.created_at) desc
     limit $1`, [limit]);
   return rows.map(row => ({
-    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, lastSeenAt: iso(row.last_seen_at),
+    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, lastSeenAt: iso(row.last_seen_at),
     builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
     used24h: row.used_24h as number, quiet24h: row.quiet_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
     apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
@@ -233,7 +247,7 @@ export async function signups(db: Db, seconds: number) {
       select coalesce(ref, '(none)') as ref, count(*)::int as ideas, count(made_at)::int as made
       from bot_ideas where created_at > now() - make_interval(secs => $1) group by 1 order by ideas desc`, [seconds]),
     db.query(`
-      select u.id, u.name, u.created_at, u.signup_ref,
+      select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source,
         -- The first message's day from builder_daily (kept for good), and its time while ops_events still has it (14 days).
         (select to_char(min(d.day), 'YYYY-MM-DD') from builder_daily d where d.owner = u.id) as first_builder_day,
         (select min(at) from ops_events e where e.kind = 'builder_send' and e.subject = u.id) as first_builder,
@@ -248,7 +262,7 @@ export async function signups(db: Db, seconds: number) {
     const sendDay = row.first_builder ? (row.first_builder as Date).toISOString().slice(0, 10) : null;
     const firstDay = [row.first_builder_day as string | null, sendDay].filter(day => day !== null).sort()[0] ?? null;
     return {
-      id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null,
+      id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string,
       // Its time only while ops_events still holds the first message: an earlier day's is gone from it.
       firstBuilderDay: firstDay, firstBuilderAt: sendDay !== null && sendDay === firstDay ? iso(row.first_builder) : null,
       builder: Boolean(firstDay || row.has_builder),
@@ -455,7 +469,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     active as (select owner, count(*)::int as days from user_days where day > ${UTC_TODAY} - 30 group by owner),
     dms as (select owner, count(*)::int as n from builder_dm_turns group by owner),
     versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
-    select u.id, u.name, u.created_at, u.signup_ref, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
+    select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
       (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
       (select count(*)::int from app_bots b where b.owner = u.id) as bots,
       (select count(*)::int from app_bots b join bot_releases r using (bot) where b.owner = u.id) as live_bots,
@@ -475,7 +489,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
       left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
     order by u.created_at desc`, [team]);
   return rows.map(row => ({
-    id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, team: row.team as boolean,
+    id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, team: row.team as boolean,
     last_signin: iso(row.last_signin), last_seen: iso(row.last_seen_at),
     bots: row.bots as number, live_bots: row.live_bots as number, events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number,
     failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number, untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, last_bot_event: iso(row.last_bot_event),
@@ -523,14 +537,14 @@ export async function dashboardBots(db: Db, team: string[]) {
 }
 
 /**
- * Signups by UTC day and source (their ref, or direct), the last `days` days, outside the team only, with what their
+ * Signups by UTC day and source (SIGNUP_SOURCE_SQL: their ref, else chatgpt, codex or mcp, else direct), the last `days` days, outside the team only, with what their
  * servers said at sign-up (migrations/112_signup_context.sql): how many managed a server, how many were in a server with
  * a camel bot of someone outside the team (signup_servers), and how many weren't read (unknown: Discord didn't answer,
  * the account was made in camel-builder's Discord DMs, or before that was recorded).
  */
 export async function signupsDaily(db: Db, team: string[], days: number) {
   const { rows } = await db.query(`
-    select to_char(date_trunc('day', created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, coalesce(nullif(signup_ref, ''), 'direct') as source, count(*)::int as count,
+    select to_char(date_trunc('day', created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, ${SIGNUP_SOURCE_SQL("u")} as source, count(*)::int as count,
       count(*) filter (where u.manages_a_server)::int as manages_a_server,
       count(*) filter (where exists (select 1 from signup_servers s where s.user_id = u.id))::int as shares_a_server,
       count(*) filter (where u.manages_a_server is null)::int as unknown
@@ -646,16 +660,20 @@ export async function daily(db: Db, team: string[], days: number) {
  * Do people come back? Outside sign-ups grouped by their UTC week (Monday's date), the last `weeks` weeks (this one the
  * last), and for each week since their sign-up (0: their first 7 days, sign-up day included, 1: the 7 after...) up to
  * `weeks` - 1: `reached` (members whose week n has begun), `active` (of them, with a day in it: user_days, signed in or
- * messaged camel-builder) and `complete` (week n is over for every member, today being unfinished). A cell no member
- * has reached yet has no row. Reads user_days by its primary key (owner, day), from each member's sign-up day.
+ * messaged camel-builder) and `complete` (week n is over for every member, today being unfinished); and `sources`,
+ * the week's members by where they came from (SIGNUP_SOURCE_SQL). With `source`, only members from there. A cell no
+ * member has reached yet has no row. Reads user_days by its primary key (owner, day), from each member's sign-up day.
  */
-export async function cohorts(db: Db, team: string[], weeks: number) {
+export async function cohorts(db: Db, team: string[], weeks: number, source?: string) {
   const { rows } = await db.query(`
-    with members as (
-      select u.id, (u.created_at at time zone 'utc')::date as signup, date_trunc('week', u.created_at at time zone 'utc')::date as cohort
+    with everyone as (
+      select u.id, (u.created_at at time zone 'utc')::date as signup, date_trunc('week', u.created_at at time zone 'utc')::date as cohort,
+        ${SIGNUP_SOURCE_SQL("u")} as source
       from users u
       where u.created_at >= (date_trunc('week', ${UTC_TODAY}::timestamp)::date - 7 * ($2::int - 1))::timestamp at time zone 'utc' and not ${TEAM_SQL("u.id")}
     ),
+    members as (select * from everyone where $3::text is null or source = $3::text),
+    by_source as (select cohort, json_object_agg(source, n order by source) as sources from (select cohort, source, count(*)::int as n from members group by 1, 2) c group by cohort),
     sizes as (select cohort, count(*)::int as size, max(signup) as last_signup from members group by cohort),
     cells as (
       select m.cohort, w.week, count(*) filter (where m.signup + 7 * w.week <= ${UTC_TODAY})::int as reached
@@ -666,14 +684,14 @@ export async function cohorts(db: Db, team: string[], weeks: number) {
       from members m join user_days d on d.owner = m.id and d.day >= m.signup and d.day < m.signup + 7 * $2::int
       group by 1, 2
     )
-    select to_char(s.cohort, 'YYYY-MM-DD') as cohort, s.size, c.week, c.reached, coalesce(a.n, 0) as active,
+    select to_char(s.cohort, 'YYYY-MM-DD') as cohort, s.size, bs.sources, c.week, c.reached, coalesce(a.n, 0) as active,
       s.last_signup + 7 * (c.week + 1) <= ${UTC_TODAY} as complete
-    from sizes s join cells c using (cohort) left join active a using (cohort, week)
+    from sizes s join by_source bs using (cohort) join cells c using (cohort) left join active a using (cohort, week)
     where c.reached > 0
-    order by s.cohort, c.week`, [team, weeks]);
+    order by s.cohort, c.week`, [team, weeks, source ?? null]);
   return rows.map(row => ({
     cohort: row.cohort as string, size: row.size as number, week: row.week as number, reached: row.reached as number, active: row.active as number,
-    complete: row.complete as boolean,
+    complete: row.complete as boolean, sources: row.sources as Record<string, number>,
   }));
 }
 
@@ -1084,7 +1102,7 @@ export async function dms(db: Db, days: number) {
  * UTC days, today's so far included, oldest first. `views` and `sign_ins` are new visits' (direct, ref and referrer),
  * with `sign_in_rate` (sign-ins per view); each source's views and sign-ins beside them, retries (back from a sign-in
  * that didn't finish) among them but in no total; and the day's direct sign-ups outside the team (signed in with
- * Discord, with no ref: an account made by DMing camelBot has no username until its first sign-in, and isn't one). Only
+ * Discord, with no ref and not made through an MCP client's sign-in, SIGNUP_SOURCE_SQL: an account made by DMing camelBot has no username until its first sign-in, and isn't one). Only
  * days with a count have a row (none before counting began); `totals` sums the same over them.
  */
 export async function frontDoorDaily(db: Db, team: string[], days: number) {
@@ -1095,7 +1113,7 @@ export async function frontDoorDaily(db: Db, team: string[], days: number) {
     db.query(`
       select to_char((u.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day, count(*)::int as direct from users u
       where (u.created_at at time zone 'UTC')::date > (now() at time zone 'utc')::date - $2::int
-        and coalesce(nullif(u.signup_ref, ''), 'direct') = 'direct' and u.username is not null and not ${TEAM_SQL("u.id")}
+        and ${SIGNUP_SOURCE_SQL("u")} = 'direct' and u.username is not null and not ${TEAM_SQL("u.id")}
       group by 1`, [team, days]),
   ]);
   type Counts = Record<`${"direct" | "ref" | "referrer" | "retry"}_${"views" | "sign_ins"}`, number>;

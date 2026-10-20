@@ -71,7 +71,7 @@ Every command takes `--json` for the raw answer.
 
 | command | what it shows |
 |---|---|
-| `users` | The 100 users seen most recently (the API takes `?limit=` up to 500), last seen first. Shows signup time and `ref` (the link they came from), last seen (any signed-in request, updated at most every 5 min and at a new UTC day's first), builder msgs (every message they sent camel-builder, ever: `builder_daily`), bots live/draft, their bots' last 24 h (events where they were used, how many of those quietly, failures, and events they only heard: [what "used" means](#what-used-means)), and their own Discord apps with status (and gateway state when it isn't connected). |
+| `users` | The 100 users seen most recently (the API takes `?limit=` up to 500), last seen first. Shows signup time and `source` ([Sign-up source](#sign-up-source)), last seen (any signed-in request, updated at most every 5 min and at a new UTC day's first), builder msgs (every message they sent camel-builder, ever: `builder_daily`), bots live/draft, their bots' last 24 h (events where they were used, how many of those quietly, failures, and events they only heard: [what "used" means](#what-used-means)), and their own Discord apps with status (and gateway state when it isn't connected). |
 | `bot <id\|name>` | One bot. Shows the owner, whether it is paused, the released version, which node serves it, the time of its last event, and its 24 h counts (used, of those quietly, failed, heard). Then the manifest (commands, schedules, agents, tools), its channels by server and channel name, and its own app's status with recent gateway changes. Then its last 25 events with errors, and its last 5 versions. A name shared by several bots answers 409 with their ids. |
 | `errors [--since 1h]` | Everything that failed in the window. Handler failures are grouped by bot, event kind, reason and error kind (the error's first line with numbers folded). Then camel-builder tool errors by tool and error, failed builder turns, API 5xx by route, shared gateway closes, stalls and fatal closes, own apps' gateway changes, and inbox events given up. `--since` takes `30m`, `6h` or `2d` (1 minute to 30 days). |
 | `apps` | Every own Discord app, the broken ones first. Shows the owner, its bot, status (`ready`, `needs_token`, `disabled`, `deleted`: deleted on Discord) and why, gateway state and since when, and its last gateway event. |
@@ -362,13 +362,13 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published` |
+| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published` |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |
 | `journey_accounts` | `days` (1 to 365, default 30), `limit` (1 to 100, default 25), `include_internal` (default false) | individual account: identity, signup time, consent, capture quality, attribution snapshots, milestone dates and outbox counts; `truncated` says if more matched |
 | `journey_account` | `account`: exact `account_ref` or product `user_id` | confirmed milestone in sequence order: event ID, time, outbox state, event-time consent and scrubbed attribution; `account` contains the account's current snapshots |
-| `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`; `discord-page` is camelai.com/discord), `count`, and what their servers said at sign-up ([Sign-up context](#sign-up-context)): `manages_a_server, shares_a_server, unknown` |
+| `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` ([Sign-up source](#sign-up-source); `discord-page` is camelai.com/discord), `count`, and what their servers said at sign-up ([Sign-up context](#sign-up-context)): `manages_a_server, shares_a_server, unknown` |
 | `dms` | `days` (1 to 365, default 30) | UTC day and kind of what happened in DMs with camelBot, as `scripts/ops.ts dms` shows it: `day, kind, count` (a day or kind with none has no row); `totals`: each kind's count over the days |
 | `front_door_daily` | `days` (1 to 365, default 30) | UTC day of the front door (bots.camelai.com/ signed out: the sign-in page; `front_door_days`, src/api/front-door.ts; counts only, kept for good): `views` and `sign_ins` (Sign in with Discord pressed) over new visits, `sign_in_rate`, then each source's `direct_`, `ref_`, `referrer_` and `retry_` `views` and `sign_ins` (`retry`: back from a sign-in that didn't finish, in no total), and `direct_signups` (that day's accounts outside the team made by signing in with Discord with no ref; accounts made by DMing camelBot aren't counted). A visit counts once (a reload isn't another; Back is a retry), and a sign-in once a visit. A day with no count has no row; `totals`: the same over the days |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, quiet, ai, heard, untracked` |
@@ -379,7 +379,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
-| `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
+| `cohorts` | `weeks` (1 to 12, default 12), `source` (only people from there) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete, sources` (the week's members by [source](#sign-up-source)) |
 | `bot_cohorts` | `weeks` (1 to 12, default 12) | go-live week (outside bots, deleted ones included) and week since going live, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete, minimum` |
 | `used_by_others` | `days` (1 to 90 UTC days, today's included, default 30) | UTC go-live day (outside bots, deleted ones included), oldest first, today the last, a day with none all zeros: `day, bots_first_live, deleted, used_7d` (in use in their first 7 days, by anyone), `used_by_others_7d` (used by someone other than the owner in those days), `complete` |
 | `actives` | `days` (1 to 90 UTC days, today's included, default 30) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, builders, builders_7d, builders_30d, builders_new, builders_returning, builders_back, builders_lost, bots, bots_7d, bots_30d, bots_new, bots_returning, bots_back, bots_lost` |
@@ -459,6 +459,25 @@ owner. That is a `used` event, the rule of the `bots` tool's `people_reached_oth
 deleted bot's events go with it, so it never counts there. `complete` says every bot's 7 days are over. Events say who
 for 90 days, so `days` stops at 90.
 
+### Sign-up source
+
+Where an account came from is one SQL expression, `SIGNUP_SOURCE_SQL` in src/ops/queries.ts, read by `users`,
+`signups_daily`, `cohorts`, `front_door_daily`'s `direct_signups` and the operator API's users and signups:
+
+1. `users.signup_ref`, if set: the `?ref=` of the link they signed up from (`/new?ref=`, `/auth/discord?ref=`). Since
+   2026-10-20 the OAuth sign-in page (src/api/oauth.ts) also passes the MCP client as the ref when it sends someone to
+   Discord for `/mcp`, so an account that sign-in makes has `chatgpt`, `codex` or `mcp` (`mcpSignupRef`: the client's
+   registered name, case-insensitive). An existing account keeps its own ref.
+2. Else, for older accounts: if their earliest `mcp_grants` row with `resource = 'bots'` was created within an hour of
+   `users.created_at`, that client: `chatgpt` or `codex` by `client_name`, `mcp` for any other. No backfill. A revoked
+   grant is deleted, so an older account whose first grant was revoked reads as direct.
+3. Else `direct`.
+
+Someone who had an account and connected ChatGPT later keeps their own source. `users` answers `ref` (signup_ref as it
+is) and `source` (this). Measured 2026-10-20 from logs: over 30 days 284 people connected from ChatGPT, 280 of them new
+accounts (about 41 to 52 a day since Oct 15, roughly 45% of sign-ups), and Codex 63 (62 new). Before this they all
+counted as direct.
+
 ### Sign-up context
 
 When a web sign-in makes an account (and only then), `Auth.signupContext` (src/api/signup-context.ts) asks Discord
@@ -473,7 +492,7 @@ sign-in redirects, never holding it up. It keeps two things (migrations/112):
 `manages_a_server` is null (unknown) when Discord didn't answer. It's also null for accounts made in camel-builder's
 Discord DMs, which have no list of servers, and for accounts from before. A failure is logged as `signup_context_failed`
 (the error's code, never the token), and a success as `signup_context` with how many servers matched, never which.
-`signups_daily` counts them per day and ref: `manages_a_server`, `shares_a_server` (a `signup_servers` row) and
+`signups_daily` counts them per day and source: `manages_a_server`, `shares_a_server` (a `signup_servers` row) and
 `unknown`. Compare `direct` with `discord-page` to see whether direct sign-ups come from bots' About me line. camel-builder is
 told once when someone managed none (src/api/builder.ts `noServer`; docs/discord-ui.md, "No server to add it to").
 
@@ -602,7 +621,10 @@ needed. It has five tabs, each in the address so it can be linked: Growth (bare 
   (`signups_daily`), bots created, bots that went live for the first time, versions published, active builders,
   messages to camel-builder, bots used and people reached (`daily`). "Were they in Discord already?": per source over
   those days, sign-ups, how many are known, and of those how many manage a server and how many were in one with
-  someone else's camel bot (`signups_daily`, [Sign-up context](#sign-up-context)). Bot activity (used events stacked by what bots
+  someone else's camel bot (`signups_daily`, [Sign-up context](#sign-up-context)). The sign-ups chart gives ChatGPT and
+  Codex their own series always. "Sources" (from `users`): per [source](#sign-up-source) over the last 7 or 30 days,
+  sign-ups, their share of all, how many got a bot live (`first_live_at`, ever) and the median time to it, and how many
+  were active on more than one UTC day (`active_days_30d` > 1), with a row for all of them. Bot activity (used events stacked by what bots
   did, work without a visible reply as "Worked quietly", their AI's work, failures on top in
   red, and on a switch what bots saw but didn't act on; per hour in the viewer's time over 24 hours or 7 days, per UTC
   day over 30 or 90 days). The funnel (signed up, made a bot, published, a bot in use), the median time from sign-up

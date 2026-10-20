@@ -32,7 +32,7 @@ const PEOPLE_COLUMNS: ColumnDef<BuilderRow>[] = [
   { key: "people_reached_7d", label: "People reached", sub: "last 7 days", numeric: true, hint: "Different Discord users who saw their bots do something in the last 7 days", cell: (row) => numberCell(row.people_reached_7d) },
   { key: "active_days_30d", label: "Active days", sub: "last 30 days", numeric: true, hint: "Days they signed in or messaged camel-builder in the last 30", cell: (row) => numberCell(row.active_days_30d) },
   { key: "last_seen", label: "Last active", hint: "Their last signed-in visit", cell: (row) => shortAgo(row.last_seen) || <span className="text-dc-faint">never</span> },
-  { key: "came_from", label: "Came from", hint: "The link they signed up from", cell: (row) => row.came_from },
+  { key: "came_from", label: "Came from", hint: "The link they signed up from (its ref), or ChatGPT, Codex or another MCP app when connecting it made their account; else Direct", cell: (row) => row.came_from },
   {
     key: "apps", label: "Own apps", wide: true, hint: "Their own Discord apps, and whether each works: one that needs a new token or is turned off is red",
     cell: (row) => (row.own_apps.length ? <AppPills apps={row.own_apps} /> : <span className="text-dc-faint">—</span>),

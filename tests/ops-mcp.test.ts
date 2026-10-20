@@ -325,7 +325,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const row = (rows: any[], key: string, value: string) => rows.find(entry => entry[key] === value);
   const eveRow = row(users.structuredContent.rows, "id", EVE.id);
   assert.deepEqual({ ...eveRow, joined: !!eveRow.joined, last_signin: !!eveRow.last_signin, last_seen: !!eveRow.last_seen, last_bot_event: !!eveRow.last_bot_event }, {
-    id: EVE.id, name: "Eve", joined: true, ref: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
+    id: EVE.id, name: "Eve", joined: true, ref: "reddit", source: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
     // Used: the commands and the messages it answered, and quietly the XP message and the logging schedule (the agent's
     // turn is AI work, in none). Reached: reader-one and reader-four, who saw it do something; not reader-seven, whose XP
     // it counted quietly. Heard: a message, a schedule, a reaction.
@@ -409,7 +409,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const cohorts = (await call(access_token, "cohorts")).structuredContent.rows;
   const thisWeek = (await db.query("select to_char(date_trunc('week', (now() at time zone 'utc')::date::timestamp), 'YYYY-MM-DD') as day")).rows[0].day;
   assert.ok(cohorts.some((entry: any) => entry.cohort === thisWeek && entry.week === 0 && entry.reached >= 1 && entry.active >= 1 && entry.complete === false));
-  assert.deepEqual(Object.keys(cohorts[0]), ["cohort", "size", "week", "reached", "active", "complete"]);
+  assert.deepEqual(Object.keys(cohorts[0]), ["cohort", "size", "week", "reached", "active", "complete", "sources"]);
   // Published bots only (teambot never was), with what the profiler made of them.
   const profiles = (await call(access_token, "bot_insights")).structuredContent;
   assert.deepEqual(profiles.rows.map((entry: any) => [entry.name, entry.owner, entry.category, entry.summary, entry.features, entry.risk, entry.status, entry.stale]),

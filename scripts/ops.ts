@@ -141,7 +141,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
       "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, quietly: user.quiet24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
@@ -189,7 +189,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Last ${since || "24h"}: ${funnel.signups} signed up -> ${funnel.builder} used the builder -> ${funnel.published} published -> ${funnel.installed} installed`);
     table("ideas from links, by ref", body.ideas.map((row: any) => ({ ref: row.ref, ideas: row.ideas, "bots made": row.made })));
     table("new users", body.users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
       published: ago(user.firstPublishAt), installed: user.firstInstallAt ? ago(user.firstInstallAt) : user.installed ? "yes" : "-",
       // Without the builder: the furthest create-flow step they reached (an older node's answer has none).
       "flow step": user.builder ? "" : user.flowStep ?? "-",
