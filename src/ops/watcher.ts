@@ -122,8 +122,11 @@ export const THRESHOLDS = Object.freeze({
   appLoop: { windowMin: 30, changes: 5 },
   /** The shared gateway: any stall or fatal close, or `closes` closes, in `windowMin`. */
   gateway: { windowMin: 15, closes: 5 },
-  /** No live node holds the shared gateway, for `confirmMin`. */
-  gatewayMissingConfirmMin: 10,
+  /**
+   * Missing across checks for longer than a normal handover: ECS drains for at most 120 s (docs/operations/deploy-safety.md),
+   * versus a 30 s heartbeat, 15 s orphan wait and 2 s lease tick (ownership.ts, gateway-leases.ts, app/node.ts).
+   */
+  gatewayMissingGraceMs: 2 * 60_000,
   /** The inbox: `stale` events pending over 2 minutes (for `confirmMin`), any pending at `attempts` tries, any dropped in the last hour. */
   inbox: { stale: 20, confirmMin: 5, attempts: 5 },
   /**
@@ -331,7 +334,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db)]);
   return results.flat();
 }
 
@@ -651,7 +654,7 @@ async function ownApps(db: Db): Promise<Finding[]> {
   return findings;
 }
 
-async function gateway(db: Db): Promise<Finding[]> {
+async function gateway(db: Db, now: Date): Promise<Finding[]> {
   const { windowMin, closes } = THRESHOLDS.gateway;
   const findings: Finding[] = [];
   const { rows: [counts] } = await db.query(`
@@ -676,10 +679,19 @@ async function gateway(db: Db): Promise<Finding[]> {
       (select count(*) from gateway_leases l join nodes n on n.node = l.node and n.session = l.session
        where n.expires_at > now() and starts_with(l.unit, 'shared:'))::int as shards`);
   if ((held.reporting > 0 && held.holding === 0) || (leased.members > 0 && leased.shards === 0)) {
-    findings.push({
-      key: "gateway:missing", check: "gateway_missing", severity: "critical", confirmMs: THRESHOLDS.gatewayMissingConfirmMin * 60_000,
-      summary: "No live node holds the shared Discord gateway: bots hear no messages", detail: { liveNodes: held.reporting },
+    // Keep the first missing observation across watcher-node handovers. A finding's confirmMs only delays email:
+    // it still opens immediately, and can be emailed after recovery while waiting for RESOLVE_MS.
+    const { rows: [missing] } = await db.query(`
+      insert into ops_state (key, value, updated_at) values ('gateway_missing_since', '', $1)
+      on conflict (key) do update set value = ops_state.value returning updated_at`, [now]);
+    const since = new Date(missing.updated_at);
+    if (now.getTime() - since.getTime() > THRESHOLDS.gatewayMissingGraceMs) findings.push({
+      key: "gateway:missing", check: "gateway_missing", severity: "critical",
+      summary: "No live node holds the shared Discord gateway: bots hear no messages",
+      detail: { liveNodes: held.reporting, since: since.toISOString() },
     });
+  } else {
+    await db.query("delete from ops_state where key = 'gateway_missing_since'");
   }
   return findings;
 }

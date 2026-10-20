@@ -195,6 +195,25 @@ test("state C: add an email right in the modal, with a wrong code, then the code
   await expect(modal).toContainText("We emailed a copy to pat@example.com.");
 });
 
+test("a wrong email code returns focus after the cleared boxes commit, even when a frame runs first", async ({ page }) => {
+  await openHelp(page, "/?mock=seeded&fast&mockEmail=none");
+  const modal = dialog(page);
+  await modal.getByRole("button", { name: "Add email" }).click();
+  await modal.getByRole("textbox", { name: "Email address" }).fill("pat@example.com");
+  await modal.getByRole("button", { name: "Send code" }).click();
+  await expect(digits(page).first()).toBeFocused();
+  await page.keyboard.type("111111");
+  // Force the adverse ordering: a requested frame runs before React commits the error and cleared values.
+  // focusCode reads DOM values, so focusing in that frame would select the last still-full box.
+  await page.evaluate(() => {
+    window.requestAnimationFrame = (callback) => { callback(performance.now()); return 0; };
+  });
+  await page.keyboard.press("Enter");
+  await expect(modal.getByRole("alert")).toHaveText("That code isn't right.");
+  await expect(digits(page).first()).toHaveValue("");
+  await expect(digits(page).first()).toBeFocused();
+});
+
 test("Change opens step 1 empty, and a send while adding goes as things stand", async ({ page }) => {
   await openHelp(page, "/?mock=seeded&fast");
   const modal = dialog(page);

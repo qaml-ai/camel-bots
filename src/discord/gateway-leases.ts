@@ -139,6 +139,10 @@ export class GatewayLeases {
     // Held here but no longer wanted by the caller: free for whoever wants it.
     const stale = rows.filter((row) => row.session === session && !wanted.has(row.unit)).map((row) => row.unit);
     if (stale.length) await this.release(stale);
+    // Recovery between the watcher's five-minute checks still breaks a missing-gateway spell.
+    if (prefix === SHARED_UNIT && (hold.size || give.size)) {
+      await db.query("delete from ops_state where key = 'gateway_missing_since'");
+    }
     return { hold, give };
   }
 

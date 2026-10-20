@@ -29,6 +29,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const boxes = useRef<HTMLDivElement>(null);
+  const [codeReset, setCodeReset] = useState(0);
   const now = useNow(!!sent);
   // Never more than was asked for, before the clock's first tick.
   const left = sent ? secondsLeft(sent.resendAt, Math.max(now, sent.at)) : 0;
@@ -37,7 +38,7 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
   useEffect(() => {
     if (sent) focusCode(boxes.current);
     else input.current?.focus();
-  }, [sent]);
+  }, [sent, codeReset]);
 
   const sendCode = (to: string) => {
     const problem = addressProblem(to);
@@ -74,8 +75,8 @@ export function EmailVerify({ onConfirmed, onCancel }: { onConfirmed: (me: Me) =
       onError: (failure) => {
         setError(errorText(failure));
         setCode(EMPTY_CODE);
-        // After the boxes empty: the first one.
-        requestAnimationFrame(() => focusCode(boxes.current));
+        // Focus after React commits the empty boxes. A frame can run before that commit and pick the last full box.
+        setCodeReset((reset) => reset + 1);
       },
     });
   };

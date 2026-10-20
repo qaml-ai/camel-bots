@@ -193,14 +193,60 @@ test("own apps spread over two gateway nodes; one joining resumes what it takes,
 });
 
 test("the watcher: leased gateway members but no shared shard held is gateway_missing", { skip, timeout: 30_000 }, async () => {
-  const { detect } = await import("../src/ops/watcher.ts");
+  const { detect, reconcile, notify, THRESHOLDS } = await import("../src/ops/watcher.ts");
   await pg!.db.query("delete from gateway_members");
   await pg!.db.query("delete from gateway_leases");
-  const missing = async () => (await detect(pg!.db)).some(finding => finding.key === "gateway:missing");
+  const start = Date.now();
+  const find = async (elapsed = 0) => (await detect(pg!.db, { now: new Date(start + elapsed) })).filter(finding => finding.key === "gateway:missing");
+  const missing = async (elapsed = 0) => (await find(elapsed)).length > 0;
   assert.equal(await missing(), false, "no leased members: nothing said");
   const m = await member("watched");
   await m.leases.plan("app:", []);
-  assert.equal(await missing(), true);
+  assert.equal(await missing(), false, "first observation: handover grace");
+  assert.equal(await missing(THRESHOLDS.gatewayMissingGraceMs), false, "the full handover window is allowed");
+  await reconcile(pg!.db, await find(THRESHOLDS.gatewayMissingGraceMs));
+  assert.equal((await pg!.db.query("select count(*)::int as n from ops_findings where key = 'gateway:missing'")).rows[0].n, 0);
   await m.leases.plan("shared:", ["shared:0/1"]);
-  assert.equal(await missing(), false);
+  assert.equal(await missing(THRESHOLDS.gatewayMissingGraceMs + 1), false, "recovery cancels the grace");
+  await m.leases.releaseAll();
+  assert.equal(await missing(180_000), false, "a new gap starts a new grace");
+  // A short recovery between watcher checks also resets the grace, even if the lease is released again.
+  await m.leases.plan("shared:", ["shared:0/1"]);
+  await m.leases.releaseAll();
+  assert.equal(await missing(240_000), false, "the lease holder reset the previous spell");
+  // A separate detect call uses the durable first observation, as a replacement watcher would.
+  const [finding] = await find(360_001);
+  assert.equal(finding.severity, "critical");
+  assert.equal(finding.confirmMs, undefined, "no second email delay after the grace");
+  await reconcile(pg!.db, [finding]);
+  const subjects: string[] = [];
+  await notify(pg!.db, { from: "ops@example.com", to: ["team@example.com"], mailer: { send: async message => { subjects.push(message.subject); } } });
+  assert.equal(subjects.length, 1);
+  assert.match(subjects[0], /CRITICAL/);
+  await m.leases.plan("shared:", ["shared:0/1"]);
+  assert.equal(await missing(360_002), false);
+});
+
+test("the watcher: static nodes also get the handover grace; expired heartbeats do not count as holders", { skip, timeout: 30_000 }, async () => {
+  const { detect, THRESHOLDS } = await import("../src/ops/watcher.ts");
+  const db = pg!.db;
+  await db.query("delete from gateway_members");
+  await db.query("delete from gateway_leases");
+  await db.query("delete from ops_state where key = 'gateway_missing_since'");
+  const live = await member("static-none");
+  await db.query("insert into app_nodes (node, url) values ($1, 'http://unused')", [live.node]);
+  await db.query("insert into ops_events (kind, node, detail) values ('node_started', $1, $2)", [live.node, JSON.stringify({ gateway: "none" })]);
+  const start = Date.now();
+  const missing = async (elapsed: number) => (await detect(db, { now: new Date(start + elapsed) })).filter(finding => finding.check === "gateway_missing");
+  assert.equal((await missing(0)).length, 0);
+  assert.equal((await missing(THRESHOLDS.gatewayMissingGraceMs + 1))[0].severity, "critical");
+  const dead = await member("static-dead");
+  await db.query("insert into app_nodes (node, url) values ($1, 'http://unused')", [dead.node]);
+  await db.query("insert into ops_events (kind, node, detail) values ('node_started', $1, $2)", [dead.node, JSON.stringify({ gateway: "0/1" })]);
+  dead.ownership.stop();
+  await db.query("update nodes set expires_at = now() - interval '1 second' where node = $1", [dead.node]);
+  assert.equal((await missing(THRESHOLDS.gatewayMissingGraceMs + 2)).length, 1, "a dead static holder does not hide the outage");
+  await db.query("insert into ops_events (kind, node, detail) values ('node_started', $1, $2)", [live.node, JSON.stringify({ gateway: "0/1" })]);
+  assert.equal((await missing(THRESHOLDS.gatewayMissingGraceMs + 3)).length, 0, "a live static holder resets the grace");
+  assert.equal((await db.query("select * from ops_state where key = 'gateway_missing_since'")).rows.length, 0);
 });

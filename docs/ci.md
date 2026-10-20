@@ -107,6 +107,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- `get-help.spec.ts`, wrong email code (2026-10-20): `requestAnimationFrame` could focus before React committed
+  the cleared digits. `focusCode` then read six full DOM inputs and picked the last one. The reset now triggers a
+  React effect after the commit. A regression forces the frame-before-commit ordering (3/3 fail before the fix).
+  The original email flow and the controlled regression each passed 30 repetitions with zero retries.
+
 - web/e2e/discord-chat-panel.spec.ts, reactions (nightly, 2026-10-17 and 2026-10-20): removing a reaction
   finishes without a reply. The test looked for its trigger text, which appears only while the run is pending.
   It now waits for the completed no-reply result and checks that the reaction button is gone. The 2026-10-19
