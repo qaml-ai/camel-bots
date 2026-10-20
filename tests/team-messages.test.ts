@@ -13,6 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, snowflake, until } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -63,11 +64,7 @@ after(async () => {
 });
 await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 1 && p.d !== null)), 15_000);
 
-const signIn = async (user: Who) => {
-  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const callback = await fetch(`${node.url}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-  return callback.headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (user: Who) => signInAt(node.url, user);
 const call = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${node.url}${path}`, {
     method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

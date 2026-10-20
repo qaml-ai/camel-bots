@@ -15,6 +15,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -116,11 +117,7 @@ for (const who of AGREED) {
   await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS[who].id, TERMS_VERSION]);
 }
 
-const signIn = async (user: Who) => {
-  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const callback = await fetch(`${node.url}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-  return callback.headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (user: Who) => signInAt(node.url, user);
 const call = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${node.url}${path}`, {
     method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

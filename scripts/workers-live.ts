@@ -21,6 +21,7 @@ import { migrate } from "../src/db.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519 } from "../tests/discord/fakes.ts";
+import { signIn } from "../tests/signin.ts";
 
 const env = process.env;
 const required = (name: string) => env[name] || (() => { throw new Error(`Set ${name}`); })();
@@ -65,8 +66,7 @@ const node = await createNode({
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
 });
 
-const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-const cookie = (await fetch(`${node.url}/auth/discord/callback?code=liv:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+const cookie = await signIn(node.url, "liv");
 const api = async (method: string, path: string, json?: unknown) => {
   const response = await fetch(`${node.url}${path}`, {
     method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: new URL(publicUrl).origin } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

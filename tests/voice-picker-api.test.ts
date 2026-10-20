@@ -11,6 +11,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DEFAULT_VOICE, VOICE_PREVIEW_LIMITS, botVoice } from "../src/shared/voices.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -53,10 +54,7 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
     voice: { webhookSecret: `whsec_${Buffer.from("voice picker").toString("base64")}` },
   });
   const base = node.url;
-  const signIn = async (user: keyof typeof USERS) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  };
+  const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   const send = (cookie: string | null, method: string, path: string, json?: unknown) => fetch(`${base}${path}`, {
     method, headers: { ...(cookie ? { cookie } : {}), ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

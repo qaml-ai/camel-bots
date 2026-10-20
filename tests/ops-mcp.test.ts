@@ -15,6 +15,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { fakeGitHub } from "./triage-fakes.ts";
 
@@ -79,10 +80,7 @@ after(async () => {
 });
 const base = node.url;
 
-const signIn = async (who: string) => {
-  const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  return (await fetch(`${base}/auth/discord/callback?code=${who}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (who: string) => signInAt(base, who);
 const miguel = await signIn("miguel");
 const eve = await signIn("eve");
 

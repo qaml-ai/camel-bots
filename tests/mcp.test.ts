@@ -15,6 +15,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { AI_PLATFORMS, MODEL_ID } from "../plugins/chatgpt/build.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -300,10 +301,10 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(famous.content[0].text, /mee6 is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\./);
 
   // Someone signed in with Discord connects too, and sees only their own bots; the reviewer's request isn't theirs.
-  const state = new URL((await fetch(`${base}/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const signedIn = await fetch(`${base}/auth/discord/callback?code=ana&state=${state}`, { redirect: "manual" });
+  const started = await startSignIn(base, `/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`);
+  const signedIn = await callback(base, started, "ana");
   assert.equal(signedIn.headers.get("location"), "/oauth/authorize?x=1");
-  const ana = await connect(signedIn.headers.get("set-cookie")!.split(";")[0]);
+  const ana = await connect(sessionOf(signedIn)!);
   assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
   assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);
   assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);

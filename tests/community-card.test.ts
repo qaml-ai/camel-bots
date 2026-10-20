@@ -8,6 +8,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const DAY = 86_400_000;
@@ -78,11 +79,10 @@ after(async () => {
 const base = node.url;
 
 const signIn = async (name: string) => {
-  const start = await fetch(`${base}/auth/discord`, { redirect: "manual", headers: { "sec-fetch-site": "same-origin" } });
-  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-  const callback = await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" });
-  assert.equal(callback.status, 302);
-  return callback.headers.get("set-cookie")!.split(";")[0];
+  const started = await startSignIn(base, "/auth/discord", { "sec-fetch-site": "same-origin" });
+  const back = await callback(base, started, `${name}:${started.state}`);
+  assert.equal(back.status, 302);
+  return sessionOf(back)!;
 };
 const call = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${base}${path}`, {

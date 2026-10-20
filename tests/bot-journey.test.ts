@@ -112,7 +112,9 @@ test('the real Discord OAuth state restores attribution when the callback has no
     throw new Error('Unexpected test fetch');
   };
   const callback = new URL(`https://bots.camelai.com/auth/discord/callback?state=${authorization.searchParams.get('state')}&code=public-code`);
-  const signed = await auth.finish(callback, new Request(callback));
+  // Back in the browser it started in: its start cookie, without the visitor's.
+  const started = auth.startCookie(authorization.toString())!.split(';')[0]!;
+  const signed = await auth.finish(callback, new Request(callback, { headers: { cookie: started } }));
   assert.equal(signed.isNew, true);
   assert.equal(signed.ref, 'nav-login');
   assert.equal((await db.query('select signup_ref from users where id = $1', [signed.user.id])).rows[0].signup_ref, 'nav-login');
