@@ -8,6 +8,7 @@ import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
+import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -674,6 +675,11 @@ export interface OwnerNoticesOptions {
   send: boolean;
   /** How often it looks (2 minutes). */
   intervalMs?: number;
+  /**
+   * First real users' tips (src/ops/first-user-notices.ts): the day-3 follow-up and the first user besides the owner,
+   * sent in the same round, under "Tips for getting my bots used".
+   */
+  tips?: FirstUserNotices;
 }
 
 /** Whether camel can likely DM a person, and why: it can't know for sure before trying. */
@@ -775,7 +781,7 @@ export class OwnerNotices {
     }
     const { down, opened, resolved } = await this.track();
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -925,6 +931,16 @@ export class OwnerNotices {
       }
     }
     return sent;
+  }
+
+  /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
+  private async deliverTips(): Promise<number> {
+    if (!this.options.tips) return 0;
+    try { return await this.options.tips.deliver(); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "first_user_notices_failed", error: (error as Error).message }));
+      return 0;
+    }
   }
 
   /** The placement notices due now: bots of placementProblems not told of yet, by any channel. */
@@ -1104,7 +1120,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[] }> {
+  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -1162,7 +1178,7 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
-    return { sending: this.options.send, notices, permissions, hidden, placement };
+    return { sending: this.options.send, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
   }
 }
 

@@ -840,6 +840,23 @@ export class BuilderDm {
   }
 
   /**
+   * A first-user notice's buttons (src/ops/first-user-notices.ts) in the DM `channel`: the person's DMs go to
+   * camel-builder, and `text` ("@pip add advantage rolls") goes to it as their message, said back first, as `/camel
+   * create`'s idea does; without it, camel-builder asks what to add next.
+   */
+  async about(user: RawUser, channel: Snowflake, bot: string, text: string | null): Promise<void> {
+    if (text) {
+      await this.create(user, channel, text);
+      return;
+    }
+    await this.options.builder.discordUser(user);
+    // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
+    if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
+    else await this.options.directory.switchDm(user.id, BUILDER);
+    await this.say(channel, `What should @${bot} do next? Tell me here, and I'll build it.`);
+  }
+
+  /**
    * /camel create's private answer when camel can't DM them: how to let it, as Chat in DMs says it too
    * (src/discord/dm-chat.ts), or build on the website instead.
    */

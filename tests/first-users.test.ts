@@ -162,15 +162,21 @@ test("the readout: per arm, owners, offers and what came of them, bots used by s
     await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at) values ($1, 1, $2, true, 1, 'n', $3, $4, false, $5)`,
       [event.bot, event.kind, event.user, event.acted, new Date(event.at)]);
   }
+  // The tips (src/ops/first-user-notices.ts): a follow-up posted from, a first-user notice stopped, one in the control arm.
+  await db.query(`insert into first_user_notices (bot, user_id, kind, via, result, answer) values
+    ('bt2', $1, 'follow_up', 'dm', 'sent', 'posted'), ('bt3', $2, 'first_user', 'dm', 'unreachable', null), ('bt3', $2, 'first_user', 'email', 'sent', 'stopped'),
+    ('bc1', $3, 'first_user', 'dm', 'sent', null)`, [owners.t1, owners.t2, owners.c1]);
   const rows = await readout(db, [TEAM]);
   assert.deepEqual(rows, [
     {
       arm: "test", owners: 2, bots: 5, deleted: 1, offers: 3, offers_builder: 1, offers_elsewhere: 2, posted: 1, copied: 1, dismissed: 1,
       bots_7d: 4, used_by_others_7d: 1, used_by_others_7d_pct: 25, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 2,
+      follow_ups: 1, follow_up_posted: 1, first_user_notices: 1, tips_stopped: 1,
     },
     {
       arm: "control", owners: 2, bots: 3, deleted: 1, offers: 0, offers_builder: 0, offers_elsewhere: 0, posted: 0, copied: 0, dismissed: 0,
       bots_7d: 3, used_by_others_7d: 1, used_by_others_7d_pct: 33.3, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 1,
+      follow_ups: 0, follow_up_posted: 0, first_user_notices: 1, tips_stopped: 0,
     },
   ]);
   // Read by each bot's span of event ids, it says what reading every event of each bot says.

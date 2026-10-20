@@ -46,7 +46,10 @@ export type OpsEventKind =
   | "announcement_shown" | "announcement_tried" | "announcement_dismissed"
   // First real users (src/api/first-users.ts): a bot's first go-live (with its owner's arm), and its hello offered (where),
   // shown, posted, refused (what its role lacked), copied or dismissed. Each once per bot, but a refusal.
-  | "bot_went_live" | "hello_offered" | "hello_shown" | "hello_posted" | "hello_refused" | "hello_copied" | "hello_dismissed";
+  | "bot_went_live" | "hello_offered" | "hello_shown" | "hello_posted" | "hello_refused" | "hello_copied" | "hello_dismissed"
+  // Its notices (src/ops/first-user-notices.ts): its first user besides its owner found, the day-3 follow-up and the
+  // first-user notice sent (by dm or email), and what the owner clicked on one. Each once per bot.
+  | "bot_first_other_user" | "follow_up_sent" | "first_user_sent" | "tip_answered";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take

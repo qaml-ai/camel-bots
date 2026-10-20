@@ -35,7 +35,8 @@ going offline in the last 6 hours). A row that isn't `failed` settles that chann
 
 Owners turn the notices off in the account menu (click the avatar: "Tell me when a bot has a problem"; `PATCH /api/me`
 `notifyOffline`, `users.notify_offline`: named from when it covered going offline only; one switch turns off every
-notice here, the moderation breaker's and Missing Permissions' too). The message says so.
+notice about a problem here, the moderation breaker's and Missing Permissions' too). The message says so. The first
+real users' tips (below) have a switch of their own, "Tips for getting my bots used".
 
 The message links to the app's Bot page in the developer portal (to reset the token) and to the bot's page here with
 the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives the same link (`tokenPage`).
@@ -139,7 +140,46 @@ metric: bots used by someone other than their owner within 7 days of going live,
 bot and by owner; and `deleted`, the bots deleted since. "Used by someone other than its owner" is the `used_by_others` tool's rule (a visible use, USAGE_SQL's
 'used', with `bot_events.user_id` not the owner's); here the 7 days run from the go-live (its first channel), each
 bot's events read by its 7 days' span of ids, as `used_by_others` reads them. A deleted bot's events go with it, so it
-reads as not used by others.
+reads as not used by others. Then the tips below: follow-ups sent, Post it clicked on
+them, first-user notices sent, and Stop these.
+
+### Its tips: the day-3 follow-up and the first user besides you
+
+Two more notices of this round, about getting a bot used (src/ops/first-user-notices.ts, `FirstUserNotices`, called by
+`OwnerNotices`; migrations/117_first_user_notices.sql). They are tips, not problems: the account menu's own switch,
+**Tips for getting my bots used** (`users.notify_tips`, `PATCH /api/me` `notifyTips`), turns them off, not "Tell me when
+a bot has a problem". Each has **Stop these**, which turns it off too. Neither repeats; there is no digest.
+
+- **The day-3 follow-up** (`follow_up`): the test arm only, once per bot, ever. Three days after its go-live, when
+  nobody but its owner has used it (no visible use by anyone else: the `used_by_others` rule) and its hello wasn't
+  posted (not paused). It goes at the hour the owner is usually active (`usualHour`: the circular middle of the UTC hours of their messages to
+  camel-builder, sign-ins and their own uses of their bots in the last 30 days; with none, the hour it went live), the
+  first time that hour comes three days after the go-live; a day past that, it's `missed`. "About pip in Dice Goblins.
+  pip's ready whenever your group is. Want it to say hi in #general?", its hello quoted under it, with **Post it** (posts
+  the hello, as the go-live offer does), **Not now** and **Stop these** (custom ids `fu:f:<p|n>:<bot>`, `fu:s:f:<bot>`).
+  A DM from camelBot, or, when Discord refuses it or it fails, an email, whose Post it opens camel-builder with "@pip
+  say hi in #general" in the box (its post_hello card follows).
+- **The first user besides you** (`first_user`): everyone (not part of the A/B), for bots that went live after this
+  shipped (`bot_go_lives.notices`). Each round reads the last 30 minutes of `bot_events` by time; a bot's first 'used'
+  event by someone else since its go-live is kept (`first_other_at`, `first_other_event`; for every go-live row not
+  `prior`, notices or not). Its owner is told at once, but not in their quiet hours (9 hours, those 8 or more
+  from their usual hour): then it waits for them to end. One found more than 2 hours after the use (the round wasn't
+  running) is `missed`. "Someone in Dice Goblins just used /pip roll. That's pip's first user besides you. Want to add
+  something next, like advantage rolls?", with **Add advantage rolls**, **Something else** and **Stop these**
+  (`fu:u:<i|o>:<bot>`, `fu:s:u:<bot>`). The idea is one small model call (`camelRunIdeas`: the bots' model, BOT_MODEL,
+  on the server's own key, not anyone's budget, $0.01 at most, no tools; its costs are in the spend tool's other_usd),
+  given the bot's description and live commands as data, and kept only as a 2-to-5-word noun phrase (`ideaOf`); without
+  one, "Want to add something next?" with **Open camel-builder**. In the DM, the idea's button gives camel-builder
+  "@pip add advantage rolls" as the owner's message (said back first, as `/camel create`'s idea; their DMs go to it),
+  and Something else has it ask what to add next. By email, both open the web chat with the words in the box.
+- **The ledger**: `first_user_notices`, one row per bot, kind and channel (dm, email), claimed `pending` before it's
+  sent: then sent, unreachable, failed, skipped (tips off, or no server to say hi in) or missed; `idea`, and `answer`
+  (posted, dismissed, stopped, idea, other) with when. The DM is recorded as camel-builder's, so a Discord reply to it
+  goes there.
+- **An email's Stop these tips** links to `/auth/tips/stop?t=…` (signed with the session secret, no sign-in needed): it
+  asks first, so a mail scanner opening the link changes nothing, and its button turns the tips off.
+- `scripts/ops.ts notices` lists the tips due now (the follow-up with its hour, a first-user notice held for quiet
+  hours) with one message of each kind; `scripts/email-preview.ts` renders both emails.
 
 ## camel-builder hears it too
 

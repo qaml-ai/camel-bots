@@ -18,7 +18,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, your email ("Your
- * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), the
+ * email": help replies and bot alerts go there), whether you're told when a bot has a problem: offline, or Discord refusing its sends for Missing Permissions (PATCH /api/me; still `notifyOffline`), whether you get tips for getting your bots used (`notifyTips`: a bot's day-3 follow-up, its first user besides you), the
  * camelAI Discord (a new tab), the team's dashboard for the team, Sign out (POST /auth/logout), and under it the privacy
  * policy and terms (new tabs). It opens beside the rail, from the avatar up.
  */
@@ -26,6 +26,7 @@ export function AccountMenu({ me }: { me: Me }) {
   const signOut = useSignOut();
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
+  const tips = me.notifyTips ?? true;
   // null until it first opens.
   const [email, setEmail] = useState<boolean | null>(null);
   const avatar = useRef<HTMLButtonElement>(null);
@@ -69,6 +70,18 @@ export function AccountMenu({ me }: { me: Me }) {
             <span className="grid min-w-0">
               <span>Tell me when a bot has a problem</span>
               <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camelBot, and an email to ${me.email.address}` : "A DM from camelBot"}</span>
+            </span>
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={tips}
+            disabled={update.isPending}
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) => update.mutate({ notifyTips: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            className="items-start"
+          >
+            <span className="grid min-w-0">
+              <span>Tips for getting my bots used</span>
+              <span className="text-xs break-words text-muted-foreground">When a bot gets its first user, or nobody has used it yet</span>
             </span>
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />

@@ -25,7 +25,7 @@ import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
-import type { FirstUsers } from "./first-users.ts";
+import { TIPS_STOP_PATH, tipsUserOf, type FirstUsers } from "./first-users.ts";
 
 export interface ApiConfig {
   journey?: import("../journey/journey.ts").BotJourney;
@@ -415,6 +415,29 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none" }));
     if (!context.session) return signin(request, "/new", prompt || ref ? { prompt, ref } : undefined);
     return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : "/new");
+  });
+  /**
+   * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
+   * asks (a mail scanner opening the link changes nothing); the form's POST turns "Tips for getting my bots used" off.
+   */
+  const tipsLink = "Open camel bots, click your avatar, and turn off \u201cTips for getting my bots used\u201d.";
+  route("GET", TIPS_STOP_PATH, async request => {
+    const token = new URL(request.url).searchParams.get("t") ?? "";
+    if (!tipsUserOf(token, value => auth.unseal(value))) return installPage({ ok: false, tab: "Tips", title: "This link doesn't work", detail: tipsLink, links: [{ label: "Open camel bots", href: "/" }] }, 400);
+    return installPage({
+      ok: false, tab: "Tips", title: "Stop these tips?",
+      detail: "You won't get tips for getting your bots used anymore, like the day-3 follow-up and the note when someone first uses a bot. Notices about problems with your bots still come.",
+      form: { action: TIPS_STOP_PATH, fields: { t: token }, label: "Stop these tips" }, links: [{ label: "Keep them", href: "/" }],
+    });
+  });
+  route("POST", TIPS_STOP_PATH, async request => {
+    const user = tipsUserOf(new URLSearchParams(await request.text()).get("t") ?? "", value => auth.unseal(value));
+    if (!user) return installPage({ ok: false, tab: "Tips", title: "This link doesn't work", detail: tipsLink, links: [{ label: "Open camel bots", href: "/" }] }, 400);
+    await auth.account(user, { notifyTips: false });
+    return installPage({
+      ok: true, tab: "Tips", title: "Tips are off",
+      detail: "To turn them back on, open camel bots, click your avatar, and turn on \u201cTips for getting my bots used\u201d.", links: [{ label: "Open camel bots", href: "/" }],
+    });
   });
   /**
    * Add camel to Discord: `/add?ref=<source>`, Discord's screen for the shared app as a user install (to "my apps"),
@@ -900,7 +923,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
-      if (mutation(request.method)) {
+      // A tip's Stop these form (TIPS_STOP_PATH) is from an email, signed by its token.
+      if (mutation(request.method) && path !== TIPS_STOP_PATH) {
         const from = request.headers.get("origin");
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
@@ -933,7 +957,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
-  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
     summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",

@@ -34,7 +34,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -3378,6 +3378,10 @@
             "type": "boolean",
             "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"
           },
+          "notifyTips": {
+            "type": "boolean",
+            "description": "Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"
+          },
           "ops": {
             "type": "boolean",
             "description": "Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"
@@ -3426,6 +3430,7 @@
           "avatarUrl",
           "email",
           "notifyOffline",
+          "notifyTips",
           "ops",
           "termsAgreed",
           "communityCard",
@@ -3490,6 +3495,9 @@
         "type": "object",
         "properties": {
           "notifyOffline": {
+            "type": "boolean"
+          },
+          "notifyTips": {
             "type": "boolean"
           }
         }

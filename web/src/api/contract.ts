@@ -47,8 +47,8 @@ export interface Api {
   mode: "mock" | "real";
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
-  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`). */
-  updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
+  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean }): Promise<Me>;
   /** Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), for operations. */
   createFlowStep(step: CreateFlowStep): Promise<void>;
   /** Tell the server the app started for the signed-in person, on `page` (it keeps the first time), for operations. */

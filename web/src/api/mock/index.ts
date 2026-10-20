@@ -335,6 +335,7 @@ export const mockApi: Api = {
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
+    if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
     return mockMe(state, { ops: onTeam });
   },
   async createFlowStep() {
