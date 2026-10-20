@@ -1,10 +1,14 @@
 // ctx.discord's messages and nicknames (src/discord/host.ts, manage.ts): deleting anyone's messages in the bot's
 // channels (one, or a bulk delete), DMs to its servers' members, and nicknames. The manifest capability, the audit log's
 // reason, the ledger (discord_actions), Discord's refusals said plainly and the per-bot rates, against Discord faked at
-// its HTTP boundary.
+// its HTTP boundary. And a shared-app bot's messages in DMs: each starts with its name line (src/discord/dm-line.ts),
+// within Discord's room, and is counted (src/discord/dm-counts.ts).
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import type { BotEvent, MessageEvent } from "../src/types.ts";
+import type { BotEvent, InteractionEvent, MessageEvent } from "../src/types.ts";
+import { ComponentType, MessageFlags } from "../src/discord/api.ts";
+import type { DmKind } from "../src/discord/dm-counts.ts";
+import { nameLine } from "../src/discord/dm-line.ts";
 import { DESTRUCTIVE, type BreakerLimits } from "../src/discord/breaker.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, deleteLimiter, dmLimiter } from "../src/discord/host.ts";
@@ -86,8 +90,9 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
 });
 const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
 type Capabilities = Partial<typeof all>;
-const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits } = {}) =>
+const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[] } = {}) =>
   new DiscordBotHost({
+    ...(options.dmLine ? { dmLine: options.dmLine } : {}), ...(options.counted ? { dms: { add: (kind: DmKind) => { options.counted!.push(kind); } } } : {}),
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
@@ -302,4 +307,161 @@ test("a bot asks for Manage Messages with `messages`, and Manage Nicknames with 
   assert.equal(MESSAGE_PERMISSIONS, Permissions.MANAGE_MESSAGES);
   assert.ok(MODERATION_PERMISSIONS & Permissions.MANAGE_NICKNAMES);
   assert.equal(botPermissions({ moderation: true }) & Permissions.MANAGE_MESSAGES, 0n);
+});
+
+// A shared-app bot's messages in a DM with camelBot start with its name line, so people can tell it from camel-builder
+// and other bots there (docs/discord-ui.md, "DMs with camelBot"). The dispatcher passes `dmLine` for the shared app only.
+const LINE = nameLine({ name: "mod" });
+const inDm = (fields: Partial<MessageEvent> = {}) => messageEvent({ guild: null, channel: DM_CHANNEL, ...fields });
+const dmPosts = () => fake.find("POST", `/channels/${DM_CHANNEL}/messages`).map((r) => r.body);
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const button = { type: "button" as const, label: "Again", customId: "again" };
+
+test("in a DM, a shared-app bot's message starts with its name line: before text, as the content of embeds, files or buttons alone, as a layout's first text", async () => {
+  const counted: DmKind[] = [];
+  const event = inDm();
+  const h = host(event, { dmLine: LINE, counted });
+  await h.reply(event, "hi there");
+  await h.send(DM_CHANNEL, { embeds: [{ title: "Score", description: "3-1" }] });
+  await h.send(DM_CHANNEL, { files: [{ name: "a.png", data: png, contentType: "image/png" }] });
+  await h.send(DM_CHANNEL, { components: [{ type: "row", components: [button] }] });
+  await h.send(DM_CHANNEL, { layout: [{ type: "text", content: "## Score" }, { type: "row", components: [button] }] });
+  const [text, embeds, files, buttons, layout] = dmPosts();
+  assert.deepEqual([text.content, text.message_reference.message_id], ["-# mod\nhi there", event.message.id]);
+  assert.deepEqual([embeds.content, embeds.embeds[0].title], ["-# mod", "Score"]);
+  assert.deepEqual([files.content, files.attachments], ["-# mod", [{ id: 0, filename: "a.png" }]]);
+  assert.deepEqual([buttons.content, buttons.components[0].components[0].label], ["-# mod", "Again"]);
+  assert.deepEqual([layout.content, layout.flags], [undefined, MessageFlags.IS_COMPONENTS_V2]);
+  assert.deepEqual(layout.components.slice(0, 2), [{ type: ComponentType.TEXT_DISPLAY, content: "-# mod" }, { type: ComponentType.TEXT_DISPLAY, content: "## Score" }]);
+  assert.deepEqual(counted, ["bot_reply", "bot_reply", "bot_reply", "bot_reply", "bot_reply"]);
+  // Its handle as written, whatever markdown would make of it.
+  assert.equal(nameLine({ name: "dice_bot_2" }), "-# dice\\_bot\\_2");
+});
+
+test("in a DM, an edit puts the line back only where it sets content or a layout: Discord keeps what an edit leaves out", async () => {
+  const counted: DmKind[] = [];
+  const event = inDm();
+  const h = host(event, { dmLine: LINE, counted });
+  const { id } = await h.send(DM_CHANNEL, "first");
+  await h.edit(DM_CHANNEL, id, "second");
+  await h.edit(DM_CHANNEL, id, { embeds: [{ title: "Score" }] });
+  await h.edit(DM_CHANNEL, id, { content: "", embeds: [{ title: "Score" }] });
+  const laid = (await h.send(DM_CHANNEL, { layout: [{ type: "text", content: "v1" }] })).id;
+  await h.edit(DM_CHANNEL, laid, { layout: [{ type: "text", content: "v2" }] });
+  const edits = fake.requests.filter((r) => r.method === "PATCH").map((r) => r.body);
+  assert.equal(edits[0].content, "-# mod\nsecond");
+  assert.ok(!("content" in edits[1]), "embeds alone: the content and its line stay as they are");
+  assert.equal(edits[2].content, "-# mod");
+  assert.deepEqual([edits[3].content, edits[3].components[0], edits[3].components[1].content], [null, { type: ComponentType.TEXT_DISPLAY, content: "-# mod" }, "v2"]);
+  assert.deepEqual(counted, ["bot_reply", "bot_reply"], "an edit is no new message");
+});
+
+const ROOM = 2000 - LINE.length - 1;
+const SHORTENED = `warn: the DM was shortened to ${ROOM} characters, ending with "…", to fit the line with the bot's name ("-# mod") that starts its messages in DMs`;
+
+test("in a DM, content that fits 2,000 characters but not with the name line is shortened to fit, ending with \"…\", and the bot's logs say so", async () => {
+  const event = inDm();
+  const logs: string[] = [];
+  const h = host(event, { dmLine: LINE, logs });
+  await h.send(DM_CHANNEL, "x".repeat(ROOM));
+  assert.equal(dmPosts()[0].content, `-# mod\n${"x".repeat(ROOM)}`);
+  assert.deepEqual(logs, [], "what fits is as written");
+  // A bot that clips at 2,000 (`answer.slice(0, 2000)`): its reply, an edit of it.
+  await h.reply(event, "y".repeat(1995));
+  const { id } = await h.send(DM_CHANNEL, "first");
+  await h.edit(DM_CHANNEL, id, "z".repeat(2000));
+  const shortened = dmPosts()[1].content;
+  assert.deepEqual([shortened.length, shortened.startsWith("-# mod\nyyy"), shortened.endsWith("y…")], [2000, true, true]);
+  const edited = fake.requests.find((r) => r.method === "PATCH")!.body.content;
+  assert.deepEqual([edited.length, edited.endsWith("z…")], [2000, true]);
+  assert.deepEqual(logs, [SHORTENED, SHORTENED]);
+  // Never half of an emoji.
+  await h.send(DM_CHANNEL, `${"x".repeat(ROOM - 2)}😀😀`);
+  assert.ok(dmPosts().at(-1).content.endsWith("x…"));
+  // Past Discord's own 2,000 it is refused, as anywhere.
+  await assert.rejects(h.send(DM_CHANNEL, "x".repeat(2001)), refused(/^invalid message: content is 2001 characters; the limit is 2000$/));
+});
+
+test("in a DM, a layout keeps room for the name line: one component and the line's characters less, and one over is refused, saying why", async () => {
+  const event = inDm();
+  const h = host(event, { dmLine: LINE });
+  const texts = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "text" as const, content: `${i}` }));
+  await h.send(DM_CHANNEL, { layout: texts(39) });
+  assert.equal(dmPosts()[0].components.length, 40);
+  await assert.rejects(h.send(DM_CHANNEL, { layout: texts(40) }), refused(/layout has 40 components .*; the limit is 39 in a DM, as the bot's messages there start with a line with its name \("-# mod"\)$/));
+  await assert.rejects(h.send(DM_CHANNEL, { layout: [{ type: "text", content: "y".repeat(4000 - LINE.length + 1) }] }), refused(new RegExp(`characters in all; the limit is ${4000 - LINE.length} in a DM`)));
+  assert.equal(dmPosts().length, 1);
+  // Outside a DM, and for an own app's bot (no line), Discord's own room, as written.
+  await host(messageEvent(), { dmLine: LINE }).send(BOUND, "x".repeat(2000));
+  await host(event).send(DM_CHANNEL, "x".repeat(2000));
+  await host(event).send(DM_CHANNEL, { layout: texts(40) });
+  assert.equal(dmPosts()[1].content, "x".repeat(2000));
+});
+
+test("the line is only in DMs and only a shared-app bot's: never in a server, nor for an own app's bot, which aren't counted either", async () => {
+  const counted: DmKind[] = [];
+  const event = messageEvent();
+  await host(event, { dmLine: LINE, counted }).reply(event, "in the server");
+  await host(event, { dmLine: LINE, counted }).send(BOUND, { embeds: [{ title: "Score" }] });
+  const [reply, embeds] = fake.find("POST", `/channels/${BOUND}/messages`).map((r) => r.body);
+  assert.deepEqual([reply.content, embeds.content], ["in the server", undefined]);
+  assert.deepEqual(counted, []);
+  // An own app's bot: the dispatcher passes it neither the line nor the counts.
+  const dm = inDm();
+  await host(dm).reply(dm, "own app");
+  assert.equal(dmPosts()[0].content, "own app");
+});
+
+test("ctx.discord.dm and an ephemeral reply sent as a DM start with the line too, within its room, and are counted apart", async () => {
+  const counted: DmKind[] = [];
+  const event = messageEvent({ user: { id: BO, name: "Bo" } });
+  await host(event, { dmLine: LINE, counted }).dm(ANA, "hello from mod");
+  await host(event, { dmLine: LINE, counted, capabilities: {} }).reply(event, { content: "only you", ephemeral: true });
+  assert.deepEqual(dmPosts().map((body) => body.content), ["-# mod\nhello from mod", "-# mod\nonly you"]);
+  assert.deepEqual(counted, ["bot_dm", "bot_ephemeral"]);
+  // Clipped at 2,000: shortened to fit, with the warning, not refused.
+  const logs: string[] = [];
+  await host(event, { dmLine: LINE, logs }).dm(ANA, "d".repeat(1995));
+  await host(event, { dmLine: LINE, logs, capabilities: {} }).reply(event, { content: "e".repeat(1995), ephemeral: true });
+  const [dm, ephemeral] = dmPosts().slice(2).map((body) => body.content);
+  assert.deepEqual([dm.length, dm.endsWith("d…"), ephemeral.length, ephemeral.endsWith("e…")], [2000, true, 2000, true]);
+  assert.deepEqual(logs.filter((line) => line.startsWith("warn: the DM was shortened")), [SHORTENED, SHORTENED]);
+});
+
+test("a server interaction's reply has no line; a command's failure in a DM has it (finalize), as the bot's other DM messages", async () => {
+  const counted: DmKind[] = [];
+  const inServer: InteractionEvent = {
+    kind: "interaction", bot: "mod1", guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(),
+    customId: "again", interaction: { id: snowflake(), token: "srv" }, message: { id: snowflake() },
+  };
+  await host(inServer, { dmLine: LINE, counted }).reply(inServer, "rolled 6");
+  assert.equal(fake.find("POST", `/webhooks/${APP}/srv`)[0]!.body.content, "rolled 6");
+  assert.deepEqual(counted, []);
+  // A form's submit in a DM ("thinking…") whose handler failed: said under the bot's name.
+  const submitted: InteractionEvent = {
+    kind: "interaction", bot: "mod1", guild: null, channel: DM_CHANNEL, user: { id: ANA, name: "Ana" }, at: Date.now(),
+    customId: "form", interaction: { id: snowflake(), token: "dm" },
+  };
+  await host(submitted, { dmLine: LINE }).finalize({ ok: false });
+  assert.equal(fake.find("PATCH", `/webhooks/${APP}/dm/messages/@original`)[0]!.body.content, "-# mod\nSomething went wrong running this command.");
+  // In a server, and for an own app's bot, as before.
+  const inServerForm = { ...submitted, guild: GUILD, channel: BOUND, interaction: { id: snowflake(), token: "srv-form" } };
+  await host(inServerForm, { dmLine: LINE }).finalize({ ok: false });
+  await host({ ...submitted, interaction: { id: snowflake(), token: "own" } }).finalize({ ok: false });
+  assert.deepEqual([fake.find("PATCH", `/webhooks/${APP}/srv-form/messages/@original`)[0]!.body.content, fake.find("PATCH", `/webhooks/${APP}/own/messages/@original`)[0]!.body.content],
+    ["Something went wrong running this command.", "Something went wrong running this command."]);
+});
+
+test("a button on its DM message: the edit of that message and the reply through the interaction have the line", async () => {
+  const counted: DmKind[] = [];
+  const event: InteractionEvent = {
+    kind: "interaction", bot: "mod1", guild: null, channel: DM_CHANNEL, user: { id: ANA, name: "Ana" }, at: Date.now(),
+    customId: "again", interaction: { id: snowflake(), token: "tok" }, message: { id: snowflake() },
+  };
+  const h = host(event, { dmLine: LINE, counted });
+  await h.edit(DM_CHANNEL, event.message!.id, "rolled 4");
+  await h.reply(event, "and again");
+  assert.equal(fake.find("PATCH", `/webhooks/${APP}/tok/messages/@original`)[0]!.body.content, "-# mod\nrolled 4");
+  assert.equal(fake.find("POST", `/webhooks/${APP}/tok`)[0]!.body.content, "-# mod\nand again");
+  assert.deepEqual(counted, ["bot_reply"]);
 });

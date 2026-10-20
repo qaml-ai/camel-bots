@@ -3,7 +3,11 @@
 // asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
 // a platform fault once, and once more when it resolves, and puts everything else in the daily digest only. A real node
 // on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -14,7 +18,7 @@ import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
 import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
-import { MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
+import { DM_KINDS, MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { channelVisibility } from "../src/discord/visibility.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -1147,4 +1151,43 @@ test("a silent bot: only a steady one, silent 1.5 times its usual daily lull whi
   await db.query("delete from bot_releases where bot = any($1)", [ids]);
   await db.query("delete from bot_versions where bot = any($1)", [ids]);
   await db.query("delete from discord_bots where bot = any($1)", [ids]);
+});
+
+test("dms: DMs with camelBot by UTC day and kind, with their totals and what each kind is; scripts/ops.ts dms prints them", async () => {
+  await db.query(`insert into dm_counts (day, kind, count) values
+    ((now() at time zone 'utc')::date, 'to_builder', 2), ((now() at time zone 'utc')::date, 'skipped', 1),
+    ((now() at time zone 'utc')::date - 3, 'bot_reply', 5), ((now() at time zone 'utc')::date - 20, 'heard', 7)`);
+  const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+  const body = await (await ops("dms")).json();
+  // The last 30 UTC days by default (as the connector's), today's included, oldest first; a day or kind with none has no row.
+  assert.equal(body.days, 30);
+  assert.deepEqual(body.rows, [
+    { day: day(20), kind: "heard", count: 7 }, { day: day(3), kind: "bot_reply", count: 5 }, { day: day(0), kind: "skipped", count: 1 }, { day: day(0), kind: "to_builder", count: 2 },
+  ]);
+  assert.deepEqual(body.totals, { heard: 7, bot_reply: 5, skipped: 1, to_builder: 2 });
+  assert.deepEqual(body.kinds, DM_KINDS);
+  assert.deepEqual((await (await ops("dms?days=14")).json()).totals, { bot_reply: 5, skipped: 1, to_builder: 2 });
+  assert.deepEqual([(await (await ops("dms?days=9999")).json()).days, (await (await ops("dms?days=-3")).json()).days, (await (await ops("dms?days=ten")).json()).days], [365, 1, 30]);
+
+  // The command, with the operator's token from its file (a home of its own here) against this node.
+  const home = tempDir();
+  mkdirSync(join(home, ".config", "camel-bots"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, ".config", "camel-bots", "ops-token"), `${TOKEN}\n`, { mode: 0o600 });
+  const script = fileURLToPath(new URL("../scripts/ops.ts", import.meta.url));
+  const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", script, ...args], {
+    env: { ...process.env, HOME: home, OPS_URL: node.url },
+  })).stdout;
+  assert.deepEqual(JSON.parse(await cli("dms", "--json")), body);
+  assert.equal(JSON.parse(await cli("dms", "--days", "14", "--json")).days, 14);
+  const printed = (await cli("dms")).split("\n");
+  assert.match(printed.find(line => line.includes("DMs with camelBot"))!, /the last 30 UTC days/);
+  // A row per day with a column per kind, then the totals, then what each kind counts.
+  const header = printed.find(line => line.trim().startsWith("day "))!.trim().split(/\s+/);
+  assert.deepEqual(header, ["day", ...Object.keys(DM_KINDS)]);
+  const cells = (first: string) => printed.find(line => line.trim().startsWith(first))!.trim().split(/\s+/);
+  const column = (kind: string) => header.indexOf(kind);
+  assert.deepEqual([cells(day(20))[column("heard")], cells(day(0))[column("to_builder")], cells(day(0))[column("skipped")], cells(day(0))[column("heard")]], ["7", "2", "1", "0"]);
+  assert.deepEqual([cells("total")[column("bot_reply")], cells("total")[column("heard")]], ["5", "7"]);
+  assert.ok(printed.some(line => line.trim() === `skipped        ${DM_KINDS.skipped}`), printed.join("\n"));
+  assert.ok(!printed.join("\n").includes(TOKEN), "never the token");
 });

@@ -995,3 +995,18 @@ export async function voice(db: Db, seconds: number) {
     listening: uses.map(row => ({ bot: row.bot as string, name: row.name as string | null, speak: row.speak as boolean, speech: row.speech as boolean, say: row.say as boolean, converse: row.converse as boolean, stop: row.stop as boolean, removedKeys: row.removed_keys as string[] })),
   };
 }
+
+/**
+ * What happened in people's DMs with the shared app (dm_counts, src/discord/dm-counts.ts DM_KINDS): rows of UTC day,
+ * kind and count over the last `days` UTC days, today's so far included, oldest first (a day or kind with none has no
+ * row), and each kind's total over them. Counts only.
+ */
+export async function dms(db: Db, days: number) {
+  const { rows } = await db.query(`
+    select to_char(day, 'YYYY-MM-DD') as day, kind, count from dm_counts
+    where day > (now() at time zone 'utc')::date - $1::int order by day, kind`, [days]);
+  const counted = rows.map(row => ({ day: row.day as string, kind: row.kind as string, count: Number(row.count) }));
+  const totals: Record<string, number> = {};
+  for (const row of counted) totals[row.kind] = (totals[row.kind] ?? 0) + row.count;
+  return { rows: counted, totals };
+}

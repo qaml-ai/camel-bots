@@ -1,8 +1,8 @@
 // Messages reach a bot only when its released code has a message handler (src/discord/messages.ts, src/app/dispatcher.ts):
 // a bot of slash commands costs nothing for the chat in its channels (no inbox row, no database, no sandbox, no Activity
 // row), DMs and replies route as before, and a version made before handlers were kept gets its first message as it always
-// did, which works them out for the next. One node over real Postgres, v8-exec and SQLite; the shared gateway's handler
-// and the inbox as the node wires them, fed by hand.
+// did, which works them out for the next. What became of each DM is counted (src/discord/dm-counts.ts). One node over
+// real Postgres, v8-exec and SQLite; the shared gateway's handler and the inbox as the node wires them, fed by hand.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -61,7 +61,12 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   // these (the "legacy ran nothing" flake).
   const { rows: [{ session }] } = await db.query<{ session: string }>("select session from nodes where node = $1", [node.node]);
   const inbox = new Inbox({ db, node: node.node, session: () => session, dispatch: event => dispatcher.dispatch(event) });
-  const handle = gatewayHandler({ directory, dispatch: () => { throw new Error("the inbox takes them"); }, inbox: (key, events) => inbox.submit(`shared:${key}`, events) });
+  // camel-builder's DMs, as the node hands them to it (src/app/builder-dm.ts).
+  const toBuilder: string[] = [];
+  const handle = gatewayHandler({
+    directory, dispatch: () => { throw new Error("the inbox takes them"); }, inbox: (key, events) => inbox.submit(`shared:${key}`, events), dms: node.dms,
+    builder: raw => { toBuilder.push(raw.content); },
+  });
   await handle("READY", { user: { id: APP_USER } });
 
   const dice = await bundleBot({ "bot.ts": DICE }, "bot.ts", { pool: v8 });
@@ -114,6 +119,25 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   await directory.setDmBot(USER.id, "chatter");
   await send(dm("hi chatter"));
   assert.deepEqual(await ran("chatter"), ["message", "message", "message"]);
+  // A reply to chatter's DM message is chatter's, wherever the DM target points; a reply to camel-builder's is
+  // camel-builder's, and so is a DM from someone with no DM target.
+  const chatterSaid = snowflake(), builderSaid = snowflake();
+  await directory.recordSent("chatter", "400000000000000001", chatterSaid);
+  await directory.recordSent("@builder", "400000000000000001", builderSaid);
+  await directory.setDmBot(USER.id, "dice");
+  const replied = message("400000000000000001", "you too", { guild_id: undefined, message_reference: { message_id: chatterSaid } });
+  await send(replied);
+  await send(message("400000000000000001", "yes", { guild_id: undefined, message_reference: { message_id: builderSaid } }));
+  await send(message("400000000000000002", "make me a bot", { guild_id: undefined, author: { id: "300000000000000002", username: "bo", global_name: "Bo" } }));
+  assert.deepEqual(toBuilder, ["yes", "make me a bot"]);
+  // The same message again (another gateway session's copy) is not taken, nor counted again.
+  await send(replied);
+  assert.deepEqual(await ran("chatter"), ["message", "message", "message", "message"]);
+  // Counted by kind: where each went, and what became of those to bots: dice's skipped (no message handler), chatter's
+  // heard (it ran and posted nothing). Nothing in a server is.
+  await node.dms.settled();
+  const counts = Object.fromEntries((await db.query("select kind, count::int as n from dm_counts")).rows.map(row => [row.kind, row.n]));
+  assert.deepEqual(counts, { to_bot_target: 2, to_bot_reply: 1, to_builder: 2, skipped: 1, heard: 2 });
   // How an agent turn ended still reaches dice's agent handler.
   const turn: AgentEvent = {
     kind: "agent", bot: "dice", at: Date.now(), guild: GUILD, channel: SHARED, user: { id: USER.id, name: "Ana" },

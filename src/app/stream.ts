@@ -84,6 +84,13 @@ export interface TurnStreamOptions {
   personas?: { sends: Pick<Personas, "persona" | "send" | "edit" | "delete">; guild: Parameters<Personas["persona"]>[1]; replyLine?: string };
   /** A presented image's bytes (its signed link), at most `maxBytes`. */
   download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
+  /**
+   * A shared-app bot's answer in a DM (src/discord/dm-line.ts): each of its messages starts with this line, the bot's
+   * name, as its other DM messages do. camel-builder's answers have none.
+   */
+  nameLine?: string;
+  /** Told of each new message the answer posts (the DM counts, src/discord/dm-counts.ts). */
+  posted?: () => void;
   /** Messages the answer may take (STREAM_LIMITS.messages by default), and the line ending the last when it's cut. */
   messages?: number;
   cut?: string;
@@ -197,26 +204,32 @@ export class TurnStream {
     this.state.attached = true;
     // An answer that was its images alone, none of which could be fetched: it says so, rather than nothing at all.
     if (!files.length && !this.state.messages.length) {
-      const note = { content: "-# The image couldn't be shown.", allowed_mentions: NONE };
+      const note = { content: this.lined("-# The image couldn't be shown."), allowed_mentions: NONE };
       const hook = this.hook;
-      if (target.kind === "interaction" && hook) await rest.patch(`${hook}/messages/@original`, { auth: false, body: note });
-      else if (!(target.kind === "interaction" && target.ephemeral)) {
+      if (target.kind === "interaction" && hook) {
+        await rest.patch(`${hook}/messages/@original`, { auth: false, body: note });
+        this.options.posted?.();
+      } else if (!(target.kind === "interaction" && target.ephemeral)) {
         const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
           body: { ...note, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) },
         });
         this.state.messages.push({ id: sent.id, via: "channel" });
+        this.options.posted?.();
         await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
       }
     }
     if (files.length) {
       const checked = checkFiles(files);
       const body = { attachments: checked.map((file, id) => ({ id, filename: file.name })) };
+      // A message of their own (not an edit of the answer's first, which keeps its content): the name line is its content.
+      const alone = this.options.nameLine ? { ...body, content: this.options.nameLine } : body;
       const first = this.state.messages[0];
       const hook = this.hook;
       if ((first ? first.via === "hook" : target.kind === "interaction") && hook) {
-        const sent = await rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body, files: checked });
+        const sent = await rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: first ? body : alone, files: checked });
         if (!first) {
           this.state.messages.push({ id: sent.id, via: "hook" });
+          this.options.posted?.();
           await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
         }
       } else if (first?.via === "channel") await rest.patch(`/channels/${target.channel}/messages/${first.id}`, { body, files: checked });
@@ -224,9 +237,10 @@ export class TurnStream {
       // The interaction's token has run out (or nothing was written): a message of their own, unless it was private.
       else if (!(target.kind === "interaction" && target.ephemeral)) {
         const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
-          body: { ...body, allowed_mentions: NONE, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) }, files: checked,
+          body: { ...alone, allowed_mentions: NONE, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) }, files: checked,
         });
         this.state.messages.push({ id: sent.id, via: "channel" });
+        this.options.posted?.();
         await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
       } else skipped += files.length;
       // Shown once Discord took them (a private answer whose token ran out shows none).
@@ -259,17 +273,25 @@ export class TurnStream {
     return this.flushing;
   }
 
-  /** The pieces to show: the text split, the status line after it, and a note when there is more than fits. */
+  /** Text with the name line first, in a DM (`nameLine`). */
+  private lined(text: string): string {
+    return this.options.nameLine ? `${this.options.nameLine}\n${text}` : text;
+  }
+
+  /**
+   * The pieces to show: the text split, the status line after it, and a note when there is more than fits; in a DM,
+   * each starting with the name line (a chunk and the line fit Discord's 2,000 characters).
+   */
   private pieces(): string[] {
     const body = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
     const pieces = splitMessage(body);
     const most = this.options.messages ?? STREAM_LIMITS.messages;
-    if (pieces.length <= most) return pieces;
+    if (pieces.length <= most) return pieces.map(piece => this.lined(piece));
     const kept = pieces.slice(0, most);
     const cut = this.options.cut ?? "-# (cut: the answer is longer than Discord can show)";
     kept[most - 1] = `${kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2)}\n${cut}`;
-    return kept;
+    return kept.map(piece => this.lined(piece));
   }
 
   private async write(final: boolean) {
@@ -300,6 +322,7 @@ export class TurnStream {
       const posted = await this.post(index, content);
       if (!posted) return;
       this.state.messages.push(posted);
+      this.options.posted?.();
       this.shown[index] = content;
       this.stopTyping();
       await directory.recordSent(bot, target.channel, posted.id, this.options.depth).catch(() => {});

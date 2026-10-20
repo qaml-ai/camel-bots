@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmCounter, type DmKind, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
@@ -70,6 +70,11 @@ export interface DispatcherOptions {
     personas?: Personas;
   };
   internalSecret: string;
+  /**
+   * Where DMs with the shared app are counted (src/discord/dm-counts.ts): what became of those that went to its bots
+   * (skipped, not run, heard, failed), and its bots' messages there (the event's Discord host counts those).
+   */
+  dms?: DmCounter;
   /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
   forwardWaitMs?: number;
   pool?: CodeExecutor;
@@ -193,14 +198,23 @@ export class Dispatcher {
   private async route(event: BotEvent, hops: number): Promise<Dispatched> {
     const { versions, db } = this.options;
     const version = await versions.released(event.bot);
-    if (!version) return { ran: false, reason: "the bot has no released version" };
+    if (!version) {
+      await this.countDm(event, "not_run");
+      return { ran: false, reason: "the bot has no released version" };
+    }
     // Routing gives a bot without a message handler no messages (src/discord/messages.ts); this catches what it can't
     // tell: a DM's bot, and a release since. Before its database is opened or its code loaded, and no Activity row.
-    if (event.kind === "message" && !hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
+    if (event.kind === "message" && !hearsMessages(version)) {
+      await this.countDm(event, "skipped");
+      return { ran: false, reason: "the bot has no message handler", skipped: true };
+    }
     const { rows } = await db.query(`
       select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
       where b.bot = $1`, [event.bot]);
-    if (rows[0]?.paused) return { ran: false, reason: "the bot is paused" };
+    if (rows[0]?.paused) {
+      await this.countDm(event, "not_run");
+      return { ran: false, reason: "the bot is paused" };
+    }
     // Its own app can't be used (Discord refused its token: needs_token; or disabled, deleted): the handler could not
     // reach Discord (discordHost), and trying again changes nothing until its owner fixes the app, which they are told
     // (src/ops/owner-notices.ts). So it is not retried, and is no inbox retry or drop; an interaction still waiting on
@@ -324,18 +338,21 @@ export class Dispatcher {
 
   /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */
   async giveUp(event: BotEvent): Promise<void> {
-    // Interaction webhooks need no token, only the app the interaction came to.
-    const app = await this.options.discord.directory.bot(event.bot).then(profile => profile?.app, () => undefined);
-    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : {}), event }).finalize({ ok: false }).catch(() => {});
+    // Interaction webhooks need no token, only the app the interaction came to. On the shared app, what it says in a DM
+    // starts with the bot's name line, as its own messages there do.
+    const profile = await this.options.discord.directory.bot(event.bot).catch(() => null);
+    const app = profile?.app;
+    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : profile ? { dmLine: nameLine(profile) } : {}), event }).finalize({ ok: false }).catch(() => {});
   }
 
   /**
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]) {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
-    const app = (await directory.bot(event.bot))?.app;
+    const profile = await directory.bot(event.bot);
+    const app = profile?.app;
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
@@ -346,11 +363,31 @@ export class Dispatcher {
     // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
-    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline });
+    if (!app) {
+      // On the shared app, its DM messages start with its name line, and are counted.
+      const inDms = { ...(profile ? { dmLine: nameLine(profile) } : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
+      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...inDms }), shared: true };
+    }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline });
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline }), shared: false };
+  }
+
+  /**
+   * Count what became of a person's DM to a bot on the shared app (src/discord/dm-counts.ts): only a message event
+   * without a server, and not an own app's (its DMs are its own app's). `shared`: whether the bot is on the shared app,
+   * when that is known; else it is looked up. The count's write is not waited for, and nothing here fails the event.
+   */
+  private async countDm(event: BotEvent, kind: DmKind, shared?: boolean): Promise<void> {
+    const { dms } = this.options;
+    if (!dms || event.kind !== "message" || event.guild || shared === false) return;
+    if (shared === undefined) {
+      // A bot gone from the directory (deleted) counts as the shared app's; one that can't be read now isn't counted.
+      const profile = await this.options.discord.directory.bot(event.bot).catch(() => undefined);
+      if (profile === undefined || profile?.app) return;
+    }
+    dms.add(kind);
   }
 
   /**
@@ -378,13 +415,16 @@ export class Dispatcher {
     if (!version) return { ran: false, reason: "the bot has no released version" };
     if (event.kind === "message") {
       // Released since routing, without a message handler: nothing to run, and no Activity row for it.
-      if (!hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
+      if (!hearsMessages(version)) {
+        await this.countDm(event, "skipped");
+        return { ran: false, reason: "the bot has no message handler", skipped: true };
+      }
       // A version made before handlers were kept: this message runs as it always did, and its handlers are worked out
       // beside it (not waited for), so the next is routed by them.
       if (!version.handlers) void this.learnHandlers(version);
     }
     const hostLogs: EventOutcome["logs"] = [];
-    const discord = await this.discordHost(event, version.manifest, hostLogs);
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
@@ -470,7 +510,11 @@ export class Dispatcher {
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
-    await this.record(version, event, outcome, discord.acted || startedTurn || joinedVoice, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    const acted = discord.acted || startedTurn || joinedVoice;
+    await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    // A person's DM it ran on: failed, or nothing posted (heard).
+    if (!outcome.ok) await this.countDm(event, "failed", shared);
+    else if (!acted) await this.countDm(event, "heard", shared);
     return { ran: true, node: this.options.node, outcome };
   }
 
@@ -618,7 +662,10 @@ export class Dispatcher {
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
+    // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line.
+    const profile = await directory.bot(bot).catch(() => null);
     const discord = new RecordingDiscordHost(event, {
+      ...(profile && !profile.app ? { dmLine: nameLine(profile) } : {}),
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),

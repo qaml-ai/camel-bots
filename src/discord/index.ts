@@ -7,6 +7,8 @@ export * from "./apps.ts";
 export * from "./breaker.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";
+export * from "./dm-counts.ts";
+export * from "./dm-line.ts";
 export * from "./files.ts";
 export * from "./gateway.ts";
 export * from "./gateway-leases.ts";

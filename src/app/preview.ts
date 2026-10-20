@@ -104,16 +104,21 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly writes: PreviewServerWrites | null;
   /** Where it warns of what it did other than asked, as the live host does (the run's logs). */
   private readonly warn: (message: string) => void;
+  /** The name line its DMs start with live (a shared-app bot's), or null. */
+  private readonly dmLine: string | null;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
+    /** A shared-app bot's name line (src/discord/dm-line.ts): its DMs keep room for it, as live. */
+    dmLine?: string;
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
     this.event = event;
     this.writes = options.server?.writes ?? null;
     this.warn = options.warn ?? (() => {});
+    this.dmLine = options.dmLine ?? null;
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
     this.sent = options.sent ?? null;
@@ -147,9 +152,10 @@ export class RecordingDiscordHost implements DiscordHost {
     return { token: "preview", applicationId: "preview", ephemeral: !!this.event.interaction.ephemeral };
   }
 
-  private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
+  /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
+  private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -275,7 +281,7 @@ export class RecordingDiscordHost implements DiscordHost {
 
   /** A message's ephemeral reply, as live: a DM to the person the event is from, with a warning in the run's logs. */
   private dmInstead(call: string, message: OutgoingMessage | string): Snowflake {
-    const written = this.message(message, false);
+    const written = this.message(message, false, this.dmLine);
     const id = fakeId();
     const who = this.event.user ? this.person(this.event.user.id) : "the user";
     this.note(`Sent ${who} a DM instead: ephemeral is only for replies to commands and components${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
@@ -286,7 +292,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async dm(user: Snowflake, message: OutgoingMessage | string) {
     requireCapability(this.manifest, "messages", "dm");
     const who = this.person(snowflake(user, "user"));
-    const written = this.message(message, false);
+    const written = this.message(message, false, this.dmLine);
     const id = fakeId();
     this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
     return { id };

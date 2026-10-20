@@ -127,9 +127,19 @@ export const BUILDER = "@builder";
  * camel-builder.
  */
 export async function dmTarget(directory: BotDirectory, message: RawMessage): Promise<string> {
+  return (await dmRoute(directory, message)).to;
+}
+
+/**
+ * `dmTarget`, and why (the DM counts, src/discord/dm-counts.ts): `reply` to its message, the user's DM `target`, or
+ * camel-builder by `default`.
+ */
+export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<{ to: string; via: "reply" | "target" | "default" }> {
   const replyTo = message.message_reference?.message_id;
   const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
-  return replied ?? (await directory.dmBot(message.author.id)) ?? BUILDER;
+  if (replied) return { to: replied, via: "reply" };
+  const target = await directory.dmBot(message.author.id);
+  return target ? { to: target, via: "target" } : { to: BUILDER, via: "default" };
 }
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, options: BotMessageOptions = {}): Promise<MessageEvent[]> {

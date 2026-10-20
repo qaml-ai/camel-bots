@@ -294,6 +294,23 @@ The choices show four plain lines each; **See every difference** shows every row
 - `POST /api/bots` takes the chosen app, and a bot on its own app keeps its name in sync with the app's.
 - Dark only, and the UI says "Camel" and "camel-builder".
 
+## DMs with camelBot (approved 2026-10-20)
+
+Every bot on Camel's app shares one Discord app, camelBot. In a DM with it Discord always shows camelBot's name and picture, so camel-builder and every bot share one DM chat, and people couldn't tell who was talking. Built in four PRs, each shippable alone.
+
+**Live (PR 1):**
+
+- **The name line.** Each message a bot on Camel's app posts in a DM starts with a small grey line with its name (Discord's subtext, `-# aria`; src/discord/dm-line.ts): its replies, `ctx.discord.send` there, `ctx.discord.dm`, an ephemeral reply sent as a DM, an edit that changes the text, and its agents' answers. camel-builder's messages have none: no line means camel-builder. Own apps' bots, server channels and personas are unchanged. Content that fits 2,000 characters but not with the line is shortened to fit, ending with "…", with a warning in the bot's logs; a layout has one component and the line's characters of its 4,000 less, and one over is refused, saying why.
+- **DM counts**, by UTC day (`dm_counts`; `scripts/ops.ts dms`, the ops connector's `dms`): DMs to camel-builder, to a bot (a reply to it, or the person's DM target), what became of those sent to bots (skipped: no message handler; not run; heard: it ran and posted nothing; failed), and what bots sent there. Before, a DM to a bot without a message handler left no trace.
+- Who a DM goes to is unchanged: the bot whose message it replies to, else the one whose command or button the person used last, else camel-builder.
+
+**Coming:**
+
+- **PR 2.** A bot chats in DMs only if its maker turns it on (`dmChat: true`, with a message handler); bots that answered someone in a DM in the last 30 days start with it on. Others can still DM you, their line saying "remindy · can't read replies", and a reply to them isn't sent. You talk to one at a time: camel-builder, unless you switch with **Talk to aria** / **Back to camel-builder** (on the bot's newest message), **Chat in DMs** (on a bot's server message) or **Try it here** (on camel-builder's message after it publishes such a bot). Each switch posts "You're talking to aria now." A reply goes to its message's sender, just that once. Using a bot in a server no longer changes where DMs go.
+- **PR 3.** camelBot holds what you typed and asks **Who's this for?** when another bot that chats in DMs messaged you in the last hour, or after 3 days away while talking to a bot. One question at a time; left a day, "Not sent."
+- **PR 4.** camel-builder is told who you were talking to and who last messaged you, so it can point to **Talk to aria**.
+- Not in the first version: `/camel talk`, talking to a bot that never messaged you, a picture in the name line.
+
 ## Not in the prototype
 
 - The `error` status, a prefix setting, DMs and thread handling in the UI, editing schedules, and the code viewer (the real app has one).

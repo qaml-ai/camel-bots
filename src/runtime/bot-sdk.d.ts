@@ -416,7 +416,13 @@ declare module "camel-bots" {
   /** A message the bot sends: text, content with embeds and rows, or a layout. */
   export type OutgoingMessage = ContentMessage | LayoutMessage;
 
-  /** Content (2000 characters), embeds and up to 5 rows. */
+  /**
+   * Content (2000 characters), embeds and up to 5 rows. In a DM with the camel app, each of the bot's messages starts
+   * with a small grey line with its name (`-# mochi`), so people can tell it from camel-builder and other bots there.
+   * Content that fits 2000 characters but not with the line and a line break is shortened to fit, ending with "…" (a
+   * warning in the bot's logs says so); a layout there has one component and the line's characters less. Under its own
+   * app, none.
+   */
   export interface ContentMessage {
     content?: string;
     embeds?: Embed[];

@@ -8,7 +8,7 @@
 import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
-import { DiscordRest, replyLine, type BotDirectory, type Personas } from "../discord/index.ts";
+import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmCounter, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
 import { creditStopped, refusedAtStart } from "./credits.ts";
@@ -30,6 +30,8 @@ export interface TurnsOptions {
   directory: BotDirectory;
   /** Shared-app bots' personas (src/discord/personas.ts): their answers in servers with other camel bots go under their own names. */
   personas?: Personas;
+  /** Where shared-app bots' messages in DMs are counted (src/discord/dm-counts.ts): their answers there too. */
+  dms?: DmCounter;
   tickMs?: number;
   /** Delivered turns are kept this long for the activity view. */
   keepDays?: number;
@@ -66,6 +68,12 @@ function guildOf(row: TurnRow, rest: Pick<DiscordRest, "get">): Snowflake | null
   if (!channel || channel === row.channel) return row.guild;
   return () => rest.get<{ guild_id?: Snowflake }>(`/channels/${channel}`).then(raw => raw.guild_id ?? null, () => null);
 }
+
+/**
+ * Whether a turn's answer streams into a DM: the channel its event came from, which had no server. A turn's event can
+ * stream only there or into one of the bot's servers' channels.
+ */
+const inDm = (row: TurnRow) => !!row.stream && row.guild === null && row.channel !== null && row.stream.target.channel === row.channel;
 
 /** A reply's line naming the message it answers, for a persona's answer (which can't be a Discord reply). */
 function replyOf(row: TurnRow): { replyLine?: string } {
@@ -263,12 +271,16 @@ export class Turns {
     const rest = preview ? (runs ? new PreviewRest(runs, row.bot, preview.run, keep) : undefined) : await this.options.discord(row.bot);
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
+    // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
+    const profile = !preview && inDm(row) ? await this.options.directory.bot(row.bot).catch(() => null) : null;
+    const dm = profile && !profile.app ? { nameLine: nameLine(profile), posted: () => this.options.dms?.add("bot_reply") } : {};
     return new TurnStream({
       bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
+      ...dm,
     });
   }
 

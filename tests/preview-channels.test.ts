@@ -251,6 +251,22 @@ test("a preview's ephemeral reply to a message is a DM to its author, as live, w
   ]);
 });
 
+test("a shared-app bot's DMs in a preview keep room for its name line, as live: clipped at 2,000, shortened with the warning; a layout over refused", async () => {
+  const warnings: string[] = [];
+  const host = new RecordingDiscordHost(event, { manifest: { messages: true }, labels, warn: message => warnings.push(message), dmLine: "-# b1" });
+  await host.dm("200000000000000101", "d".repeat(1995));
+  await host.reply(event, { content: "e".repeat(1995), ephemeral: true });
+  const shortened = 'the DM was shortened to 1994 characters, ending with "…", to fit the line with the bot\'s name ("-# b1") that starts its messages in DMs';
+  assert.deepEqual(warnings.filter(warning => warning.startsWith("the DM was")), [shortened, shortened]);
+  const texts = Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, content: `${i}` }));
+  await assert.rejects(host.dm("200000000000000101", { layout: texts }), refused(/the limit is 39 in a DM/));
+  // In the test channel, Discord's own room; and an own app's bot (no line) DMs as written.
+  await host.send(TRY, "x".repeat(2000));
+  const own: string[] = [];
+  await new RecordingDiscordHost(event, { manifest: { messages: true }, labels, warn: message => own.push(message) }).dm("200000000000000101", "d".repeat(2000));
+  assert.deepEqual([warnings.length, own], [3, []]);
+});
+
 test("a preview reads the test server: its counts, its people (with members), an invite (with invites), its own audit entry (with audit); categories and voice channels are described", async () => {
   const people = [{ id: "200000000000000101", name: "Alex" }, { id: "200000000000000102", name: "Sam" }];
   const host = new RecordingDiscordHost(event, { manifest: { channels: true, members: true, invites: true, audit: true }, labels, people });
