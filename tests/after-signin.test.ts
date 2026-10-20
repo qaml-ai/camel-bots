@@ -170,13 +170,13 @@ test("an account made for the ChatGPT app: the consent page is its only page; it
   const authorize = `/oauth/authorize?${query}`;
   // Signed out, the consent page's sign-in link starts it, from the page itself.
   const page = await (await fetch(`${base}${authorize}`)).text();
-  const link = /href="(\/auth\/discord\?next=[^"]+)"/.exec(page)![1].replaceAll("&amp;", "&");
+  const link = /href="(\/auth\/discord\?[^"]*next=[^"]+)"/.exec(page)![1].replaceAll("&amp;", "&");
   const cy = await signIn("cy", link, {
     start: { "user-agent": UA.macChrome, "sec-fetch-site": "same-origin", referer: `${publicUrl}${authorize}` }, back: { ua: UA.macChrome, same: true },
   });
   assert.equal(cy.location, authorize);
   assert.deepEqual(await eventOf("signin_completed", people.cy.id), {
-    isNew: true, ref: null, to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
+    isNew: true, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
   });
   assert.equal((await db.query("select signup_via from users where id = $1", [people.cy.id])).rows[0].signup_via, "mcp");
   // The consent page, then Deny: recorded, never the client's name.

@@ -2,8 +2,8 @@ import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OpsBlockerDay, OpsRange } from "@/api";
 import {
-  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup,
-  type CohortRow, type FunnelStep, type SignupDays, type SignupServers, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
+  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, duration, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup,
+  type CohortRow, type FunnelStep, type SignupDays, type SignupServers, type SourceStats, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
@@ -311,6 +311,44 @@ export function SignupServersTable({ rows }: { rows: SignupServers[] }) {
               <td className="px-2 py-1.5 text-right">{count(row.known)}</td>
               <td className="px-2 py-1.5 text-right">{ofKnown(row.manages, row.known)}</td>
               <td className="px-2 py-1.5 text-right">{ofKnown(row.shares, row.known)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** `part` of `whole` as "12 (40%)", or a dash with none. */
+const ofAll = (part: number, whole: number) => (whole ? `${count(part)} (${Math.round((part / whole) * 100)}%)` : "—");
+
+/**
+ * Each source's sign-ups of a window (sourceStats): how many and their share of all; of them, how many got a bot live
+ * and how fast (the median), and how many came back on another day. The last row is every source together.
+ */
+export function SourcesTable({ rows, all, days }: { rows: SourceStats[]; all: SourceStats; days: number }) {
+  const head = ["Source", "Sign-ups", "Share", "Got a bot live", "Median to first live bot", "Active 2+ days"];
+  const cells = (row: SourceStats) => {
+    const wait = row.medianToLive === null ? null : duration(row.medianToLive);
+    return [count(row.signups), row.source === "all" ? "100%" : `${Math.round(row.share * 100)}%`, ofAll(row.live, row.signups), wait ? `${wait.value} ${wait.unit}` : "—", ofAll(row.multiDay, row.signups)];
+  };
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label={`Sign-ups of the last ${days} days by source`} className="w-full text-left text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            {head.map((cell, index) => (
+              <th key={cell} className={cn("px-2 py-1.5 font-medium", index && "text-right")}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {[...rows, all].map((row) => (
+            <tr key={row.source} className={cn("border-t", row.source === "all" && "font-medium text-dc-strong")}>
+              <td className="px-2 py-1.5 whitespace-nowrap">{row.source === "all" ? "All" : sourceLabel(row.source)}</td>
+              {cells(row).map((cell, index) => (
+                <td key={head[index + 1]} className="px-2 py-1.5 text-right whitespace-nowrap">{cell}</td>
+              ))}
             </tr>
           ))}
         </tbody>

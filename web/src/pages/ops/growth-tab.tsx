@@ -5,10 +5,10 @@ import { api, type OpsBot, type OpsDay, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
-  signupServers, signupsByDay, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
+  signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
-import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupServersTable, SignupsChart, Stat, TurnoverChart, type CohortWords } from "./charts";
+import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupServersTable, SignupsChart, SourcesTable, Stat, TurnoverChart, type CohortWords } from "./charts";
 import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Toggle, opsKey, toolMissing } from "./parts";
 
 /**
@@ -18,6 +18,8 @@ import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Tog
  */
 
 const DAY_RANGES = [7, 30, 90] as const;
+/** The Sources card's windows: sign-ups of the last 7 or 30 days. */
+const SOURCE_RANGES = [7, 30] as const;
 /** daily and actives are read once, 90 days: every range, the tiles' two weeks and the stickiness's 30 full days. */
 const DAILY_DAYS = 90;
 const COHORT_WEEKS = 12;
@@ -109,8 +111,10 @@ export interface GrowthView {
   activity: ActivityRangeKey;
   /** What bots saw but didn't act on (messages they didn't answer, schedules that posted nothing): hidden unless asked for. */
   heard: boolean;
+  /** The Sources card's window, in days. */
+  sources: (typeof SOURCE_RANGES)[number];
 }
-export const GROWTH_VIEW: GrowthView = { range: 30, activity: "7d", heard: false };
+export const GROWTH_VIEW: GrowthView = { range: 30, activity: "7d", heard: false, sources: 30 };
 
 /** A day's average over a series, today (still going) left out when there are other days. */
 const perDay = (values: number[]) => {
@@ -125,6 +129,7 @@ export function GrowthTab({ users, bots, view, setView }: {
   const setRange = (range: number) => setView((prev) => ({ ...prev, range }));
   const setActivityRange = (activity: ActivityRangeKey) => setView((prev) => ({ ...prev, activity }));
   const setShowHeard = (heard: boolean) => setView((prev) => ({ ...prev, heard }));
+  const setSourceRange = (sources: GrowthView["sources"]) => setView((prev) => ({ ...prev, sources }));
   const { range: hours } = ACTIVITY_RANGES.find((entry) => entry.key === activityRange)!;
   const daily = useQuery({ queryKey: opsKey("daily", DAILY_DAYS), queryFn: () => api.ops.daily(DAILY_DAYS), ...OPS_OPTIONS });
   const signups = useQuery({ queryKey: opsKey("signups_daily", range), queryFn: () => api.ops.signupsDaily(range), ...OPS_OPTIONS });
@@ -162,6 +167,7 @@ export function GrowthTab({ users, bots, view, setView }: {
   ];
   const signupDays = signups.data ? signupsByDay(signups.data, range) : null;
   const signupPlaces = signups.data ? signupServers(signups.data) : null;
+  const sources = users.data ? sourceStats(users.data, view.sources) : null;
   /** Bots' usage up to this day counted only commands and buttons: said under each chart of it. */
   const untrackedHint = untrackedTill ? (
     <Hint>Up to {shortDay(untrackedTill)}, only commands and buttons count. We didn't yet record whether bots acted on other events.</Hint>
@@ -280,7 +286,7 @@ export function GrowthTab({ users, bots, view, setView }: {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title="Sign-ups, by where they came from"
-          note={`"Discord page" is camelai.com/discord. "Direct" means no link tag.`}
+          note={`"Discord page" is camelai.com/discord. ChatGPT and Codex are people whose account was made connecting camelBots there ("Other MCP app" for any other). "Direct" means none of those.`}
           query={signups}
           figure={signupDays ? <Figure value={count(signupDays.total)}>in {range} days</Figure> : null}
         >
@@ -291,6 +297,22 @@ export function GrowthTab({ users, bots, view, setView }: {
         {activePair("bots")}
         {later.map(trendCard)}
       </div>
+
+      <Card
+        title="Sources"
+        note={`Outside people who signed up in the last ${view.sources} days, by where they came from: a link's tag, or ChatGPT or Codex when connecting camelBots there made their account. "Got a bot live" counts anyone whose bot ever went live. "Active 2+ days" means they signed in or messaged camel-builder on more than one UTC day.`}
+        query={users}
+        tools={<Choice label="Sources window" options={SOURCE_RANGES.map((days) => ({ value: days, label: `${days} days` }))} value={view.sources} onChange={setSourceRange} />}
+      >
+        {sources?.rows.length ? (
+          <>
+            <SourcesTable rows={sources.rows} all={sources.all} days={view.sources} />
+            {!sources.known ? <Hint>ChatGPT and Codex show once the dashboard's server says each person's source. Until then, these are link tags only.</Hint> : null}
+          </>
+        ) : (
+          <Empty>No outside sign-ups in the last {view.sources} days.</Empty>
+        )}
+      </Card>
 
       <Card
         title="Were they in Discord already?"
