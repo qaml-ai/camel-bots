@@ -440,6 +440,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await auth.communityCard(user.id, (await body(request, S.CommunityCardEvent)).action);
     return new Response(null, { status: 204 });
   });
+  // An announcement above the chat's message box (src/api/announcements.ts): what happened with it, each the first time only.
+  route("POST", "/api/me/announcement", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    const { announcement, action } = await body(request, S.AnnouncementEvent);
+    await auth.announcement(user.id, announcement, action);
+    return new Response(null, { status: 204 });
+  });
   // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).
   route("GET", "/api/camel-bot", async (_request, _params, context) => {
     signedIn(context);
@@ -849,6 +856,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   {
     method: "POST", path: "/api/me/community-card", body: S.CommunityCardEvent, status: 204,
     summary: "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
+  },
+  {
+    method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, status: 204,
+    summary: "What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204",
   },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {

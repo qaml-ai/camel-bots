@@ -170,6 +170,37 @@
         }
       }
     },
+    "/api/me/announcement": {
+      "post": {
+        "summary": "What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204",
+        "operationId": "postApiMeAnnouncement",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/camel-bot": {
       "get": {
         "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
@@ -3200,6 +3231,16 @@
               "botId",
               "bucket"
             ]
+          },
+          "announcements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "voice-2026-10"
+              ]
+            },
+            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
           }
         },
         "required": [
@@ -3210,7 +3251,8 @@
           "notifyOffline",
           "ops",
           "termsAgreed",
-          "communityCard"
+          "communityCard",
+          "announcements"
         ]
       },
       "OpsRows": {
@@ -3295,6 +3337,31 @@
           }
         },
         "required": [
+          "action"
+        ]
+      },
+      "AnnouncementEvent": {
+        "type": "object",
+        "properties": {
+          "announcement": {
+            "type": "string",
+            "enum": [
+              "voice-2026-10"
+            ],
+            "description": "Which announcement (one of the signed-in user's announcements)"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "tried",
+              "dismissed"
+            ],
+            "description": "shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"
+          }
+        },
+        "required": [
+          "announcement",
           "action"
         ]
       },

@@ -246,7 +246,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, ops: false, termsAgreed: false, communityCard: null });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, ops: false, termsAgreed: false, communityCard: null, announcements: [] });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
+import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
 
@@ -46,11 +47,17 @@ export const meSchema = z
      * page, in the A/B test's shown bucket (holdout: never shown). null: none; absent from a server from before it.
      */
     communityCard: z.object({ botId: z.string(), bucket: z.enum(COMMUNITY_BUCKETS) }).nullable().optional().catch(null),
+    /**
+     * The announcements above the chat's message box they get now (lib/announcement.ts), first first. Ids this page
+     * doesn't know (a later node's) are left out; a node from before them sends none.
+     */
+    announcements: z.array(z.string()).optional().catch([]),
   })
-  .transform(({ email, emailSource, termsAgreed, ...me }) => ({
+  .transform(({ email, emailSource, termsAgreed, announcements, ...me }) => ({
     ...me,
     email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
     termsAgreed: termsAgreed ?? true,
+    announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
   }));
 export type Me = z.infer<typeof meSchema>;
 /** /api/me as the server sends it (the mock answers it so too). */

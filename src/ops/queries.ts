@@ -524,7 +524,7 @@ export async function dashboardBots(db: Db, team: string[]) {
 
 /**
  * Signups by UTC day and source (their ref, or direct), the last `days` days, outside the team only, with what their
- * servers said at sign-up (migrations/110_signup_context.sql): how many managed a server, how many were in a server with
+ * servers said at sign-up (migrations/112_signup_context.sql): how many managed a server, how many were in a server with
  * a camel bot of someone outside the team (signup_servers), and how many weren't read (unknown: Discord didn't answer,
  * the account was made in camel-builder's Discord DMs, or before that was recorded).
  */

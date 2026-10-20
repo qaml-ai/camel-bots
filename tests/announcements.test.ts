@@ -1,0 +1,173 @@
+// Announcements above the chat's message box (src/shared/announcements.ts, src/api/announcements.ts): who gets the voice
+// one and until when, and, on a real node (Postgres, Discord and camelRun faked), /api/me's announcements and
+// POST /api/me/announcement, kept once each.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { announcementsFor, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
+
+test("the voice announcement: builders with a live bot and none that listens in voice, until 2026-11-10, unless closed", () => {
+  const facts = (over: Partial<Parameters<typeof announcementsFor>[0]> = {}) => ({ liveBot: true, voiceBot: false, closed: [], ...over });
+  assert.deepEqual(announcementsFor(facts(), BEFORE_END), [VOICE_ANNOUNCEMENT]);
+  // Still building their first bot: not yet.
+  assert.deepEqual(announcementsFor(facts({ liveBot: false }), BEFORE_END), []);
+  // A bot of theirs uses voice already.
+  assert.deepEqual(announcementsFor(facts({ voiceBot: true }), BEFORE_END), []);
+  // Try it or ×.
+  assert.deepEqual(announcementsFor(facts({ closed: [VOICE_ANNOUNCEMENT] }), BEFORE_END), []);
+  assert.deepEqual(announcementsFor(facts({ closed: ["something-else"] }), BEFORE_END), [VOICE_ANNOUNCEMENT]);
+  // It ends by itself at the start of 2026-11-10 (UTC).
+  assert.equal(VOICE_ANNOUNCEMENT_ENDS, Date.parse("2026-11-10T00:00:00Z"));
+  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS - 1), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS), []);
+  assert.deepEqual(announcementsFor(facts(), Date.parse("2026-12-01T00:00:00Z")), []);
+});
+
+// /api/me answers at the node's own time: past the end, every answer is [] (the test above says so), and these skip.
+const ended = Date.now() >= VOICE_ANNOUNCEMENT_ENDS ? "the voice announcement ended on 2026-11-10" : false;
+
+const APP = "500000000000000001";
+const publicUrl = "https://bots.example";
+const USERS: Record<string, { id: string; username: string; global_name: string; avatar: null }> = {
+  ana: { id: "300000000000000061", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000062", username: "bo", global_name: "Bo", avatar: null },
+  cy: { id: "300000000000000063", username: "cy", global_name: "Cy", avatar: null },
+};
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
+  const signedIn = Object.keys(USERS).find(name => req.headers.authorization === `Bearer token-${name}`);
+  if (req.path === "/users/@me" && signedIn) return { body: USERS[signedIn] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "announcements-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  ops: { watch: false },
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+const base = node.url;
+
+const signIn = async (name: string) => {
+  const start = await fetch(`${base}/auth/discord`, { redirect: "manual", headers: { "sec-fetch-site": "same-origin" } });
+  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+  const callback = await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" });
+  assert.equal(callback.status, 302);
+  return callback.headers.get("set-cookie")!.split(";")[0];
+};
+const call = async (cookie: string, method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: response.status === 204 ? null : await response.json() };
+};
+const announced = async (cookie: string) => (await call(cookie, "GET", "/api/me")).body.announcements;
+const send = (cookie: string, action: string, announcement: string = VOICE_ANNOUNCEMENT) => call(cookie, "POST", "/api/me/announcement", { announcement, action });
+/** A bot of `name`'s: a draft, or with a first version (released), whose manifest is `manifest`. */
+const bot = async (name: string, id: string, manifest?: Record<string, unknown>) => {
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, USERS[name].id]);
+  if (!manifest) return;
+  await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', $2)", [id, JSON.stringify(manifest)]);
+  await db.query("insert into bot_releases (bot, version) values ($1, 1)", [id]);
+};
+const row = async (name: string) => (await db.query("select announcement, shown_at is not null as shown, closed, closed_at is not null as closed_at from user_announcements where user_id = $1", [USERS[name].id])).rows;
+/** The announcement_* ops events (written after, never waited for) for `name`, once there are `count`. */
+const events = async (name: string, count: number) => {
+  for (let tries = 0; tries < 250; tries++) {
+    const { rows } = await db.query("select kind, detail from ops_events where kind like 'announcement_%' and subject = $1 order by id", [USERS[name].id]);
+    if (rows.length >= count) return rows;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.fail(`${count} announcement events weren't recorded for ${name}`);
+};
+const detail = { announcement: VOICE_ANNOUNCEMENT };
+
+test("for a builder with a live bot: shown, then ×, each kept once, and gone for good", { skip: ended }, async () => {
+  const ana = await signIn("ana");
+  // No bot, or only a draft: none, and nothing is recorded.
+  assert.deepEqual(await announced(ana), []);
+  await bot("ana", "bot_ana_draft");
+  assert.deepEqual(await announced(ana), []);
+  assert.equal((await send(ana, "shown")).status, 204);
+  assert.deepEqual(await row("ana"), []);
+
+  // A live bot (that doesn't listen in voice): it's theirs, on GET and PATCH /api/me.
+  await bot("ana", "bot_ana_live", { commands: [{ name: "roll", description: "Roll a die" }] });
+  assert.deepEqual(await announced(ana), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual((await call(ana, "PATCH", "/api/me", { notifyOffline: true })).body.announcements, [VOICE_ANNOUNCEMENT]);
+
+  // Shown twice (two tabs): one row, one event.
+  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 204);
+  assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
+  assert.deepEqual(await events("ana", 1), [{ kind: "announcement_shown", detail }]);
+  // Still theirs until it's closed.
+  assert.deepEqual(await announced(ana), [VOICE_ANNOUNCEMENT]);
+
+  // ×: closed for good, on every device (it's the server's); Try it after it changes nothing.
+  assert.equal((await send(ana, "dismissed")).status, 204);
+  assert.equal((await send(ana, "tried")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 204);
+  assert.deepEqual(await announced(ana), []);
+  assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "dismissed", closed_at: true }]);
+  await events("ana", 2);
+  // A moment for any event that shouldn't be there: none is.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.deepEqual(await events("ana", 2), [{ kind: "announcement_shown", detail }, { kind: "announcement_dismissed", detail }]);
+});
+
+test("Try it closes it for good; first, before shown arrived, it records shown too", { skip: ended }, async () => {
+  const bo = await signIn("bo");
+  await bot("bo", "bot_bo", {});
+  assert.deepEqual(await announced(bo), [VOICE_ANNOUNCEMENT]);
+  assert.equal((await send(bo, "tried")).status, 204);
+  assert.deepEqual(await row("bo"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
+  assert.deepEqual(await events("bo", 2), [{ kind: "announcement_shown", detail }, { kind: "announcement_tried", detail }]);
+  // shown arriving after it changes nothing.
+  await send(bo, "shown");
+  await send(bo, "dismissed");
+  assert.deepEqual(await announced(bo), []);
+  assert.equal((await row("bo"))[0].closed, "tried");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal((await events("bo", 2)).length, 2);
+  // Only the announcements and actions there are.
+  assert.equal((await send(bo, "clicked")).status, 400);
+  assert.equal((await send(bo, "shown", "voice-2099-01")).status, 400);
+});
+
+test("not for a builder whose bot listens in voice already (its live version's manifest)", { skip: ended }, async () => {
+  const cy = await signIn("cy");
+  await bot("cy", "bot_cy_text", {});
+  assert.deepEqual(await announced(cy), [VOICE_ANNOUNCEMENT]);
+  await bot("cy", "bot_cy_voice", { listen: true, speak: true, autoJoin: true });
+  assert.deepEqual(await announced(cy), []);
+  // Nothing is recorded for someone it isn't for.
+  assert.equal((await send(cy, "shown")).status, 204);
+  assert.deepEqual(await row("cy"), []);
+  // Its live version stopped listening (a newer one released without `listen`): it's theirs again.
+  await db.query("insert into bot_versions (bot, version, script, manifest) values ('bot_cy_voice', 2, '', '{}')");
+  await db.query("update bot_releases set version = 2 where bot = 'bot_cy_voice'");
+  assert.deepEqual(await announced(cy), [VOICE_ANNOUNCEMENT]);
+});

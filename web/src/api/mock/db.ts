@@ -3,6 +3,7 @@ import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
+import { VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -82,6 +83,12 @@ export interface MockState {
    * keeps each once).
    */
   community?: { bucket: "shown" | "holdout"; botId: string | null; closed?: "joined" | "dismissed"; actions: string[] };
+  /**
+   * An announcement above the chat's message box (`?mockAnnouncement=voice`): the server says this account gets it (it
+   * stands for having a live bot and none that uses voice), until Try it or × closes it, or it ends. `actions`: what the
+   * page told the server, every time (the server keeps each once).
+   */
+  announcement?: { id: Announcement; closed?: "tried" | "dismissed"; actions: string[] };
   /**
    * The servers they manage (GET /api/guilds), past the usual ones: `?mockServers=none`, none; `later`, none the first
    * time they're asked, then the usual ones (they made a server meanwhile); `fail`, Discord's long rate limit the first
@@ -565,6 +572,11 @@ export function load(): MockState {
   const terms = params.get("mockTerms");
   if (terms === "ask" || terms === "fail" || terms === "changed") {
     state.termsAgreed = false;
+    save(state);
+  }
+  // `?mockAnnouncement=voice`: the voice bots announcement shows above the chat's message box.
+  if (params.get("mockAnnouncement") === "voice") {
+    state.announcement = { id: VOICE_ANNOUNCEMENT, actions: [] };
     save(state);
   }
   // `?mockCommunity=shown` (or `holdout`): their first bot just went live, so they have the community card.

@@ -41,8 +41,9 @@ describe("this node, production's page", () => {
   });
 });
 
-// termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed.
-const agreed = { termsAgreed: true };
+// termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed. announcements: none
+// sent (a node from before them) is none.
+const agreed = { termsAgreed: true, announcements: [] };
 
 describe("this node, this page", () => {
   it("reads the address and where it came from as one email", () => {

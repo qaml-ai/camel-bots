@@ -10,6 +10,8 @@ import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
+import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
+import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
 import { recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
@@ -300,6 +302,11 @@ export class Auth {
     await recordCommunityCard(this.config.db, user, action);
   }
 
+  /** What happened with an announcement above `user`'s chat (POST /api/me/announcement): kept the first time only. */
+  async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<void> {
+    await recordAnnouncement(this.config.db, user, announcement, action);
+  }
+
   signinFailed(failure: SigninError) {
     const { code, stage, discordStatus: status, discordError, ref, unexpected: error } = failure;
     console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, ...(error ? { error } : {}) }));
@@ -349,11 +356,12 @@ export class Auth {
    * problem (src/ops/owner-notices.ts: offline, or sends refused for Missing Permissions; `notifyOffline` and
    * users.notify_offline keep the name from when it covered going offline only). `notifyOffline` changes it first. The email stays a plain address, as
    * before its source was sent: a page already open still reads it. And whether they agreed to the Terms as they are
-   * now (`termsAgreed`): the web app asks them while not.
+   * now (`termsAgreed`): the web app asks them while not. And the announcements above their chat now (`announcements`,
+   * src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean; communityCard: CommunityCard | null }> {
+  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
-    const columns = `email, contact_email, notify_offline, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}`;
+    const columns = `email, contact_email, notify_offline, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
     const { rows } = change.notifyOffline === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
       : await this.config.db.query(`update users set notify_offline = $3, updated_at = now() where id = $1 returning ${columns}`, [user, TERMS_VERSION, change.notifyOffline]);
@@ -361,6 +369,7 @@ export class Auth {
     return {
       email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
+      announcements: announcementsOf(rows[0]),
     };
   }
 
