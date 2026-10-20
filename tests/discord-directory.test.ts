@@ -440,9 +440,9 @@ test("migrations apply once", { skip }, async () => {
   assert.ok(rows.some((r) => r.name === "001_discord.sql"));
 });
 
-test("migrations/113: bots that answered in a DM in 30 days carry dmChat over; only people who DMed one of those keep talking to it, whatever old nodes write after", { skip }, async () => {
-  // Every migration before 113 (file names sort below "113").
-  const { pool } = await storageDatabase({ upTo: "113" });
+test("migrations/111: bots that answered in a DM in 30 days carry dmChat over; only people who DMed one of those keep talking to it, whatever old nodes write after", { skip }, async () => {
+  // Every migration before 111 (file names sort below "111").
+  const { pool } = await storageDatabase({ upTo: "111" });
   const db = pool();
   await db.query("insert into users (id, name) values ('300000000000000001', 'Ana')");
   await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ('710000000000000001', '300000000000000001', '710000000000000001', 'app', 'k', 't', 'ready')");
