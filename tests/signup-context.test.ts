@@ -1,5 +1,5 @@
 // What a new account's Discord servers say about where it came from (src/api/signup-context.ts, Auth.signupContext;
-// migrations/109_signup_context.sql), read once as a web sign-in makes the account, and the ops readouts built on it and
+// migrations/110_signup_context.sql), read once as a web sign-in makes the account, and the ops readouts built on it and
 // on use by people other than a bot's owner (src/ops/queries.ts signupsDaily, dashboardBots, usedByOthers, as
 // src/ops/mcp.ts's tools answer them). Discord is faked at its HTTP boundary; Postgres is real, a schema of its own.
 import { test, after } from "node:test";

@@ -16,7 +16,7 @@ export interface ListedGuild { id: string; owner?: boolean; permissions?: string
 export const managesGuild = (guild: ListedGuild) => !!guild.owner || (BigInt(guild.permissions ?? "0") & MANAGES_SERVER) !== 0n;
 
 /**
- * What a new account's servers say about where it came from (migrations/109_signup_context.sql), read once, when a web
+ * What a new account's servers say about where it came from (migrations/110_signup_context.sql), read once, when a web
  * sign-in makes it (Auth.finish): whether they manage any server (`managesGuild`), and which of their servers one of
  * our apps is in with a camel bot of someone outside `team` (OPS_MCP_USERS, and operator-made accounts): camelBot with
  * such a bot in one of its channels, or a ready own app running one. Only those servers' ids are kept, never their other

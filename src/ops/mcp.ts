@@ -141,7 +141,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "signups_daily", title: "Signups by day",
-    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct; discord-page is camelai.com/discord): rows of day (YYYY-MM-DD), source, count, and what their Discord servers said when they signed up: manages_a_server (they owned a server, or had Administrator or Manage Server in one), shares_a_server (they were in a server where one of our apps has a camel bot of someone outside the team) and unknown (not read: Discord didn't answer, the account was made in camel-builder's Discord DMs, or before this was recorded, migrations/109). manages_a_server and shares_a_server count among the known ones (count - unknown). Days with none have no rows.",
+    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct; discord-page is camelai.com/discord): rows of day (YYYY-MM-DD), source, count, and what their Discord servers said when they signed up: manages_a_server (they owned a server, or had Administrator or Manage Server in one), shares_a_server (they were in a server where one of our apps has a camel bot of someone outside the team) and unknown (not read: Discord didn't answer, the account was made in camel-builder's Discord DMs, or before this was recorded, migrations/110). manages_a_server and shares_a_server count among the known ones (count - unknown). Days with none have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.signupsDaily(db, team, args.days) }; },
   });

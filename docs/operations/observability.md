@@ -460,7 +460,7 @@ for 90 days, so `days` stops at 90.
 
 When a web sign-in makes an account (and only then), `Auth.signupContext` (src/api/signup-context.ts) asks Discord
 once for the person's servers. That's `/users/@me/guilds`, about one call a second per person. It asks while the
-sign-in redirects, never holding it up. It keeps two things (migrations/109):
+sign-in redirects, never holding it up. It keeps two things (migrations/110):
 
 - `users.manages_a_server`: whether they own a server, or have Administrator or Manage Server in one. That's the rule of
   `GET /api/guilds`.
