@@ -48,6 +48,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       .refine(option => !option.channelTypes || option.type === "channel", "only channel options have channelTypes")).max(25).optional(),
     group: name.optional(),
     ephemeral: z.boolean().optional(),
+    dms: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
   }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options"))
@@ -100,6 +101,9 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
       ctx.addIssue({ code: "custom", path: ["commands", i, "modal"], message: `the manifest has no modal "${command.modal}" (add it to modals)` });
+    }
+    if (command.dms && command.requires) {
+      ctx.addIssue({ code: "custom", path: ["commands", i, "dms"], message: "a command with requires can't be used in DMs (dms)" });
     }
   }
 });

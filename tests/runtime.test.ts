@@ -128,6 +128,14 @@ test("the prelude has no less-than sign, so v8-exec never runs it through its Ty
   assert.ok(!PRELUDE.includes("<"));
 });
 
+test("DM commands survive the sandbox manifest schema (#408, #383)", { skip }, async () => {
+  const command = { name: "ping", description: "Pong", dms: true };
+  const source = (value: unknown) => `export const manifest = { commands: [${JSON.stringify(value)}] }; export default { command() {} };`;
+  assert.deepEqual((await version(source(command))).manifest.commands, [command]);
+  await assert.rejects(version(source({ ...command, dms: "yes" })), /Invalid manifest/);
+  await assert.rejects(version(source({ ...command, requires: ["manageMessages"] })), /can't be used in DMs/);
+});
+
 test("a bundle with a manifest round-trips; imports reach only the bot's files", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     import { greet } from "./lib/greet";
