@@ -113,6 +113,7 @@ export const STEPS: Record<string, Step> = {
   preview_transcript: same("Reading the test channel", "Read the test channel"),
   reset_test_data: same("Clearing its test data", "Cleared its test data"),
   logs: same("Checking what it's been doing", "Checked what it's been doing"),
+  failures: same("Checking what went wrong", "Checked what went wrong"),
   versions: same("Looking at its versions", "Looked at its versions"),
   read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
   create_bot: (args) => {
@@ -222,7 +223,7 @@ export function workOutcome(parts: readonly ToolPart[], bot: string | null | und
 }
 
 /** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
-const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "versions", "read_version_file", "logs", "web_search", "web_fetch", "present_file"]);
+const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
 
 /** How long it worked, in words: "12s", "2m 5s"; null under a second (or not known). */
 export function workTime(ms: number | null | undefined): string | null {
