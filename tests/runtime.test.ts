@@ -157,6 +157,13 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
   await assert.rejects(bundleBot({ "bot.ts": `export default {};` }, "bot.ts", { pool }), /no handlers/);
 });
 
+test("a command handler cannot silently lose its named manifest export", { skip }, async () => {
+  const source = 'const manifest = { commands: [{ name: "hello", description: "Hello" }] }; export default { command() {} };';
+  await assert.rejects(bundleBot({ "bot.ts": source }, "bot.ts", { pool }), /Missing manifest.*named manifest export/s);
+  const fixed = await bundleBot({ "bot.ts": source.replace("const manifest", "export const manifest") }, "bot.ts", { pool });
+  assert.deepEqual(fixed.manifest.commands?.map(command => command.name), ["hello"]);
+});
+
 test("a bundle names its handlers: the runtime's own, in their order", { skip, timeout: 30_000 }, async () => {
   const bundled = await bundleBot({ "bot.ts": `
     const helper = () => 1;
@@ -165,9 +172,9 @@ test("a bundle names its handlers: the runtime's own, in their order", { skip, t
   assert.deepEqual(bundled.handlers, ["message", "interaction", "schedule"]);
   // Loading the script again (as a rollback does) reads the same.
   assert.deepEqual(await loadScript(bundled.script, { pool }), { manifest: {}, handlers: ["message", "interaction", "schedule"] });
-  assert.deepEqual((await bundleBot({ "bot.ts": `export default { async command() {} };` }, "bot.ts", { pool })).handlers, ["command"]);
+  assert.deepEqual((await bundleBot({ "bot.ts": `export const manifest = {}; export default { async command() {} };` }, "bot.ts", { pool })).handlers, ["command"]);
   // Inherited methods count, as an event finds them.
-  const dice = await bundleBot({ "bot.ts": `class Dice { async command(event, ctx) { await ctx.reply("rolled"); } } export default new Dice();` }, "bot.ts", { pool });
+  const dice = await bundleBot({ "bot.ts": `export const manifest = {}; class Dice { async command(event, ctx) { await ctx.reply("rolled"); } } export default new Dice();` }, "bot.ts", { pool });
   assert.deepEqual(dice.handlers, ["command"]);
   const { host, calls } = fakeHost();
   assert.equal((await run({ bot: "b1", version: 1, script: dice.script, manifest: dice.manifest, createdAt: 0 }, events.command, host)).ok, true);
@@ -180,6 +187,7 @@ test("a bundle names its handlers: the runtime's own, in their order", { skip, t
 
 test("each handler kind runs for its event, and a missing handler is a no-op", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = {};
     export default {
       async message(event, ctx) { await ctx.reply("message " + event.message.content); },
       async command(event, ctx) { await ctx.reply({ content: "command " + event.name + " " + event.options.sides + " " + JSON.stringify(event.interaction), ephemeral: true }); },
@@ -701,6 +709,7 @@ test("a handler stopped mid-transaction is rolled back", { skip, timeout: 30_000
 
 test("SQL a handler left queued when a limit stopped it never runs; its event ends once the statement running has, then rolls back", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = {};
     export default {
       // The reply lets the statements out of the sandbox before it spins.
       async message(event, ctx) {
@@ -795,6 +804,7 @@ test("CPU: an infinite loop is killed at the budget, and its process is gone", {
 
 test("wall: a handler waiting past its time ends, naming the call it waited on", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = {};
     export default {
       async message(event, ctx) { await ctx.ai("slow"); },
       async command(event, ctx) { await new Promise(() => {}); },
@@ -879,6 +889,7 @@ test("a ctx call past the bridge's 128 KB says which call and what to do, and th
 
 test("errors: bot errors come back with message and stack; host errors are the bot's to catch", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = {};
     function explode() { throw new TypeError("bad input"); }
     export default {
       async message(event, ctx) {
@@ -1100,6 +1111,7 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
 
 test("images for ctx.ai: a message's attachments, images made and bytes, checked; an event's own attachments off Discord's CDN too (a preview's), never links a schedule's data kept", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = {};
     export default {
       async message(event, ctx) {
         const [photo, kept, voice] = event.message.attachments;

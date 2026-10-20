@@ -33,8 +33,9 @@ Phase 2 (migration 017, once `scripts/migrate-source.ts --verify` was clean on p
 | incompatible rollback | a `before-restore:` snapshot, then `restore(snapshot)` into the draft; the saved code stays | same |
 | new bot | `saved_snapshot` null = the template (in code); the project is made from it when first opened or released | same |
 
-A release keeps exactly what it bundled as a new pinned snapshot made from those files (the saved snapshot may also
-hold the builder's scratch files): publish's pruning (last 20 saves) never deletes it.
+A release pins the saved snapshot it read and bundled, so it never needs to upload the sources again. The snapshot
+may also hold scratch files, which the build ignores. A never-saved template gets a new pinned snapshot. Publish's
+pruning (last 20 saves) never deletes pinned snapshots.
 
 ## When camelRun is down
 

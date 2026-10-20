@@ -13,6 +13,25 @@ import { FakeRest } from "./discord/fakes.ts";
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
 
+test("check/save retain dms and register own-app commands in bot DMs", () => {
+  const manifest = BotManifestSchema.parse({ commands: [
+    { name: "hello", description: "Hello", dms: true },
+    { name: "server", description: "Server only", dms: false },
+    { name: "one", description: "One", group: "all", dms: true },
+    { name: "two", description: "Two", group: "all", dms: true },
+    { name: "mixedone", description: "One", group: "mixed", dms: true },
+    { name: "other", description: "Other", group: "mixed", dms: false },
+  ] });
+  const commands = appCommands({ id: "b1", name: "test" }, manifest);
+  assert.deepEqual(commands.map(command => [command.name, command.contexts, command.integration_types]), [
+    ["hello", [0, 1], [0]], ["server", [0], [0]], ["all", [0, 1], [0]], ["mixed", [0], [0]],
+  ]);
+  for (const dms of ["true", 1, null]) {
+    assert.equal(BotManifestSchema.safeParse({ commands: [{ name: "hello", description: "Hello", dms }] }).success, false);
+  }
+  assert.equal(BotManifestSchema.safeParse({ commands: [{ name: "ban", description: "Ban", dms: true, requires: ["ban"] }] }).success, false);
+});
+
 /** A fake that keeps a guild's commands the way Discord does (and returns them with Discord's extra fields). */
 const fake = await new FakeRest().start();
 after(() => fake.stop());

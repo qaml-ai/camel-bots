@@ -174,6 +174,10 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
     const found = others.length ? ` (it has ${others.join(", ")}, which ${others.length === 1 ? "is not a handler" : "are not handlers"})` : "";
     throw problem("No handlers", `The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule${found}`);
   }
+  // A lost named export used to check and release successfully with no commands. Message-only modules may omit it.
+  if (result.manifest == null && handlers.includes("command")) {
+    throw problem("Missing manifest", "A bot with a command handler needs a named manifest export: export const manifest = { commands: [...] }. Check that bot.ts exports it (also when it comes from another file).");
+  }
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
   if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
   const tools = toolSpecs(result.tools);
