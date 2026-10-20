@@ -360,6 +360,14 @@ test("a layout message: sent with IS_COMPONENTS_V2 and its files; an edit keeps 
   assert.deepEqual(sent!.body.components, [{ type: 12, items: [{ media: { url: "attachment://cat.png" } }] }]);
   assert.deepEqual(sent!.files!.map(file => file.name), ["cat.png"]);
 
+  // #405: no files on an edit means keep the existing attachments, including their layout references.
+  await h.edit(BOUND, id, { layout: [{ type: "gallery", items: [{ url: "attachment://cat.png", description: "Kept" }] }] });
+  const kept = fake.requests.at(-1)!;
+  assert.deepEqual(kept.body.components, [{ type: 12, items: [{ media: { url: "attachment://cat.png" }, description: "Kept" }] }]);
+  assert.equal(kept.body.attachments, undefined);
+  assert.equal(kept.files, undefined);
+  await assert.rejects(h.edit(BOUND, id, { layout: [{ type: "gallery", items: [{ url: "attachment://cat.png" }] }], files: [{ name: "new.png", data: png }] }), refused(/names no file/));
+
   await h.edit(BOUND, id, { layout: [{ type: "text", content: "now text" }] });
   const edit = fake.requests.at(-1)!;
   assert.equal(`${edit.method} ${edit.path}`, `PATCH /channels/${BOUND}/messages/${id}`);

@@ -9,6 +9,9 @@ text. Await each call before the next: they run one at a time.
 
 ## How events and your writes fit together
 
+Editing a layout message without `files` keeps its uploaded attachments: its gallery, thumbnail and file components
+may still use `attachment://<name>`. Supplying new files replaces the attachments; references must name those files.
+
 - Each handler run is one event, and all its SQL one unit: saved when the handler returns, none when it throws.
   Transactions don't nest.
 - Messages reach a bot only with a `message` handler. In its channels it gets every message: one answering only when

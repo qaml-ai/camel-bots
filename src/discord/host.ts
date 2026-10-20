@@ -344,10 +344,10 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
-  #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null) {
+  #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
     try {
       return toDiscordMessage(message, {
-        bot: this.#bot, allowEphemeral, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
       });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
@@ -504,7 +504,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
     const line = this.#lineIn(target);
-    const { files, ...payload } = this.#message(message, false, line);
+    const { files, ...payload } = this.#message(message, false, line, true);
     // In a DM, the name line again where the edit replaces the content or layout that had it.
     const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
     this.#take();

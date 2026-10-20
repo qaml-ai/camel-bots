@@ -107,7 +107,7 @@ export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
  * name line the message will start with, in a DM with the shared app (dm-line.ts): content past what is left is
  * shortened (and `warn` says so), a layout past it refused.
  */
-type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string };
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string; edit?: boolean };
 
 /** Why a DM message's limit is lower than Discord's, said where one is over it. */
 const lineRoom = (line: string) => `in a DM, as the bot's messages there start with a line with its name ("${line}")`;
@@ -409,6 +409,7 @@ interface LayoutState {
   shown: Set<string>;
   components: number;
   chars: number;
+  keepAttachments: boolean;
 }
 
 const LAYOUT_TYPES = ["container", "section", "text", "gallery", "file", "separator", "row"] as const;
@@ -428,8 +429,8 @@ function media(value: unknown, at: string, state: LayoutState, kinds: { types: R
   if (url.startsWith("attachment://")) {
     const name = url.slice("attachment://".length);
     const type = state.files.get(name);
-    if (type === undefined) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
-    if (!kinds.types.test(type)) throw new ValidationError(`${at}.url is ${name} (${type}); it shows ${kinds.what}`);
+    if (!name || (type === undefined && !state.keepAttachments)) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
+    if (type !== undefined && !kinds.types.test(type)) throw new ValidationError(`${at}.url is ${name} (${type}); it shows ${kinds.what}`);
     state.shown.add(name);
     out = { media: { url } };
   } else {
@@ -516,7 +517,7 @@ function layoutComponent(value: unknown, at: string, state: LayoutState, inConta
       const url = str(item.url, `${at}.url`, Limits.url);
       const name = url.startsWith("attachment://") ? url.slice("attachment://".length) : null;
       if (name === null) throw new ValidationError(`${at}.url must be attachment://<name> of one of the message's files (a file component shows only uploaded files)`);
-      if (!state.files.has(name)) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
+      if (!name || (!state.files.has(name) && !state.keepAttachments)) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
       state.shown.add(name);
       return { type: ComponentType.FILE, file: { url }, ...(bool(item.spoiler, `${at}.spoiler`) ? { spoiler: true } : {}) };
     }
@@ -538,8 +539,8 @@ function layoutComponent(value: unknown, at: string, state: LayoutState, inConta
  * A layout message's components, as Discord takes them, with their limits: 40 components and 4000 characters of text in
  * all; in a DM with a name line, one component and the line's characters fewer (the line is a text component of its own).
  */
-function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<OutgoingFile>>): unknown[] {
-  const state: LayoutState = { customId: customIds(ctx), ctx, files: new Map(files.map((file) => [file.name, file.contentType])), shown: new Set(), components: 0, chars: 0 };
+function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<OutgoingFile>>, keepAttachments: boolean): unknown[] {
+  const state: LayoutState = { customId: customIds(ctx), ctx, files: new Map(files.map((file) => [file.name, file.contentType])), shown: new Set(), components: 0, chars: 0, keepAttachments };
   const top = array(value, "layout", Limits.layoutComponents);
   if (top.length === 0) throw new ValidationError("layout must not be empty");
   const built = top.map((c, i) => layoutComponent(c, `layout[${i}]`, state, false));
@@ -592,7 +593,9 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
     out.attachments = files.map((file, id) => ({ id, filename: file.name }));
   }
   if (message.layout !== undefined) {
-    out.components = layout(message.layout, ctx, files);
+    // Omitting files on an edit keeps Discord's existing attachments. Their bytes and MIME types are not here;
+    // Discord resolves these references against the message. Supplying files replaces them, so validate that list.
+    out.components = layout(message.layout, ctx, files, ctx.edit === true && message.files === undefined);
     out.flags = MessageFlags.IS_COMPONENTS_V2;
   }
   if (message.embeds !== undefined) {

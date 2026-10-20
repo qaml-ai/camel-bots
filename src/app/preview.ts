@@ -153,9 +153,9 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
-  private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null): PreviewMessage {
+  private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -229,7 +229,7 @@ export class RecordingDiscordHost implements DiscordHost {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
-    const written = this.message(message, false);
+    const written = this.message(message, false, null, true);
     if (!written.layout && await this.isLayout(messageId)) {
       throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
     }

@@ -11,6 +11,20 @@ const row = (...components: unknown[]) => ({ type: "row", components });
 const loose = (m: unknown, c: Parameters<typeof toDiscordMessage>[1] = ctx) => toDiscordMessage(m as OutgoingMessage, c);
 const button = (customId: string, extra: object = {}) => ({ type: "button", label: "Go", customId, ...extra });
 
+test("layout edits can reference retained attachments; sends and replacements need uploaded files", () => {
+  for (const layout of [
+    [{ type: "gallery", items: [{ url: "attachment://cat.png" }] }],
+    [{ type: "section", text: "Cat", accessory: { type: "thumbnail", url: "attachment://cat.png" } }],
+    [{ type: "file", url: "attachment://notes.txt" }],
+  ]) {
+    const message = { layout } as OutgoingMessage;
+    assert.equal(toDiscordMessage(message, { ...ctx, edit: true }).attachments, undefined);
+    bad(message, /names no file/);
+    assert.throws(() => toDiscordMessage({ ...message, files: [] }, { ...ctx, edit: true }), /names no file/);
+  }
+  assert.throws(() => toDiscordMessage({ layout: [{ type: "file", url: "attachment://" }] }, { ...ctx, edit: true }), /names no file/);
+});
+
 test("a string becomes content; mentions never reach roles or @everyone", () => {
   assert.deepEqual(ok("hi"), { content: "hi", allowed_mentions: { parse: ["users"], replied_user: true } });
 });

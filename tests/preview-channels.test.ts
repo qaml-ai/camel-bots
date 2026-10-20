@@ -185,6 +185,15 @@ test("a preview deletes anyone's messages in the test channel, describes DMs and
   assert.deepEqual(host.actions.at(-1), { type: "delete", channel: TRY, messageId: event.message.id });
 });
 
+test("a preview keeps layout attachments when editing its own message", async () => {
+  const host = new RecordingDiscordHost(event, { labels });
+  const { id } = await host.send(TRY, { layout: [{ type: "gallery", items: [{ url: "attachment://cat.png" }] }], files: [{ name: "cat.png", data: new Uint8Array([137, 80, 78, 71]) }] });
+  const layout = [{ type: "gallery" as const, items: [{ url: "attachment://cat.png", description: "Kept" }] }];
+  await host.edit(TRY, id, { layout });
+  assert.deepEqual((host.actions.at(-1) as Extract<PreviewAction, { type: "edit" }>).message.layout, layout);
+  await assert.rejects(host.send(TRY, { layout }), refused(/names no file/));
+});
+
 test("a preview edits and deletes only the bot's own messages, refusing anyone else's with the live host's error", async () => {
   const earlier = "900000000000000050";
   const host = new RecordingDiscordHost(event, { labels, sent: async id => id === earlier });
