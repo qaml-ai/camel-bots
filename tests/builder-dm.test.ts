@@ -10,7 +10,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { BuilderDm, BUILDER_DM_LIMITS, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
-import { BUILDER } from "../src/discord/index.ts";
+import { BUILDER, dmButtonRow } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
@@ -869,6 +869,16 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   await prompted("ana", "a bot that tells jokes");
   assert.ok(posts("ana").some(request => request.body.content === "On it: “a bot that tells jokes”"));
   assert.ok(!posts("ana").slice(before).some(request => request.body.embeds));
+
+  // Talk to pets on its DM message, through the node's interactions endpoint (dm:, answered before any bot's): switched,
+  // the button off the message, then the switch box.
+  const said = { content: "-# pets\nmeow", components: [dmButtonRow({ id: "pets", name: "pets" }, false)] };
+  const clicked = await interact("ana", "dm:t:pets", {}, said);
+  assert.deepEqual(clicked.body, { type: 7, data: { components: [] } });
+  assert.equal((await node.directory.dmTalk(USERS.ana.id))?.to, "pets");
+  await node.dmChat.settled();
+  assert.equal(posts("ana").at(-1)!.body.embeds[0].description, "You're talking to pets now.");
+  await node.directory.switchDm(USERS.ana.id, BUILDER);
 
   // With DMs closed: told how to open them.
   closedDms.add("bo");
