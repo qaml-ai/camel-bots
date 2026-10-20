@@ -95,7 +95,11 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
         </span>
         <div className="mr-2 min-w-0 flex-1 @max-lg:mr-0">
           <h2 className="text-[15px] leading-5 font-semibold text-pretty text-white @max-lg:text-[13.5px] @max-lg:leading-[18px]">
-            <span className="mr-2 inline-block rounded-full bg-white px-1.5 align-[1.5px] text-[10.5px] leading-4 font-bold tracking-[0.06em] text-[#4651d9] uppercase @max-lg:mr-1.5 @max-lg:px-1 @max-lg:text-[9.5px] @max-lg:leading-[14px]">New</span>
+            <span className="mr-2 inline-block rounded-full bg-white px-1.5 align-[1.5px] text-[10.5px] leading-4 font-bold tracking-[0.06em] text-[#4651d9] uppercase @max-lg:mr-1.5 @max-lg:px-1 @max-lg:text-[9.5px] @max-lg:leading-[14px]">
+              {/* Capitals sit high in their line, and the tracking leaves room after the W: down 1px, and that room taken
+                  off. The smaller compact pill needs 0.75px, by a translate: Chrome moves text by `top` in whole pixels. */}
+              <span className="relative top-px -mr-[0.06em] @max-lg:top-0 @max-lg:inline-block @max-lg:translate-y-[0.75px]">New</span>
+            </span>
             <span id={id}>{copy.headline}</span>
           </h2>
           {/* Balanced lines: no word or two left alone on the second. */}
