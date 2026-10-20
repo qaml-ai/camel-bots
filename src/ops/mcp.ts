@@ -198,7 +198,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     name: "dms", title: "DMs with camelBot",
     description: "What happened in people's DMs with the shared camel app (camelBot), counted by UTC day: rows of day (YYYY-MM-DD), kind and count, oldest first, today's so far included. A day or kind with none has no row. " +
       `The kinds: ${Object.entries(DM_KINDS).map(([kind, what]) => `${kind} (${what})`).join("; ")}. ` +
-      "to_builder + to_bot_reply + to_bot_target + reply_refused are the people's DMs; skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first); switch_button and fallback are switches of who they talk to. Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
+      "to_builder + to_bot_reply + to_bot_target + reply_refused are the people's DMs; skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first); switch_button, chat_button, try_here and fallback are switches of who they talk to (chat_button also counts a click that left them where they were). Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
     async run(args) { return await Q.dms(db, args.days); },
   });

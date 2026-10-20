@@ -6,8 +6,8 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 
 - A bot hears ordinary messages only with a `message` handler; slash commands, buttons and forms come without one.
 - In a channel it is added to (and its threads) it gets **every** message, not just those for it. A bot that should
-  answer only when addressed starts with `if (!event.message.mentionsBot) return;` (`mentionsBot` is true for its
-  mention, its name or prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
+  answer only when addressed starts with `if (!event.message.mentionsBot) return;` (true for its mention, name or
+  prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
   the whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
 - Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
   only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
@@ -15,27 +15,26 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   answer (`if (event.message.fromBot && !event.message.mentionsBot) return;`). Camel stops loops itself: no bot's
   message of depth 3 or more is delivered (a person, A, B, A: B doesn't hear A's last), and past 20 bots' messages a
   minute in a channel or 6 from one bot to another, bots' messages there pause 5 minutes (a line in the bot's logs).
-  Each is an event on the bot's budget. Preview one with `kind: "message", content: "hello", as: "pip"` (another camel bot; `depth`): outcome
-  `not_delivered` when live wouldn't deliver it.
+  Each is an event on the bot's budget. Preview: `kind: "message", content: "hello", as: "pip"` (another camel bot;
+  `depth`); outcome `not_delivered` if live wouldn't deliver it.
 - A voice message's `content` is "" with one `voice` attachment.
-- **DMs with the camel app** (one chat with camel-builder and every camel bot): people's DMs reach a bot only with
+- **DMs with the camel app** (one chat: camel-builder and every camel bot): people's DMs reach a bot only with
   `dmChat: true` (needs a message handler). They talk to one at a time, camel-builder until they press **Talk to
-  mochi** on its newest DM message; a reply to its message reaches it once. Set it for one-to-one chat, not reminders.
-  Each DM message starts with `-# mochi` (no dmChat: `· can't read replies`): content cut to fit with "…", a layout has
-  one component less; camel's button takes a row (use 4). Bots that answered DMs in the 30 days before this setting
-  came have it on until set. Own app: none of this.
+  mochi** on its newest DM message or **Chat in DMs** on its server message; a reply to its message reaches it
+  once. Set it for one-to-one chat, not reminders. Each DM message starts with `-# mochi` (no dmChat:
+  `· can't read replies`): content cut to fit with "…", a layout has one component less; camel's button takes a row
+  (use 4). Bots that answered DMs in the 30 days before dmChat came have it on until set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and
-  channels made later. Private channels its app can't view stay unheard, as always. It reads every message there, and
-  any AI it uses on them counts toward its daily AI budget, so a bot in all channels answers only what it must
-  (`mentionsBot`, `forOtherBot`). Only when the person asks: on its own app, `add_all_channels` (they approve a card);
+  channels made later. Private channels its app can't view stay unheard. It reads every message there, and any AI on
+  them counts toward its daily AI budget, so it answers only what it must (`mentionsBot`, `forOtherBot`). Only when the person asks: on its own app, `add_all_channels` (they approve a card);
   on the camel app, `request_install` with `allChannels` (Discord's screen, where they pick the server);
   or on the bot's page (Add to Discord, All channels), or `/camel add bot:<name> all_channels:True` in the server. It
   replaces the bot's channels there; channels added later change nothing. Back to some channels: `uninstall` with
   `channel` "all" (it leaves the server), then add the channels.
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
-  `replyTo` one of its messages. Preview one that isn't for the bot too, and see it stay quiet.
+  `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
 
 ## Previews
 
@@ -121,6 +120,17 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
 - Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
+
+## Chat in DMs
+
+- A bot with `dmChat: true` gets a **Chat in DMs** button on its server messages that start a chat (its greeting, a
+  scene, a help panel) unless the person says not to: `{ type: "button", dm: true }` in a row (`label` "Chat in DMs"
+  and `customId` "dm" when left out; keep that label unless asked; never a url or modal). A click opens the person's
+  DM with the camel app talking to the bot and tells them "Check your DMs". Then it is an interaction with
+  `dmOpened: true`: greet them in the DM, picking up what they were doing, with `ctx.discord.dm(event.user.id, …)`
+  (no `messages: true` needed for them; `ctx.reply` answers in the server). No handler needed for the button to work.
+  DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
+  in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
 
 ## Talking in voice
 

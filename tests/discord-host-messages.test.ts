@@ -246,6 +246,20 @@ test("dm: found in another of the bot's servers; refused for strangers, the app 
   assert.equal(fake.find("POST", "/users/@me/channels").length, 2);
 });
 
+test("dm: the person of a Chat in DMs click (dmOpened) asked for it, so no `messages: true` for them; anyone else still needs it", async () => {
+  const clicked: InteractionEvent = {
+    kind: "interaction", bot: "mod1", guild: GUILD, channel: BOUND, user: { id: BO, name: "Bo" }, at: Date.now(),
+    customId: "dm", interaction: { id: snowflake(), token: "tok" }, message: { id: snowflake() }, dmOpened: true,
+  };
+  const none = host(clicked, { capabilities: {} });
+  const sent = await none.dm(BO, "Where were we?");
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), "mod1");
+  await assert.rejects(none.dm(ANA, "hi"), refused(/dm needs `messages: true`/));
+  // The same button without the mark (an own app's, plain): as ever.
+  await assert.rejects(host({ ...clicked, dmOpened: undefined } as InteractionEvent, { capabilities: {} }).dm(BO, "hi"), refused(/dm needs `messages: true`/));
+  assert.equal(fake.find("POST", `/channels/${DM_CHANNEL}/messages`).length, 1);
+});
+
 test("an ephemeral reply to a message goes to its author as a DM, never to the channel; without `messages`, said as a warning", async () => {
   const logs: string[] = [];
   const event = messageEvent({ user: { id: BO, name: "Bo" } });

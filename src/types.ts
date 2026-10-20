@@ -108,6 +108,11 @@ export interface InteractionEvent extends EventBase {
   resolved?: Resolved;
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
   message?: { id: Snowflake };
+  /**
+   * A click on its Chat in DMs button (`dm: true`, src/discord/dm-chat.ts): camelBot opened the person's DM with the
+   * shared app, and they talk to this bot there now.
+   */
+  dmOpened?: true;
 }
 
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
@@ -350,7 +355,12 @@ export interface LayoutMessage {
 }
 
 /** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
-export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string };
+export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false };
+/**
+ * Chat in DMs, on the shared app (src/discord/dm-chat.ts): the click opens the person's DM talking to the bot, then is
+ * its event with `dmOpened`. Label "Chat in DMs" and customId "dm" when left out. On an own app, a plain button.
+ */
+export type MessageDmButton = { type: "button"; dm: true; label?: string; customId?: string; style?: "primary" | "secondary" | "success" | "danger"; emoji?: string; disabled?: boolean };
 /** `modal`: one of the manifest's modals, which choosing opens; its submit carries the choices as `values`. */
 export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string };
 /** The channel kinds a channel select may offer. */
@@ -370,12 +380,12 @@ export type MessagePickerSelect = {
   /** One of the manifest's modals, which choosing opens; its submit carries the ids chosen as `values`. */
   modal?: string;
 };
-export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect | MessagePickerSelect> };
+export type MessageRow = { type: "row"; components: Array<MessageButton | MessageDmButton | MessageSelect | MessagePickerSelect> };
 /** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */
 export type LayoutMedia = { url: string; description?: string; spoiler?: boolean };
 export type LayoutText = { type: "text"; content: string };
 export type LayoutThumbnail = { type: "thumbnail" } & LayoutMedia;
-export type LayoutSection = { type: "section"; text: string | string[]; accessory: LayoutThumbnail | MessageButton };
+export type LayoutSection = { type: "section"; text: string | string[]; accessory: LayoutThumbnail | MessageButton | MessageDmButton };
 export type LayoutGallery = { type: "gallery"; items: LayoutMedia[] };
 export type LayoutFile = { type: "file"; url: string; spoiler?: boolean };
 export type LayoutSeparator = { type: "separator"; divider?: boolean; spacing?: "small" | "large" };

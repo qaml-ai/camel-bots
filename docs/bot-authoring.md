@@ -57,7 +57,7 @@ in the bot's channel (`createThread`; one asked for in a thread is made in its c
 - 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
   further cap of 100 per 20 s per bot. Discord's own rate limits still apply; creates wait only while the event has
   time left. For larger setups, continue from `ctx.schedule.at`. A retried create returns the same: store its id.
-- 200 live channels the bot made per server (50 per category). This resource cap is separate from the action rates.
+- 200 live channels the bot made per server (50 per category), a cap apart from the action rates.
   Role creates also count toward the moderation rate below.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
 
@@ -73,12 +73,13 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   the bot's) throw: catch them, tell the user.
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.
-- `members: true` with a `member` handler (join, leave; no channel). An own app needs `enable_server_members` (the
-  person approves it); the camel app has it while Discord allows.
-- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm`. `moderation` has `setNickname`.
+- `members: true` with a `member` handler (join, leave; no channel). An own app needs `enable_server_members` (they
+  approve it); the camel app has it while Discord allows.
+- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
+  `moderation` has `setNickname`.
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
-- Previews make and change nothing in Discord (the test channel says what they would do), but keep the roles and
-  channels the bot made and the roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
+- Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
+  the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
 - Voice: `listen: true` joins calls muted; its `speech` handler gets transcripts. With `speak: true` a realtime voice
   model talks as the bot's persona (its first agent's instructions, the join's `style`), asking that agent for more;
