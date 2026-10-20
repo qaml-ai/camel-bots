@@ -4,7 +4,7 @@ import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import type { FrontDoorSource } from "@shared/front-door";
-import { frontDoorSource } from "@/lib/front-door";
+import { frontDoorVisit } from "@/lib/front-door";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
 
@@ -18,10 +18,15 @@ export function focusSignInNext() {
 }
 
 /**
- * This page load's front door view: how it came once counted (lib/front-door.ts), null when it isn't a visit (landing
- * there after signing out), undefined until it shows. Decided once a page load, even when React runs effects twice.
+ * This page load's front door visit: how it came once its view is counted (lib/front-door.ts), null when it isn't a
+ * visit (a reload, or landing there after signing out), undefined until it shows. Decided once a page load, even when
+ * React runs effects twice; `signInCounted`: its sign-in is counted once, however many times the button is pressed.
  */
 let visit: FrontDoorSource | null | undefined;
+let signInCounted = false;
+
+/** How the browser loaded this page (navigate, reload, back_forward), where it says. */
+const navigation = () => (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
 
 /**
  * The Discord-style UI signed out: Camel, Sign in with Discord, under it that signing in agrees to the Terms and
@@ -34,8 +39,21 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
   useEffect(() => {
     if (!front || visit !== undefined) return;
     // Before the focus below uses up "just signed out".
-    visit = focusNext ? null : frontDoorSource({ search: window.location.search, referrer: document.referrer, origin: window.location.origin });
+    visit = focusNext ? null : frontDoorVisit({ navigation: navigation(), search: window.location.search, referrer: document.referrer, origin: window.location.origin });
     if (visit) api.frontDoor("view", visit);
+  }, [front]);
+  useEffect(() => {
+    if (!front) return;
+    // Back to the page as the browser kept it (Back from Discord's sign-in, its code not run again): a retry, whose
+    // sign-in counts once more.
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      visit = "retry";
+      signInCounted = false;
+      api.frontDoor("view", visit);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
   }, [front]);
   useEffect(() => {
     if (!focusNext) return;
@@ -59,7 +77,10 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
         size="sm"
         className="px-3.5"
         onClick={() => {
-          if (front && visit) api.frontDoor("sign_in", visit);
+          if (front && visit && !signInCounted) {
+            signInCounted = true;
+            api.frontDoor("sign_in", visit);
+          }
           api.signIn({ agree: TERMS_VERSION });
         }}
       >

@@ -1083,8 +1083,9 @@ export async function dms(db: Db, days: number) {
  * The front door (front_door_days, src/api/front-door.ts; bots.camelai.com/ signed out) by UTC day over the last `days`
  * UTC days, today's so far included, oldest first. `views` and `sign_ins` are new visits' (direct, ref and referrer),
  * with `sign_in_rate` (sign-ins per view); each source's views and sign-ins beside them, retries (back from a sign-in
- * that didn't finish) among them but in no total; and the day's direct sign-ups outside the team (no ref). Only days
- * with a count have a row (none before counting began); `totals` sums the same over them.
+ * that didn't finish) among them but in no total; and the day's direct sign-ups outside the team (signed in with
+ * Discord, with no ref: an account made by DMing camelBot has no username until its first sign-in, and isn't one). Only
+ * days with a count have a row (none before counting began); `totals` sums the same over them.
  */
 export async function frontDoorDaily(db: Db, team: string[], days: number) {
   const [{ rows: counts }, { rows: signups }] = await Promise.all([
@@ -1094,7 +1095,7 @@ export async function frontDoorDaily(db: Db, team: string[], days: number) {
     db.query(`
       select to_char((u.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day, count(*)::int as direct from users u
       where (u.created_at at time zone 'UTC')::date > (now() at time zone 'utc')::date - $2::int
-        and coalesce(nullif(u.signup_ref, ''), 'direct') = 'direct' and not ${TEAM_SQL("u.id")}
+        and coalesce(nullif(u.signup_ref, ''), 'direct') = 'direct' and u.username is not null and not ${TEAM_SQL("u.id")}
       group by 1`, [team, days]),
   ]);
   type Counts = Record<`${"direct" | "ref" | "referrer" | "retry"}_${"views" | "sign_ins"}`, number>;

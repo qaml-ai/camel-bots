@@ -18,3 +18,14 @@ export function frontDoorSource(at: { search: string; referrer: string; origin: 
   }
   return from && from !== "null" && from !== at.origin ? "referrer" : "direct";
 }
+
+/**
+ * The view to count for this page load (frontDoorSource), from how the browser loaded it (`navigation`, the
+ * navigation entry's type): none for a reload, which is the same visit again, and a retry for Back or Forward (Back
+ * from Discord's sign-in, the one way this page leaves in the same tab).
+ */
+export function frontDoorVisit(at: { navigation: string | undefined; search: string; referrer: string; origin: string }): FrontDoorSource | null {
+  if (at.navigation === "reload") return null;
+  if (at.navigation === "back_forward") return "retry";
+  return frontDoorSource(at);
+}

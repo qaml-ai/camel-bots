@@ -1000,10 +1000,11 @@ test("dms: what happened in DMs with camelBot, by UTC day and kind, oldest first
 
 test("front_door_daily: the front door's views and sign-ins by UTC day and source, new visits' rate, and the day's direct sign-ups; POST /api/front-door counts them signed out", async () => {
   const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
-  // Accounts made that UTC day outside the team (Miguel, and the operator-made pw_), with no ref.
+  // Accounts made that UTC day outside the team (Miguel, and the operator-made pw_) by signing in with Discord (a
+  // username), with no ref.
   const directSignups = async (daysAgo: number) => Number((await db.query(`
     select count(*) from users where (created_at at time zone 'UTC')::date = (now() at time zone 'utc')::date - $1::int
-      and coalesce(signup_ref, '') = '' and id <> $2 and id not like 'pw\\_%'`, [daysAgo, MIGUEL.id])).rows[0].count);
+      and coalesce(signup_ref, '') = '' and username is not null and id <> $2 and id not like 'pw\\_%'`, [daysAgo, MIGUEL.id])).rows[0].count);
   const today = { direct_views: 10, direct_sign_ins: 3, ref_views: 4, ref_sign_ins: 2, referrer_views: 6, referrer_sign_ins: 1, retry_views: 2, retry_sign_ins: 2 };
   const month = (await call(access_token, "front_door_daily")).structuredContent;
   assert.deepEqual(month.rows, [
@@ -1015,6 +1016,14 @@ test("front_door_daily: the front door's views and sign-ins by UTC day and sourc
   // Further back, the older day's (no sign-ins: a rate of 0); today's alone with one day.
   assert.equal((await call(access_token, "front_door_daily", { days: 60 })).structuredContent.rows[0].sign_in_rate, 0);
   assert.deepEqual((await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows.map((row: any) => row.day), [dayAgo(0)]);
+  // An account made by DMing camelBot (no username, no ref: src/api/builder.ts discordUser) isn't a direct sign-up; one
+  // made by signing in with Discord is.
+  const signedUp = async () => (await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows[0].direct_signups as number;
+  const before = await signedUp();
+  await db.query("insert into users (id, name) values ('300000000000000091', 'Came by DM')");
+  assert.equal(await signedUp(), before);
+  await db.query("insert into users (id, name, username) values ('300000000000000092', 'Came to the page', 'page_person')");
+  assert.equal(await signedUp(), before + 1);
 
   // Signed out, from the app's page: counted, and nothing about who sent it kept.
   const count = (body: unknown, headers: Record<string, string> = { "x-requested-with": "fetch", origin: publicUrl }) =>
@@ -1031,6 +1040,16 @@ test("front_door_daily: the front door's views and sign-ins by UTC day and sourc
   }
   assert.equal((await count({ event: "view", source: "direct" }, {})).status, 403);
   assert.equal((await count({ event: "view", source: "direct" }, { "x-requested-with": "fetch", origin: "https://evil.example" })).status, 403);
-  const { rows: [after] } = await db.query("select count from front_door_days where day = (now() at time zone 'utc')::date and event = 'view' and source = 'direct'");
-  assert.equal(Number(after.count), 11);
+  const directViews = async () => Number((await db.query("select count from front_door_days where day = (now() at time zone 'utc')::date and event = 'view' and source = 'direct'")).rows[0].count);
+  assert.equal(await directViews(), 11);
+
+  // One client (its address, as Cloudflare gives it) counts 10 a minute at most; another still counts.
+  const from = (ip: string) => ({ "x-requested-with": "fetch", origin: publicUrl, "cf-connecting-ip": ip });
+  for (let sent = 0; sent < 10; sent++) assert.equal((await count({ event: "view", source: "direct" }, from("203.0.113.77"))).status, 204, `${sent}`);
+  const limited = await count({ event: "sign_in", source: "direct" }, from("203.0.113.77"));
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, "front_door_limited");
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.equal((await count({ event: "view", source: "direct" }, from("203.0.113.78"))).status, 204);
+  assert.equal(await directViews(), 22);
 });

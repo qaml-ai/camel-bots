@@ -29,7 +29,7 @@ test("/ signed out counts its view and its sign-in; the sign-in page elsewhere c
   expect(await counted(page)).toEqual(["view:direct", "view:direct", "sign_in:direct"]);
 });
 
-test("each count says how the visit came: a link's source, another site, or back from a sign-in that didn't finish", async ({ page }) => {
+test("each count says how the visit came: a link's source, another site, or back from a sign-in that didn't finish", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast&ref=nav-login", { referer: "https://camelai.com/" });
   await expect(page.getByText("You're signed out.")).toBeVisible();
   await expect.poll(() => counted(page)).toEqual(["view:ref"]);
@@ -44,11 +44,26 @@ test("each count says how the visit came: a link's source, another site, or back
   expect(await counted(page)).toEqual(["view:ref", "view:referrer", "sign_in:referrer", "view:retry", "sign_in:retry"]);
 });
 
-test("landing on / after signing out isn't a visit: neither it nor its sign-in counts", async ({ page }) => {
+test("landing on / after signing out isn't a visit: neither it nor its sign-in counts", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockTerms=ask");
   await dialog(page).getByRole("button", { name: "Sign out" }).click();
   await expect(signIn(page)).toBeFocused();
   await signIn(page).click();
   await expect(page.getByRole("combobox", { name: "Message camel-builder" })).toBeVisible();
   expect(await counted(page)).toEqual([]);
+});
+
+test("a reload is the same visit; Back to it is a retry; a double click counts one sign-in", async ({ page }) => {
+  await page.goto("/?mock=new&fast");
+  await expect.poll(() => counted(page)).toEqual(["view:direct"]);
+  await page.reload();
+  await expect(signIn(page)).toBeVisible();
+  // Another page, then Back: as Back from Discord's sign-in.
+  await page.goto("/new?fast");
+  await expect(signIn(page)).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => counted(page)).toEqual(["view:direct", "view:retry"]);
+  await signIn(page).dblclick();
+  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+  expect(await counted(page)).toEqual(["view:direct", "view:retry", "sign_in:retry"]);
 });

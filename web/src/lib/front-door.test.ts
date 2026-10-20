@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frontDoorSource } from "./front-door";
+import { frontDoorSource, frontDoorVisit } from "./front-door";
 
 const origin = "https://bots.camelai.com";
 
@@ -25,5 +25,22 @@ describe("how a visit to the front door came", () => {
   it("retry: back from a sign-in that didn't finish, which isn't a new visit", () => {
     expect(frontDoorSource({ search: "?signinError=signin_cancelled", referrer: "https://discord.com/", origin })).toBe("retry");
     expect(frontDoorSource({ search: "?signinError=signin_expired&ref=nav-login", referrer: "", origin })).toBe("retry");
+  });
+});
+
+describe("which loads of the page count as a visit", () => {
+  const at = { search: "?ref=nav-login", referrer: "https://camelai.com/", origin };
+  it("a page opened counts with its source", () => {
+    expect(frontDoorVisit({ ...at, navigation: "navigate" })).toBe("ref");
+    // A browser without navigation timing: as opened.
+    expect(frontDoorVisit({ ...at, navigation: undefined })).toBe("ref");
+  });
+
+  it("a reload is the same visit again: not counted", () => {
+    expect(frontDoorVisit({ ...at, navigation: "reload" })).toBeNull();
+  });
+
+  it("Back or Forward (Back from Discord's sign-in) is a retry, not a new visit", () => {
+    expect(frontDoorVisit({ ...at, navigation: "back_forward" })).toBe("retry");
   });
 });

@@ -15,7 +15,7 @@ import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
-import type { OAuth } from "./oauth.ts";
+import { clientIp, type OAuth } from "./oauth.ts";
 import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
@@ -399,13 +399,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The front door's counts (src/api/front-door.ts): views of / signed out and its sign-ins, by how the visit came. No
-  // session needed, and nothing about who sent one is kept. Past a node's limit a minute, 429 and not counted.
+  // session needed, and nothing about who sent one is kept or logged (its address only caps it, in memory). Past a
+  // client's or the node's limit a minute, 429 and not counted.
   route("POST", "/api/front-door", async request => {
     const { event, source } = await body(request, S.FrontDoorEvent);
-    if (config.frontDoor && !(await config.frontDoor.add(event, source))) {
+    if (config.frontDoor && !(await config.frontDoor.add(event, source, clientIp(request)))) {
       throw new ApiError(429, "front_door_limited", "Too many at once. Try again in a minute.", undefined, 60 - new Date().getUTCSeconds());
     }
-    console.log(JSON.stringify({ type: "front_door", event, source }));
     return new Response(null, { status: 204 });
   });
 
@@ -869,7 +869,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   {
     method: "POST", path: "/api/front-door", body: S.FrontDoorEvent, status: 204,
-    summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a node's limit a minute (not counted; with retryAfter)",
+    summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",
   },
   {
     method: "POST", path: "/api/me/community-card", body: S.CommunityCardEvent, status: 204,
