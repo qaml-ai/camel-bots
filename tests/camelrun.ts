@@ -655,6 +655,14 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       return [201, snapshotView(snapshot, value)];
     }
     if (rest === "snapshots") return [200, [...volume.snapshots].map(([snapshot, value]) => snapshotView(snapshot, value))];
+    if (rest?.startsWith("snapshots/") && method === "PATCH") {
+      const snapshot = decodeURIComponent(rest.slice("snapshots/".length));
+      const value = volume.snapshots.get(snapshot);
+      if (!value) return refuse(404, "not_found", "No such snapshot");
+      if (body.pinned !== undefined) value.pinned = body.pinned;
+      if (body.labels !== undefined) value.labels = body.labels;
+      return [200, snapshotView(snapshot, value)];
+    }
     if (rest?.startsWith("snapshots/") && method === "DELETE") {
       const snapshot = decodeURIComponent(rest.slice("snapshots/".length));
       if (volume.snapshots.get(snapshot)?.pinned && query.get("force") !== "true") refuse(409, "conflict", "The snapshot is pinned: unpin it, or pass force=true");

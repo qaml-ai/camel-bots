@@ -1598,8 +1598,8 @@ export class Bots {
     let warnings: string[];
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
-      const saved = await this.saved(bot);
-      const sources = codeOf(saved);
+      const saved = await this.deps.drafts.saved(bot);
+      const sources = codeOf(saved.files);
       const bundled = await this.bundle(bot, sources);
       // Typechecked once it bundles, as check does.
       const problems = bundled.ok ? await this.types(sources) : bundled.problems;
@@ -1609,7 +1609,7 @@ export class Bots {
       // Its sources, exactly as bundled, kept as a pinned snapshot of the bot's project (labelled with the number it is
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-      const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
+      const snapshot = await this.deps.drafts.pinRelease(bot, next, saved.files, saved.snapshot);
       number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
       warnings = modelWarnings(bundled.manifest, sources);
     } else {

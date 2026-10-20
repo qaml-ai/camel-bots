@@ -168,11 +168,16 @@ export class Drafts {
   }
 
   /**
-   * Keep `files` (checked and bundled for a release) as a pinned snapshot of the bot's project, labelled with the
-   * version it is for: publish's pruning never deletes it.
+   * Pin the saved snapshot read for a release. Sending its files again can exceed the SDK's transport limit even
+   * within BUNDLE_LIMITS. The immutable snapshot already holds exactly what was checked; the live draft may differ.
+   * Without a saved snapshot (the template), make one from the checked files. The label names its latest release.
    */
-  async pinRelease(bot: string, version: number, files: Record<string, string>): Promise<string> {
+  async pinRelease(bot: string, version: number, files: Record<string, string>, savedSnapshot?: string | null): Promise<string> {
     const volume = await this.volume(bot);
+    if (savedSnapshot) {
+      await reach(() => volume.updateSnapshot(savedSnapshot, { pinned: true, labels: { release: `v${version}` } }));
+      return savedSnapshot;
+    }
     const snapshot = await reach(() => volume.snapshot(withFiles(`release:v${version}`, files, { pinned: true, labels: { release: `v${version}` } })));
     return snapshot.id;
   }

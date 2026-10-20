@@ -26,3 +26,19 @@ test("a bot never saved has the template as its saved code; camelRun not answeri
   await assert.rejects(drafts.saved("bnew"), (error: { status?: number; code?: string }) => error.status === 503 && error.code === "source_unavailable");
   camelRun.heal();
 });
+
+test("a release pins its saved snapshot without uploading large sources or reading the changed draft (#435)", async () => {
+  await db.query("insert into app_bots (bot, owner) values ('blarge', 'u1')");
+  const volume = await drafts.volume("blarge");
+  // Legal bot files, but together larger than the SDK's 1,100,000-byte JSON transport limit.
+  const files = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`part${i}.ts`, "//" + "x".repeat(200_000)]));
+  const snapshot = camelRun.snapshot(volume.id, files);
+  await db.query("update app_bots set saved_snapshot = $1 where bot = 'blarge'", [snapshot]);
+  await volume.write("bot.ts", "export default { message() {} };");
+  assert.equal(await drafts.pinRelease("blarge", 1, files, snapshot), snapshot);
+  assert.deepEqual((await drafts.saved("blarge")).files, files);
+  assert.equal((await volume.snapshots()).find(s => s.id === snapshot)?.pinned, true);
+  assert.equal(Buffer.from((await volume.read("bot.ts")).data).toString("utf8"), "export default { message() {} };");
+  // Several releases of the same saved code can share the immutable snapshot.
+  assert.equal(await drafts.pinRelease("blarge", 2, files, snapshot), snapshot);
+});
