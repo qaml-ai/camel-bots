@@ -3,8 +3,8 @@
  * /healthz/deploy?since=<ms>`) once the old tasks are gone, for the time since it started rolling the services. A
  * message's lateness is when it reached the inbox (event_inbox.created_at) less the time in its Discord id: the time
  * Discord took to send it, plus any gap while its connection moved between gateway nodes, plus routing. It is lost when
- * the inbox gave up on it, or it hasn't run `pendingMs` after it came (past a handler's 120 s and its retries). A message
- * Discord never delivered can't be seen here: tests/rolling-deploy.test.ts shows that a rolling deploy delivers each.
+ * the inbox gave up on it, or it hasn't run `pendingMs` after it came (zero by default: the deploy gate waits for every
+ * pending message). A message Discord never delivered can't be seen here: tests/rolling-deploy.test.ts shows that a rolling deploy delivers each.
  *
  * Messages of own apps that can't be used now (needs a new token, disabled, deleted) are left out, as the watcher's
  * inbox check leaves them out: they fail because of the app. Both of the inbox's indexes are used (done since, and
@@ -14,7 +14,7 @@
 import type { Db } from "../db.ts";
 
 export interface DeployReport {
-  /** lost: a message given up on, or not run within pendingMs; late: received later than lateMs; none: no messages. */
+  /** lost: a message given up on, or still pending past pendingMs; late: received later than lateMs; none: no messages. */
   state: "ok" | "late" | "lost" | "none";
   since: string;
   messages: number;
@@ -30,7 +30,7 @@ export const DEPLOY_CHECK_MAX_MS = 2 * 3600_000;
 
 const DISCORD_EPOCH_MS = 1420070400000;
 
-export async function deployCheck(db: Db, { since, lateMs = 15_000, pendingMs = 180_000 }: { since: Date; lateMs?: number; pendingMs?: number }): Promise<DeployReport> {
+export async function deployCheck(db: Db, { since, lateMs = 15_000, pendingMs = 0 }: { since: Date; lateMs?: number; pendingMs?: number }): Promise<DeployReport> {
   const from = new Date(Math.max(since.getTime(), Date.now() - DEPLOY_CHECK_MAX_MS));
   const { rows: [row] } = await db.query<{ messages: number; dropped: number; pending: number; late: number; p50: number | null; p99: number | null; max: number | null }>(`
     with rows as (

@@ -170,7 +170,7 @@ const node = await createNode({
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
 });
-console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url }));
+console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 
 let draining = false;
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
