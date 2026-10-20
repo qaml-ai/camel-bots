@@ -577,7 +577,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // style, its wake words), paid from the owner's camel-builder day; what it heard runs the saved code's speech handler
   // as a transcript, and nothing is said through text to speech. Ended, it hears nothing more.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], voiceCharacter: { provider: "gemini", id: "Kore", name: "Cat" } } satisfies Manifest;
+    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], voiceCharacter: { provider: "elevenlabs", id: "cat-library-id", name: "Cat", publicOwnerId: "manifest-owner" } } satisfies Manifest;
     export default {
       async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
     } satisfies Bot;`);
@@ -588,6 +588,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A bot without agents: its call asks one that answers for it (web search, its tools), as a preview agent.
   assert.deepEqual([made.body.provider, made.body.bucket, made.body.brain, made.body.voice, made.body.silenceMs], ["browser", "builder", "realtime", "coral", 1200]);
   assert.deepEqual([made.body.realtime.provider, made.body.realtime.voice], ["openai", "coral"], "string join option overrides the manifest character");
+  assert.equal(made.body.realtime.publicOwnerId, undefined, "string override clears library ownership");
   assert.equal(made.body.deliver.webhooks, false);
   assert.match(made.body.deliver.agent, /^client_/);
   assert.match(made.body.realtime.instructions, /^You are the voice of counter bot, a Discord bot: .*\n- search the web.*\n\nHow you speak: Warm\.$/s);
@@ -599,11 +600,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(made.said, [], "nothing said but by the model");
   assert.deepEqual((await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${liveTest.session}`)).body, { ended: true });
   assert.equal(made.ended, true);
-  for (const voice of [undefined, { provider: "grok", id: "ara" }, { provider: "elevenlabs", id: "cat-library-id" }]) {
+  for (const voice of [undefined, { provider: "grok", id: "ara" }, { provider: "elevenlabs", id: "cat-library-id", publicOwnerId: "override-owner" }]) {
     const next = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, voice ? { voice } : {});
     assert.equal(next.status, 200, JSON.stringify(next.body));
     const session = camelRun.voiceSessions.get(next.body.session)!;
-    assert.deepEqual([session.body.realtime.provider, session.body.realtime.voice], voice ? [voice.provider, voice.id] : ["gemini", "Kore"]);
+    assert.deepEqual([session.body.realtime.provider, session.body.realtime.voice], voice ? [voice.provider, voice.id] : ["elevenlabs", "cat-library-id"]);
+    assert.equal(session.body.realtime.publicOwnerId, voice ? ("publicOwnerId" in voice ? voice.publicOwnerId : undefined) : "manifest-owner");
     assert.equal(session.body.voice, undefined, "native IDs are only sent in realtime.voice");
     await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${next.body.session}`);
   }

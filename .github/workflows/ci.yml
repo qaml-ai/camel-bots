@@ -11,66 +11,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
-    # The node tests are split across three runners (TEST_SHARD, package.json), each with its own Postgres; the third,
-    # with the fewest long files (about half the others' 145 s), also runs the root typecheck.
-    needs: v8-exec
+    # Restore the sandbox directly: no artifact dependency or extra runner pickup.
+    # Two shards, each with 16 concurrent files and an isolated database and role per file.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     strategy:
       fail-fast: false
-      matrix: { shard: [1, 2, 3] }
-    services:
-      postgres:
-        # Hosted runners are exempt from Docker Hub pull limits; ECR Public can throttle them.
-        image: ${{ github.ref == 'refs/heads/main' && contains(fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]'), 'self-hosted') && 'public.ecr.aws/docker/library/postgres:16-alpine' || 'postgres:16-alpine' }}
-        env: { POSTGRES_PASSWORD: test }
-        ports: ["127.0.0.1::5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+      matrix: { shard: [1, 2] }
     env:
-      TEST_SHARD: ${{ matrix.shard }}/3
+      TEST_SHARD: ${{ matrix.shard }}/2
+      TEST_CONCURRENCY: 16
+      TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: v8-exec, path: sandbox/v8-exec/target/release }
-      - run: chmod +x sandbox/v8-exec/target/release/v8-exec
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - name: Ensure SQLite development headers
-        if: runner.environment == 'github-hosted'
-        timeout-minutes: 2
-        run: |
-          if ! dpkg-query -W -f='${Status}' libsqlite3-dev 2>/dev/null | grep -qx 'install ok installed'; then
-            sudo apt-get update -q
-            sudo apt-get install -yq libsqlite3-dev
-          fi
-      - run: npm ci
-      - if: matrix.shard == 3
+      - uses: ./.github/actions/v8-exec
+      - uses: ./.github/actions/test-postgres
+        id: postgres
+      - uses: ./.github/actions/node-dependencies
+      - if: matrix.shard == 1
         run: npm run typecheck
       - run: npm test
         env:
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
   camelrun:
     # camel-bots against camelRun's real server (tests/camelrun-real.test.ts): qaml-ai/run at CAMELRUN_REF (a repository
     # variable: the commit production's camelRun runs; main without it), its own server and Postgres schema, a fake
     # model. The fakes miss what camelRun does that we didn't know to model (2026-10-15: qaml-ai/run#167).
-    needs: v8-exec
     timeout-minutes: 20
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    services:
-      postgres:
-        image: ${{ github.ref == 'refs/heads/main' && contains(fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]'), 'self-hosted') && 'public.ecr.aws/docker/library/postgres:16-alpine' || 'postgres:16-alpine' }}
-        env: { POSTGRES_PASSWORD: test }
-        ports: ["127.0.0.1::5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: qaml-ai/run, ref: "${{ vars.CAMELRUN_REF || 'main' }}", path: camelrun }
-      - uses: actions/download-artifact@v4
-        with: { name: v8-exec, path: sandbox/v8-exec/target/release }
-      - run: chmod +x sandbox/v8-exec/target/release/v8-exec
+      - uses: ./.github/actions/v8-exec
+      - uses: ./.github/actions/test-postgres
+        id: postgres
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: "package-lock.json\ncamelrun/package-lock.json" }
       - name: Ensure SQLite development headers
@@ -89,41 +64,11 @@ jobs:
         env:
           CAMELRUN_CHECKOUT: ${{ github.workspace }}/camelrun
           REQUIRE_CAMELRUN: "1"
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
-  v8-exec:
-    # The sandbox for bot code (sandbox/v8-exec, vendored from qaml-ai/run), built as camelRun's CI builds it.
-    timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    steps:
-      - uses: actions/checkout@v4
-      # The binary itself, keyed by everything it is built from: a hit skips cargo altogether.
-      - id: binary
-        uses: actions/cache@v4
-        with:
-          path: sandbox/v8-exec/target/release/v8-exec
-          key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/Cargo.toml', 'sandbox/v8-exec/rust-toolchain.toml', 'sandbox/v8-exec/src/**') }}
-      # The toolchain is sandbox/v8-exec/rust-toolchain.toml's; rusty_v8's prebuilt V8 library is cached with the target dir.
-      - if: steps.binary.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            sandbox/v8-exec/target
-          key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/rust-toolchain.toml') }}
-      - if: steps.binary.outputs.cache-hit != 'true'
-        run: cd sandbox/v8-exec && cargo build --release --locked
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v8-exec
-          path: sandbox/v8-exec/target/release/v8-exec
-          retention-days: 1
-          if-no-files-found: error
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
   web:
     # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     defaults:
       run: { working-directory: web }
     steps:
@@ -138,8 +83,7 @@ jobs:
   e2e:
     # Critical journeys on each commit; the full browser suite runs in browser-regression.yml.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     defaults:
       run: { working-directory: web }
     steps:

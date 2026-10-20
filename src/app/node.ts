@@ -44,7 +44,7 @@ import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
 import type { PromptMode } from "../api/guides.ts";
 import { Drafts } from "../api/drafts.ts";
-import { IssueReports, type Mailer } from "../api/issue-reports.ts";
+import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
@@ -147,7 +147,7 @@ export interface NodeConfig {
    * camel-builder's bug reports and feedback (report_issue; src/api/issue-reports.ts), with the web API: stored, and
    * emailed `to` (comma separated) `from` through `mailer` when all three are set. `release`: what this node runs.
    */
-  issueReports?: { to?: string; from?: string; mailer?: Mailer; release?: { version: string; sha: string | null }; retryMs?: number };
+  issueReports?: Omit<IssueReportsConfig, "db" | "node">;
   /**
    * Get help (src/api/help.ts), with the web API: requests are stored, and emailed `to` the team (HELP_TO;
    * support@camelai.com by default) through issueReports' mailer and sender, as are the codes that confirm an email a
@@ -268,13 +268,17 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
 export async function createNode(config: NodeConfig): Promise<BotsNode> {
+  const bootStarted = Date.now();
+  const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
   // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
   config = { ...config, camelRun: { ...config.camelRun, fetch: retryHandoffs(config.camelRun.fetch ?? globalThis.fetch) } };
   const ownsPool = typeof config.database === "string";
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
   await migrate(db);
+  bootPhase("migrated");
   const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
   await ownership.start();
+  bootPhase("ownership_started");
   // Every node runs it; the one holding its lease collects.
   const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
   snapshotGc.start();
@@ -658,6 +662,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
   server.headersTimeout = HTTP_KEEP_ALIVE_MS + 1_000;
   await new Promise<void>(resolve => server.listen(config.port, config.host ?? "127.0.0.1", resolve));
+  bootPhase("http_listening");
   const { port } = server.address() as AddressInfo;
   // Bound to every interface, peers reach it by the machine's name; set internalUrl where that does not resolve.
   const reachable = !config.host || config.host === "0.0.0.0" || config.host === "::" ? (config.host ? hostname() : "127.0.0.1") : config.host;
@@ -807,6 +812,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await sharedTick;
     }
   }
+  bootPhase("shared_gateway_started");
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them; leased, each
   // gateway node holds its share.
   let appGateways: AppGateways | undefined;
@@ -935,6 +941,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       clearTimeout(smokeTimer);
       const started = Date.now();
       stopTaking();
+      const phase = (phase: string) => console.log(JSON.stringify({ type: "drain_phase", node: config.node, phase, ms: Date.now() - started }));
+      phase("started");
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
       await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
       await sharedTick;
@@ -947,6 +955,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       sharedGateways.clear();
       // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
       await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
+      phase("gateways_released");
       await Promise.allSettled([...handling, ...voice?.running ?? []]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
@@ -956,6 +965,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await Promise.allSettled([...inbox.running]);
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
+      phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
       // Snapshots first, so the next owner of each bot replays little.

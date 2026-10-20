@@ -267,6 +267,7 @@ test("voice is realtime: an agent answering a transcript writes in the voice cha
   const made = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/agents" && (call.body as { context?: { key?: string } }).context?.key === `voice-${GUILD}`).at(-1)!;
   assert.deepEqual((made.body as { builtins?: string[] }).builtins, ["web_search", "web_fetch"]);
   assert.equal((made.body as { definition?: string }).definition, undefined, "its own configuration, not a definition's");
+  assert.equal(made.body.dataCollection, "deny");
   assert.match((made.body as { systemPrompt: string }).systemPrompt, /voice calls/);
   assert.equal((await a.agents.voiceAgent("voicey", GUILD)).agent, asked.agent, "the same agent for the server's next call");
 });

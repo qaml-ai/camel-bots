@@ -40,7 +40,7 @@ import {
 } from "../discord/index.ts";
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
-import { BUILDER_BUCKET, botCredit } from "./credits.ts";
+import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
@@ -601,7 +601,7 @@ export class VoiceCalls {
         const { status, code } = error as CamelRunError;
         console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
         return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
-          : status === 402 ? code === "END_USER_CREDIT" ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
+          : status === 402 ? creditRefused(error) ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
           : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
           : "camel couldn't start the voice call; try again");
       }

@@ -14,7 +14,7 @@
     "build:v8-exec": "cd sandbox/v8-exec && cargo build --release",
     "build:native": "sh native/sqlite-guard/build.sh",
     "pretest": "npm run build:native",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 ${TEST_SHARD:+--test-shard=$TEST_SHARD} tests/*.test.ts",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=${TEST_CONCURRENCY:-4} ${TEST_DATABASE_PER_FILE:+--import=./scripts/test-worker-database.ts} ${TEST_SHARD:+--test-shard=$TEST_SHARD} tests/*.test.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build",
     "dev:web-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/dev-web.ts"
   },
@@ -23,18 +23,18 @@
     "@aws-sdk/client-kms": "^3.1147.0",
     "@aws-sdk/client-s3": "^3.1147.0",
     "@aws-sdk/client-sesv2": "^3.1148.0",
-    "@camelai/run": "^0.21.0",
+    "@camelai/run": "^0.22.1",
     "esbuild": "^0.28.2",
     "pg": "^8.23.1",
     "typescript": "^5.8.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.10",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "fast-check": "^4.10.2",
-    "ws": "^8.22.0",
-    "@electric-sql/pglite": "0.5.10"
+    "ws": "^8.22.0"
   }
 }

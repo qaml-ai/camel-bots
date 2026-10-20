@@ -44,6 +44,8 @@ export interface IssueReportsConfig {
   node?: string;
   /** How long after a failed email it is tried again (once). */
   retryMs?: number;
+  /** Retry clock (tests advance this without replacing HTTP or database timers). */
+  scheduleRetry?: (callback: () => void, delay: number) => NodeJS.Timeout;
 }
 
 /** A tool call of the turn, as a report keeps it: its name, and its error if it failed. */
@@ -162,7 +164,7 @@ export class IssueReports {
     }
     // A first failure is tried once more a while later; the next report tries too.
     if (retry && !this.retry) {
-      this.retry = setTimeout(() => { this.retry = undefined; void this.deliver(); }, this.config.retryMs ?? 300_000);
+      this.retry = (this.config.scheduleRetry ?? setTimeout)(() => { this.retry = undefined; void this.deliver(); }, this.config.retryMs ?? 300_000);
       this.retry.unref();
     }
   }

@@ -30,6 +30,12 @@ test("ok, late, lost and none; other events and unusable own apps don't count", 
   assert.equal(report.messages, 2, "messages only");
   assert.ok(report.lateMs!.max >= 900 && report.lateMs!.max < 5_000, JSON.stringify(report.lateMs));
 
+  const fresh = `shared:MESSAGE_CREATE:${idAt(500)}`;
+  await row(fresh, { done: false });
+  report = await deployCheck(pg!.db, { since });
+  assert.deepEqual([report.state, report.pending], ["lost", 1], "even a fresh pending message keeps the deploy gate closed");
+  await pg!.db.query("delete from event_inbox where done_at is null");
+
   await row(`shared:MESSAGE_CREATE:${idAt(40_000)}`);
   report = await deployCheck(pg!.db, { since, lateMs: 15_000 });
   assert.deepEqual([report.state, report.late], ["late", 1]);
