@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { Mic, X } from "lucide-react";
+import { Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, type Bot, type Me } from "@/api";
 import { keys, useMe } from "@/api/queries";
@@ -85,25 +85,27 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
   };
 
   // Narrow (a phone, or a laptop's chat beside the test channel), it's compact by its own width (@max-lg: under 512 px):
-  // no mic, and the line under the headline is left to screen readers.
+  // no speaker, and the line under the headline is left to screen readers.
   return (
     <section aria-labelledby={id} className={cn("@container mb-2", enter && "motion-safe:animate-in motion-safe:duration-300 motion-safe:ease-out motion-safe:fade-in motion-safe:slide-in-from-bottom-1")}>
       <div className="flex items-center gap-3 rounded-lg bg-[linear-gradient(100deg,#5865f2_0%,#6656ea_50%,#7e45d8_100%)] py-2.5 pr-2 pl-3 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)] @max-lg:gap-2 @max-lg:py-2 @max-lg:pr-1.5 @max-lg:pl-2.5">
+        {/* A speaker, Discord's voice-channel icon: bots that speak (the test channel's mic is for recording). */}
         <span aria-hidden className="grid size-10 flex-none place-items-center rounded-full bg-white/15 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.22)] @max-lg:hidden">
-          <Mic className="size-5" />
+          <Volume2 className="size-5" />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="mr-2 min-w-0 flex-1 @max-lg:mr-0">
           <h2 className="text-[15px] leading-5 font-semibold text-pretty text-white @max-lg:text-[13.5px] @max-lg:leading-[18px]">
             <span className="mr-2 inline-block rounded-full bg-white px-1.5 align-[1.5px] text-[10.5px] leading-4 font-bold tracking-[0.06em] text-[#4651d9] uppercase @max-lg:mr-1.5 @max-lg:px-1 @max-lg:text-[9.5px] @max-lg:leading-[14px]">New</span>
             <span id={id}>{copy.headline}</span>
           </h2>
-          {/* No word left alone on a line. */}
-          <p className="mt-0.5 text-[13px] leading-[18px] text-pretty text-white/90 @max-lg:sr-only">{copy.line}</p>
+          {/* Balanced lines: no word or two left alone on the second. */}
+          <p className="mt-0.5 text-[13px] leading-[18px] text-balance text-white @max-lg:sr-only">{copy.line}</p>
         </div>
         <Button size="sm" onClick={tryIt} className={cn("h-8 bg-white px-3.5 font-semibold text-[#3f49cf] hover:bg-[#eceefe] @max-lg:px-2.5 @max-lg:text-[13px]", RING)}>
           {copy.button}
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={dismiss} className={cn("text-white/80 hover:bg-white/15 hover:text-white dark:hover:bg-white/15", RING)}>
+        {/* Compact, a finger-sized target: 44 px square around the 32 px button, drawn by nothing, moving nothing. */}
+        <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
           <X />
         </Button>
       </div>

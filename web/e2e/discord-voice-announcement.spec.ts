@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { VOICE_ANNOUNCEMENT } from "../../src/shared/announcements";
+import { ANNOUNCEMENT_COPY } from "../src/lib/announcement";
 import type { MockWindow } from "./mock-discord";
 
 /**
@@ -8,13 +10,14 @@ import type { MockWindow } from "./mock-discord";
  * is in the mock's state (`announcement.actions`). The clock is set before the announcement's end (2026-11-10).
  */
 
-const NAME = "Your bots can talk in voice chat now";
-const bar = (page: Page) => page.getByRole("region", { name: NAME });
+/** Its words, as the app has them: the button's label may change. */
+const copy = ANNOUNCEMENT_COPY[VOICE_ANNOUNCEMENT];
+const bar = (page: Page) => page.getByRole("region", { name: copy.headline });
 const liveBar = (page: Page, bot: string) => page.getByRole("status", { name: `@${bot} in Discord` });
 const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const picker = (page: Page) => page.getByRole("button", { name: /Pick a bot to test/ });
 const told = (page: Page) => page.evaluate(() => (JSON.parse(sessionStorage.getItem("camel-bots:mock") ?? "{}") as { announcement?: { actions: string[] } }).announcement?.actions ?? []);
-const MOCHI_PROMPT = "Make @mochi talk in voice chat. It should join our voice channel and answer out loud.";
+const MOCHI_PROMPT = copy.prompt({ id: "bot_mochi", name: "mochi" });
 /** `VOICE_BAR_SHOTS=<dir>`: screenshots there, sharp, once the bar's entrance and the box's glow are over. */
 const shot = process.env.VOICE_BAR_SHOTS;
 test.use({ deviceScaleFactor: shot ? 2 : 1 });
@@ -22,7 +25,9 @@ const snap = async (page: Page, file: string, part?: Locator) => {
   if (!shot) return;
   // Those that end (not the loading dots, which loop).
   await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))));
-  await (part ?? page).screenshot({ path: `${shot}/${file}.png` });
+  // A part: close around it, with a little of the page.
+  const around = part ? (await part.boundingBox())! : null;
+  await page.screenshot({ path: `${shot}/${file}.png`, ...(around ? { clip: { x: around.x - 8, y: around.y - 8, width: around.width + 16, height: around.height + 16 } } : {}) });
 };
 
 const open = async (page: Page, query = "&mockAnnouncement=voice", time = "2026-10-20T12:00:00Z") => {
@@ -63,13 +68,14 @@ test("on the chat's bot: the bar between the chat and the box; Try it fills the 
   await showMochi(page);
   await expect(bar(page)).toBeVisible();
   await expect(bar(page)).toContainText("New");
-  await expect(bar(page)).toContainText("They join your voice channel, listen, and answer out loud in a voice you pick.");
+  await expect(bar(page)).toContainText(copy.line);
   // Right above the message box, under the chat.
   const area = (await bar(page).boundingBox())!;
   const field = (await box(page).boundingBox())!;
   expect(area.y + area.height).toBeLessThanOrEqual(field.y);
   expect(area.height).toBeLessThan(100);
   await snap(page, "desktop-about-bot");
+  await snap(page, "desktop-1440-crop", bar(page));
   if (shot) {
     // A smaller laptop, the test channel beside the chat.
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -78,7 +84,7 @@ test("on the chat's bot: the bar between the chat and the box; Try it fills the 
   }
 
   // The keyboard's ring on Try it.
-  const tryIt = bar(page).getByRole("button", { name: "Try it" });
+  const tryIt = bar(page).getByRole("button", { name: copy.button });
   await bar(page).getByRole("button", { name: "Dismiss" }).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(tryIt).toBeFocused();
@@ -108,7 +114,7 @@ test("× closes it for good, after the page loads again too; from the keyboard t
   await open(page);
   await showMochi(page);
   const dismiss = bar(page).getByRole("button", { name: "Dismiss" });
-  await bar(page).getByRole("button", { name: "Try it" }).focus();
+  await bar(page).getByRole("button", { name: copy.button }).focus();
   await page.keyboard.press("Tab");
   await expect(dismiss).toBeFocused();
   await page.keyboard.press("Enter");
@@ -136,7 +142,7 @@ test("what the person typed stays: Try it puts its message after it, on a new li
   await open(page);
   await box(page).fill("@mochi make the dice bigger");
   await expect(bar(page)).toBeVisible();
-  await bar(page).getByRole("button", { name: "Try it" }).click();
+  await bar(page).getByRole("button", { name: copy.button }).click();
   await expect(box(page)).toHaveValue(`@mochi make the dice bigger\n${MOCHI_PROMPT}`);
 });
 
@@ -153,8 +159,8 @@ test("with no bot left in the chat, Try it asks for a new voice bot", async ({ p
   await expect(page.getByText("Deleted penny.")).toBeVisible();
   await expect(bar(page)).toBeVisible();
   await snap(page, "desktop-no-bot");
-  await bar(page).getByRole("button", { name: "Try it" }).click();
-  await expect(box(page)).toHaveValue("Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.");
+  await bar(page).getByRole("button", { name: copy.button }).click();
+  await expect(box(page)).toHaveValue(copy.prompt(null));
   await snap(page, "desktop-no-bot-after-try-it");
 });
 
