@@ -253,7 +253,7 @@ test("the ChatGPT app's consent path: a forged sign-in can't reach its consent p
     code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"), code_challenge_method: "S256", resource: `${publicUrl}/mcp`,
   });
   const authorize = `/oauth/authorize?${query}`;
-  const signInLink = async () => /href="(\/auth\/discord\?next=[^"]+)"/.exec(await (await fetch(`${base}${authorize}`)).text())![1]!.replaceAll("&amp;", "&");
+  const signInLink = async () => /href="(\/auth\/discord\?[^"]+)"/.exec(await (await fetch(`${base}${authorize}`)).text())![1]!.replaceAll("&amp;", "&");
 
   // Mal's finished sign-in for the consent page, opened in Cy's browser: held, so the consent page still asks Cy to sign in.
   const mals: Started = await startSignIn(base, await signInLink());
@@ -284,6 +284,6 @@ test("the ChatGPT app's consent path: a forged sign-in can't reach its consent p
   assert.equal(code.searchParams.get("state"), "chatgpt-state");
   assert.ok(code.searchParams.get("code"));
   assert.deepEqual(await eventOf("signin_completed", people.cy.id, 3), {
-    isNew: false, ref: null, to: "mcp", started: "page", sameBrowser: false, confirmed: true, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
+    isNew: false, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: false, confirmed: true, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
   });
 });

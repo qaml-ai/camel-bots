@@ -37,6 +37,8 @@ function seeded(seed: number) {
 
 const NAMES = ["juno", "pixelfox", "marlowe", "ozzie", "kit", "sable", "tamsin", "quill", "bramble", "nico", "wren", "fable", "ivo", "lark", "mira", "rook", "sol", "tove"];
 const REFS = ["discord-page", "discord-page", "reddit", null, "discord-page", "x", null, "reddit", "discord-page", null, "discord-page", "producthunt", null, "discord-page", "reddit", null, "x", "discord-page"];
+/** Where each person came from (SIGNUP_SOURCE_SQL): their ref, else ChatGPT, Codex or direct. */
+const NO_REF_SOURCES = ["chatgpt", "direct", "chatgpt", "codex", "chatgpt", "direct"];
 const BOT_NAMES = ["dice", "quotes", "mod-helper", "trivia", "welcome", "pomodoro", "lfg", "polls", "reminders", "karma", "weather", "music-queue", "birthday", "starboard"];
 
 /**
@@ -193,7 +195,7 @@ function build(now: number): OpsData {
       if (published) firstLive = Math.min(firstLive ?? Infinity, created + (12 + ((index * 53 + b * 31) % 300)) * 60_000);
     }
     users.push(withActivity({
-      id: `u_${name}`, name, joined: iso(joined), ref: REFS[index], team: false, last_signin: iso(joined + DAY), last_seen: iso(now - random() * 5 * DAY),
+      id: `u_${name}`, name, joined: iso(joined), ref: REFS[index], source: REFS[index] ?? NO_REF_SOURCES[index % NO_REF_SOURCES.length], team: false, last_signin: iso(joined + DAY), last_seen: iso(now - random() * 5 * DAY),
       bots: made, live_bots: live, events_7d: events, quiet_7d: quiet, failed_7d: failed, untracked_7d: untracked, people_reached_7d: reached, last_bot_event: iso(last), own_apps: own,
       dm_turns: Math.floor(random() * 4), builder_turns_14d: Math.floor(random() * 60), first_live_at: iso(firstLive), versions_published: versions,
     }, index, now));
@@ -202,7 +204,7 @@ function build(now: number): OpsData {
   for (const [index, name] of ["Rowan", "camelBots reviewer"].entries()) {
     const id = index ? "pw_0123456789abcdef" : "200000000000000001";
     users.push(withActivity({
-      id, name, joined: iso(now - (120 - index * 40) * DAY), ref: index ? "review" : null, team: true, last_signin: iso(now - HOUR), last_seen: iso(now - HOUR),
+      id, name, joined: iso(now - (120 - index * 40) * DAY), ref: index ? "review" : null, source: index ? "review" : "direct", team: true, last_signin: iso(now - HOUR), last_seen: iso(now - HOUR),
       bots: 1 - index, live_bots: 1 - index, events_7d: index ? 0 : 1_240, quiet_7d: 0, failed_7d: index ? 0 : 3, untracked_7d: 0, people_reached_7d: index ? 0 : 4,
       last_bot_event: index ? null : iso(now - 20 * 60_000),
       own_apps: [], dm_turns: 0, builder_turns_14d: index ? 2 : 140, first_live_at: index ? null : iso(now - 100 * DAY), versions_published: index ? 0 : 12,
@@ -215,7 +217,9 @@ function build(now: number): OpsData {
   users.sort((a, b) => (b.joined ?? "").localeCompare(a.joined ?? ""));
   bots.sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
 
-  // Sign-ups over 90 days, by source: a slow start, then the Discord page.
+  // Sign-ups over 90 days, by source: a slow start, then the Discord page. Their servers are known for the last 7 days
+  // (from the website: most of them): direct ones mostly manage no server and were in one with a camel bot; the Discord
+  // page's mostly run one.
   const signups: OpsSignup[] = [];
   const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
   for (let back = 89; back >= 0; back--) {
@@ -223,7 +227,15 @@ function build(now: number): OpsData {
     const lift = back < 30 ? 1 : 0.3;
     for (const [source, rate] of [["discord-page", 2.2], ["direct", 1.1], ["reddit", 0.6], ["x", 0.3]] as const) {
       const count = Math.floor(random() * rate * lift * 1.6);
-      if (count) signups.push({ day, source, count });
+      if (!count) continue;
+      const known = back < 7 ? count - Math.floor(count / 4) : 0;
+      const [manages, shares] = source === "direct" ? [0.3, 0.6] : [0.7, 0.1];
+      signups.push({ day, source, count, manages_a_server: Math.round(known * manages), shares_a_server: Math.round(known * shares), unknown: count - known });
+    }
+    // ChatGPT and Codex (accounts made connecting camelBots there: no servers read), from the last 30 days; no draws, so
+    // the other rows stay as they were.
+    if (back < 30) for (const [source, count] of [["chatgpt", 1 + ((back * 7) % 4)], ["codex", back % 3 === 0 ? 1 : 0]] as const) {
+      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count });
     }
   }
 

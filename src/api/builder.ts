@@ -4,12 +4,13 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, ALL_CHANNELS, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
+import { noServerHelp } from "../shared/no-server.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -109,6 +110,8 @@ export interface BuilderConfig {
    * and an index, with read_guide for the rest and check's warnings about the draft's code (src/api/guides.ts).
    */
   prompt?: PromptMode;
+  /** The About me line test is on (src/discord/bio-test.ts): set_bot_profile says its line too. */
+  bioTest?: boolean;
   /**
    * camelRun's end-user credits (src/app/credits.ts), which keep each person's camel-builder day (bucket "builder": their
    * builder's turns, its workers, drawings, pictures described and previews' AI) and refuse or stop their work at the
@@ -459,8 +462,8 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [news, apps, unpublished] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text)]);
-    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : [])];
+    const [news, apps, unpublished, noServer] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner)]);
+    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -495,6 +498,36 @@ export class Builder {
       ].join("\n");
     } catch (error) {
       console.error(JSON.stringify({ type: "unpublished_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * That the person managed no Discord server when they signed up (users.manages_a_server, src/api/signup-context.ts),
+   * as a block leading their message once (builder_app_news, key `no_server`), while no bot of theirs is in a server:
+   * camel-builder can tell them what the add-to-server picker would (src/shared/no-server.ts) before they get there.
+   * Null when not so, told already, or when it can't be read (never stops the message).
+   */
+  async noServer(owner: string): Promise<string | null> {
+    try {
+      // Signed in from an idea's link, their first message comes at once: their servers may still be being read.
+      await this.config.auth.signupContextRead(owner);
+      // Claimed as it is read: a message from another place at the same moment doesn't tell it twice.
+      const { rowCount } = await this.config.db.query(`
+        insert into builder_app_news (owner, key)
+        select u.id, 'no_server' from users u
+        where u.id = $1 and u.manages_a_server = false and not exists (select 1 from app_bots b join discord_bindings g using (bot) where b.owner = u.id)
+        on conflict do nothing`, [owner]);
+      if (!rowCount) return null;
+      return [
+        "<no-server>",
+        "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
+        `"${noServerHelp("it", false)}"`,
+        "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
+        "</no-server>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "no_server_news_failed", owner, error: (error as Error).message }));
       return null;
     }
   }
@@ -1026,13 +1059,17 @@ export class Builder {
   /**
    * A Discord user as a camel-bots user: Discord vouched for who they are (a gateway message or an interaction), as it
    * does at sign-in, so they are made a user on first use (`signup_via` discord), and their name and avatar kept up to date.
+   * `ref`: where an account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is
+   * `camel-create`); an existing account keeps its own. `created`: this made the account.
    */
-  async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }) {
+  async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null }: { ref?: string | null } = {}): Promise<{ created: boolean }> {
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
-    await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_via) values ($1, $2, $3, 'discord')
+    const { rows } = await this.config.db.query<{ created: boolean }>(`
+      insert into users (id, name, avatar_url, signup_ref, signup_via) values ($1, $2, $3, $4, 'discord')
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
-      where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url`, [user.id, user.global_name || user.username, avatarUrl]);
+      where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url
+      returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref]);
+    return { created: rows[0]?.created === true };
   }
 
   /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
@@ -2333,7 +2370,7 @@ export class Builder {
         execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
       }),
       set_bot_profile: tool({
-        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
+        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most; not a well-known bot's or Discord's own); \"\" for its own name" })),

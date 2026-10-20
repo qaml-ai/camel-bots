@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, MADE_WITH_ROOM, MADE_WITH_SEPARATOR, aboutMeForDiscord, aboutMeLength, aboutMeFits, aboutMeMax, aboutMeTooLong, fitAboutMe,
+  ABOUT_ME_MAX, BIO_TEST_LINE, DISCORD_ABOUT_ME_MAX, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, MADE_WITH_ROOM, MADE_WITH_SEPARATOR, aboutMeForDiscord, aboutMeLength, aboutMeFits, aboutMeMax, aboutMeTooLong, fitAboutMe,
   ownAboutMe,
 } from "../src/discord/index.ts";
 
@@ -145,6 +145,31 @@ test("a line copied with other spaces than plain ones (a preview's non-breaking 
   assert.equal(ownAboutMe(`Not\u00a0${preview(MADE_WITH_LINE)}`), `Not\u00a0${preview(MADE_WITH_LINE)}`);
   // Only spaces count: a bullet in place of its "·" is the person's text.
   assert.equal(ownAboutMe(`Hi\n\n${MADE_WITH_LINE.replace("·", "•")}`), `Hi\n\n${MADE_WITH_LINE.replace("·", "•")}`);
+});
+
+test("the About me line test's line (src/discord/bio-test.ts): it fits the same room, is taken off when read back, and is no earlier line", () => {
+  assert.equal(BIO_TEST_LINE, "Made with camelAI. Try /camel create");
+  assert.equal(aboutMeLength(BIO_TEST_LINE), 36);
+  assert.ok(aboutMeLength(MADE_WITH_SEPARATOR + BIO_TEST_LINE) <= MADE_WITH_ROOM);
+  // Not among the earlier lines: those are what an own app falls back to in a deploy's overlap (apps.ts).
+  assert.ok(!LEGACY_MADE_WITH_LINES.includes(BIO_TEST_LINE));
+  // Composed as the usual line is, in its place; a full About me with it stays within Discord's 190.
+  assert.equal(aboutMeForDiscord("Rolls dice.", "camelApp", { madeWith: BIO_TEST_LINE }), `Rolls dice.\n\n${BIO_TEST_LINE}`);
+  assert.equal(aboutMeForDiscord("", "camelApp", { madeWith: BIO_TEST_LINE }), BIO_TEST_LINE);
+  assert.ok(aboutMeLength(aboutMeForDiscord("x".repeat(ABOUT_ME_MAX.camelApp), "camelApp", { madeWith: BIO_TEST_LINE })) <= DISCORD_ABOUT_ME_MAX.camelApp);
+  // Read back, the person's text alone; sent again (the test off), the usual line, never both.
+  for (const text of ["Rolls dice.", "Rolls dice.\n\nAsk me!", ""]) {
+    const shown = aboutMeForDiscord(text, "camelApp", { madeWith: BIO_TEST_LINE });
+    assert.equal(ownAboutMe(shown), text);
+    assert.equal(aboutMeForDiscord(shown, "camelApp"), aboutMeForDiscord(text, "camelApp"));
+    assert.equal(aboutMeForDiscord(aboutMeForDiscord(text, "camelApp"), "camelApp", { madeWith: BIO_TEST_LINE }), shown);
+  }
+  // Typed or pasted, with the other lines, in any order, and with a preview's spaces: taken off, and not counted.
+  assert.equal(ownAboutMe(`Rolls dice.\n\n${BIO_TEST_LINE}\n${MADE_WITH_LINE}\n\n${OLD_LINE}`), "Rolls dice.");
+  assert.equal(ownAboutMe(`Rolls dice.\n\n${BIO_TEST_LINE.replaceAll(" ", " ")}`), "Rolls dice.");
+  assert.equal(aboutMeFits(`${"x".repeat(150)}\n\n${BIO_TEST_LINE}`, "camelApp"), true);
+  // Only on a line of its own.
+  assert.equal(ownAboutMe(`Not ${BIO_TEST_LINE}`), `Not ${BIO_TEST_LINE}`);
 });
 
 test("a cut never splits an emoji or an accented letter", () => {

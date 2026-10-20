@@ -301,9 +301,14 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(famous.content[0].text, /mee6 is already a well-known Discord bot\. Discord's rules don't allow using another bot's name\. Pick a different one\./);
 
   // Someone signed in with Discord connects too, and sees only their own bots; the reviewer's request isn't theirs.
-  const started = await startSignIn(base, `/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`);
+  // The sign-in page's Discord link names the client ("Test client": mcp) as the source, so the account it makes has it.
+  const signInHtml = await (await fetch(`${base}/oauth/authorize?${authorize(randomBytes(32).toString("base64url"), "s")}`)).text();
+  const signInLink = /href="(\/auth\/discord\?[^"]+)"/.exec(signInHtml)![1]!.replaceAll("&amp;", "&");
+  assert.match(signInLink, /^\/auth\/discord\?ref=mcp&next=%2Foauth%2Fauthorize%3F/);
+  const started = await startSignIn(base, signInLink);
   const signedIn = await callback(base, started, "ana");
-  assert.equal(signedIn.headers.get("location"), "/oauth/authorize?x=1");
+  assert.match(signedIn.headers.get("location")!, /^\/oauth\/authorize\?response_type=code&/);
+  assert.equal((await db.query("select signup_ref from users where id = $1", [ANA.id])).rows[0].signup_ref, "mcp");
   const ana = await connect(sessionOf(signedIn)!);
   assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
   assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);

@@ -8,7 +8,7 @@ import {
 import {
   ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
   filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, nextSort, nextStep,
-  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople,
+  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupServers, signupsByDay, sizeBuckets, sourceStats, sortRows, spend, stuckPeople,
   stickiness, takeaway, tokensLine, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
@@ -147,6 +147,24 @@ describe("activity", () => {
   });
 });
 
+describe("signupServers", () => {
+  it("adds up each source's sign-ups and what their servers said; rows from before it was recorded are unknown", () => {
+    const rows = [
+      { day: "2026-10-20", source: "direct", count: 10, manages_a_server: 2, shares_a_server: 5, unknown: 2 },
+      { day: "2026-10-19", source: "direct", count: 4 },
+      { day: "2026-10-20", source: "discord-page", count: 6, manages_a_server: 4, shares_a_server: 0, unknown: 1 },
+    ];
+    expect(signupServers(rows)).toEqual([
+      { source: "direct", signups: 14, known: 8, manages: 2, shares: 5 },
+      { source: "discord-page", signups: 6, known: 5, manages: 4, shares: 0 },
+    ]);
+  });
+  it("folds sources past the most into other", () => {
+    const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-20", source, count: 10 - index, manages_a_server: 1, shares_a_server: 1, unknown: 0 }));
+    expect(signupServers(rows, 3).map((row) => [row.source, row.signups, row.known, row.manages])).toEqual([["a", 10, 10, 1], ["b", 9, 9, 1], ["other", 15, 15, 2]]);
+  });
+});
+
 describe("signupsByDay", () => {
   const now = Date.parse("2026-10-11T08:00:00Z");
   it("fills every day of the range and ranks sources by sign-ups", () => {
@@ -162,6 +180,56 @@ describe("signupsByDay", () => {
     const days = signupsByDay(rows, 1, now, 3);
     expect(days.sources).toEqual(["a", "b", "other"]);
     expect(days.counts).toEqual([{ a: 10, b: 9, other: 15 }]);
+  });
+  it("keeps ChatGPT and Codex as their own series however few, in their rank", () => {
+    const rows = [["direct", 30], ["chatgpt", 25], ["discord-page", 20], ["reddit", 6], ["x", 5], ["codex", 2], ["producthunt", 1]]
+      .map(([source, count]) => ({ day: "2026-10-11", source: source as string, count: count as number }));
+    const days = signupsByDay(rows, 1, now, 5);
+    expect(days.sources).toEqual(["direct", "chatgpt", "discord-page", "codex", "other"]);
+    expect(days.counts).toEqual([{ direct: 30, chatgpt: 25, "discord-page": 20, codex: 2, other: 12 }]);
+    // The servers' table folds the same way.
+    expect(signupServers(rows.map((row) => ({ ...row, unknown: row.count })), 5).map((row) => [row.source, row.signups]))
+      .toEqual([["direct", 30], ["chatgpt", 25], ["discord-page", 20], ["codex", 2], ["other", 12]]);
+    // With room for every source, nothing folds.
+    expect(signupsByDay(rows, 1, now).sources).toEqual(["direct", "chatgpt", "discord-page", "reddit", "codex", "other"]);
+  });
+});
+
+describe("Sources", () => {
+  const now = Date.parse("2026-10-20T12:00:00Z");
+  const ago = (days: number, plusMinutes = 0) => new Date(now - days * 86_400_000 + plusMinutes * 60_000).toISOString();
+  const users = [
+    user({ id: "c1", source: "chatgpt", joined: ago(1), first_live_at: ago(1, 20), active_days_30d: 2 }),
+    user({ id: "c2", source: "chatgpt", joined: ago(3), first_live_at: ago(3, 40), active_days_30d: 1 }),
+    user({ id: "c3", source: "chatgpt", joined: ago(10), first_live_at: null, active_days_30d: 3 }),
+    user({ id: "x1", source: "codex", joined: ago(2), first_live_at: null, active_days_30d: 1 }),
+    user({ id: "d1", source: "direct", joined: ago(5), first_live_at: ago(5, 600), active_days_30d: 4 }),
+    user({ id: "r1", ref: "reddit", joined: ago(20), first_live_at: null, active_days_30d: 1 }),
+    user({ id: "old", source: "chatgpt", joined: ago(40), first_live_at: ago(40, 5), active_days_30d: 9 }),
+    user({ id: "t", team: true, source: "chatgpt", joined: ago(1), first_live_at: ago(1, 1) }),
+  ];
+  it("per source over the window: sign-ups, share, got a bot live and how fast, active on more than one day", () => {
+    const week = sourceStats(users, 7, now);
+    expect(week.known).toBe(true);
+    expect(week.rows).toEqual([
+      { source: "chatgpt", signups: 2, share: 0.5, live: 2, medianToLive: 30 * 60_000, multiDay: 1 },
+      { source: "codex", signups: 1, share: 0.25, live: 0, medianToLive: null, multiDay: 0 },
+      { source: "direct", signups: 1, share: 0.25, live: 1, medianToLive: 600 * 60_000, multiDay: 1 },
+    ]);
+    expect(week.all).toEqual({ source: "all", signups: 4, share: 1, live: 3, medianToLive: 40 * 60_000, multiDay: 2 });
+    // 30 days: ChatGPT's third, and reddit (an older API's row: its ref is its source).
+    const month = sourceStats(users, 30, now);
+    expect(month.rows.map((row) => [row.source, row.signups, row.multiDay])).toEqual([["chatgpt", 3, 2], ["codex", 1, 0], ["direct", 1, 1], ["reddit", 1, 0]]);
+    expect(month.all.signups).toBe(6);
+  });
+  it("from an API before the source: link refs only, and says so", () => {
+    const stats = sourceStats([user({ id: "a", joined: ago(1) }), user({ id: "b", ref: "x", joined: ago(1) })], 7, now);
+    expect(stats.known).toBe(false);
+    expect(stats.rows.map((row) => row.source)).toEqual(["direct", "x"]);
+  });
+  it("the first live bot's median for one source", () => {
+    expect(firstLive(users, "chatgpt")).toEqual({ median: 20 * 60_000, people: 3, known: true });
+    expect(firstLive(users, "codex").median).toBeNull();
   });
 });
 
@@ -555,7 +623,12 @@ describe("Support: what blocks builders", () => {
 
 describe("Top builders", () => {
   it("says where people came from in words, and finds them by their bots' names", () => {
-    expect([cameFrom("discord-page"), cameFrom(null), cameFrom("direct"), cameFrom("reddit")]).toEqual(["Discord page", "Direct", "Direct", "reddit"]);
+    expect([cameFrom("discord-page"), cameFrom(null), cameFrom("direct"), cameFrom("reddit"), cameFrom("chatgpt"), cameFrom("codex"), cameFrom("mcp")])
+      .toEqual(["Discord page", "Direct", "Direct", "reddit", "ChatGPT", "Codex", "Other MCP app"]);
+    // The derived source wins over the ref; an older API's row has only its ref.
+    expect(builderRows([user({ id: "g", ref: null, source: "chatgpt" }), user({ id: "h", ref: "reddit" })], []).map((row) => row.came_from)).toEqual(["ChatGPT", "reddit"]);
+    // An account /camel create made in Discord (src/app/builder-dm.ts).
+    expect(cameFrom("camel-create")).toBe("/camel create");
     const rows = builderRows([user({ id: "a", name: "ana", ref: "discord-page" }), user({ id: "t", name: "Rowan", team: true })], [bot({ id: "1", name: "trivia", owner_id: "a" })]);
     expect(rows[0]).toMatchObject({ came_from: "Discord page", bot_names: "trivia" });
     expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);

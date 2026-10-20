@@ -38,6 +38,20 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await signups.getByText("Table view").click();
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
   for (const title of ["Bots created", "Bots that went live", "Messages to camel-builder", "People reached"]) await expect(card(page, title)).toBeVisible();
+  // What sign-ups' servers said, by where they came from: the shares are of the known ones (the mock's last 7 days).
+  const places = card(page, "Were they in Discord already?");
+  await expect(places.getByRole("columnheader")).toHaveText(["Came from", "Sign-ups", "Known", "Manage a server", "In a server with a camel bot"]);
+  await expect(places.getByRole("row", { name: /^Direct / }).getByRole("cell").nth(4)).toHaveText(/^\d+ \(\d+%\)$/);
+  await expect(places.getByRole("row", { name: /^Discord page / })).toBeVisible();
+  // ChatGPT and Codex are their own series in the chart, and each source's 7 or 30 days in the Sources card.
+  for (const name of ["ChatGPT", "Codex"]) await expect(signups.getByRole("list", { name: "Legend" })).toContainText(name);
+  const sources = card(page, "Sources");
+  const month = sources.getByRole("table", { name: "Sign-ups of the last 30 days by source" });
+  await expect(month.getByRole("columnheader")).toHaveText(["Source", "Sign-ups", "Share", "Got a bot live", "Median to first live bot", "Active 2+ days"]);
+  await expect(month.getByRole("row", { name: /^ChatGPT / }).getByRole("cell").nth(2)).toHaveText(/^\d+%$/);
+  await expect(month.getByRole("row", { name: /^All / }).getByRole("cell").nth(2)).toHaveText("100%");
+  await sources.getByRole("group", { name: "Sources window" }).getByRole("button", { name: "7 days" }).click();
+  await expect(sources.getByRole("table", { name: "Sign-ups of the last 7 days by source" })).toBeVisible();
 
   // Who is active: that day as columns, the last 7 days and the last 30 as lines over them, how sticky as the figure;
   // beside each, the 7 days' new, back after a gap and returning, and the lost below zero.

@@ -71,6 +71,10 @@ export const realApi: Api = {
   signIn(options) {
     void Promise.race([flushBotJourney(), new Promise(resolve => setTimeout(resolve, 800))]).finally(() => window.location.assign(signInUrl(window.location, options)));
   },
+  frontDoor(event, source) {
+    // keepalive: Sign in's, sent as the page leaves for Discord, is still counted.
+    void fetch("/api/front-door", { method: "POST", keepalive: true, credentials: "same-origin", headers: { "X-Requested-With": "fetch", "Content-Type": "application/json" }, body: JSON.stringify({ event, source }) }).catch(() => {});
+  },
   agreeToTerms: (version) => json(meSchema, "POST", "/api/me/terms", { version }),
   async signOut() {
     await request("POST", "/auth/logout");

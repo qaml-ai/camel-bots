@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
@@ -10,16 +10,20 @@ import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
+import type { FrontDoorCounts } from "./front-door.ts";
+import { ClientLimit } from "./client-limit.ts";
+import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
-import type { OAuth } from "./oauth.ts";
+import { clientIp, type OAuth } from "./oauth.ts";
 import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
+import { managesGuild } from "./signup-context.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 
@@ -50,14 +54,10 @@ export interface ApiConfig {
   help?: Help;
   /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
   emails?: ContactEmails;
+  /** The front door's counts (src/api/front-door.ts): absent, POST /api/front-door counts nothing. */
+  frontDoor?: FrontDoorCounts;
 }
 
-/**
- * Say over a whole server, which the web asks for since it adds bots to any of its channels: Manage Server, or
- * Administrator, which /users/@me/guilds doesn't expand into the other bits (its `permissions` are the user's roles',
- * "excludes overwrites and implicit permissions"). `/camel add` takes Manage Channels too, for the channel it's run in.
- */
-const MANAGES_SERVER = Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD;
 /** A version number in a path. */
 const versionOf = (params: Params) => {
   if (!/^[1-9]\d{0,8}$/.test(params.version)) throw notFound(`No version ${params.version}`);
@@ -97,10 +97,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return config.builder;
   };
 
-  /** The guilds the user manages (owner, Administrator or Manage Server), as Discord says now. */
+  /** The guilds the user manages (owner, Administrator or Manage Server: `managesGuild`), as Discord says now. */
   const managed = async (session: Session) => {
     const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds");
-    return guilds.filter(guild => guild.owner || (BigInt(guild.permissions ?? "0") & MANAGES_SERVER) !== 0n);
+    return guilds.filter(managesGuild);
   };
   const managedGuild = async (session: Session, guild: string) => {
     if (!(await managed(session)).some(entry => entry.id === guild)) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
@@ -153,6 +153,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
+  /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
+  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -450,6 +452,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return redirect(url.toString());
   });
 
+  // The front door's counts (src/api/front-door.ts): views of / signed out and its sign-ins, by how the visit came. No
+  // session needed, and nothing about who sent one is kept or logged (its address only caps it, in memory). Past a
+  // client's or the node's limit a minute, 429 and not counted.
+  route("POST", "/api/front-door", async request => {
+    const { event, source } = await body(request, S.FrontDoorEvent);
+    if (config.frontDoor && !(await config.frontDoor.add(event, source, clientIp(request)))) {
+      throw new ApiError(429, "front_door_limited", "Too many at once. Try again in a minute.", undefined, 60 - new Date().getUTCSeconds());
+    }
+    return new Response(null, { status: 204 });
+  });
+
   // Ideas (GET /new?prompt=): the web app's /new?idea=<id> reads one and makes its bot, once.
   route("GET", "/api/ideas/:id", async (_request, params, context) => {
     const idea = await ideas.get(signedIn(context).user.id, params.id);
@@ -498,7 +511,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
-    auth.appError(context.session?.user.id ?? null, await body(request, S.AppError), request);
+    const report = await body(request, S.AppError);
+    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
   // The camelAI community card's A/B test (src/api/community-card.ts): what happened with it, each the first time only.
@@ -922,7 +937,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   { method: "POST", path: "/api/me/booted", summary: "The web app started for the signed-in user, for operations (where new accounts stop after signing up): the first time is kept, later ones change nothing. 204", body: S.AppBooted, status: 204 },
-  { method: "POST", path: "/api/app-error", summary: "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204", body: S.AppError, status: 204 },
+  { method: "POST", path: "/api/app-error", summary: "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter)", body: S.AppError, status: 204 },
+  {
+    method: "POST", path: "/api/front-door", body: S.FrontDoorEvent, status: 204,
+    summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",
+  },
   {
     method: "POST", path: "/api/me/community-card", body: S.CommunityCardEvent, status: 204,
     summary: "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
@@ -946,9 +965,9 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
-      days: "signups_daily and daily: 1 to 365 (90 by default); dms: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
       weeks: "cohorts: 1 to 12 sign-up weeks; bot_cohorts: 1 to 12 go-live weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
       team: "spend: true to count the team's accounts in with everyone's and list them (false by default)",

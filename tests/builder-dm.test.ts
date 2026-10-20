@@ -8,9 +8,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, BUILDER_DM_LIMITS, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
-import { BUILDER, dmButtonRow } from "../src/discord/index.ts";
+import { BUILDER, MADE_WITH_LINE, dmButtonRow } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
@@ -46,6 +46,9 @@ const USERS = {
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
   wx: { id: "300000000000000023", username: "wx", global_name: "Wx", avatar: null },
   ww: { id: "300000000000000024", username: "ww", global_name: "Ww", avatar: null },
+  // /camel create's accounts.
+  xa: { id: "300000000000000025", username: "xa", global_name: "Xa", avatar: null },
+  xb: { id: "300000000000000026", username: "xb", global_name: "Xb", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -53,7 +56,7 @@ const DMS: Record<Who, string> = {
   ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
-  wx: "700000000000000023", ww: "700000000000000024",
+  wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx"];
@@ -878,11 +881,36 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   assert.equal(posts("ana").at(-1)!.body.embeds[0].description, "You're talking to pets now.");
   await node.directory.switchDm(USERS.ana.id, BUILDER);
 
-  // With DMs closed: told how to open them.
+  // With DMs closed: told how to open them, or to build on the website instead, privately.
   closedDms.add("bo");
   const closed = await create({ ...inServer, member: { user: USERS.bo, permissions: "0" } });
-  assert.match(closed.data.content, /^I can't DM you\. .*integration_type=1/);
+  assert.match(closed.data.content, /^I can't DM you\. .*integration_type=1.*\. Or build your bot on the website: <https:\/\/bots\.example>$/);
+  assert.equal(closed.data.flags, 64);
   closedDms.delete("bo");
+});
+
+test("/camel create: an account it makes comes from camel-create, one it finds keeps its own; each run is kept with its server and what its About me showed", async () => {
+  const guild = "810000000000000001";
+  // The server shows a bot's look with the usual line (it's a control server: src/discord/bio-test.ts).
+  await db.query("insert into guild_bot_profiles (guild, applied) values ($1, $2) on conflict (guild) do update set applied = excluded.applied",
+    [guild, JSON.stringify({ nick: "Pebble", bio: `I keep score.\n\n${MADE_WITH_LINE}` })]);
+  await db.query("insert into users (id, name, signup_ref) values ($1, 'xb', 'reddit')", [USERS.xb.id]);
+  const inServer = (who: Who) => ({ channel_id: "800000000000000001", guild_id: guild, member: { user: USERS[who], permissions: "0" } });
+  // xa never signed in: the first run makes their account; xb had one.
+  assert.equal((await create(inServer("xa"), "a dice bot")).data.content, `Check your DMs: https://discord.com/channels/@me/${DMS.xa}`);
+  await create(inServer("xa"));
+  await create({ channel_id: DMS.xa, user: USERS.xa });
+  await create(inServer("xb"));
+  const refs = Object.fromEntries((await db.query("select id, signup_ref from users where id = any ($1)", [[USERS.xa.id, USERS.xb.id]])).rows.map(row => [row.id, row.signup_ref]));
+  assert.deepEqual(refs, { [USERS.xa.id]: CAMEL_CREATE_REF, [USERS.xb.id]: "reddit" });
+  assert.equal(CAMEL_CREATE_REF, "camel-create");
+  const runs = (await db.query("select user_id, guild, shown, new_account from camel_create_runs where user_id = any ($1) order by id", [[USERS.xa.id, USERS.xb.id]])).rows;
+  assert.deepEqual(runs, [
+    { user_id: USERS.xa.id, guild, shown: "control", new_account: true },
+    { user_id: USERS.xa.id, guild, shown: "control", new_account: false },
+    { user_id: USERS.xa.id, guild: null, shown: null, new_account: false },
+    { user_id: USERS.xb.id, guild, shown: "control", new_account: false },
+  ]);
 });
 
 test("a turn that hands bots to workers follows each on: a status line per worker, then camel-builder's answer to its notification", async () => {

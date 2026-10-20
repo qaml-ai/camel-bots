@@ -36,6 +36,9 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   expect(await noSidewaysScroll(page)).toBe(true);
   expect(await scrollsInside(page, "Share of each sign-up week who came back, by weeks since they signed up")).toBe(true);
   expect(await scrollsInside(page, "Share of each go-live week's bots used, by weeks since they went live")).toBe(true);
+  // The Sources table scrolls in its own box too.
+  await expect(page.getByRole("table", { name: "Sign-ups of the last 30 days by source" })).toBeVisible();
+  expect(await scrollsInside(page, "Sign-ups of the last 30 days by source")).toBe(true);
 
   await page.getByRole("tab", { name: "Usage" }).click();
   await expect(page.getByRole("table", { name: "Bots", exact: true }).getByRole("row").nth(1)).toBeVisible();

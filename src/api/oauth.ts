@@ -54,6 +54,14 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/**
+ * The sign-up source of an account made signing in for MCP client `name` (the name it registered with): chatgpt, codex
+ * or mcp. The same rule as src/ops/queries.ts SIGNUP_SOURCE_SQL's fallback for older accounts.
+ */
+export function mcpSignupRef(name: string): "chatgpt" | "codex" | "mcp" {
+  const lower = name.toLowerCase();
+  return lower.includes("chatgpt") ? "chatgpt" : lower.includes("codex") ? "codex" : "mcp";
+}
 /** The consent form's field with the Terms' version it showed (TERMS_VERSION), when it asked them to agree. */
 const TERMS_FIELD = "terms_version";
 /**
@@ -439,11 +447,16 @@ export class OAuth {
 <button type="submit"${primary ? "" : " class=\"secondary\""}>Sign in</button></form>`;
   }
 
-  /** The sign-in page before consent: Discord, or an email and password; `error` says why the last try failed. */
+  /**
+   * The sign-in page before consent: Discord, or an email and password; `error` says why the last try failed. For /mcp,
+   * its Discord link carries the client as `ref` (mcpSignupRef), so an account this sign-in makes has it as signup_ref;
+   * an existing account keeps its own (Auth.finish).
+   */
   private signInPage(request: AuthorizationRequest, here: string, error?: string, email = "", status = 200) {
+    const ref = request.resource === "bots" ? `ref=${mcpSignupRef(request.client.name)}&` : "";
     return this.page(status, "Sign in", `<h1>Sign in to camelBots</h1>
 <p>An application calling itself <strong>${escapeHtml(request.client.name)}</strong> <span class="muted">(unverified)</span>, at <code>${escapeHtml(destinationOf(request.redirectUri))}</code>, wants to connect to your camelBots account. Sign in first.</p>
-<p><a class="button" href="/auth/discord?next=${encodeURIComponent(here)}">Sign in with Discord</a></p>
+<p><a class="button" href="/auth/discord?${ref}next=${encodeURIComponent(here)}">Sign in with Discord</a></p>
 <p class="muted or">or with the email and password you were given</p>${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
 ${this.passwordForm(here, email, false)}`);
   }

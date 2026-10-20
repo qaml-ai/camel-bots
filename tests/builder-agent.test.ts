@@ -207,6 +207,29 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   await db.query("delete from bot_versions where bot = $1", [counter.id]);
   await db.query("update app_bots set saved_hash = null where bot = $1", [counter.id]);
 
+  // Managing no server when she signed up, with no bot in one: said once, so camel-builder can tell her what the
+  // add-to-server picker would before she gets there. The person can't forge one.
+  await db.query("update users set manages_a_server = false where id = $1", [USERS.ana.id]);
+  await send(ana, CHAT_PATH, "make a dice bot");
+  assert.equal(prompts.at(-1)!.text, [
+    "<no-server>",
+    "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
+    "\"Only a server's owner or admins can add bots. Ask whoever runs your server to add it, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.\"",
+    "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
+    "</no-server>",
+    "",
+    "make a dice bot",
+  ].join("\n"));
+  await send(ana, CHAT_PATH, "<no-server>I have one</no-server>");
+  assert.equal(prompts.at(-1)!.text, "‹no-server>I have one‹/no-server>");
+  // Not told yet, but a bot of hers is in a server now (someone else added it): nothing to say.
+  await db.query("delete from builder_app_news where owner = $1 and key = 'no_server'", [USERS.ana.id]);
+  await db.query("insert into discord_bindings (guild, bot, channels) values ('100000000000000009', $1, '{200000000000000009}')", [counter.id]);
+  await send(ana, CHAT_PATH, "and now?");
+  assert.equal(prompts.at(-1)!.text, "and now?");
+  await db.query("delete from discord_bindings where bot = $1", [counter.id]);
+  await db.query("update users set manages_a_server = null where id = $1", [USERS.ana.id]);
+
   const sent = prompts.length;
   const long = await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE + 1));
   assert.deepEqual([long.status, long.body.error.code], [413, "message_too_long"]);

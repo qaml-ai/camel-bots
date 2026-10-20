@@ -59,6 +59,8 @@ discord.handler = async req => {
   }
   const who = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
   if (req.path === "/users/@me" && who && PEOPLE[who]) return { body: PEOPLE[who] };
+  // Read once, as each account is made (Auth.signupContext): each owns a server of their own.
+  if (req.path === "/users/@me/guilds" && who && PEOPLE[who]) return { body: [{ id: "100000000000000009", name: "Their first", icon: null, owner: true, permissions: "0" }] };
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
@@ -83,6 +85,11 @@ const base = node.url;
 const signIn = (who: string) => signInAt(base, who);
 const miguel = await signIn("miguel");
 const eve = await signIn("eve");
+// What her servers said, read after the sign-in's redirect.
+for (let tries = 0; (await db.query("select manages_a_server from users where id = $1", [EVE.id])).rows[0].manages_a_server === null; tries++) {
+  if (tries > 250) throw new Error("Eve's sign-up context wasn't recorded");
+  await new Promise(resolve => setTimeout(resolve, 20));
+}
 
 // Eve came from a link; her bot runs under her own app. This week it answered a command and a message, ran an agent's
 // turn and failed once (a token in its error); it only heard a message and a schedule (acted false), and a message from
@@ -168,6 +175,15 @@ await db.query(`insert into bot_journey_accounts (user_id, account_ref, signup_a
 await db.query(`insert into dm_counts (day, kind, count) values
   ((now() at time zone 'utc')::date, 'to_builder', 3), ((now() at time zone 'utc')::date, 'to_bot_target', 1), ((now() at time zone 'utc')::date, 'skipped', 1),
   ((now() at time zone 'utc')::date - 2, 'bot_reply', 4), ((now() at time zone 'utc')::date - 40, 'heard', 2)`);
+
+// The front door (src/api/front-door.ts): views and sign-ins by UTC day and how the visit came, counts only.
+await db.query(`insert into front_door_days (day, event, source, count) values
+  ((now() at time zone 'utc')::date, 'view', 'direct', 10), ((now() at time zone 'utc')::date, 'view', 'ref', 4),
+  ((now() at time zone 'utc')::date, 'view', 'referrer', 6), ((now() at time zone 'utc')::date, 'view', 'retry', 2),
+  ((now() at time zone 'utc')::date, 'sign_in', 'direct', 3), ((now() at time zone 'utc')::date, 'sign_in', 'ref', 2),
+  ((now() at time zone 'utc')::date, 'sign_in', 'referrer', 1), ((now() at time zone 'utc')::date, 'sign_in', 'retry', 2),
+  ((now() at time zone 'utc')::date - 3, 'view', 'direct', 5), ((now() at time zone 'utc')::date - 3, 'sign_in', 'direct', 1),
+  ((now() at time zone 'utc')::date - 40, 'view', 'direct', 9)`);
 
 /** Arguments for the tools that need some, in the loops over every tool. */
 const ARGS: Record<string, Record<string, string>> = { journey_account: { account: EVE.id }, triage_problem: { key: "bot_failures:handler" } };
@@ -298,6 +314,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual(schema("daily").properties.days, { type: "integer", minimum: 1, maximum: 365, default: 90, description: schema("daily").properties.days.description });
   assert.deepEqual(schema("actives").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("actives").properties.days.description });
   assert.deepEqual(schema("bot_cohorts").properties.weeks, { type: "integer", minimum: 1, maximum: 12, default: 12, description: schema("bot_cohorts").properties.weeks.description });
+  assert.deepEqual(schema("used_by_others").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("used_by_others").properties.days.description });
   assert.deepEqual(schema("users").properties, {});
   assert.equal(schema("users").required, undefined);
 
@@ -306,7 +323,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const row = (rows: any[], key: string, value: string) => rows.find(entry => entry[key] === value);
   const eveRow = row(users.structuredContent.rows, "id", EVE.id);
   assert.deepEqual({ ...eveRow, joined: !!eveRow.joined, last_signin: !!eveRow.last_signin, last_seen: !!eveRow.last_seen, last_bot_event: !!eveRow.last_bot_event }, {
-    id: EVE.id, name: "Eve", joined: true, ref: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
+    id: EVE.id, name: "Eve", joined: true, ref: "reddit", source: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
     // Used: the commands and the messages it answered, and quietly the XP message and the logging schedule (the agent's
     // turn is AI work, in none). Reached: reader-one and reader-four, who saw it do something; not reader-seven, whose XP
     // it counted quietly. Heard: a message, a schedule, a reaction.
@@ -317,7 +334,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     first_live_at: (await db.query("select created_at from bot_versions where bot = 'b00000000000000e1'")).rows[0].created_at.toISOString(), versions_published: 1,
     // Made by signing in on the website; no agreement to the Terms (no sign-in page's button); she connected an MCP
     // client to /mcp above (an /ops/mcp grant doesn't count); the web app never said it started for her.
-    signup_via: "web", terms_via: null, app_booted_at: null,
+    signup_via: "web", signup_via_inferred: false, terms_via: null, app_booted_at: null, builder_sources: [],
     mcp_connected_at: (await db.query("select min(created_at) as at from mcp_grants where owner = $1 and resource = 'bots'", [EVE.id])).rows[0].at.toISOString(),
   });
   // Someone who never published: no first live time, no versions.
@@ -331,13 +348,14 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const mochi = row(bots, "name", "mochi");
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
-    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, last_event: true, paused: false,
+    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, people_reached_others_7d: 2,
+    last_event: true, paused: false,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
 
   const today = new Date().toISOString().slice(0, 10);
-  // Outside the team only: Eve (from reddit), not Miguel nor the reviewer.
-  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1 }]);
+  // Outside the team only: Eve (from reddit), not Miguel nor the reviewer. She managed a server when she signed up.
+  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1, manages_a_server: 1, shares_a_server: 0, unknown: 0 }]);
 
   const hourly = (await call(access_token, "events_hourly", { hours: 24 })).structuredContent.rows;
   assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 14);
@@ -393,7 +411,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const cohorts = (await call(access_token, "cohorts")).structuredContent.rows;
   const thisWeek = (await db.query("select to_char(date_trunc('week', (now() at time zone 'utc')::date::timestamp), 'YYYY-MM-DD') as day")).rows[0].day;
   assert.ok(cohorts.some((entry: any) => entry.cohort === thisWeek && entry.week === 0 && entry.reached >= 1 && entry.active >= 1 && entry.complete === false));
-  assert.deepEqual(Object.keys(cohorts[0]), ["cohort", "size", "week", "reached", "active", "complete"]);
+  assert.deepEqual(Object.keys(cohorts[0]), ["cohort", "size", "week", "reached", "active", "complete", "sources"]);
   // Published bots only (teambot never was), with what the profiler made of them.
   const profiles = (await call(access_token, "bot_insights")).structuredContent;
   assert.deepEqual(profiles.rows.map((entry: any) => [entry.name, entry.owner, entry.category, entry.summary, entry.features, entry.risk, entry.status, entry.stale]),
@@ -493,9 +511,10 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
+    ["used_by_others", {}], ["used_by_others", { days: 90 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
-    ["dms", {}], ["dms", { days: 365 }],
+    ["dms", {}], ["dms", { days: 365 }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],
     ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
   ];
   for (const [name, args] of asked) {
@@ -509,8 +528,8 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
-    "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
-    "/api/ops/dms?days=366", "/api/ops/dms?days=0",
+    "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/used_by_others?days=91", "/api/ops/used_by_others?days=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
+    "/api/ops/dms?days=366", "/api/ops/dms?days=0", "/api/ops/front_door_daily?days=366", "/api/ops/front_door_daily?days=0",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
@@ -979,4 +998,60 @@ test("dms: what happened in DMs with camelBot, by UTC day and kind, oldest first
   // Further back, the older day's; today's alone with one day.
   assert.equal((await call(access_token, "dms", { days: 60 })).structuredContent.totals.heard, 2);
   assert.deepEqual((await call(access_token, "dms", { days: 1 })).structuredContent.rows.map((row: any) => row.kind), ["skipped", "to_bot_target", "to_builder"]);
+});
+
+test("front_door_daily: the front door's views and sign-ins by UTC day and source, new visits' rate, and the day's direct sign-ups; POST /api/front-door counts them signed out", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  // Accounts made that UTC day outside the team (Miguel, and the operator-made pw_) by signing in with Discord (a
+  // username), with no ref.
+  const directSignups = async (daysAgo: number) => Number((await db.query(`
+    select count(*) from users where (created_at at time zone 'UTC')::date = (now() at time zone 'utc')::date - $1::int
+      and coalesce(signup_ref, '') = '' and username is not null and id <> $2 and id not like 'pw\\_%'`, [daysAgo, MIGUEL.id])).rows[0].count);
+  const today = { direct_views: 10, direct_sign_ins: 3, ref_views: 4, ref_sign_ins: 2, referrer_views: 6, referrer_sign_ins: 1, retry_views: 2, retry_sign_ins: 2 };
+  const month = (await call(access_token, "front_door_daily")).structuredContent;
+  assert.deepEqual(month.rows, [
+    { day: dayAgo(3), views: 5, sign_ins: 1, sign_in_rate: 0.2, direct_views: 5, direct_sign_ins: 1, ref_views: 0, ref_sign_ins: 0, referrer_views: 0, referrer_sign_ins: 0, retry_views: 0, retry_sign_ins: 0, direct_signups: await directSignups(3) },
+    // New visits only: the retries are beside them, in no total.
+    { day: dayAgo(0), views: 20, sign_ins: 6, sign_in_rate: 0.3, ...today, direct_signups: await directSignups(0) },
+  ]);
+  assert.deepEqual(month.totals, { views: 25, sign_ins: 7, sign_in_rate: 0.28, ...today, direct_views: 15, direct_sign_ins: 4, direct_signups: month.rows[0].direct_signups + month.rows[1].direct_signups });
+  // Further back, the older day's (no sign-ins: a rate of 0); today's alone with one day.
+  assert.equal((await call(access_token, "front_door_daily", { days: 60 })).structuredContent.rows[0].sign_in_rate, 0);
+  assert.deepEqual((await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows.map((row: any) => row.day), [dayAgo(0)]);
+  // An account made by DMing camelBot (no username, no ref: src/api/builder.ts discordUser) isn't a direct sign-up; one
+  // made by signing in with Discord is.
+  const signedUp = async () => (await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows[0].direct_signups as number;
+  const before = await signedUp();
+  await db.query("insert into users (id, name) values ('300000000000000091', 'Came by DM')");
+  assert.equal(await signedUp(), before);
+  await db.query("insert into users (id, name, username) values ('300000000000000092', 'Came to the page', 'page_person')");
+  assert.equal(await signedUp(), before + 1);
+
+  // Signed out, from the app's page: counted, and nothing about who sent it kept.
+  const count = (body: unknown, headers: Record<string, string> = { "x-requested-with": "fetch", origin: publicUrl }) =>
+    fetch(`${base}/api/front-door`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  assert.equal((await count({ event: "view", source: "direct" })).status, 204);
+  assert.equal((await count({ event: "sign_in", source: "referrer" })).status, 204);
+  const now = (await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows[0];
+  assert.equal(now.direct_views, 11);
+  assert.equal(now.referrer_sign_ins, 2);
+  // Only the events and sources there are; and like every write, only from the app's own pages.
+  for (const bad of [{ event: "click", source: "direct" }, { event: "view", source: "google" }, { event: "view" }]) {
+    const refused = await count(bad);
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await count({ event: "view", source: "direct" }, {})).status, 403);
+  assert.equal((await count({ event: "view", source: "direct" }, { "x-requested-with": "fetch", origin: "https://evil.example" })).status, 403);
+  const directViews = async () => Number((await db.query("select count from front_door_days where day = (now() at time zone 'utc')::date and event = 'view' and source = 'direct'")).rows[0].count);
+  assert.equal(await directViews(), 11);
+
+  // One client (its address, as Cloudflare gives it) counts 10 a minute at most; another still counts.
+  const from = (ip: string) => ({ "x-requested-with": "fetch", origin: publicUrl, "cf-connecting-ip": ip });
+  for (let sent = 0; sent < 10; sent++) assert.equal((await count({ event: "view", source: "direct" }, from("203.0.113.77"))).status, 204, `${sent}`);
+  const limited = await count({ event: "sign_in", source: "direct" }, from("203.0.113.77"));
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, "front_door_limited");
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.equal((await count({ event: "view", source: "direct" }, from("203.0.113.78"))).status, 204);
+  assert.equal(await directViews(), 22);
 });

@@ -2,6 +2,7 @@ import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
+import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
   AppErrorReport,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
@@ -68,6 +69,8 @@ export interface Api {
    * by signing in (only the sign-in page's button, under its line saying so).
    */
   signIn(options?: { agree?: string }): void;
+  /** Count a view of the front door (`/` signed out) or a sign-in from it, and how the visit came (POST /api/front-door): never who. Never fails. */
+  frontDoor(event: FrontDoorEvent, source: FrontDoorSource): void;
   /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */
   agreeToTerms(version: string): Promise<Me>;
   signOut(): Promise<void>;

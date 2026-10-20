@@ -77,6 +77,8 @@ export type MeResponse = z.input<typeof meSchema>;
 const at = z.string().nullable();
 export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
+  /** Where they came from (src/ops/queries.ts SIGNUP_SOURCE_SQL): the link's ref, else chatgpt, codex or mcp, else direct. Absent from an older API. */
+  source: z.string().optional(),
   bots: z.number(), live_bots: z.number(), events_7d: z.number(), quiet_7d: z.number().optional(), failed_7d: z.number(), untracked_7d: z.number().optional(),
   people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
@@ -99,7 +101,14 @@ export const opsBotSchema = z.object({
   failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
-export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
+/**
+ * signups_daily's row, with what their Discord servers said at sign-up (src/api/signup-context.ts): how many managed a
+ * server, how many were in one with an outside camel bot, how many weren't read. Absent from a server before that.
+ */
+export const opsSignupSchema = z.object({
+  day: z.string(), source: z.string(), count: z.number(),
+  manages_a_server: z.number().optional(), shares_a_server: z.number().optional(), unknown: z.number().optional(),
+});
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
 /**
  * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used (something people
@@ -137,7 +146,11 @@ export type OpsDay = z.infer<typeof opsDaySchema>;
  * (`week` 0: their first 7 days): members whose week has begun (`reached`), of them active in it, and whether it is
  * over for all of them. Required: an API from before the tool has no /api/ops/cohorts (404).
  */
-export const opsCohortSchema = z.object({ cohort: z.string(), size: z.number(), week: z.number(), reached: z.number(), active: z.number(), complete: z.boolean() });
+export const opsCohortSchema = z.object({
+  cohort: z.string(), size: z.number(), week: z.number(), reached: z.number(), active: z.number(), complete: z.boolean(),
+  /** The week's members by source (SIGNUP_SOURCE_SQL). Absent from an older API. */
+  sources: z.record(z.string(), z.number()).optional(),
+});
 export type OpsCohort = z.infer<typeof opsCohortSchema>;
 /**
  * Who is active (`actives`), outside users only, one row per UTC day (YYYY-MM-DD), oldest first, today (still going) the

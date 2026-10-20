@@ -361,6 +361,15 @@ export const mockApi: Api = {
     at.searchParams.delete("mockTerms");
     window.location.assign(signInReturn(at));
   },
+  frontDoor(event, source) {
+    // What the front door counted (`view:direct`, say), across page loads, in sessionStorage.
+    try {
+      const key = "camel-bots:mock:front-door";
+      window.sessionStorage.setItem(key, JSON.stringify([...JSON.parse(window.sessionStorage.getItem(key) ?? "[]"), `${event}:${source}`]));
+    } catch {
+      // Without storage nothing is kept.
+    }
+  },
   async signOut() {
     await latency();
     state.signedIn = false;
@@ -378,6 +387,17 @@ export const mockApi: Api = {
   },
   async guilds() {
     await latency();
+    countCall("guilds");
+    // None they manage (`?mockServers`): for good, or this once; or Discord's long rate limit, this once.
+    if (state.servers) {
+      const servers = state.servers;
+      if (servers !== "none") {
+        state.servers = undefined;
+        save(state);
+      }
+      if (servers === "fail") throw new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 30 s", 30);
+      return [];
+    }
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
   },
   // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.

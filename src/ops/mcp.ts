@@ -11,6 +11,9 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { bioTestReadout } from "./bio-test.ts";
+import { BIO_TEST } from "../discord/bio-test.ts";
+import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { ERROR_SOURCES, THEME_KEY, THEME_LOOKBACK_DAYS, appsOf, triageIssue, triageOccurrences, type TriageReader } from "./triage-view.ts";
 
 /**
@@ -41,7 +44,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -54,6 +57,8 @@ const VISIBLE = "a command, button, menu or form, or a message, reaction, member
 const QUIET = "a message, reaction, member join or leave, or schedule in which the bot did nothing people see but did work: saved data in its database, called an outside service, used AI, or set or cancelled a schedule";
 /** What a "used" event is in every usage figure: either of them. */
 const USED = `an event in which the bot was used and that ran ok: ${VISIBLE}; or, quietly, ${QUIET}`;
+/** Where an account came from (src/ops/queries.ts SIGNUP_SOURCE_SQL), as users, signups_daily and cohorts say it. */
+const SOURCE = "the ?ref= of the link they signed up from (discord-page is camelai.com/discord); else chatgpt or codex when the account was made connecting that MCP client (its first camelBots connection came within an hour of the account), mcp for any other MCP client; else direct. Someone who had an account before connecting ChatGPT keeps their own source";
 /** The users and bots tools' 7-day counts. */
 const WEEK = `events_7d (used events: ${USED}), quiet_7d (of those, the quiet ones), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing for, visible or not; in no other count), untracked_7d (those recorded before what bots did was: in no other count, gone a week after that release) and people_reached_7d (distinct Discord users the bot did something visible for: quiet use reaches nobody). An agent's turns and tool calls are in none of them: the event that started them counted`;
 
@@ -128,21 +133,21 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "users", title: "Accounts",
-    description: `One row per camelBots account, newest first: id, name, joined, ref (the link they signed up from), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots; their bots' last 7 days: ${WEEK}; last_bot_event (their bots' latest event of any kind, one they only saw included), own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history), first_live_at (when the first of their bots first went live: its first version; null: none ever did), versions_published (every version of their bots; a deleted bot's go with it), signup_via (how the account was made: web, a sign-in with Discord on the website; mcp, one for the ChatGPT app's Connect page; discord, a DM to camelBot or /camel create; null: before this was recorded, migrations/115), terms_via (where they agreed to the Terms: signin, dialog, mcp or discord; null: not yet), mcp_connected_at (when they first connected the ChatGPT app or another MCP client; null: never) and app_booted_at (the first time the web app started for them signed in, since this was recorded; null: not since).`,
+    description: `One row per camelBots account, newest first: id, name, joined, ref (the ?ref= of the link they signed up from, or the MCP client whose sign-in made the account, as signup_ref holds it; null: none), source (where they came from: ${SOURCE}), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots; their bots' last 7 days: ${WEEK}; last_bot_event (their bots' latest event of any kind, one they only saw included), own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history), first_live_at (when the first of their bots first went live: its first version; null: none ever did) and versions_published (every version of their bots; a deleted bot's go with it), signup_via (how the account was made: web, a sign-in with Discord on the website; mcp, one for the ChatGPT app's Connect page; discord, a DM to camelBot or /camel create; null: not known), signup_via_inferred (true: inferred for an account made from 2026-10-13 until this was recorded, migrations/115, from what was on record; best effort), terms_via (where they agreed to the Terms: signin, dialog, mcp or discord; null: not yet, or before 2026-10-20 16:03 UTC when agreements began), mcp_connected_at (when they first connected the ChatGPT app or another MCP client; a grant revoked since: the UTC day of its first message to camel-builder; null: never), app_booted_at (the first time the web app started for them signed in, since this was recorded; null: not since) and builder_sources (where their camel-builder messages came from: web, dm, mcp for the ChatGPT app, history for those rebuilt before sources were counted).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardUsers(db, team) }; },
   });
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; last_event (its latest event of any kind, one it only saw included) and paused.`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included) and paused.`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
 
   define({
     name: "signups_daily", title: "Signups by day",
-    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct): rows of day (YYYY-MM-DD), source and count. Days with none have no rows.",
+    description: `Signups outside the team by UTC day and source (${SOURCE}): rows of day (YYYY-MM-DD), source, count, and what their Discord servers said when they signed up: manages_a_server (they owned a server, or had Administrator or Manage Server in one), shares_a_server (they were in a server where one of our apps has a camel bot of someone outside the team) and unknown (not read: Discord didn't answer, the account was made in camel-builder's Discord DMs, or before this was recorded, migrations/112). manages_a_server and shares_a_server count among the known ones (count - unknown). Days with none have no rows.`,
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.signupsDaily(db, team, args.days) }; },
   });
@@ -150,9 +155,9 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   define({
     name: "after_signin", title: "After a sign-up",
     description: "Where new accounts went after signing up (outside the team, made in the last days; read from ops_events, kept 14 days). " +
-      "rows: one per group, most accounts first: via (how the account was made: web, mcp for the ChatGPT app, discord for camelBot's DMs; null before migrations/115), to (where its sign-in went: app, the web app; mcp, the ChatGPT app's Connect page; install, a bot's install link), started (page: from a page of this site; link: from anywhere else), same_browser (the sign-in came back to the browser it started in; false: another browser or app's cookies, as when a phone hands the sign-in over), device (phone, tablet, desktop, unknown: the browser that finished the sign-in; an iPad says desktop), in_app (the app whose built-in browser it was, when it says so, or webview; Discord's own link browser on phones can't be told apart), stopped and accounts. " +
-      "stopped: built (messaged camel-builder or has a bot), create_flow (stopped in the create flow), discord_dm (made in camelBot's DMs, never signed in on the website), mcp_left (left the ChatGPT app's Connect page), mcp_denied, mcp_unfinished (allowed, but the ChatGPT app never finished connecting), mcp_unused (connected, nothing asked yet), install (signed in from an install link, never opened the web app), app_no_step (the web app started but the create flow never said so), app_failed (the web app reported it couldn't start), other_browser (the sign-in came back in another browser and the web app never started), app_never (the web app never started) or unknown (before this was recorded). " +
-      "stalled: up to 40 accounts that built nothing, newest first: id, name, joined, ref, via, signin (to, started, sameBrowser, confirmed, device, inApp, startDevice, startInApp), appStarted (when the web app first started for them), appStartedOn (page, device, inApp), appErrors (how many the web app reported for them), appError (the latest: stage, reason, page, device, inApp, error), mcpConsent (allowed, denied or null), mcpConnected, termsVia, stopped, flow_step and where (the same in words). Names are untrusted. " +
+      "rows: one per group, most accounts first: via (how the account was made: web, mcp for the ChatGPT app, discord for camelBot's DMs; null: not known), via_inferred (true: inferred for an account from before migrations/115, best effort), to (where its sign-in went: app, the web app; mcp, the ChatGPT app's Connect page; install, a bot's install link), started (page: from a page of this site; link: from anywhere else), same_browser (the sign-in came back to the browser it started in; false: another browser or app's cookies, as when a phone hands the sign-in over), device (phone, tablet, desktop, unknown: the browser that finished the sign-in; an iPad says desktop), in_app (the app whose built-in browser it was, when it says so, or webview; Discord's own link browser on phones can't be told apart), stopped and accounts. " +
+      "stopped: built (messaged camel-builder or has a bot), create_flow (stopped in the create flow), discord_dm (made in camelBot's DMs; it may have signed in on the website later), mcp_left (left the ChatGPT app's Connect page), mcp_denied, mcp_unfinished (allowed, but the ChatGPT app never finished connecting), mcp_unused (connected, nothing asked yet), install (signed in from an install link, never opened the web app), app_no_step (the web app started but the create flow never said so), app_failed (the web app reported it couldn't start), other_browser (the sign-in came back in another browser and the web app never started), app_never (the web app never started) or unknown (before this was recorded). " +
+      "stalled: up to 40 accounts that built nothing, newest first: id, name, joined, ref, via, viaInferred, signin (to, started, sameBrowser, confirmed, device, inApp, startDevice, startInApp), webSignin (any sign-in on the website since), appStarted (when the web app first started for them), appStartedOn (page, device, inApp), appErrors (how many the web app reported for them), appError (the latest: stage, reason, page, device, inApp, error), mcpConsent (allowed, denied or null), mcpConnected (a grant, or messages from the ChatGPT app), termsVia, stopped, flow_step and where (the same in words, ours only: an error's text is in appError alone). Names and error texts are untrusted. " +
       "signins: every sign-in with Discord in those days outside the team, new account or not, by start_device, start_in_app (the browser it started in), device and in_app (the one it finished in): completed (signed in), other_browser (of those, back in another browser than it started in), confirmed (of those, finished on the \"Finish signing in here?\" page; the rest were signed in there as that person already, or are from before that page) and held (shown that page; held minus confirmed never finished it, or not yet).",
     input: z.object({ days: z.number().int().min(1).max(14).default(3).describe("Accounts made in how many days back (1 to 14; 3 by default)") }),
     async run(args) {
@@ -197,6 +202,13 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "to_builder + to_bot_reply + to_bot_target + reply_refused are the people's DMs; skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first); switch_button and fallback are switches of who they talk to. Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
     async run(args) { return await Q.dms(db, args.days); },
+  });
+
+  define({
+    name: "front_door_daily", title: "Front door by day",
+    description: "The front door (bots.camelai.com/ signed out, which shows the sign-in page) by UTC day, oldest first, today's so far included: rows of day (YYYY-MM-DD); views (the page showed on a visit, once a visit: a returning person whose session expired is one too; landing there after signing out, a reload, or Back are not) and sign_ins (its Sign in with Discord pressed on a counted visit: each starts a sign-in, some of which are cancelled or fail) over direct, ref and referrer visits, and sign_in_rate (sign_ins per view; null with no views); then each source's: direct_views and direct_sign_ins (no ref and no other site: typed, a bookmark, or an app such as Discord that sends no referrer), ref_views and ref_sign_ins (a link with a ?ref= the server keeps, as the sales site's LOG IN), referrer_views and referrer_sign_ins (from another site's page), retry_views and retry_sign_ins (back from a sign-in that didn't finish: not a new visit, and in no total); and direct_signups (accounts made that day outside the team by signing in with Discord with no ref, most of them through this page, though not all; accounts made by DMing camelBot aren't counted). Beside the rows, totals: the same over the days. Only days with a count have a row (none before counting began). A sign-in is counted once a visit, but it can be counted when its view wasn't (refused past the limits, or lost), so under abuse the rate can top 1. Counts only: never who, nor which site or link.",
+    input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
+    async run(args) { return await Q.frontDoorDaily(db, team, args.days); },
   });
 
   define({
@@ -307,9 +319,12 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "cohorts", title: "Do people come back",
-    description: "Outside sign-ups grouped by the UTC week they signed up in (cohort: its Monday, YYYY-MM-DD), the last weeks, and per week since their sign-up (week 0: their first 7 days, sign-up day included; 1: the 7 after; ...): rows of cohort, size (people who signed up that week), week, reached (members whose week has begun), active (of them, how many signed in or messaged camel-builder in it) and complete (the week is over for every member). A week no member has reached has no row.",
-    input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many sign-up weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
-    async run(args) { return { rows: await Q.cohorts(db, team, args.weeks) }; },
+    description: `Outside sign-ups grouped by the UTC week they signed up in (cohort: its Monday, YYYY-MM-DD), the last weeks, and per week since their sign-up (week 0: their first 7 days, sign-up day included; 1: the 7 after; ...): rows of cohort, size (people who signed up that week), week, reached (members whose week has begun), active (of them, how many signed in or messaged camel-builder in it), complete (the week is over for every member) and sources (the week's members by source, like {"chatgpt": 40, "direct": 30}; source is ${SOURCE}). With source, only the members from there. A week no member has reached has no row.`,
+    input: z.object({
+      weeks: z.number().int().min(1).max(12).default(12).describe("How many sign-up weeks, this one included, each followed that many weeks (1 to 12; 12 by default)"),
+      source: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{1,64}$/).optional().describe("Only people from this source: chatgpt, codex, mcp, direct or a link's ref (everyone by default)"),
+    }),
+    async run(args) { return { rows: await Q.cohorts(db, team, args.weeks, args.source) }; },
   });
 
   define({
@@ -319,6 +334,15 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "Week 0 is not all of them: a bot can go live and never be used. A week no bot has reached has no row.",
     input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many go-live weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
     async run(args) { return { rows: await Q.botCohorts(db, team, args.weeks) }; },
+  });
+
+  define({
+    name: "used_by_others", title: "New bots used by others",
+    description: "Are new bots used by anyone but their owner? Outside bots by the UTC day they first went live (going live is publishing a first version; deleted ones included, as in bot_cohorts), the last days, oldest first, today the last, a day with none all zeros: " +
+      `rows of day (YYYY-MM-DD), bots_first_live, deleted (of them, deleted since), used_7d (in use in their first 7 UTC days, the go-live day included: a used event, ${USED}, by anyone, the owner too; bot_cohorts' week 0), used_by_others_7d (in those days, a visible use, ${VISIBLE}, by a Discord user other than the bot's owner: the bots tool's people_reached_others_7d rule; a deleted bot's events are gone, so it never counts here) and complete (every bot's 7 days are over). ` +
+      "A bot that went live since the last watcher round (about 5 minutes) is in no row until the next.",
+    input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90, as events say who for 90 days; 30 by default)") }),
+    async run(args) { return { rows: await Q.usedByOthers(db, team, args.days) }; },
   });
 
   define({
@@ -347,6 +371,22 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       parts: z.enum(["all", "days"]).default("all").describe("all (the default): rows, days and bots; days: days alone"),
     }),
     async run(args) { return args.parts === "days" ? await Q.blockerDays(db, team, args.days) : await Q.blockers(db, team, args.days, scrub); },
+  });
+
+  define({
+    name: "bio_test", title: "About me line test",
+    description: `The About me line test (approved 2026-10-20; src/discord/bio-test.ts): in Camel's app's servers where a bot has a look, 1 in ${BIO_TEST.oneIn} (picked by a salted hash of the server's id: arm camel-create) show "${BIO_TEST_LINE}" at the end of their bots' About me, and the rest (arm control) "${MADE_WITH_LINE}", as every server did before. ` +
+      "rows, one per week of the test and arm, oldest week first (the latest 12): week (1 is the first 7 days from summary.started_at, 2 the next 7: not calendar weeks), from and to (ISO; a week not over ends now, or at the stop), complete (the week is over), comparable (web sign-ups' servers were kept from the week's start on, so its new builders include them as well as /camel create's: only then is live_per_100_servers given), " +
+      "arm (camel-create, control, or outside: servers where no bot has a look show camelBot's own About me in both halves, so they're outside the test, there for scale), " +
+      "servers (Camel's app's servers in that arm now that joined before the week ended), members (their approximate member counts, summed), " +
+      "create_runs (/camel create runs in those servers that week; in camel-create and control, only where the server showed a bot's look when it was run; never in a server Camel's app isn't in), create_people (distinct people who ran it), create_accounts (accounts those runs made: signup_ref camel-create), " +
+      "web_signups (web sign-ups that week who share a server in that arm, from signup_servers), new_builders (create_accounts and web_signups, each person once), " +
+      "live_7d (of new_builders, those who had a bot of theirs published and in a server within 7 days of signing up: a week's is final only 14 days after the week starts, once its last sign-ups have had their 7 days), waiting_7d (of new_builders, those with no bot live yet whose 7 days aren't over: live_7d can still grow), " +
+      "live_per_100_servers (live_7d per 100 of the arm's servers: the test's figure; null in a week that isn't comparable, since /camel create's accounts alone favour the test). " +
+      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm. " +
+      "The founder's stop rule: after 7 days, if camel-create's live_per_100_servers is behind control's, switch the test off (BIO_TEST=off, docs/operations/README.md). It applies only to weeks where comparable is true. A week's figure is final 14 days after it starts (waiting_7d is 0 in both arms by then); before that, live_7d can still grow. The counts are small, so look at them too, not the rate alone. A stopped test stays stopped: testing again takes a new salt, a new test. The team's accounts are left out.",
+    input: z.object({}),
+    async run() { return await bioTestReadout(db, team); },
   });
 
   /** The triage agent's tools, or a 404 when they are off here. */

@@ -14,6 +14,7 @@ import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
+import { recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -38,6 +39,11 @@ export interface AuthConfig {
   /** Discord's site (the authorize page) and API; tests point both at fakes. */
   oauthBase?: string;
   apiBase?: string;
+  /**
+   * The team's Discord user ids (OPS_MCP_USERS): their bots don't make a server count as one of ours in a new account's
+   * servers (recordSignupContext). Operator-made accounts (`pw_`) never do either.
+   */
+  team?: string[];
 }
 
 export interface User { id: string; name: string; avatarUrl: string | null }
@@ -98,9 +104,10 @@ export type SigninPath = {
 
 /**
  * The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. Its value
- * is an HMAC of the state, and `__Host-` keeps any other site under the same domain from setting one.
+ * is an HMAC of the state, and `__Host-` keeps any other site under the same domain from setting one. Null for a state
+ * that isn't one of ours (base64url, start's 32 characters): anyone can send the callback anything.
  */
-const startCookieName = (state: string) => `__Host-camel_signin_${state.slice(0, 16)}`;
+const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `__Host-camel_signin_${state.slice(0, 16)}` : null;
 
 /** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps. */
 type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean };
@@ -111,6 +118,8 @@ type Begun = { next: string | null; idea_prompt: string | null; idea_ref: string
 export interface SignedIn {
   cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null;
   idea: { prompt: string; ref: string | null } | null; path: SigninPath;
+  /** A new account's servers being read (Auth.signupContext, which never fails): the callback doesn't wait for it. */
+  signupContext: Promise<void> | null;
 }
 
 /**
@@ -184,6 +193,8 @@ export class Auth {
   private readonly apiBase: string;
   /** Discord calls as a user under way, by token and path: the same one asked again meanwhile shares its answer. */
   private readonly asking = new Map<string, Promise<unknown>>();
+  /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
+  private readonly signingUp = new Map<string, Promise<void>>();
   readonly redirectUri: string;
 
   constructor(config: AuthConfig) {
@@ -249,23 +260,23 @@ export class Auth {
    * person is asked to finish there (Auth.finish). SameSite=Lax, so it comes back with Discord's redirect.
    */
   startCookie(authorizeUrl: string): string | null {
-    const state = new URL(authorizeUrl).searchParams.get("state");
-    return state ? `${startCookieName(state)}=${this.startMark(state)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
+    const state = new URL(authorizeUrl).searchParams.get("state"), name = startCookieName(state);
+    return name ? `${name}=${this.startMark(state!)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
   }
 
   private startMark(state: string) { return this.sign(`signin-start\0${state}`); }
 
   /** Whether `request` carries the start cookie of the sign-in with `state`: the browser it started in. */
   private startedHere(state: string, request: Request) {
-    const mark = cookies(request)[startCookieName(state)];
+    const name = startCookieName(state), mark = name ? cookies(request)[name] : undefined;
     return mark !== undefined && same(mark, this.startMark(state));
   }
 
   /** The callback's answer clearing its sign-in's start cookie, if its request carried one. */
   startCookieCleared(url: URL, request: Request): string | null {
-    const state = url.searchParams.get("state");
-    if (!state || cookies(request)[startCookieName(state)] === undefined) return null;
-    return `${startCookieName(state)}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+    const name = startCookieName(url.searchParams.get("state"));
+    if (!name || cookies(request)[name] === undefined) return null;
+    return `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
   }
 
   /** The answer clearing a held sign-in's cookie, if the request carried one. */
@@ -376,7 +387,7 @@ export class Auth {
   /**
    * Who signed in (`me`), saved: their account (made, or brought up to date), the Terms they agreed to on the way, and
    * a new session with their Discord tokens. The account's `signup_via` is `mcp` when the sign-in goes to the MCP
-   * consent page, else `web`.
+   * consent page, else `web`. A new account's servers are read after (`signupContext`).
    */
   private async save(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath): Promise<SignedIn> {
     const user = userOf(me), ref = begun.idea_ref ?? null;
@@ -399,7 +410,47 @@ export class Auth {
     return {
       cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(begun.next),
       idea: begun.idea_prompt ? { prompt: begun.idea_prompt, ref: begun.idea_ref } : null, path,
+      signupContext: saved.inserted ? this.signupContext(user.id, tokens.access) : null,
     };
+  }
+
+  /**
+   * What a new account's servers say about where it came from (src/api/signup-context.ts): whether they manage one, and
+   * which of them have a camel bot of someone outside the team. One call to Discord as them (/users/@me/guilds: about
+   * one a second per person; Auth.discord shares it with a GET /api/guilds asked meanwhile), made while the sign-in
+   * redirects, never waited for. Any failure leaves both unknown (users.manages_a_server null), logged as
+   * `signup_context_failed` with the error's code or text, never the token; it never throws. Logged as `signup_context`
+   * with how many servers matched, never which. Kept while under way, for signupContextRead.
+   */
+  signupContext(user: string, accessToken: string): Promise<void> {
+    const reading: Promise<void> = this.readSignupContext(user, accessToken).finally(() => {
+      if (this.signingUp.get(user) === reading) this.signingUp.delete(user);
+    });
+    this.signingUp.set(user, reading);
+    return reading;
+  }
+
+  /**
+   * Once `user`'s servers are read, if a sign-in on this node is reading them now, or after `ms` at most: an idea link's
+   * sign-in can send camel-builder its first message before then (Builder.noServer). Never fails.
+   */
+  async signupContextRead(user: string, ms = 2_000): Promise<void> {
+    const reading = this.signingUp.get(user);
+    if (!reading) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([reading, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
+    clearTimeout(timer);
+  }
+
+  private async readSignupContext(user: string, accessToken: string): Promise<void> {
+    try {
+      const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
+      if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
+      const { managesAServer, servers } = await recordSignupContext(this.config.db, this.config.team ?? [], user, guilds);
+      console.log(JSON.stringify({ type: "signup_context", user, managesAServer, servers }));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "signup_context_failed", user, error: error instanceof ApiError ? error.code : clip(error) }));
+    }
   }
 
   /**
