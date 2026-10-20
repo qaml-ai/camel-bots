@@ -58,8 +58,8 @@ discord.handler = async req => {
   }
   const who = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
   if (req.path === "/users/@me" && who && PEOPLE[who]) return { body: PEOPLE[who] };
-  // Read once, as each account is made (Auth.signupContext): Eve owns a server of her own.
-  if (req.path === "/users/@me/guilds" && who && PEOPLE[who]) return { body: who === "eve" ? [{ id: "100000000000000009", name: "Eve's first", icon: null, owner: true, permissions: "0" }] : [] };
+  // Read once, as each account is made (Auth.signupContext): each owns a server of their own.
+  if (req.path === "/users/@me/guilds" && who && PEOPLE[who]) return { body: [{ id: "100000000000000009", name: "Their first", icon: null, owner: true, permissions: "0" }] };
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };

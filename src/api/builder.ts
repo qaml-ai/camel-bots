@@ -10,6 +10,7 @@ import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
+import { noServerHelp } from "../shared/no-server.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -459,8 +460,8 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [news, apps, unpublished] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text)]);
-    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : [])];
+    const [news, apps, unpublished, noServer] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner)]);
+    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -495,6 +496,34 @@ export class Builder {
       ].join("\n");
     } catch (error) {
       console.error(JSON.stringify({ type: "unpublished_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * That the person managed no Discord server when they signed up (users.manages_a_server, src/api/signup-context.ts),
+   * as a block leading their message once (builder_app_news, key `no_server`), while no bot of theirs is in a server:
+   * camel-builder can tell them what the add-to-server picker would (src/shared/no-server.ts) before they get there.
+   * Null when not so, told already, or when it can't be read (never stops the message).
+   */
+  async noServer(owner: string): Promise<string | null> {
+    try {
+      // Claimed as it is read: a message from another place at the same moment doesn't tell it twice.
+      const { rowCount } = await this.config.db.query(`
+        insert into builder_app_news (owner, key)
+        select u.id, 'no_server' from users u
+        where u.id = $1 and u.manages_a_server = false and not exists (select 1 from app_bots b join discord_bindings g using (bot) where b.owner = u.id)
+        on conflict do nothing`, [owner]);
+      if (!rowCount) return null;
+      return [
+        "<no-server>",
+        "When they signed up, the person managed no Discord server (they own none and are admin of none), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
+        `"${noServerHelp("it", false)}"`,
+        "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
+        "</no-server>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "no_server_news_failed", owner, error: (error as Error).message }));
       return null;
     }
   }

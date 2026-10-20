@@ -8,7 +8,7 @@ import {
 import {
   ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
   filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, nextSort, nextStep,
-  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople,
+  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupServers, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople,
   stickiness, takeaway, tokensLine, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
@@ -144,6 +144,24 @@ describe("activity", () => {
     expect(ACTIVITY_RANGES.map((entry) => [entry.label, entry.range])).toEqual([
       ["24 hours", { by: "hour", hours: 24 }], ["7 days", { by: "hour", hours: 168 }], ["30 days", { by: "day", days: 30 }], ["90 days", { by: "day", days: 90 }],
     ]);
+  });
+});
+
+describe("signupServers", () => {
+  it("adds up each source's sign-ups and what their servers said; rows from before it was recorded are unknown", () => {
+    const rows = [
+      { day: "2026-10-20", source: "direct", count: 10, manages_a_server: 2, shares_a_server: 5, unknown: 2 },
+      { day: "2026-10-19", source: "direct", count: 4 },
+      { day: "2026-10-20", source: "discord-page", count: 6, manages_a_server: 4, shares_a_server: 0, unknown: 1 },
+    ];
+    expect(signupServers(rows)).toEqual([
+      { source: "direct", signups: 14, known: 8, manages: 2, shares: 5 },
+      { source: "discord-page", signups: 6, known: 5, manages: 4, shares: 0 },
+    ]);
+  });
+  it("folds sources past the most into other", () => {
+    const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-20", source, count: 10 - index, manages_a_server: 1, shares_a_server: 1, unknown: 0 }));
+    expect(signupServers(rows, 3).map((row) => [row.source, row.signups, row.known, row.manages])).toEqual([["a", 10, 10, 1], ["b", 9, 9, 1], ["other", 15, 15, 2]]);
   });
 });
 

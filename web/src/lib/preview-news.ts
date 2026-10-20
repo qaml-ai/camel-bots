@@ -2,15 +2,16 @@
  * What the server puts before the person's own words in their message to camel-builder (src/api/builder.ts `lead`): the
  * camel team's messages to them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), problems with their
  * bots (`<app-news>…</app-news>`, src/ops/owner-notices.ts), what they tried in their bots' test channels since their
- * last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts), and their bots whose saved code isn't live
- * (`<unpublished>…</unpublished>`). The chat shows the team's messages as the team's, before the person's words, and
+ * last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts), their bots whose saved code isn't live
+ * (`<unpublished>…</unpublished>`), and that they managed no server when they signed up (`<no-server>…</no-server>`,
+ * once). The chat shows the team's messages as the team's, before the person's words, and
  * the news folded away under them; the rest is camel-builder's alone, never shown. After their words, the files they
  * attached (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
  */
 import { splitAttached } from "@shared/attached";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
 /** Blocks for camel-builder alone (the person's own words can't hold one: the server breaks theirs, `ownWords`). */
-const HIDDEN = /^<(app-news|unpublished)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
+const HIDDEN = /^<(app-news|unpublished|no-server)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
 

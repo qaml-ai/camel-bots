@@ -82,6 +82,11 @@ export interface MockState {
    * keeps each once).
    */
   community?: { bucket: "shown" | "holdout"; botId: string | null; closed?: "joined" | "dismissed"; actions: string[] };
+  /**
+   * The servers they manage (GET /api/guilds), past the usual ones: `?mockServers=none`, none; `later`, none the first
+   * time they're asked, then the usual ones (they made a server meanwhile).
+   */
+  servers?: "none" | "later";
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -565,6 +570,12 @@ export function load(): MockState {
   const community = params.get("mockCommunity");
   if (community === "shown" || community === "holdout") {
     state.community = { bucket: community, botId: state.bots.find((entry) => entry.bot.releasedVersion !== null)?.bot.id ?? null, actions: [] };
+    save(state);
+  }
+  // `?mockServers=none` (or `later`): they manage no server (until asked again).
+  const servers = params.get("mockServers");
+  if (servers === "none" || servers === "later") {
+    state.servers = servers;
     save(state);
   }
   return state;

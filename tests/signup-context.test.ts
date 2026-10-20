@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { Auth } from "../src/api/auth.ts";
 import { keepDeletedBot, rollUpBots } from "../src/ops/activity.ts";
 import { opsTools } from "../src/ops/mcp.ts";
+import { chatsInDms, noServerHelp } from "../src/shared/no-server.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const TEAM = "300000000000000900";
@@ -220,4 +221,11 @@ test("the readouts: sign-ups by day and source with their servers, people reache
   assert.deepEqual(of(3), { day: dayAgo(3), bots_first_live: 1, deleted: 0, used_7d: 1, used_by_others_7d: 0, complete: false });
   assert.deepEqual(of(5), { day: dayAgo(5), bots_first_live: 0, deleted: 0, used_7d: 0, used_by_others_7d: 0, complete: false });
   assert.equal(used.at(-1)!.day, today);
+});
+
+test("the help for someone with no server: talking to the bot in DMs only for one that can (none can yet)", () => {
+  assert.equal(chatsInDms({ app: null }), false);
+  assert.equal(noServerHelp("mochi", false),
+    "Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.");
+  assert.ok(noServerHelp("mochi", true).endsWith("Until then, you can talk to mochi in your DMs with camelBot, or try it in its test channel here."));
 });

@@ -5,10 +5,10 @@ import { api, type OpsBot, type OpsDay, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
-  signupsByDay, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
+  signupServers, signupsByDay, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
-import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupsChart, Stat, TurnoverChart, type CohortWords } from "./charts";
+import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupServersTable, SignupsChart, Stat, TurnoverChart, type CohortWords } from "./charts";
 import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Toggle, opsKey, toolMissing } from "./parts";
 
 /**
@@ -161,6 +161,7 @@ export function GrowthTab({ users, bots, view, setView }: {
     },
   ];
   const signupDays = signups.data ? signupsByDay(signups.data, range) : null;
+  const signupPlaces = signups.data ? signupServers(signups.data) : null;
   /** Bots' usage up to this day counted only commands and buttons: said under each chart of it. */
   const untrackedHint = untrackedTill ? (
     <Hint>Up to {shortDay(untrackedTill)}, only commands and buttons count. We didn't yet record whether bots acted on other events.</Hint>
@@ -290,6 +291,18 @@ export function GrowthTab({ users, bots, view, setView }: {
         {activePair("bots")}
         {later.map(trendCard)}
       </div>
+
+      <Card
+        title="Were they in Discord already?"
+        note={`What their Discord servers said when they signed up, in the last ${range} days. "Manage a server" means they own one or are an admin there. "In a server with a camel bot" means one of their servers has someone else's camel bot. The shares are of the known ones. It isn't known for people who signed up in camelBot's DMs or before we began recording it, or when Discord didn't answer.`}
+        query={signups}
+      >
+        {signupPlaces?.some((row) => row.known) ? (
+          <SignupServersTable rows={signupPlaces} />
+        ) : (
+          <Empty>None known in these {range} days yet. It's recorded for each new sign-up on the website.</Empty>
+        )}
+      </Card>
 
       <Card
         title="Bot activity"

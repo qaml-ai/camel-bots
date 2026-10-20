@@ -89,7 +89,14 @@ export const opsBotSchema = z.object({
   failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
-export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
+/**
+ * signups_daily's row, with what their Discord servers said at sign-up (src/api/signup-context.ts): how many managed a
+ * server, how many were in one with an outside camel bot, how many weren't read. Absent from a server before that.
+ */
+export const opsSignupSchema = z.object({
+  day: z.string(), source: z.string(), count: z.number(),
+  manages_a_server: z.number().optional(), shares_a_server: z.number().optional(), unknown: z.number().optional(),
+});
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
 /**
  * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used (something people

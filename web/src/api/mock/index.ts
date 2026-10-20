@@ -365,6 +365,15 @@ export const mockApi: Api = {
   },
   async guilds() {
     await latency();
+    countCall("guilds");
+    // None they manage (`?mockServers`): for good, or this once.
+    if (state.servers) {
+      if (state.servers === "later") {
+        state.servers = undefined;
+        save(state);
+      }
+      return [];
+    }
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
   },
   // camelBot as it is in Discord, without its pictures (mock mode never asks Discord): the app draws its own stand-ins.

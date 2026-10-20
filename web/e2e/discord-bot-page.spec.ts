@@ -120,6 +120,39 @@ test("Add to Discord, always in the header, picks the server on Discord's own sc
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
 });
 
+test("someone who manages no server: who can add a bot, what to do until then, and Check again", async ({ page }) => {
+  const guildCalls = () => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.guilds ?? 0);
+  const open = async () => {
+    await page.getByRole("tab", { name: "Channels" }).click();
+    await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
+    return page.getByRole("dialog", { name: "Add penny to Discord" });
+  };
+  await page.goto("/bots/bot_penny?mock=not-installed&mockServers=none&fast");
+  const dialog = await open();
+  await expect(dialog).toContainText("You don't manage a Discord server yet.");
+  await expect(dialog).toContainText(
+    "Only a server's owner or admins can add bots. Ask whoever runs your server to add penny, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.",
+  );
+  // No bot can chat in DMs without a server yet, so they aren't offered. Nothing to pick, nothing to confirm.
+  await expect(dialog).not.toContainText("DMs");
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /^Add penny/ })).toHaveCount(0);
+  // Check again asks for the list anew; still none, it says so.
+  const before = await guildCalls();
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(dialog.getByText("Still no server you can add it to.")).toBeVisible();
+  expect(await guildCalls()).toBe(before + 1);
+
+  // They made a server meanwhile: Check again lists it, and the picker is back.
+  await page.goto("/bots/bot_penny?mock=not-installed&mockServers=later&fast");
+  const later = await open();
+  await expect(later).toContainText("Only a server's owner or admins can add bots.");
+  await later.getByRole("button", { name: "Check again" }).click();
+  await expect(later.getByRole("combobox", { name: "Server" })).toBeVisible();
+  await expect(later).not.toContainText("Only a server's owner or admins can add bots.");
+  await expect(later).toContainText("Pick where it should live.");
+});
+
 test("an app deleted on Discord: the notice says so, and Remove app moves the bot to Camel's app, in no server", async ({ page }) => {
   await page.goto("/bots/bot_pebble?mock=app-deleted&fast");
   await expect(page.locator("main > div").first()).toContainText("Discord app deleted");

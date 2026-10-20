@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
-import { ChannelPicker, GuildIcon, GuildPicker } from "./pickers";
+import { ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
 
 /**
@@ -54,6 +54,8 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   const appName = bot.app?.name ?? "camel bots";
   const adjust = (guild: Guild): Guild => (bot.app ? { ...guild, botInstalled: !!ownGuilds.data?.some((entry) => entry.id === guild.id) } : guild);
   const guilds = { data: shared.data?.map(adjust), isPending: shared.isPending || (!!bot.app && ownGuilds.isPending) };
+  // They manage no server (the list has only those): nowhere to add it, so the help and Check again instead of a picker.
+  const noServers = !!shared.data && !shared.data.some((entry) => entry.canManage);
   // As the list says now (it changes when the app joins or leaves), not as it was when picked.
   const guild = picked && (guilds.data?.find((entry) => entry.id === picked.id) ?? adjust(picked));
   const channels = useChannels(guild?.botInstalled ? guild.id : null, bot.app ? bot.id : undefined);
@@ -177,6 +179,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               <DialogDescription>
                 {fresh && !problem && autoHere ? `${bot.name} went in as a voice bot, reading no channel. Pick where it reads messages and answers now. You can add more channels later.`
                   : fresh && !problem ? (voiceOnly ? "Last step. It's a voice bot, so it needs no text channel: All channels is picked." : "Last step: where it reads messages and answers. You can add more channels later.")
+                  : noServers ? "You don't manage a Discord server yet."
                   : "Pick where it should live. You can add more channels later."}
               </DialogDescription>
             </DialogHeader>
@@ -203,7 +206,11 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               </div>
             ) : null}
             <div className="space-y-4">
-              {guild && fresh && !problem && guild.botInstalled ? null : (
+              {guild && fresh && !problem && guild.botInstalled ? null : shared.isError ? (
+                <ChannelsProblem text={errorText(shared.error)} retrying={shared.isFetching} onRetry={() => void shared.refetch()} />
+              ) : noServers ? (
+                <NoServer bot={bot} checking={shared.isFetching} onCheck={() => shared.refetch()} />
+              ) : (
                 <div className="space-y-1.5">
                   <label htmlFor="pick-server" className="text-sm font-medium">Server</label>
                   <GuildPicker guilds={guilds.data ?? []} loading={guilds.isPending} value={guild} onChange={(next) => { setGuild(next); pick(null); }} />
@@ -263,15 +270,17 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                 </div>
               ) : null}
             </div>
-            <Button
-              size="lg"
-              disabled={!ready || confirm.isPending}
-              onClick={() => ready && confirm.mutate({ guild, channel: all ? null : channel })}
-              className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
-            >
-              {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
-              {all ? `Add ${bot.name} to all channels` : channel ? `Add ${bot.name} to #${channel.name}` : `Add ${bot.name}`}
-            </Button>
+            {noServers ? null : (
+              <Button
+                size="lg"
+                disabled={!ready || confirm.isPending}
+                onClick={() => ready && confirm.mutate({ guild, channel: all ? null : channel })}
+                className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
+              >
+                {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
+                {all ? `Add ${bot.name} to all channels` : channel ? `Add ${bot.name} to #${channel.name}` : `Add ${bot.name}`}
+              </Button>
+            )}
           </>
         )}
       </DialogContent>
@@ -279,7 +288,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   );
 }
 
-/** Why there's no channel to pick, and Try again. */
+/** Why there's no channel (or server) to pick, and Try again. */
 function ChannelsProblem({ text, retrying, onRetry }: { text: string; retrying: boolean; onRetry: () => void }) {
   return (
     <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">

@@ -215,6 +215,45 @@ export function signupsByDay(rows: OpsSignup[], days: number, now = Date.now(), 
   return { days: list, sources, counts, total };
 }
 
+/**
+ * A source's sign-ups with what their Discord servers said when they signed up: `known`, those read (the rest weren't:
+ * Discord didn't answer, made in camelBot's DMs, or before it was recorded), and of them `manages` (owner or admin of
+ * a server) and `shares` (in a server with someone else's camel bot).
+ */
+export interface SignupServers {
+  source: string;
+  signups: number;
+  known: number;
+  manages: number;
+  shares: number;
+}
+
+/**
+ * Outside sign-ups by source (most first; past `most`, the rest fold into "other"), each with what their servers said.
+ * A row from a server before that was recorded has no counts: all unknown.
+ */
+export function signupServers(rows: OpsSignup[], most = 5): SignupServers[] {
+  const by = new Map<string, SignupServers>();
+  for (const row of rows) {
+    const entry = by.get(row.source) ?? { source: row.source, signups: 0, known: 0, manages: 0, shares: 0 };
+    entry.signups += row.count;
+    entry.known += row.count - (row.unknown ?? row.count);
+    entry.manages += row.manages_a_server ?? 0;
+    entry.shares += row.shares_a_server ?? 0;
+    by.set(row.source, entry);
+  }
+  const ranked = [...by.values()].sort((a, b) => b.signups - a.signups || a.source.localeCompare(b.source));
+  if (ranked.length <= most) return ranked;
+  const other = { source: "other", signups: 0, known: 0, manages: 0, shares: 0 };
+  for (const entry of ranked.slice(most - 1)) {
+    other.signups += entry.signups;
+    other.known += entry.known;
+    other.manages += entry.manages;
+    other.shares += entry.shares;
+  }
+  return [...ranked.slice(0, most - 1), other];
+}
+
 /** An own app as the tables show it: "Mochi App (ready)". */
 export const appLabel = (app: { name: string; status: string }) => `${app.name} (${app.status})`;
 
