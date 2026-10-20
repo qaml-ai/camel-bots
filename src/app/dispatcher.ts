@@ -373,7 +373,7 @@ export class Dispatcher {
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline }), shared: false };
   }
 
   /** A shared-app bot's host options for DMs: its name line, and its button there (src/discord/dm-chat.ts). */
@@ -674,7 +674,7 @@ export class Dispatcher {
     const profile = await directory.bot(bot).catch(() => null);
     const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
     const discord = new RecordingDiscordHost(event, {
-      ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}),
+      ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),

@@ -20,28 +20,56 @@
  *   same way.
  * - **Notes.** "remindy can't read replies." for a reply that isn't sent. Notes and switch boxes are recorded as
  *   camelBot's own (CAMEL), so a reply to one counts as typed.
+ * - **Chat in DMs**, a bot's own button (`dm: true`, custom id `dm:c:<bot>:<its id>`, made only by validate.ts for the
+ *   bot sending it) on its server message: the click opens the person's DM talking to the bot, with the switch box,
+ *   says "Check your DMs" privately, and then is the bot's event with `dmOpened`, so it can greet them there. Their
+ *   DMs closed: how to open them, as `/camel create` says, and no event. On the bot's DM message, it switches them
+ *   there. **Try it here**, camel-builder's card after it publishes a bot that chats in DMs, is builder-dm.ts's.
  *
  * Own apps' bots have none of it: their DMs are their own app's.
  */
 import type { Db } from "../db.ts";
-import type { Snowflake } from "../types.ts";
+import type { InteractionEvent, Snowflake } from "../types.ts";
 import { ButtonStyle, ComponentType, Limits, MessageFlags, ResponseType, isSnowflake, type RawInteraction } from "./api.ts";
 import type { BotDirectory, DmTalk } from "./directory.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
+import { dmButtonEvent } from "./interactions.ts";
 import { BUILDER, CAMEL } from "./messages.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import { pictureUrl } from "./server-profiles.ts";
-import { isLayout, type DiscordMessagePayload } from "./validate.ts";
+import { isLayout, parseDmButtonCustomId, type DiscordMessagePayload } from "./validate.ts";
 
 type Component = Record<string, unknown>;
 type Payload = Omit<DiscordMessagePayload, "files">;
 const NONE = { parse: [] as string[] };
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+/** A click's answer only its person sees. */
+const privately = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
 
-/** Our buttons' custom ids: `dm:b:<bot>` (back to camel-builder), `dm:t:<bot>` (talk to it). */
+/**
+ * camelBot's DM custom ids: our buttons, `dm:b:<bot>` (back to camel-builder) and `dm:t:<bot>` (talk to it), and bots'
+ * Chat in DMs buttons, `dm:c:<bot>:<its id>` (validate.ts).
+ */
 export const DM_PREFIX = "dm:";
 const DM_ID = /^dm:([bt]):([A-Za-z0-9_-]{1,64})$/;
+
+/** Their DM with the app (Discord gives the one there is, or opens it). */
+export async function openDm(rest: DiscordRest, user: Snowflake): Promise<Snowflake> {
+  return (await rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+}
+
+/** Where to go on, said privately where they asked (/camel create, Chat in DMs): a link to their DM. */
+export const checkYourDms = (dm: Snowflake) => `Check your DMs: https://discord.com/channels/@me/${dm}`;
+
+/** What someone the app can't DM is told (Discord's 50007: DMs from the server's members off, or the app blocked). */
+export function dmsClosed(applicationId: Snowflake): string {
+  const install = `https://discord.com/oauth2/authorize?client_id=${applicationId}&integration_type=1&scope=applications.commands`;
+  return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again.`;
+}
+
+/** Whether Discord refused a DM because the person can't be messaged (50007). */
+export const isDmsClosed = (error: unknown) => error instanceof DiscordApiError && error.code === 50007;
 
 /** The switch box's text. */
 export const talkingTo = (name: string) => `You're talking to ${escapeMarkdown(name)} now.`;
@@ -58,7 +86,8 @@ export function dmButtonRow(bot: { id: string; name: string }, back: boolean): C
   };
 }
 
-const ours = (component: unknown) => typeof (component as Component)?.custom_id === "string" && ((component as Component).custom_id as string).startsWith(DM_PREFIX);
+/** Our button (Talk to, Back), never a bot's own Chat in DMs. */
+const ours = (component: unknown) => typeof (component as Component)?.custom_id === "string" && DM_ID.test((component as Component).custom_id as string);
 
 /** A message's components without our button (its row, or the button alone in a row it shares), and whether it had it. */
 export function withoutButton(components: unknown[]): { components: unknown[]; had: boolean } {
@@ -137,6 +166,10 @@ export interface DmChatOptions {
   /** Where bots' pictures are looked up (bot_profiles, app_bots); without it, the site's icon. */
   db?: Pick<Db, "query">;
   dms?: DmCounter;
+  /** The shared app's id, for Chat in DMs' private answers (the interaction's own, when it says). */
+  applicationId?: Snowflake;
+  /** Where a Chat in DMs click goes on to its bot, as its event (the node's interactions inbox); without it, nowhere. */
+  dispatch?: (event: InteractionEvent) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }
 
@@ -274,16 +307,23 @@ export class DmChat {
   }
 
   /**
-   * They talk to `to` (a bot, or camel-builder: BUILDER) from now on, in their DM `channel`. When that's a change, the
-   * switch box says so, and the bot they talked to before gets its button's new label (none when it can't chat).
-   * Returns who they talked to before.
+   * They talk to `to` (a bot, or camel-builder: BUILDER) from now on, in their DM `channel`. When that's a change, it is
+   * counted as `count` (if given), the switch box says so, and the bots' buttons get their new labels: the bot they
+   * talked to before (none when it can't chat), and the one they talk to now (Back to camel-builder). Returns who they
+   * talked to before.
    */
-  async switchTo(user: Snowflake, channel: Snowflake, to: string): Promise<string> {
+  async switchTo(user: Snowflake, channel: Snowflake, to: string, count?: DmKind): Promise<string> {
     const was = await this.#o.directory.switchDm(user, to);
     if (was === to) return was;
+    if (count) this.#count(count);
     await this.#box(channel, to).catch((error) => this.#error("dm_switch_box_failed", error));
-    if (was !== BUILDER) await this.#relabel(user, channel, was).catch((error) => this.#failed(error));
+    await this.#relabelled(user, channel, was, to);
     return was;
+  }
+
+  /** After a switch from `was` to `to`: each of them that is a bot gets its button's new label. */
+  async #relabelled(user: Snowflake, channel: Snowflake, was: string, to: string) {
+    for (const bot of new Set([was, to])) if (bot !== BUILDER) await this.#relabel(user, channel, bot).catch((error) => this.#failed(error));
   }
 
   /** The switch box: "You're talking to aria now." under the bot's name and picture (camel-builder's: the site's icon). */
@@ -348,11 +388,12 @@ export class DmChat {
    * chatting in DMs takes the button off and says so instead.
    */
   async component(interaction: RawInteraction): Promise<Response> {
+    const chat = parseDmButtonCustomId(interaction.data?.custom_id ?? "");
+    if (chat) return this.#chatButton(interaction, chat.bot, chat.id);
     const user = interaction.user ?? interaction.member?.user;
     const channel = interaction.channel_id ?? interaction.channel?.id;
     const [, kind, bot] = DM_ID.exec(interaction.data?.custom_id ?? "") ?? [];
     const message = interaction.message;
-    const privately = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
     if (!user || !channel || interaction.guild_id || !kind || !bot || !message) return privately("This button isn't available here.");
     const { directory } = this.#o;
     if ((await directory.sentBy(channel, message.id)) !== bot) return privately("This button is out of date.");
@@ -381,9 +422,7 @@ export class DmChat {
       await directory.setDmButton(user.id, bot, message.id);
       if (older && older !== message.id) void this.queue(channel, () => this.#strip(channel, older)).catch((error) => this.#failed(error));
     } else await directory.setDmButton(user.id, bot, null, message.id);
-    const after = then().then(() => {}, (error) => this.#error("dm_switch_failed", error));
-    this.#after.add(after);
-    void after.finally(() => this.#after.delete(after));
+    this.#track(then());
     // The message as Discord sent it, its button flipped (or gone). Without its components, or a layout showing its own
     // files (never one with our button), it is left as it is.
     const shown = { components: message.components ?? [], flags: message.flags ?? 0 };
@@ -395,5 +434,78 @@ export class DmChat {
     const { components } = withoutButton(message.components);
     const next = flipped ? withButton({ components, flags: shown.flags }, flipped) : null;
     return json({ type: ResponseType.UPDATE_MESSAGE, data: componentsEdit(next?.components ?? components, shown.flags) });
+  }
+
+  /**
+   * A click on a bot's Chat in DMs button (`dm:c:<bot>:<id>`): only on that bot's own message (the ledger says so, as
+   * for its other buttons), in a server it is in, or in the person's DM with the app. A bot that doesn't chat in DMs now
+   * is said privately, and nothing else happens. Else the click is acknowledged at once (Discord gives 3 s; its message
+   * is left as it is, so the bot's own edits of it work as for any button), and `#opened` follows.
+   */
+  async #chatButton(interaction: RawInteraction, bot: string, id: string): Promise<Response> {
+    const user = interaction.user ?? interaction.member?.user;
+    const channel = interaction.channel_id ?? interaction.channel?.id;
+    const message = interaction.message;
+    if (!user || !channel || !message) return privately("This button isn't available here.");
+    const { directory } = this.#o;
+    const guild = interaction.guild_id ?? null;
+    const profile = await directory.bot(bot);
+    if (!profile || (guild && !(await directory.guildBots(guild)).some((entry) => entry.bot.id === bot))) return privately("This button isn't available here any more.");
+    if ((await directory.sentBy(channel, message.id)) !== bot) return privately("This button is out of date.");
+    if (!(await directory.dmChats(bot))) return privately(`${escapeMarkdown(profile.name)} can't chat in DMs.`);
+    this.#track(this.#opened(interaction, user.id, channel, guild, { id: bot, name: profile.name }, id));
+    return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  /**
+   * Chat in DMs, once acknowledged. In a server: their DM is opened and the switch box posted there first, as Discord
+   * refusing it is how closed DMs show (then they're told privately how to open them, as `/camel create` tells them,
+   * counted `dms_closed`, and nothing more); then they talk to the bot, and "Check your DMs" with its link is said
+   * privately. On the bot's DM message: they're switched there, the box only when it's a change. Either way the bots'
+   * buttons get their new labels, it is counted (`chat_button`), and the click goes on to the bot as its event with
+   * `dmOpened`, so it can greet them in the DM.
+   */
+  async #opened(interaction: RawInteraction, user: Snowflake, channel: Snowflake, guild: Snowflake | null, bot: { id: string; name: string }, id: string) {
+    const { rest, directory } = this.#o;
+    const app = interaction.application_id ?? this.#o.applicationId;
+    let said = false;
+    const say = async (content: string) => {
+      said = true;
+      if (app) await rest.post(`/webhooks/${app}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
+    };
+    try {
+      let dm = channel;
+      if (guild) {
+        const closed = async () => {
+          this.#count("dms_closed");
+          await say(dmsClosed(app ?? ""));
+        };
+        try { dm = await openDm(rest, user); }
+        catch (error) {
+          this.#error("dm_open_failed", error);
+          return await closed();
+        }
+        const boxed = await this.#box(dm, bot.id).then(() => null, (error: unknown) => error ?? new Error("the switch box failed"));
+        if (isDmsClosed(boxed)) return await closed();
+        if (boxed) this.#error("dm_switch_box_failed", boxed);
+      }
+      const was = await directory.switchDm(user, bot.id);
+      if (!guild && was !== bot.id) await this.#box(dm, bot.id).catch((error) => this.#error("dm_switch_box_failed", error));
+      this.#count("chat_button");
+      if (was !== bot.id) await this.#relabelled(user, dm, was, bot.id);
+      if (guild) await say(checkYourDms(dm));
+      const event = dmButtonEvent(interaction, bot.id, id);
+      if (event && this.#o.dispatch) await this.#o.dispatch(event);
+    } catch (error) {
+      this.#error("dm_chat_button_failed", error);
+      if (!said) await say("Something went wrong. Try again in a moment.").catch(() => {});
+    }
+  }
+
+  /** Work a click set off after its answer: waited for by `settled`. */
+  #track(work: Promise<unknown>) {
+    const after = work.then(() => {}, (error) => this.#error("dm_switch_failed", error));
+    this.#after.add(after);
+    void after.finally(() => this.#after.delete(after));
   }
 }

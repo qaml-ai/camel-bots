@@ -398,8 +398,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }) : undefined;
   // What happens in people's DMs with the shared app, by day: where they went, and what bots sent there.
   const dms = new DmCounts(db);
-  // Who they talk to there, the bots' buttons and the switch box (src/discord/dm-chat.ts).
-  const dmChat = new DmChat({ rest, directory, db, dms, ...(config.web ? { publicUrl: config.web.publicUrl } : {}) });
+  // Who they talk to there, the bots' buttons and the switch box (src/discord/dm-chat.ts). A bot's Chat in DMs click goes
+  // on to it through the interactions inbox (made below), once its DM is open.
+  const dmChat: DmChat = new DmChat({
+    rest, directory, db, dms, applicationId: config.discord.applicationId, dispatch: (event: InteractionEvent): Promise<void> => interactionInbox(event),
+    ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+  });
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
     outbound,
@@ -451,6 +455,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web
   // API, its interactions get "not available". camel-builder's cards in DMs (custom ids `cb:`, src/app/builder-dm.ts)
   // and the bots' Talk to and Back buttons there (`dm:`, src/discord/dm-chat.ts) are answered beside it: never a bot's.
+  // So is a bot's Chat in DMs button (`dm:c:`), which reaches the bot only once dm-chat.ts has opened the DM.
   let camel: ReturnType<typeof createCamelHandler> | undefined;
   let builderDm: BuilderDm | undefined;
   const interactions = createInteractionHandler({

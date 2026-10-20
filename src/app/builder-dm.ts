@@ -18,8 +18,9 @@
  *   A click answers it as that person, through camelRun, which checks they may, and the approved tools check it is
  *   their own approval. Once the last input is answered, the run that resumes the turn streams in turn; one closed
  *   by a new message (or expired) ends it. Answers given in the web chat update the cards here too.
- * - After a bot is published, its card offers to add it to a server; after a save that leaves a bot's code ahead of
- *   what's live, a card offers to publish it (its button, `cb:p:<bot>`, is the owner's approval).
+ * - After a bot is published, its card offers to add it to a server, and one that chats in DMs gets **Try it here**
+ *   (`cb:try:<bot>`: they talk to it in this DM); after a save that leaves a bot's code ahead of what's live, a card
+ *   offers to publish it (its button, `cb:p:<bot>`, is the owner's approval).
  *
  * - A turn that hands bots to their workers (work_on_bot) follows each on: a status line per worker ("Working on
  *   @mochi in the background…", then how it ended), and camel-builder's answer to its notification streams in turn.
@@ -30,7 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmsClosed, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -356,7 +357,10 @@ export interface BuilderDmOptions {
    * a bot's look shows, for set_bot_profile's card.
    */
   bots?: Pick<Bots, "owned" | "get" | "changes" | "release"> & Partial<Pick<Bots, "profiles">>;
-  /** People's DMs with the app (src/discord/dm-chat.ts): /camel create switches them to camel-builder with its box. */
+  /**
+   * People's DMs with the app (src/discord/dm-chat.ts): /camel create switches them to camel-builder with its box, and
+   * Try it here to the bot just published. Without it, no Try it here card.
+   */
   dmChat?: Pick<DmChat, "switchTo">;
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
@@ -769,7 +773,7 @@ export class BuilderDm {
     await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
       .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
-    try { dm = (await this.options.rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: user.id } })).id; }
+    try { dm = await openDm(this.options.rest, user.id); }
     catch (error) {
       console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
       return this.unreachable();
@@ -777,7 +781,7 @@ export class BuilderDm {
     // They talk to camel-builder from now on (switched from a bot, the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, dm, BUILDER);
     else await this.options.directory.switchDm(user.id, BUILDER);
-    const elsewhere = `Check your DMs: https://discord.com/channels/@me/${dm}`;
+    const elsewhere = checkYourDms(dm);
     const given = idea?.trim();
     const waiting: Waiting = { channel: dm, text: given ?? "", attached: [], kind: given ? "idea" : "greet" };
     let going: Waiting[] | null;
@@ -794,7 +798,7 @@ export class BuilderDm {
         going = null;
       } else if (!going && channel === dm) return CREATE_CARD_ABOVE;
     } catch (error) {
-      if (error instanceof DiscordApiError && error.code === 50007) return this.unreachable();
+      if (isDmsClosed(error)) return this.unreachable();
       throw error;
     }
     // To camel-builder once the interaction is answered: the idea (and anything that waited) as the first message.
@@ -805,10 +809,12 @@ export class BuilderDm {
     return channel === dm ? "camel-builder is listening. Just write here." : elsewhere;
   }
 
-  /** /camel create's private answer when camel can't DM them: how to let it, or build on the website instead. */
+  /**
+   * /camel create's private answer when camel can't DM them: how to let it, as Chat in DMs says it too
+   * (src/discord/dm-chat.ts), or build on the website instead.
+   */
   private unreachable() {
-    const install = `https://discord.com/oauth2/authorize?client_id=${this.options.applicationId}&integration_type=1&scope=applications.commands`;
-    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again. Or build your bot on the website: <${this.options.publicUrl}>`;
+    return `${dmsClosed(this.options.applicationId)} Or build your bot on the website: <${this.options.publicUrl}>`;
   }
 
   /**
@@ -1030,6 +1036,7 @@ export class BuilderDm {
     const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
     if (!user || !inputId) return;
     if (kind === "p") return this.publishClick(interaction, user, inputId);
+    if (kind === "try") return this.tryClick(interaction, user, inputId);
     if (kind === "t") return this.termsClick(interaction, user, inputId, rest[0] === "g");
     const { builder, db } = this.options;
     const agent = (await db.query("select agent from builder_agents where owner = $1", [user.id])).rows[0]?.agent as string | undefined;
@@ -1434,19 +1441,49 @@ export class BuilderDm {
   }
 
   /**
-   * After a bot is published (released since the turn began, by a publish_bot call of it) while it is in no channel: a
-   * card to add it to a server (/bots/:id/add: Discord's install screen, through sign-in when the browser has none).
+   * After a bot is published (released since the turn began, by a publish_bot call of it): while it is in no channel, a
+   * card to add it to a server (/bots/:id/add: Discord's install screen, through sign-in when the browser has none);
+   * and when it chats in DMs, Try it here.
    */
   private async offerAdd(turn: TurnRow, published: string[]) {
     for (const id of new Set(published)) {
       const { rows } = await this.options.db.query(`
         select d.bot, d.name from app_bots b join discord_bots d using (bot) join bot_releases r using (bot)
         where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
-      // Only a bot in no channel yet: one that is somewhere already is where its person put it.
       if (!rows[0]) continue;
-      await this.addCard(turn.channel, { id: rows[0].bot as string, name: rows[0].name as string })
+      const bot = { id: rows[0].bot as string, name: rows[0].name as string };
+      await this.addCard(turn.channel, bot)
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", turn: turn.id, error: (error as Error).message })));
+      await this.tryCard(turn.channel, bot)
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_try_offer_failed", turn: turn.id, error: (error as Error).message })));
     }
+  }
+
+  /**
+   * Try it here, for a bot just published that chats in DMs (src/discord/dm-chat.ts): its click (`cb:try:<bot>`) has
+   * them talk to it in this DM. None without DM chats (dmChat).
+   */
+  private async tryCard(channel: Snowflake, bot: { id: string; name: string }) {
+    if (!this.options.dmChat || !(await this.options.directory.dmChats(bot.id))) return;
+    await this.say(channel, `**@${bot.name}** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.`,
+      [row([button("Try it here", ButtonStyle.primary, { customId: `cb:try:${bot.id}` })])]);
+  }
+
+  /**
+   * Try it here (cb:try:<bot>), in the person's DM with the app: only the bot's owner, and only while it chats in DMs;
+   * else they're told why. They talk to it from then on, with the switch box (counted `try_here`); already talking to
+   * it, they're told so. Its own checks, as it is camel-builder's card, not a bot's message (dm-chat.ts checks those).
+   */
+  private async tryClick(interaction: RawInteraction, user: RawUser, id: string) {
+    const { db, directory, dmChat } = this.options;
+    const channel = interaction.channel_id ?? interaction.channel?.id;
+    if (!dmChat || !channel || interaction.guild_id) return void await this.followUp(interaction, "This button works only in your DMs with camelBot.");
+    const { rows: [owned] } = await db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [id, user.id]);
+    if (!owned) return void await this.followUp(interaction, "This isn't your bot.");
+    const name = owned.name as string;
+    if (!(await directory.dmChats(id))) return void await this.followUp(interaction, `@${name} doesn't chat in DMs now.`);
+    const was = await dmChat.switchTo(user.id, channel, id, "try_here");
+    if (was === id) await this.followUp(interaction, `You're talking to @${name} already.`);
   }
 
   /** The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it). */
@@ -1505,7 +1542,10 @@ export class BuilderDm {
     }
     await edit(`${card}\n✅ Published version ${version} by ${user.global_name || user.username}`);
     const channel = interaction.channel_id ?? interaction.channel?.id;
-    if (channel) await this.addCard(channel, { id, name: bot.name });
+    if (channel) {
+      await this.addCard(channel, { id, name: bot.name });
+      await this.tryCard(channel, { id, name: bot.name });
+    }
   }
 
   /**

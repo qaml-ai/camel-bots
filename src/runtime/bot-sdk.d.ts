@@ -111,6 +111,14 @@ declare module "camel-bots" {
     interaction: { id: Snowflake };
     /** The message the component is on. */
     message?: { id: Snowflake };
+    /**
+     * A click on its Chat in DMs button (`dm: true`, on the camel app): the person's DM with the camel app is open and
+     * they talk to this bot there now ("You're talking to mochi now."). Greet them there, picking up where they came
+     * from (`guild`, `channel`, `message`): `ctx.discord.dm(event.user.id, …)`, which needs no `messages: true` for
+     * them. `ctx.reply` answers where they clicked, as for any button (a click on its DM message: in the DM). Their DMs
+     * closed: the click never reaches the bot (they're told how to open them).
+     */
+    dmOpened?: true;
   }
 
   /** One of the bot's schedules firing, or one of its alarms (`ctx.schedule.at`, then `once` is true). */
@@ -388,7 +396,17 @@ declare module "camel-bots" {
    * `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId.
    * `emoji`: "🎫" or `<:name:id>`; one Discord wouldn't take (":ticket:", a word) is left out, with a warning in the logs.
    */
-  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string }
+  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false }
+  /**
+   * **Chat in DMs** (`dm: true`), for a bot that chats in DMs (the manifest's `dmChat`) on the camel app: a click in a
+   * server opens the person's DM with the camel app talking to this bot ("You're talking to mochi now.") and tells them
+   * privately "Check your DMs" with a link; then it is the bot's interaction event with `dmOpened`, so it can greet them
+   * there. Their DMs closed: they're told how to open them, and the bot gets nothing. A bot that doesn't chat in DMs
+   * (now): they're told so. On its DM message it switches them to the bot there. `label` "Chat in DMs" and `customId`
+   * "dm" when left out. On its own app (where people DM the app directly) it is a plain button, with a warning in the
+   * logs.
+   */
+  export interface DmButton { type: "button"; dm: true; label?: string; customId?: string; style?: "primary" | "secondary" | "success" | "danger"; emoji?: string; disabled?: boolean }
   /**
    * `modal`: one of the manifest's modals by name, which choosing opens (as a button's does); its submit is an interaction
    * with this customId, the form's fields, and what was chosen as `values`. Its customId, the form's name and the
@@ -413,7 +431,7 @@ declare module "camel-bots" {
     /** One of the manifest's modals, which choosing opens; its submit carries the ids chosen as `values` (unnamed). */
     modal?: string;
   }
-  export interface Row { type: "row"; components: Array<Button | Select | PickerSelect> }
+  export interface Row { type: "row"; components: Array<Button | DmButton | Select | PickerSelect> }
 
   /** A message the bot sends: text, content with embeds and rows, or a layout. */
   export type OutgoingMessage = ContentMessage | LayoutMessage;
@@ -478,7 +496,7 @@ declare module "camel-bots" {
   export interface LayoutText { type: "text"; content: string }
   export interface LayoutThumbnail extends LayoutMedia { type: "thumbnail" }
   /** 1-3 texts with a thumbnail or a button on their right. */
-  export interface LayoutSection { type: "section"; text: string | string[]; accessory: LayoutThumbnail | Button }
+  export interface LayoutSection { type: "section"; text: string | string[]; accessory: LayoutThumbnail | Button | DmButton }
   /** 1-10 images or videos in a grid. */
   export interface LayoutGallery { type: "gallery"; items: LayoutMedia[] }
   /** One of the message's files, as a download: `url: "attachment://<name>"`. */
@@ -599,7 +617,8 @@ declare module "camel-bots" {
        * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
        * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
        * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
-       * it, the reply isn't sent and the person is told the bot can't read replies).
+       * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
+       * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
        */
       dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
       // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's
@@ -1116,12 +1135,12 @@ declare module "camel-bots" {
     /**
      * It chats in DMs with the camel app (needs a message handler). camel-builder and every camel bot share one DM chat
      * with each person there, who talks to one at a time: camel-builder, unless they switch to this bot with **Talk to
-     * mochi** on its newest DM message (**Back to camel-builder** switches back). While they talk to it, all they type
-     * there reaches its message handler; a reply to one of its DM messages always does, just that once. Without it
-     * people's DMs never reach it: it can still DM them (ctx.discord.dm), its name line there says "can't read
-     * replies", and a reply to it isn't sent. Left out, it is on for a bot that answered someone in a DM in the 30 days
-     * before this setting came, until its manifest sets it. Not the per-command `dms`; on its own app, ignored: every DM
-     * to its own app is its.
+     * mochi** on its newest DM message, or **Chat in DMs** on its server message (`{ type: "button", dm: true }`,
+     * DmButton); **Back to camel-builder** switches back. While they talk to it, all they type there reaches its
+     * message handler; a reply to one of its DM messages always does, just that once. Without it people's DMs never
+     * reach it: it can still DM them (ctx.discord.dm), its name line there says "can't read replies", and a reply to it
+     * isn't sent. Left out, it is on for a bot that answered someone in a DM in the 30 days before this setting came,
+     * until its manifest sets it. Not the per-command `dms`; on its own app, ignored: every DM to its own app is its.
      */
     dmChat?: boolean;
     /**

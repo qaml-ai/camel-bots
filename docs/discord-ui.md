@@ -129,7 +129,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
        1. **Commands:** "/" opens Discord's command list: a heading with the bot's picture and the app's name (camelBot, or Quizzy), then a row with its picture, the command (`/quizzy trivia` or `/trivia`) over its description, and its name on the right. The reply comes from quizzy, with its picture and APP ("its name and picture in this server"), or from Quizzy, under "Rowan used [quizzy trivia]" (a blue pill with a command icon, no "/").
        2. **Chatting:** on Camel's app people start with its name ("quizzy, trivia"); on your own app they @mention it through Discord's member suggestions (its picture and name, its username on the right, no APP tag), which makes the @Quizzy pill. The reply comes from quizzy or Quizzy.
        3. **Profile:** clicking its name opens Discord's profile popout beside it: banner with a "…" button, picture with its online dot, name and APP, then on Camel's app ("its profile in this server: camelBot in small print") camelBot#8972 with the green {/} badge and camelBot's banner, or ("its profile everywhere") Quizzy's custom status ("🎯 Playing trivia"); then its About me ("Posts trivia questions and keeps score."), the greyed "Made with camelAI · bots.camelai.com" that PR #173 adds after every bot's About me, and "Message @quizzy". Mutual servers and roles are left out (no room). The label sits on the card's edge.
-       4. **DMs:** a DM with Quizzy, or with camelBot (never its look: a look is per server), which passed it to the Camel bot whose message you reply to, or whose command or button you used last ("camelBot answers each person's DMs for the Camel bot they used last", said once, in the label on the reply: "they", not "you", since "you" reads as the person making the bot). With neither, it went to camel-builder. Since PR 2a of "DMs with camelBot" (below) using a bot no longer switches anyone: this scene's wording changes with PR 2b.
+       4. **DMs:** a DM with Quizzy, or with camelBot (never its look: a look is per server), where each of the bot's messages starts with its name ("camelBot shows its name on top", in the label on the reply) and other DMs go to camel-builder ("DMs with camelBot", below). Before PR 2a it said camelBot passed a DM to the Camel bot the person used last.
 
        Reduced motion: no autoplay; each tab shows its scene's end frame. The earlier variants (two previews side by side, two lanes at once) were dropped: the owner dislikes two previews animating together.
 
@@ -234,7 +234,7 @@ What the bot can do is the same either way. We don't promise extra Discord permi
     - One look per server: with several Camel bots in a server, all show the look of the first bot added there with a look of its own. Nobody can choose.
     - People start messages with its name (`mochi, roll`), and its commands start with its name (`/mochi roll`).
     - Its name must be unused by other Camel bots in that server.
-    - A DM to camelBot goes to camel-builder, unless the person switched to a Camel bot that chats in DMs (**Talk to**) or replies to its message ("DMs with camelBot", below).
+    - A DM to camelBot goes to camel-builder, unless the person switched to a Camel bot that chats in DMs (**Talk to**, **Chat in DMs**, **Try it here**) or replies to its message ("DMs with camelBot", below).
     - Only its owner can add it to a server: no public link, and no listing in Discord's App Directory (a listing is per app, and the app is ours).
     - It shares one Discord app with other people's bots, so if Discord limits that app, every Camel bot feels it.
 - **Your own app**
@@ -318,9 +318,17 @@ Every bot on Camel's app shares one Discord app, camelBot. In a DM with it Disco
 - **Counts:** `switch_button`, `fallback`, `reply_refused`, `no_room`, `button_failed` (a fetch or edit for a button that failed: each bot DM message can cost a GET and a PATCH of its older one), beside PR 1's.
 - Recorded now for PR 3: the last message from a bot that chats in DMs other than the one they talk to (`discord_dm.last_bot`).
 
+**Live (PR 2b):** dm-chat.ts (`#chatButton`), validate.ts (`dm: true`), builder-dm.ts (`tryCard`).
+
+- **Chat in DMs**, a bot's own button on its server message: `{ type: "button", dm: true }` (label "Chat in DMs" and customId "dm" when left out, label of the maker's choice; never a link or a form). camel-builder adds it by default to bots that chat in DMs (docs/guides.md, "Chat in DMs"). Its custom id is `dm:c:<bot>:<its id>`, made by validate.ts for the bot sending it, so no bot makes another's, and the node answers it before any bot, as `dm:b:` and `dm:t:`.
+- **A click in a server.** Only on that bot's message (the ledger), in a server it is in; a bot that doesn't chat in DMs now: "aria can't chat in DMs." privately, nothing else. Else it is acknowledged at once (the message stays as it is) and the DM is opened, the switch box posted there ("You're talking to aria now.", always, as it is where the link lands), they talk to aria, and "Check your DMs: <link>" is said privately. Then the click is aria's interaction event with `dmOpened: true`, so it can greet them in the DM with where they came from (`ctx.discord.dm`, which needs no `messages: true` for them). Discord refusing the box (their DMs closed): "I can't DM you…", the same help `/camel create` gives (dm-chat.ts `dmsClosed`), and aria gets nothing. On aria's DM message, the button switches them there (the box when it's a change) and aria gets the same event.
+- **Own apps.** People DM an own app directly, so there `dm: true` is a plain button (its click the bot's event, without `dmOpened`), with a warning in the bot's logs; the bot can DM them itself. Its messages don't break when it moves to its own app.
+- **Try it here.** After camel-builder publishes a bot that chats in DMs (its turn's publish_bot, or the Publish card), the DM gets a card: "**@aria** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message." Its button (`cb:try:<bot>`, camel-builder's card, so not the ledger check) switches them to the bot with the box. Only in DMs, only for the bot's owner ("This isn't your bot."), only while it still chats in DMs ("@aria doesn't chat in DMs now."); already talking to it: "You're talking to @aria already." The web chat has no DM to switch, so no card there.
+- A switch to a bot (Chat in DMs, Try it here) relabels its newest DM message's button too: Talk to aria becomes Back to camel-builder.
+- **Counts:** `chat_button` (a Chat in DMs click that left them talking to the bot), `dms_closed`, `try_here` (a switch by Try it here).
+
 **Coming:**
 
-- **PR 2b.** **Chat in DMs** (on a bot's server message) and **Try it here** (on camel-builder's message after it publishes a bot that chats in DMs); the web create flow's DM wording.
 - **PR 3.** camelBot holds what you typed and asks **Who's this for?** when another bot that chats in DMs messaged you in the last hour, or after 3 days away while talking to a bot. One question at a time; left a day, "Not sent."
 - **PR 4.** camel-builder is told who you were talking to and who last messaged you, so it can point to **Talk to aria**.
 - Not in the first version: `/camel talk`, talking to a bot that never messaged you, a picture in the name line.
