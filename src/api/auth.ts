@@ -10,6 +10,7 @@ import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
+import { recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -34,6 +35,11 @@ export interface AuthConfig {
   /** Discord's site (the authorize page) and API; tests point both at fakes. */
   oauthBase?: string;
   apiBase?: string;
+  /**
+   * The team's Discord user ids (OPS_MCP_USERS): their bots don't make a server count as one of ours in a new account's
+   * servers (recordSignupContext). Operator-made accounts (`pw_`) never do either.
+   */
+  team?: string[];
 }
 
 export interface User { id: string; name: string; avatarUrl: string | null }
@@ -182,8 +188,9 @@ export class Auth {
   /**
    * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
    * (`isNew`), and its ref (the link it came from), for operations. A failure is a SigninError with the step it got to.
+   * A new account's servers are read after (`signupContext`, which never fails): the callback doesn't wait for it.
    */
-  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
+  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; signupContext: Promise<void> | null }> {
     let stage: SigninStage = "callback", ref: string | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
@@ -222,9 +229,29 @@ export class Auth {
       return {
         cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
         idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,
+        signupContext: saved.inserted ? this.signupContext(user.id, tokens.access) : null,
       };
     } catch (error) {
       throw SigninError.of(error, stage, ref);
+    }
+  }
+
+  /**
+   * What a new account's servers say about where it came from (src/api/signup-context.ts): whether they manage one, and
+   * which of them have a camel bot of someone outside the team. One call to Discord as them (/users/@me/guilds: about
+   * one a second per person; Auth.discord shares it with a GET /api/guilds asked meanwhile), made while the sign-in
+   * redirects, never waited for. Any failure leaves both unknown (users.manages_a_server null), logged as
+   * `signup_context_failed` with the error's code or text, never the token; it never throws. Logged as `signup_context`
+   * with how many servers matched, never which.
+   */
+  async signupContext(user: string, accessToken: string): Promise<void> {
+    try {
+      const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
+      if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
+      const { managesAServer, servers } = await recordSignupContext(this.config.db, this.config.team ?? [], user, guilds);
+      console.log(JSON.stringify({ type: "signup_context", user, managesAServer, servers }));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "signup_context_failed", user, error: error instanceof ApiError ? error.code : clip(error) }));
     }
   }
 

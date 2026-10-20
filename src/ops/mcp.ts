@@ -40,7 +40,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -134,14 +134,14 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; last_event (its latest event of any kind, one it only saw included) and paused.`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included) and paused.`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
 
   define({
     name: "signups_daily", title: "Signups by day",
-    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct): rows of day (YYYY-MM-DD), source and count. Days with none have no rows.",
+    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct; discord-page is camelai.com/discord): rows of day (YYYY-MM-DD), source, count, and what their Discord servers said when they signed up: manages_a_server (they owned a server, or had Administrator or Manage Server in one), shares_a_server (they were in a server where one of our apps has a camel bot of someone outside the team) and unknown (not read: Discord didn't answer, the account was made in camel-builder's Discord DMs, or before this was recorded, migrations/109). manages_a_server and shares_a_server count among the known ones (count - unknown). Days with none have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.signupsDaily(db, team, args.days) }; },
   });
@@ -304,6 +304,15 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "Week 0 is not all of them: a bot can go live and never be used. A week no bot has reached has no row.",
     input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many go-live weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
     async run(args) { return { rows: await Q.botCohorts(db, team, args.weeks) }; },
+  });
+
+  define({
+    name: "used_by_others", title: "New bots used by others",
+    description: "Are new bots used by anyone but their owner? Outside bots by the UTC day they first went live (going live is publishing a first version; deleted ones included, as in bot_cohorts), the last days, oldest first, today the last, a day with none all zeros: " +
+      `rows of day (YYYY-MM-DD), bots_first_live, deleted (of them, deleted since), used_7d (in use in their first 7 UTC days, the go-live day included: a used event, ${USED}, by anyone, the owner too; bot_cohorts' week 0), used_by_others_7d (in those days, a visible use, ${VISIBLE}, by a Discord user other than the bot's owner: the bots tool's people_reached_others_7d rule; a deleted bot's events are gone, so it never counts here) and complete (every bot's 7 days are over). ` +
+      "A bot that went live since the last watcher round (about 5 minutes) is in no row until the next.",
+    input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90, as events say who for 90 days; 30 by default)") }),
+    async run(args) { return { rows: await Q.usedByOthers(db, team, args.days) }; },
   });
 
   define({
