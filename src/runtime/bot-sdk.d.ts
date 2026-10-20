@@ -464,7 +464,7 @@ declare module "camel-bots" {
     embeds?: never;
     components?: never;
     ephemeral?: boolean;
-    /** As a content message's, but shown only where a file, gallery or thumbnail names one (`attachment://<name>`): each must be. */
+    /** Each must be shown by a file, gallery or thumbnail (`attachment://<name>`). On edit, omit files to keep the message's existing attachments and their references; supplying files replaces them. */
     files?: BotFile[];
   }
 
