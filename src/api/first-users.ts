@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, openDm, type DiscordRest, type RawInteraction } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, escapeMarkdown, openDm, type DiscordRest, type RawInteraction } from "../discord/index.ts";
 import type { PostResult } from "../discord/post-as.ts";
 import { opsEvent } from "../ops/events.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -83,10 +83,12 @@ export interface HelloDraft {
  * success screen says it in its own layout.
  */
 export function offerText(draft: HelloDraft, where: "builder" | "dm"): string {
-  const name = draft.bot.name;
+  // camelBot's card is Discord markdown: a server named "[Claim Nitro](https://…)" stays words, never a masked link.
+  const name = where === "dm" ? escapeMarkdown(draft.bot.name) : draft.bot.name;
+  const guild = where === "dm" ? escapeMarkdown(draft.guild.name) : draft.guild.name;
   const channel = where === "dm" ? `<#${draft.channel.id}>` : `#${draft.channel.name}`;
   const change = where === "dm" ? "Ask camel-builder to change the words or the channel." : "Reply to change the words or the channel.";
-  return `${name} is live in ${draft.guild.name}. Want ${name} to say hi so your group knows it's there? It would post this in ${channel}. ${change}`;
+  return `${name} is live in ${guild}. Want ${name} to say hi so your group knows it's there? It would post this in ${channel}. ${change}`;
 }
 
 /** Why a hello can't go where it would: what the bot's role lacks there, and who can allow it. */

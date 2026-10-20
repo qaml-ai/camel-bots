@@ -1135,7 +1135,7 @@ test("a bot's hello card (post_hello's form): Post it and Copy it answer it, Cop
     await eventually(async () => (await turnOf(requestId)).state === "ended", 8000);
   };
   const post = await asked("add pip to discord");
-  assert.equal(post.card.body.content, `**pip is live in Dice Goblins. Want pip to say hi so your group knows it's there? It would post this in #general. Reply to change the words or the channel.**\n> Hi, I'm pip.\n> - /pip roll · Roll dice`);
+  assert.equal(post.card.body.content, `**pip is live in Dice Goblins. Want pip to say hi so your group knows it's there? It would post this in \\#general. Reply to change the words or the channel.**\n> Hi, I'm pip.\n> - /pip roll · Roll dice`);
   assert.deepEqual(post.card.body.components[0].components.map((button: any) => [button.label, button.custom_id, button.style]), [
     ["Post it", `cb:f:${post.input.id}:post`, 3], ["Copy it", `cb:f:${post.input.id}:copy`, 2], ["Not now", `cb:f:${post.input.id}:no`, 2],
   ]);
