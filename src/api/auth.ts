@@ -5,7 +5,9 @@ import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
-import { clip, opsEvent } from "../ops/events.ts";
+import { browserOf, type BrowserKind } from "../ops/browser.ts";
+import { clip, opsEvent, scrub } from "../ops/events.ts";
+import type { AppPage } from "../shared/app-start.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
@@ -56,6 +58,36 @@ const base64url = (bytes: Buffer) => bytes.toString("base64url");
  * Discord who signed in; `save`, their account and session, and anything after.
  */
 export type SigninStage = "callback" | "state" | "token" | "me" | "save";
+
+/**
+ * Where a sign-in with Discord goes once it's done (its `next`): `mcp`, the MCP consent page (/oauth/authorize: the
+ * ChatGPT app connecting, src/api/oauth.ts); `install`, a bot's install link (/bots/:id/add); `app`, the web app (any
+ * other page of it, an idea's link included).
+ */
+export type SigninTo = "app" | "mcp" | "install";
+export const signinTo = (next: string | null | undefined): SigninTo =>
+  next?.startsWith("/oauth/authorize") ? "mcp" : next && /^\/bots\/[^/?#]+\/add(?:[?#]|$)/.test(next) ? "install" : "app";
+
+/**
+ * The browser a sign-in started in (GET /auth/discord), kept with it until Discord sends the person back
+ * (oauth_states.start): `started` page, from a page of this site (the sign-in page's button, the MCP sign-in page), or
+ * link, from anywhere else (a link in Discord, a typed address, another site); and its kind (src/ops/browser.ts).
+ */
+export type SigninStart = { started: "page" | "link" } & BrowserKind;
+
+/**
+ * What a finished sign-in says about how it went, for operations (signin_completed): where it went (`to`), how and
+ * where it started, whether it came back to the browser it started in (`sameBrowser`: that browser's start cookie came
+ * back with it; false for a sign-in finished in another cookie jar, as when a phone hands the sign-in to another app or
+ * browser), and the kind of browser that finished it (`device`, `inApp`). Never the User-Agent.
+ */
+export type SigninPath = {
+  to: SigninTo; started: SigninStart["started"] | null; sameBrowser: boolean;
+  device: BrowserKind["device"]; inApp: string | null; startDevice: BrowserKind["device"] | null; startInApp: string | null;
+};
+
+/** The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. */
+const startCookieName = (state: string) => `camel_signin_${state.slice(0, 16)}`;
 
 /**
  * An error from Discord's answer: the person gets the ApiError as ever, and operations its HTTP status and its OAuth
@@ -148,19 +180,38 @@ export class Auth {
    * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), or
    * the source alone (GET /auth/discord?ref=, from the sign-in page), kept with the sign-in until it finishes; the
    * source becomes the account's `signup_ref` when the sign-in makes it. `agreed`: the sign-in page's button, which
-   * says they agree to the Terms as they are now (TERMS_VERSION), recorded once the sign-in finishes.
+   * says they agree to the Terms as they are now (TERMS_VERSION), recorded once the sign-in finishes. `begun`: the
+   * browser it starts in (SigninStart), for operations.
    */
-  async start(next?: string, from?: { prompt: string | null; ref: string | null }, request?: Request, agreed = false): Promise<string> {
+  async start(next?: string, from?: { prompt: string | null; ref: string | null }, request?: Request, agreed = false, begun?: SigninStart): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
-    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version) values ($1, $2, $3, $4, $5, $6, $7)",
-      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null, request ? this.config.journey?.visitor(request) ?? null : null, agreed ? TERMS_VERSION : null]);
+    await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version, start) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null, request ? this.config.journey?.visitor(request) ?? null : null, agreed ? TERMS_VERSION : null,
+        begun ? JSON.stringify(begun) : null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
       client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds email", state,
       code_challenge: base64url(createHash("sha256").update(verifier).digest()), code_challenge_method: "S256",
     }).toString();
     return url.toString();
+  }
+
+  /**
+   * The cookie that marks the browser the sign-in to `authorizeUrl` (start's answer) starts in, sent only to the
+   * callback, which reads it for `sameBrowser` and clears it (`startCookieCleared`). It says nothing but "this browser
+   * started that sign-in"; the sign-in works without it.
+   */
+  startCookie(authorizeUrl: string): string | null {
+    const state = new URL(authorizeUrl).searchParams.get("state");
+    return state ? `${startCookieName(state)}=1; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
+  }
+
+  /** The callback's answer clearing its sign-in's start cookie, if its request carried one. */
+  startCookieCleared(url: URL, request: Request): string | null {
+    const state = url.searchParams.get("state");
+    if (!state || cookies(request)[startCookieName(state)] === undefined) return null;
+    return `${startCookieName(state)}=; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
   }
 
   private async token(params: Record<string, string>): Promise<Tokens> {
@@ -183,9 +234,11 @@ export class Auth {
 
   /**
    * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
-   * (`isNew`), and its ref (the link it came from), for operations. A failure is a SigninError with the step it got to.
+   * (`isNew`), and its ref (the link it came from) and how it went (SigninPath), for operations. A failure is a
+   * SigninError with the step it got to. The account's `signup_via` is `mcp` when the sign-in goes to the MCP consent
+   * page, else `web`.
    */
-  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null }> {
+  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; path: SigninPath }> {
     let stage: SigninStage = "callback", ref: string | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
@@ -193,9 +246,15 @@ export class Auth {
       if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
       stage = "state";
       const { rows } = await this.config.db.query(
-        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version", [state, STATE_MS / 1000]);
+        "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version, start", [state, STATE_MS / 1000]);
       if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
       ref = rows[0].idea_ref ?? null;
+      const begun = rows[0].start as SigninStart | null, finished = browserOf(request?.headers.get("user-agent"));
+      const path: SigninPath = {
+        to: rows[0].idea_prompt ? "app" : signinTo(rows[0].next), started: begun?.started ?? null,
+        sameBrowser: !!request && cookies(request)[startCookieName(state)] === "1",
+        device: finished.device, inApp: finished.inApp, startDevice: begun?.device ?? null, startInApp: begun?.inApp ?? null,
+      };
       stage = "token";
       const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
       stage = "me";
@@ -211,10 +270,10 @@ export class Auth {
       // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
       const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
       const { rows: [saved] } = await this.config.db.query(`
-        insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
+        insert into users (id, name, avatar_url, signup_ref, email, username, signup_via) values ($1, $2, $3, $4, $5, $7, $8)
         on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
           email = case when $6 then excluded.email else users.email end
-        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
+        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null, path.to === "mcp" ? "mcp" : "web"]);
       // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
       if (rows[0].terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
       const id = base64url(randomBytes(32));
@@ -223,7 +282,7 @@ export class Auth {
       if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, rows[0].journey_visitor_id ?? null, saved.inserted));
       return {
         cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
-        idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null,
+        idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null, path,
       };
     } catch (error) {
       throw SigninError.of(error, stage, ref);
@@ -232,12 +291,34 @@ export class Auth {
 
   /**
    * A sign-in's outcome, for operations (docs/operations/observability.md): a log line, and an ops event written after,
-   * never waited for. These fields only: never the code, state, verifier, tokens, client secret, email or the rest of
-   * Discord's answer.
+   * never waited for. These fields only (`path`: how it went, SigninPath): never the code, state, verifier, tokens,
+   * client secret, email, User-Agent or the rest of Discord's answer.
    */
-  signinCompleted(user: string, isNew: boolean, ref: string | null) {
-    console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref }));
-    void opsEvent(this.config.db, "signin_completed", user, { isNew, ref });
+  signinCompleted(user: string, isNew: boolean, ref: string | null, path?: SigninPath) {
+    console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref, ...path }));
+    void opsEvent(this.config.db, "signin_completed", user, { isNew, ref, ...path });
+  }
+
+  /**
+   * The web app started for `user`, signed in (POST /api/me/booted): the first time is kept (users.app_booted_at) and
+   * recorded as an ops event, with the page and the kind of browser; later ones change nothing. Whether it was the first.
+   */
+  async appBooted(user: string, page: AppPage, request: Request): Promise<boolean> {
+    const { rowCount } = await this.config.db.query("update users set app_booted_at = now() where id = $1 and app_booted_at is null", [user]);
+    if (rowCount) void opsEvent(this.config.db, "app_booted", user, { page, ...browserOf(request.headers.get("user-agent")) });
+    return !!rowCount;
+  }
+
+  /**
+   * The web app couldn't start, or a page showed its error (POST /api/app-error), for `user` when signed in: an ops
+   * event, never waited for, with the kind of browser and the error's first 200 characters, anything like a secret
+   * removed. A node keeps at most APP_ERROR_PER_MINUTE a minute (anyone can send one).
+   */
+  appError(user: string | null, report: { stage: string; reason: string; page: AppPage; error?: string | null }, request: Request) {
+    void opsEvent(this.config.db, "app_error", user, {
+      stage: report.stage, reason: report.reason, page: report.page, ...browserOf(request.headers.get("user-agent")),
+      ...(report.error ? { error: scrub(report.error, 200) } : {}),
+    });
   }
 
   /**

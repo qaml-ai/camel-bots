@@ -53,6 +53,12 @@ export const realApi: Api = {
   async createFlowStep(step) {
     await request("POST", "/api/me/create-flow", { step });
   },
+  async booted(page) {
+    await request("POST", "/api/me/booted", { page });
+  },
+  async appError(report) {
+    await request("POST", "/api/app-error", report);
+  },
   async communityCard(action) {
     await request("POST", "/api/me/community-card", { action });
   },

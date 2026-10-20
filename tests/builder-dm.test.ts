@@ -1067,6 +1067,8 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   assert.equal(agentOf("jo"), undefined);
   assert.equal((await db.query("select count(*)::int as n from builder_dm_turns where owner = $1", [USERS.jo.id])).rows[0].n, 0);
   assert.deepEqual(await waiting("jo"), [{ kind: "message", text: "make me a dice bot" }]);
+  // Their account is made all the same, in Discord (operations tell it from the website's: src/ops/after-signin.ts).
+  assert.equal((await db.query("select signup_via from users where id = $1", [USERS.jo.id])).rows[0].signup_via, "discord");
 
   // Another DM while the card waits: no second card, a line, and it waits too (its file with it).
   const before = posts("jo").length;

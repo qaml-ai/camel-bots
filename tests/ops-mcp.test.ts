@@ -317,6 +317,10 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     builder_messages_total: 0, builder_messages_7d: 0, builder_messages_30d: 0, first_builder_message_day: null, last_builder_message_day: null, active_days_30d: 1,
     // Mochi's one version, published when the fixture was written.
     first_live_at: (await db.query("select created_at from bot_versions where bot = 'b00000000000000e1'")).rows[0].created_at.toISOString(), versions_published: 1,
+    // Made by signing in on the website; no agreement to the Terms (no sign-in page's button); she connected an MCP
+    // client to /mcp above (an /ops/mcp grant doesn't count); the web app never said it started for her.
+    signup_via: "web", terms_via: null, app_booted_at: null,
+    mcp_connected_at: (await db.query("select min(created_at) as at from mcp_grants where owner = $1 and resource = 'bots'", [EVE.id])).rows[0].at.toISOString(),
   });
   // Someone who never published: no first live time, no versions.
   assert.deepEqual([row(users.structuredContent.rows, "id", MIGUEL.id).first_live_at, row(users.structuredContent.rows, "id", MIGUEL.id).versions_published], [null, 0]);

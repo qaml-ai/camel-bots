@@ -15,6 +15,9 @@ export type OpsEventKind =
   | "bot_profile_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
   | "create_flow_step"
+  // After a sign-up (src/shared/app-start.ts): the web app started for someone signed in (once an account), it
+  // couldn't start or a page failed, and Allow or Deny on the MCP consent page (the ChatGPT app connecting).
+  | "app_booted" | "app_error" | "mcp_consent"
   // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
   | "smoke_ok" | "smoke_failed"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
@@ -61,8 +64,12 @@ export const SIGNIN_FAILED_PER_MINUTE = 30;
  * so a page sending them in a loop can't crowd out the other kinds. About 25 people sign up a day.
  */
 export const CREATE_FLOW_STEP_PER_MINUTE = 30;
+/** The web app's errors' own limit a minute on a node: anyone can send one (POST /api/app-error needs no session). */
+export const APP_ERROR_PER_MINUTE = 30;
 /** The kinds with a limit of their own, and each one's count this minute. */
-const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE };
+const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
+  signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
+};
 const kindCount = new Map<OpsEventKind, number>();
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */

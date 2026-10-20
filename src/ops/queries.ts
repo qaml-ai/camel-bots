@@ -470,7 +470,10 @@ export async function dashboardUsers(db: Db, team: string[]) {
       coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
       bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
-      ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published
+      ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
+      u.signup_via, u.app_booted_at,
+      (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
+      (select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots') as mcp_connected_at
     from users u left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
       left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
     order by u.created_at desc`, [team]);
@@ -484,6 +487,8 @@ export async function dashboardUsers(db: Db, team: string[]) {
     builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
     last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
     first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
+    signup_via: row.signup_via as string | null, terms_via: row.terms_via as string | null,
+    mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at),
   }));
 }
 

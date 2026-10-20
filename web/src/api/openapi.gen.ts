@@ -56,6 +56,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/booted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The web app started for the signed-in user, for operations (where new accounts stop after signing up): the first time is kept, later ones change nothing. 204 */
+        post: operations["postApiMeBooted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app-error": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The web app couldn't start, or a page showed its error, for operations; signed in or not. 204 */
+        post: operations["postApiApperror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/community-card": {
         parameters: {
             query?: never;
@@ -165,7 +199,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -1161,6 +1195,32 @@ export interface components {
              * @enum {string}
              */
             step: "describe" | "app" | "connect" | "name";
+        };
+        AppBooted: {
+            /**
+             * @description The page it was on: home (/), new (the create flow), bot (a bot's page) or other
+             * @enum {string}
+             */
+            page: "home" | "new" | "bot" | "other";
+        };
+        AppError: {
+            /**
+             * @description startup: the app's code never started (the "Camel couldn't load" screen); render: a page showed its error instead
+             * @enum {string}
+             */
+            stage: "startup" | "render";
+            /**
+             * @description asset: a file of the app didn't load, after its one reload; timeout: 10 seconds without the app starting; error: an exception; stale: a page's code from another build
+             * @enum {string}
+             */
+            reason: "asset" | "timeout" | "error" | "stale";
+            /**
+             * @description The page it was on: home (/), new (the create flow), bot (a bot's page) or other
+             * @enum {string}
+             */
+            page: "home" | "new" | "bot" | "other";
+            /** @description The first error's message, when there was one: kept cut to 200 characters, with anything like a secret removed */
+            error?: string | null;
         };
         CamelBot: {
             /** @description Its name as Discord shows it: camelBot */
@@ -2240,6 +2300,68 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateFlowStep"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeBooted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppBooted"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiApperror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppError"];
             };
         };
         responses: {

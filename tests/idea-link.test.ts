@@ -93,7 +93,10 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
     assert.equal(events.length, signins, "one event a sign-in");
     assert.equal(events[signins - 1].kind, "signin_completed");
     assert.equal(events[signins - 1].subject, USERS[user].id);
-    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")!, signin: events[signins - 1].detail };
+    // Whether it made the account and its link; where it went is the web app, idea or not (tests/after-signin.test.ts has the rest).
+    const { isNew, ref, to } = events[signins - 1].detail as { isNew: boolean; ref: string | null; to: string };
+    assert.equal(to, "app");
+    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")!, signin: { isNew, ref } };
   };
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {

@@ -55,7 +55,10 @@ mode; set `E2E_PORT` when another checkout's suite may be running, since an exis
 `npm run e2e:production` tests the production build and real API client, including the Discord install return and
 startup recovery. The cached-404 cases use a local HTTP server and the browser's real cache (Playwright request
 routing disables caching): a failed entry, stylesheet, or preloaded dependency gets refreshed and the page reloads
-once, preserving its address. Persistent failures stop at a recovery screen. The suite uses port 5187 by default and
-never connects to Discord or the production API.
+once, preserving its address. Persistent failures stop at a recovery screen, which tells the server once (`POST
+/api/app-error`, for operations: docs/operations/observability.md, "After a sign-up"); so does a page showing its error,
+and a signed-in start says so once a browser (`POST /api/me/booted`, web/src/lib/app-start.ts). The suite also takes a
+brand-new account from `/` into the create flow, on a desktop and a phone, with and without the Terms dialog, and checks
+both reach the server. It uses port 5187 by default and never connects to Discord or the production API.
 Run `npx playwright install webkit` once and `npm run e2e:production -- --browser=webkit` to check Safari's engine
 too; CI runs the production suite in both Chromium and WebKit.

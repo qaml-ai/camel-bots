@@ -1,6 +1,8 @@
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { api } from "@/api";
+import { tellPageError } from "@/lib/app-start";
 import { isStaleBuild, loadAfresh, reloadForNewBuild } from "@/lib/stale-build";
 
 /**
@@ -9,6 +11,8 @@ import { isStaleBuild, loadAfresh, reloadForNewBuild } from "@/lib/stale-build";
  */
 export function PageError({ error, reset }: ErrorComponentProps) {
   const stale = isStaleBuild(error);
+  // Told to the server, for operations: a page that failed may be where a new account stopped.
+  useEffect(() => void tellPageError(error, api.appError), [error]);
   // Where Vite's own event didn't fire (Safari's engine reports a failed import here, not as a failed preload): load
   // the page again once, as it does; a second time within a minute, say so instead.
   const [reloading, setReloading] = useState(false);

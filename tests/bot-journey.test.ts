@@ -130,7 +130,8 @@ test('the sign-in route keeps clean link sources when journey tracking is off', 
     const redirect = await api(new Request(`https://bots.camelai.com/auth/discord?ref=${encodeURIComponent(ref!)}&prompt=not-an-idea`));
     assert.equal(redirect!.status, 302);
     assert.equal(redirect!.headers.get('cache-control'), 'no-store');
-    assert.equal(redirect!.headers.get('set-cookie'), null);
+    // No visitor cookie; only the one marking the browser the sign-in started in (src/api/auth.ts startCookie).
+    assert.deepEqual(redirect!.headers.getSetCookie().map(cookie => cookie.split('=')[0]!.replace(/_[\w-]{16}$/, '_<state>')), ['camel_signin_<state>']);
     const state = new URL(redirect!.headers.get('location')!).searchParams.get('state');
     const waiting = (await db.query('select idea_ref, idea_prompt, journey_visitor_id from oauth_states where state = $1', [state])).rows[0];
     assert.deepEqual(waiting, { idea_ref: expected, idea_prompt: null, journey_visitor_id: null });

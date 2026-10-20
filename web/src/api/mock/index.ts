@@ -336,6 +336,12 @@ export const mockApi: Api = {
     if (!state.announcement.closed && action !== "shown") state.announcement.closed = action;
     save(state);
   },
+  async booted() {
+    await latency();
+  },
+  async appError() {
+    await latency();
+  },
   async communityCard(action) {
     await latency();
     if (!state.community) return;

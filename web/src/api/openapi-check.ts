@@ -2,8 +2,9 @@ import type { z } from "zod";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
+import type { AppPage } from "@shared/app-start";
 import type {
-  activitySchema, appCheckSchema, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
@@ -69,4 +70,6 @@ export type Contract = [
   Check<Fits<{ announcement: Announcement; action: AnnouncementAction }, S["AnnouncementEvent"]>>,
   Check<Fits<{ code: string }, S["EmailConfirm"]>>,
   Check<Fits<{ version: string }, S["AgreeToTerms"]>>,
+  Check<Fits<{ page: AppPage }, S["AppBooted"]>>,
+  Check<Fits<AppErrorReport, S["AppError"]>>,
 ];

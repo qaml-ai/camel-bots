@@ -187,8 +187,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const cookie = callback.headers.get("set-cookie")!;
     assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
     assert.equal(createHash("sha256").update(verifiers.get(state)!).digest("base64url"), challenges.get(state));
-    // Their first: it made the account. No link's ref.
-    assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: { isNew: true, ref: null } });
+    // Their first: it made the account. No link's ref; to the web app, from a link (no page of the site), and back
+    // without the start cookie (another browser, as far as the server can tell); Node's fetch is no known browser.
+    assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: {
+      isNew: true, ref: null, to: "app", started: "link", sameBrowser: false, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
+    } });
     // The state is used up.
     const again = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
     assert.match(again.headers.get("location")!, /signinError=signin_expired/);

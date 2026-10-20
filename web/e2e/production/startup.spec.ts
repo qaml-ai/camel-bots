@@ -75,6 +75,8 @@ test("a signed-in install return opens the channel picker, and home still render
       "/api/builder/budget": { dailyUsd: 50, spentUsd: 0, previewsUsd: 0 },
     };
     if (path.startsWith("/api/builder/chat")) return route.fulfill({ status: 503, json: { error: "offline" } });
+    // The app telling the server it started (once a browser).
+    if (path === "/api/me/booted") return route.fulfill({ status: 204 });
     if (path in responses) return route.fulfill({ json: responses[path] });
     unexpected.push(path);
     return route.fulfill({ status: 500, json: { error: "Unexpected test request" } });
@@ -95,11 +97,18 @@ for (const path of ["/", returned]) {
   test(`blocked application assets show recovery instructions at ${path}`, async ({ page }, testInfo) => {
     await page.clock.install();
     await signedOut(page);
+    const reports: unknown[] = [];
+    await page.route("**/api/app-error", (route) => {
+      reports.push(route.request().postDataJSON());
+      return route.fulfill({ status: 204 });
+    });
     // Both CSS and JavaScript may be unavailable. The recovery screen must need neither.
     await page.route("**/assets/**", (route) => route.abort("blockedbyclient"));
     await page.goto(path);
     await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
     await expect(page.getByText("Check your connection, then reload the page to try again.")).toBeVisible();
+    // Told to the server once the recovery screen shows (its one reload was spent first).
+    await expect.poll(() => reports).toEqual([{ stage: "startup", reason: "asset", page: path === "/" ? "home" : "bot", error: null }]);
     await expect(page.locator("#startup")).toHaveCSS("background-color", "rgb(0, 0, 0)");
     if (path === "/") await page.screenshot({ path: testInfo.outputPath("startup-recovery.png") });
 
@@ -111,8 +120,14 @@ for (const path of ["/", returned]) {
   });
 }
 
-test("an exception before React mounts also leaves a recovery screen", async ({ page }) => {
+test("an exception before React mounts also leaves a recovery screen, and tells the server, once", async ({ page }) => {
   await page.clock.install();
+  const reports: unknown[] = [];
+  await page.route("**/api/app-error", (route) => {
+    const request = route.request();
+    reports.push({ body: request.postDataJSON(), requestedWith: request.headers()["x-requested-with"] });
+    return route.fulfill({ status: 204 });
+  });
   await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.fulfill({
     contentType: "text/javascript", body: 'throw new Error("Startup failed");',
   }));
@@ -120,10 +135,69 @@ test("an exception before React mounts also leaves a recovery screen", async ({ 
   await page.clock.fastForward(10_001);
   await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Reload page" })).toBeVisible();
+  await expect.poll(() => reports).toEqual([
+    { body: { stage: "startup", reason: "error", page: "bot", error: "Startup failed" }, requestedWith: "fetch" },
+  ]);
+  await page.clock.fastForward(10_001);
+  expect(reports).toHaveLength(1);
 });
+
+/**
+ * Someone who just made their account (no bots yet), back from Discord on the home page: the create flow shows, and the
+ * server is told the app started and the step reached, also while the Terms dialog is over the page (an account made
+ * without the sign-in page's button: an install link, the ChatGPT app's page). The path a new account takes, end to
+ * end in the shipped build: where the watcher's funnel_drop said the steps go missing.
+ */
+const IPHONE = {
+  viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1",
+};
+for (const [termsAgreed, phone] of [[true, false], [false, false], [true, true], [false, true]]) {
+  test(`a brand-new account lands in the create flow and says so${termsAgreed ? "" : ", under the Terms dialog"}${phone ? ", on a phone" : ""}`, async ({ browser }) => {
+    const context = await browser.newContext(phone ? IPHONE : {});
+    const page = await context.newPage();
+    const errors: string[] = [];
+    const unexpected: string[] = [];
+    const told: Array<{ path: string; body: unknown }> = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && (path === "/api/me/booted" || path === "/api/me/create-flow")) {
+        told.push({ path, body: request.postDataJSON() });
+        return route.fulfill({ status: 204 });
+      }
+      if (path === "/api/me") return route.fulfill({ json: { id: "new-user", name: "Nova", avatarUrl: null, termsAgreed } });
+      if (path === "/api/bots") return route.fulfill({ json: [] });
+      unexpected.push(`${request.method()} ${path}`);
+      return route.fulfill({ status: 500, json: { error: "Unexpected test request" } });
+    });
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/new$/);
+    await expect(page.locator("main[data-step='describe']")).toBeVisible();
+    if (!termsAgreed) await expect(page.getByRole("alertdialog", { name: "Our Terms and Privacy Policy" })).toBeVisible();
+    await expect.poll(() => told).toEqual([
+      { path: "/api/me/booted", body: { page: "home" } },
+      { path: "/api/me/create-flow", body: { step: "describe" } },
+    ]);
+    // Once a browser: the next visit doesn't say it again.
+    await page.goto("/new");
+    await expect(page.locator("main[data-step='describe']")).toBeVisible();
+    await expect.poll(() => told.filter((entry) => entry.path === "/api/me/create-flow")).toHaveLength(2);
+    expect(told.filter((entry) => entry.path === "/api/me/booted")).toHaveLength(1);
+    expect(unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}
 
 test("a slow start says it's loading, but an ordinary load doesn't flash that", async ({ page }) => {
   await page.clock.install();
+  const reports: unknown[] = [];
+  await page.route("**/api/app-error", (route) => {
+    reports.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
   // The entry never arrives: the page stays on the startup screen.
   await page.route(/\/assets\/index-[^/]+\.js$/, () => {});
   await page.goto(returned, { waitUntil: "commit" });
@@ -136,4 +210,6 @@ test("a slow start says it's loading, but an ordinary load doesn't flash that", 
   await page.clock.fastForward(10_000);
   await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Reload page" })).toBeVisible();
+  // Told to the server: 10 seconds without the app starting, and no exception.
+  await expect.poll(() => reports).toEqual([{ stage: "startup", reason: "timeout", page: "bot", error: null }]);
 });

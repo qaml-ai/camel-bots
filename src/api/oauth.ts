@@ -4,6 +4,7 @@ import { escapeHtml } from "./http.ts";
 import type { Auth } from "./auth.ts";
 import { localPath } from "./auth.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
+import { opsEvent } from "../ops/events.ts";
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -405,6 +406,8 @@ export class OAuth {
       try { authorization = this.authorization(params); } catch (error) { return this.shown(error); }
       const session = await this.config.auth.session(request);
       if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
+      // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
+      void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource });
       if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
       if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
       // Allowed under "By allowing, you agree to our Terms": their agreement, if those are still the Terms now.

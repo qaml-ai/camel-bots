@@ -1025,12 +1025,12 @@ export class Builder {
 
   /**
    * A Discord user as a camel-bots user: Discord vouched for who they are (a gateway message or an interaction), as it
-   * does at sign-in, so they are made a user on first use, and their name and avatar kept up to date.
+   * does at sign-in, so they are made a user on first use (`signup_via` discord), and their name and avatar kept up to date.
    */
   async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }) {
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
     await this.config.db.query(`
-      insert into users (id, name, avatar_url) values ($1, $2, $3)
+      insert into users (id, name, avatar_url, signup_via) values ($1, $2, $3, 'discord')
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
       where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url`, [user.id, user.global_name || user.username, avatarUrl]);
   }
