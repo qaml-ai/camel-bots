@@ -171,8 +171,8 @@ export interface FirstUsersOptions {
   recordSent?(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
 }
 
-/** camel-builder in DMs (BuilderDm.about), for the first-user notice's buttons: set once it's made. */
-export interface BuilderAsk { about(user: RawUser, channel: Snowflake, bot: string, text: string | null): Promise<void> }
+/** camel-builder in DMs (BuilderDm.about), for the first-user notice's Something else: set once it's made. */
+export interface BuilderAsk { about(user: RawUser, channel: Snowflake, bot: string): Promise<void> }
 
 /** What the owner clicked on a tip (src/ops/first-user-notices.ts), as first_user_notices.answer keeps it. */
 type TipAnswer = "posted" | "dismissed" | "stopped" | "idea" | "other";
@@ -613,8 +613,9 @@ export class FirstUsers {
 
   /**
    * A tip's button (src/ops/first-user-notices.ts): the day-3 follow-up's Post it (its hello, as offered at go-live) and
-   * Not now, the first user's idea and Something else (camel-builder in this DM, the person's DMs going to it), and
-   * Stop these ("Tips for getting my bots used" off). Each answers the tip once: its card then says how.
+   * Not now, the first user's Something else (camel-builder in this DM, the person's DMs going to it; its idea's button
+   * is a link), and Stop these ("Tips for getting my bots used" off). Each answers the tip once, claimed first: a second
+   * click (a double click, another device) only says it's answered.
    */
   private async tipClick(interaction: RawInteraction, user: RawUser, kind: "f" | "u" | "s", action: string, bot: string) {
     const { db } = this.options;
@@ -623,18 +624,25 @@ export class FirstUsers {
       select d.name, n.answer, n.idea from app_bots b join discord_bots d using (bot)
         left join first_user_notices n on n.bot = b.bot and n.kind = $3 and n.via = 'dm' where b.bot = $1 and b.owner = $2`, [bot, user.id, tip]);
     if (!row) return void await this.followUp(interaction, "This isn't yours to answer.", true);
-    const answered = async (answer: TipAnswer, outcome: string) => {
-      await db.query("update first_user_notices set answer = $3, answered_at = now() where bot = $1 and kind = $2 and answer is null", [bot, tip, answer]);
-      void opsEvent(db, "tip_answered", bot, { owner: user.id, kind: tip, answer });
-      await this.settleCard(interaction, outcome);
+    /** The tip's answer, kept by the click that claims it: whether this one did (it then acts). */
+    const claim = async (answer: TipAnswer) => {
+      const { rowCount } = await db.query("update first_user_notices set answer = $3, answered_at = now() where bot = $1 and kind = $2 and answer is null", [bot, tip, answer]);
+      if (rowCount) void opsEvent(db, "tip_answered", bot, { owner: user.id, kind: tip, answer });
+      return !!rowCount;
     };
-    if (row.answer) return void await this.settleCard(interaction, "-# Already answered.");
+    const already = () => this.settleCard(interaction, "-# Already answered.");
+    if (row.answer) return void await already();
     if (kind === "s") {
+      if (!await claim("stopped")) return void await already();
       await db.query("update users set notify_tips = false where id = $1", [user.id]);
-      return answered("stopped", "-# You won't get these tips anymore. To turn them back on, open camel bots and click your avatar.");
+      return void await this.settleCard(interaction, "-# You won't get these tips anymore. To turn them back on, open camel bots and click your avatar.");
     }
-    if (kind === "f" && action === "n") return answered("dismissed", "-# Not now");
+    if (kind === "f" && action === "n") {
+      if (!await claim("dismissed")) return void await already();
+      return void await this.settleCard(interaction, "-# Not now");
+    }
     if (kind === "f" && action === "p") {
+      // Posted once however often it's clicked (its claim on the go-live row); the answer is kept once.
       let posted: HelloPosted;
       // The go-live DM card, if still open, says so too.
       try { posted = await this.postOffer(user.id, bot, { tip: true }); }
@@ -644,12 +652,13 @@ export class FirstUsers {
       }
       if ("refused" in posted) return void await this.followUp(interaction, posted.refused, true);
       if ("closed" in posted) return void await this.followUp(interaction, posted.closed, true);
-      return answered("posted", `✅ Posted in <#${posted.posted.channel.id}>.\n${posted.posted.url}`);
+      await claim("posted");
+      return void await this.settleCard(interaction, `✅ Posted in <#${posted.posted.channel.id}>.\n${posted.posted.url}`);
     }
-    if (kind !== "u" || (action !== "i" && action !== "o") || !interaction.channel_id) return;
+    if (kind !== "u" || action !== "o" || !interaction.channel_id) return;
     if (!this.builder) return void await this.followUp(interaction, "camel-builder isn't available here.", true);
-    const idea = action === "i" && row.idea ? `@${row.name} add ${row.idea}` : null;
-    await answered(idea ? "idea" : "other", "-# Asked camel-builder, below.");
-    await this.builder.about(user, interaction.channel_id, row.name, idea);
+    if (!await claim("other")) return void await already();
+    await this.settleCard(interaction, "-# Asked camel-builder, below.");
+    await this.builder.about(user, interaction.channel_id, row.name);
   }
 }

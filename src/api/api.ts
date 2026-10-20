@@ -459,12 +459,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!tipsUserOf(token, value => auth.unseal(value))) return installPage({ ok: false, tab: "Tips", title: "This link doesn't work", detail: tipsLink, links: [{ label: "Open camel bots", href: "/" }] }, 400);
     return installPage({
       ok: false, tab: "Tips", title: "Stop these tips?",
-      detail: "You won't get tips for getting your bots used anymore, like the day-3 follow-up and the note when someone first uses a bot. Notices about problems with your bots still come.",
+      detail: "You won't get tips about getting your bots used anymore. Notices about problems with your bots still come.",
       form: { action: TIPS_STOP_PATH, fields: { t: token }, label: "Stop these tips" }, links: [{ label: "Keep them", href: "/" }],
     });
   });
+  // The page's button posts its token in the form; a mail client's one-click unsubscribe (the email's List-Unsubscribe
+  // header, RFC 8058) posts to the link itself, its token in the address.
   route("POST", TIPS_STOP_PATH, async request => {
-    const user = tipsUserOf(new URLSearchParams(await request.text()).get("t") ?? "", value => auth.unseal(value));
+    const token = new URLSearchParams(await request.text()).get("t") ?? new URL(request.url).searchParams.get("t") ?? "";
+    const user = tipsUserOf(token, value => auth.unseal(value));
     if (!user) return installPage({ ok: false, tab: "Tips", title: "This link doesn't work", detail: tipsLink, links: [{ label: "Open camel bots", href: "/" }] }, 400);
     await auth.account(user, { notifyTips: false });
     return installPage({

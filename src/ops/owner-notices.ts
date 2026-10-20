@@ -680,6 +680,8 @@ export interface OwnerNoticesOptions {
    * sent in the same round, under "Tips for getting my bots used".
    */
   tips?: FirstUserNotices;
+  /** Whether to send the tips (true unless OWNER_TIPS=off): off, they aren't sent, and the problem notices go on. */
+  sendTips?: boolean;
 }
 
 /** Whether camel can likely DM a person, and why: it can't know for sure before trying. */
@@ -935,7 +937,7 @@ export class OwnerNotices {
 
   /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
   private async deliverTips(): Promise<number> {
-    if (!this.options.tips) return 0;
+    if (!this.options.tips || this.options.sendTips === false) return 0;
     try { return await this.options.tips.deliver(); }
     catch (error) {
       console.error(JSON.stringify({ type: "first_user_notices_failed", error: (error as Error).message }));
@@ -1120,7 +1122,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
+  async plan(): Promise<{ sending: boolean; sendingTips: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -1178,7 +1180,7 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
-    return { sending: this.options.send, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
+    return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
   }
 }
 

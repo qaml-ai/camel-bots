@@ -1,9 +1,10 @@
 // First real users' tips (src/ops/first-user-notices.ts; docs/operations/owner-notices.md, "First real users"): the
 // day-3 follow-up (the test arm, once per bot, at the owner's usual hour, only when nobody else used the bot and its
-// hello wasn't posted; a DM, or an email when the DM doesn't go), the first user besides the owner (everyone, bots that
-// went live after it shipped, right away but not in the owner's quiet hours, with an idea from one small model call or
-// without), their buttons, and "Tips for getting my bots used" (Stop these, the account menu, an email's link). A real
-// node on Postgres, with Discord and camelRun faked at their boundaries.
+// hello was neither posted nor copied; a DM, or an email when the DM doesn't go), the first user besides the owner
+// (everyone, bots that went live after it shipped, right away but not in the owner's quiet hours, with an idea from one
+// small model call or without), one a day per owner, names as words in DMs, their buttons, and "Tips for getting my
+// bots used" (Stop these, the account menu, an email's link). A real node on Postgres, with Discord and camelRun faked
+// at their boundaries.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -12,14 +13,14 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { userAgentKey } from "../src/api/builder.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { postNonce } from "../src/discord/post-as.ts";
 import { InteractionType, LocalTokenVault, Permissions } from "../src/discord/index.ts";
 import { firstUsersArm, type HelloDraft } from "../src/api/first-users.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import {
-  FIRST_USER_LIMITS, IDEA_INSTRUCTIONS, camelRunIdeas, firstUseLine, firstUserNotice, followUpDue, followUpNotice, ideaInput, ideaOf, quiet, usualHour,
+  FIRST_USER_LIMITS, IDEA_INSTRUCTIONS, camelRunIdeas, firstUseLine, firstUserNotice, followUpDue, followUpNotice, ideaInput, ideaOf, quiet, untilAwake, usualHour,
 } from "../src/ops/first-user-notices.ts";
+import { signIn } from "./signin.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, signRequest, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -33,15 +34,20 @@ async function eventually(check: () => Promise<boolean>, timeoutMs = 5_000) {
   }
 }
 
-test("an owner's usual hour is the circular middle of their activity; their quiet hours are the 9 farthest from it", () => {
+test("an owner's usual hour is the one most of their activity is in; their quiet hours are the 9 farthest from it", () => {
   assert.equal(usualHour([]), null);
-  assert.equal(usualHour([20, 21, 22]), 21);
-  // 23 and 1 are two hours apart, not 22: midnight, not noon.
-  assert.equal(usualHour([23, 1]), 0);
-  assert.equal(usualHour([22, 23, 0]), 23);
+  assert.equal(usualHour([20, 21, 21, 22]), 21);
+  assert.equal(usualHour([23, 1, 1]), 1);
+  // A tie: the latest's.
+  assert.equal(usualHour([9, 9, 21, 21]), 21);
+  assert.equal(usualHour([21, 21, 9, 9]), 9);
   assert.equal(FIRST_USER_LIMITS.quietHours, 8);
   assert.deepEqual(Array.from({ length: 24 }, (_, hour) => hour).filter(hour => quiet(hour, 20)), [4, 5, 6, 7, 8, 9, 10, 11, 12]);
   assert.deepEqual(Array.from({ length: 24 }, (_, hour) => hour).filter(hour => quiet(hour, 2)), [10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  // A ping found in their quiet hours goes when those end; found otherwise, at once.
+  assert.equal(untilAwake(new Date("2026-10-20T06:30:00Z"), 20).toISOString(), "2026-10-20T13:00:00.000Z");
+  assert.equal(untilAwake(new Date("2026-10-20T14:10:00Z"), 20).toISOString(), "2026-10-20T14:10:00.000Z");
+  assert.equal(untilAwake(new Date("2026-10-20T12:00:00Z"), 20).toISOString(), "2026-10-20T13:00:00.000Z");
 });
 
 test("the follow-up is due at the owner's usual hour, three days after its go-live or the first one after", () => {
@@ -56,6 +62,8 @@ test("the idea: from the bot's own words and commands, kept only as a short noun
   const input = ideaInput({ name: "pip", description: "Rolls dice for our D&D group", commands: [{ name: "roll", description: "Roll dice" }] });
   assert.equal(input, "The bot: pip\nWhat it's for: Rolls dice for our D&D group\nIts commands:\n- /roll: Roll dice");
   assert.match(IDEA_INSTRUCTIONS, /2 to 5 words/);
+  // Its example is neutral: nothing about dice (or any one kind of bot) leads the model.
+  assert.match(IDEA_INSTRUCTIONS, /like: custom welcome messages$/);
   assert.equal(ideaOf("advantage rolls"), "advantage rolls");
   assert.equal(ideaOf("Add advantage rolls."), "advantage rolls");
   assert.equal(ideaOf("“Dice roll history”\nIt would help."), "dice roll history");
@@ -82,10 +90,13 @@ test("the tips' words: the follow-up's and the first user's, by DM with their bu
   assert.equal(firstUseLine({ name: "pip", appName: "Pip" }, { kind: "command", name: "ban", group: "mod" }, null), "Someone just used /mod ban.");
   assert.equal(firstUseLine({ name: "pip" }, { kind: "interaction", name: "roll-again" }, "Dice Goblins"), "Someone in Dice Goblins just used one of pip's buttons.");
   assert.equal(firstUseLine({ name: "pip" }, { kind: "message", name: null }, "Dice Goblins"), "Someone in Dice Goblins just used pip.");
+  // Held through quiet hours (or the day's one tip): "earlier", not "just".
+  assert.equal(firstUseLine({ name: "pip" }, { kind: "command", name: "roll" }, "Dice Goblins", false), "Someone in Dice Goblins used /pip roll earlier.");
   const first = firstUserNotice(draft.bot, line, "advantage rolls", "https://bots.example", null);
   assert.equal(first.dm.content, "**Someone in Dice Goblins just used /pip roll. That's pip's first user besides you.** Want to add something next, like advantage rolls?");
-  assert.deepEqual((first.dm.components[0] as any).components.map((button: any) => [button.label, button.custom_id]), [
-    ["Add advantage rolls", "fu:u:i:b0000000000000001"], ["Something else", "fu:u:o:b0000000000000001"], ["Stop these", "fu:s:u:b0000000000000001"],
+  // The idea's button opens camel-builder on the web with it typed in, not sent.
+  assert.deepEqual((first.dm.components[0] as any).components.map((button: any) => [button.label, button.custom_id ?? button.url]), [
+    ["Add advantage rolls", "https://bots.example/bots/b0000000000000001?ask=add+advantage+rolls"], ["Something else", "fu:u:o:b0000000000000001"], ["Stop these", "fu:s:u:b0000000000000001"],
   ]);
   assert.match(first.email.text, /^Add advantage rolls: https:\/\/bots\.example\/bots\/b0000000000000001\?ask=add\+advantage\+rolls$/m);
   assert.match(first.email.text, /turn off "Tips for getting my bots used"\.$/);
@@ -93,6 +104,17 @@ test("the tips' words: the follow-up's and the first user's, by DM with their bu
   const plain = firstUserNotice(draft.bot, line, null, "https://bots.example", null);
   assert.equal(plain.dm.content, "**Someone in Dice Goblins just used /pip roll. That's pip's first user besides you.** Want to add something next?");
   assert.deepEqual((plain.dm.components[0] as any).components.map((button: any) => [button.label, button.custom_id]), [["Open camel-builder", "fu:u:o:b0000000000000001"], ["Stop these", "fu:s:u:b0000000000000001"]]);
+
+  // A server's name is words in camelBot's DMs, never markdown: "[Claim Nitro](https://…)" is no masked link. The
+  // email's HTML escapes it.
+  const phishy: HelloDraft = { ...draft, guild: { id: "100000000000000002", name: "[Claim Nitro](https://nitro.example)" } };
+  const followPhishy = followUpNotice(phishy, "https://bots.example", null);
+  assert.equal(followPhishy.dm.content.split("\n")[0], "**About pip in \\[Claim Nitro\\]\\(https\\://nitro.example\\).** pip's ready whenever your group is. Want it to say hi in <#200000000000000002>?");
+  assert.ok(!followPhishy.email.html.includes('href="https://nitro.example'));
+  const firstPhishy = firstUserNotice(draft.bot, firstUseLine({ name: "pip" }, { kind: "command", name: "roll" }, phishy.guild.name), null, "https://bots.example", null);
+  assert.ok(firstPhishy.dm.content.startsWith("**Someone in \\[Claim Nitro\\]\\(https\\://nitro.example\\) just used /pip roll."));
+  assert.ok(!firstPhishy.dm.content.includes("[Claim Nitro]("));
+  assert.ok(!firstPhishy.email.html.includes('href="https://nitro.example'));
 });
 
 test("the idea's model call: one small run on the bots' model, on no one's budget; a failure or an answer that won't do is none", async () => {
@@ -171,11 +193,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   const notices = node.ownerNotices!;
   const base = node.url;
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Dice Goblins', true)", [GUILD]);
-  const signIn = async (name: Name) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  };
-  const cookies = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async name => [name, await signIn(name as Name)]))) as Record<Name, string>;
+  const cookies = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async name => [name, await signIn(base, name)]))) as Record<Name, string>;
   const api = async (name: Name, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { cookie: cookies[name], ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
@@ -206,6 +224,9 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   /** The tips among them (not the hello at go-live, nor camel-builder's messages): their buttons say so. */
   const tipsTo = (user: string) => dmsTo(user).filter(req => /"fu:[fus]:/.test(JSON.stringify(req.body.components ?? [])));
   const run = () => notices.run();
+  /** A day later for `name`: their day's one tip is behind them. */
+  const nextDay = (name: Name) => db.query("update users set tips_at = null where id = $1", [USERS[name].id]);
+  const tips = (node as any).ownerNotices.options.tips;
   const now = new Date();
   const hour = now.getUTCHours();
   // Everyone is usually active now (the hour they signed in), but Fa, at the other end of the day.
@@ -243,7 +264,9 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   await until(() => !!settled("t-2"));
   const posts = discord.requests.filter(req => req.method === "POST" && req.path === `/channels/${GENERAL}/messages`);
   assert.equal(posts.length, 1);
-  assert.deepEqual(posts[0]!.body, { content: hello("pip"), allowed_mentions: { parse: [] }, nonce: postNonce(pip, GENERAL, hello("pip")), enforce_nonce: true });
+  const { nonce, ...body } = posts[0]!.body;
+  assert.deepEqual(body, { content: hello("pip"), allowed_mentions: { parse: [] }, enforce_nonce: true });
+  assert.match(nonce, /^[\w-]{25}$/);
   assert.match(settled("t-2").content, new RegExp(`^card\n✅ Posted in <#${GENERAL}>\\.\nhttps://discord\\.com/channels/${GUILD}/${GENERAL}/\\d+$`));
   assert.deepEqual(settled("t-2").components, []);
   assert.deepEqual((await rows(pip))[0].answer, "posted");
@@ -252,16 +275,30 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   await until(() => !!settled("t-3"));
   assert.equal(settled("t-3").content, "card\n-# Already answered.");
 
-  // None: someone else used it; its hello was posted at go-live; the control arm; not three days yet; past its day.
+  // One tip a day: Ana's second bot's follow-up, due the same day, moves a day (same hour), then goes.
+  const kiwi = await goLive("ana", "kiwi", 3.05);
+  await run();
+  assert.deepEqual(await rows(kiwi), []);
+  assert.equal(tipsTo(USERS.ana.id).length, 1);
+  const moved = (await db.query("select follow_up_due_at from bot_go_lives where bot = $1", [kiwi])).rows[0].follow_up_due_at as Date;
+  assert.ok(moved.getTime() > now.getTime() + 20 * 3_600_000 && moved.getUTCMinutes() === 0);
+  assert.equal(await tips.deliver(new Date(now.getTime() + 25 * 3_600_000)), 1);
+  assert.deepEqual(await rows(kiwi), [{ kind: "follow_up", via: "dm", result: "sent", idea: null, answer: null }]);
+  assert.equal(tipsTo(USERS.ana.id).length, 2);
+
+  // None: someone else used it; its hello was posted at go-live, or copied; the control arm; not three days yet; past
+  // its day.
   const used3 = await goLive("ev", "quill", 3.05);
   await used(used3, OTHER, 60 * 24);
   const posted = await goLive("ev", "rook", 3.05);
   await db.query("update bot_go_lives set posted_at = now() where bot = $1", [posted]);
+  const copied = await goLive("ev", "lark", 3.05);
+  await db.query("update bot_go_lives set copied_at = now() where bot = $1", [copied]);
   const control = await goLive("bo", "sage", 3.05);
   const young = await goLive("ev", "tock", 2);
   const late = await goLive("ev", "umber", 4.95);
   await run();
-  assert.deepEqual([await rows(used3), await rows(posted), await rows(control), await rows(young)], [[], [], [], []]);
+  assert.deepEqual([await rows(used3), await rows(posted), await rows(copied), await rows(control), await rows(young)], [[], [], [], [], []]);
   assert.deepEqual(await rows(late), [{ kind: "follow_up", via: "dm", result: "missed", idea: null, answer: null }]);
   assert.equal(tipsTo(USERS.ev.id).length + tipsTo(USERS.bo.id).length, 0);
 
@@ -276,12 +313,18 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   assert.deepEqual([sent[0]!.to, sent[0]!.subject], [["di@example.com"], "About sol in Dice Goblins"]);
   assert.match(sent[0]!.text, new RegExp(`^Post it: ${publicUrl}/bots/${sol}\\?ask=say\\+hi\\+in\\+%23general$`, "m"));
   const stop = /Stop these tips: (\S+)$/m.exec(sent[0]!.text)![1]!;
+  // A mail client's one-click unsubscribe (RFC 8058) posts to the same link.
+  assert.deepEqual(sent[0]!.headers, { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
   const asked = await fetch(stop.replace(publicUrl, base));
   assert.equal(asked.status, 200);
   assert.match(await asked.text(), /Stop these tips\?[\s\S]*<form method="post" action="\/auth\/tips\/stop">/);
   assert.equal((await db.query("select notify_tips from users where id = $1", [USERS.di.id])).rows[0].notify_tips, true);
   assert.equal((await fetch(`${base}/auth/tips/stop?t=tips:${USERS.di.id}.forged`)).status, 400);
-  const stopped = await fetch(`${base}/auth/tips/stop`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `t=${encodeURIComponent(new URL(stop).searchParams.get("t")!)}` });
+  // A forged token posted: refused, nothing changed.
+  const forged = await fetch(`${base}/auth/tips/stop`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `t=${encodeURIComponent(`tips:${USERS.di.id}.forged`)}` });
+  assert.equal(forged.status, 400);
+  assert.equal((await db.query("select notify_tips from users where id = $1", [USERS.di.id])).rows[0].notify_tips, true);
+  const stopped = await fetch(stop.replace(publicUrl, base), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
   assert.equal(stopped.status, 200);
   assert.match(await stopped.text(), /Tips are off/);
   assert.equal((await api("di", "GET", "/api/me")).body.notifyTips, false);
@@ -303,8 +346,8 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   const first = tipsTo(USERS.gi.id);
   assert.equal(first.length, 1);
   assert.equal(first[0]!.body.content, "**Someone in Dice Goblins just used /vex hello. That's vex's first user besides you.** Want to add something next, like advantage rolls?");
-  assert.deepEqual(first[0]!.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [
-    ["Add advantage rolls", `fu:u:i:${vex}`], ["Something else", `fu:u:o:${vex}`], ["Stop these", `fu:s:u:${vex}`],
+  assert.deepEqual(first[0]!.body.components[0].components.map((button: any) => [button.label, button.custom_id ?? button.url]), [
+    ["Add advantage rolls", `${publicUrl}/bots/${vex}?ask=add+advantage+rolls`], ["Something else", `fu:u:o:${vex}`], ["Stop these", `fu:s:u:${vex}`],
   ]);
   assert.deepEqual(await rows(vex), [{ kind: "first_user", via: "dm", result: "sent", idea: "advantage rolls", answer: null }]);
   const idea = camelRun.runs.find((entry: any) => entry.name === "camelBots first-user idea");
@@ -314,16 +357,23 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   await run();
   assert.equal(tipsTo(USERS.gi.id).length, 1);
 
-  // Its idea, in the DM: camel-builder takes it as the owner's message, said back first, and their DMs go to it.
+  // Something else, clicked twice at once: answered once, and camel-builder asks what to add next, in the DM, once.
+  // Nothing goes to camel-builder for them, and no /camel create run is counted (the bio test's).
   await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog') on conflict do nothing", [USERS.gi.id, TERMS_VERSION]);
-  await click("gi", `fu:u:i:${vex}`, "t-4");
-  await until(() => !!settled("t-4"));
-  assert.equal(settled("t-4").content, "card\n-# Asked camel-builder, below.");
-  await until(() => dmsTo(USERS.gi.id).some(req => req.body.content === "On it: “@vex add advantage rolls”"));
-  await until(() => !!camelRun.agent(userAgentKey(publicUrl, USERS.gi.id))?.prompts.some(prompt => String(prompt.text).endsWith("@vex add advantage rolls")), 8_000);
-  assert.deepEqual((await rows(vex))[0].answer, "idea");
+  await Promise.all([click("gi", `fu:u:o:${vex}`, "t-4"), click("gi", `fu:u:o:${vex}`, "t-4b")]);
+  await until(() => !!settled("t-4") && !!settled("t-4b"));
+  assert.deepEqual([settled("t-4").content, settled("t-4b").content].sort(), ["card\n-# Already answered.", "card\n-# Asked camel-builder, below."]);
+  const asksVex = () => dmsTo(USERS.gi.id).filter(req => req.body.content === "What should @vex do next? Tell me here, and I'll build it.");
+  await until(() => asksVex().length === 1);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(asksVex().length, 1);
+  assert.deepEqual((await rows(vex))[0].answer, "other");
+  assert.ok(!camelRun.agent(userAgentKey(publicUrl, USERS.gi.id))?.prompts.length);
+  assert.equal((await db.query("select count(*)::int as n from camel_create_runs")).rows[0].n, 0);
 
-  // The model's idea fails: "Want to add something next?" with Open camel-builder, which asks in the DM.
+  // The model's idea fails: "Want to add something next?" with Open camel-builder, which asks in the DM (a day later:
+  // Gi's tip today was vex's).
+  await nextDay("gi");
   camelRun.settings.runReply = body => body.name === "camelBots first-user idea" ? { status: "failed", text: "", error: { code: "runtime_error", message: "no" } } : undefined;
   const wisp = await goLive("gi", "wisp");
   await used(wisp, OTHER, 0, "interaction", "again");
@@ -343,9 +393,9 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   assert.equal((await db.query("select first_other_at is not null as found from bot_go_lives where bot = $1", [yarn])).rows[0].found, true);
   assert.deepEqual(await rows(yarn), []);
   assert.equal(tipsTo(USERS.fa.id).length, 0);
-  const tips = (node as any).ownerNotices.options.tips;
   assert.equal(await tips.deliver(new Date(now.getTime() + 12 * 3_600_000)), 1);
-  assert.match(tipsTo(USERS.fa.id)[0]!.body.content, /^\*\*Someone in Dice Goblins just used \/yarn hello\. That's yarn's first user besides you\.\*\*/);
+  // Held: it says "earlier", not "just".
+  assert.match(tipsTo(USERS.fa.id)[0]!.body.content, /^\*\*Someone in Dice Goblins used \/yarn hello earlier\. That's yarn's first user besides you\.\*\*/);
 
   // Found long after it happened (the round was stopped): kept, not told. Before these notices shipped: never told.
   const zinc = await goLive("gi", "zinc");
@@ -387,4 +437,24 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   assert.ok(plan.some((tip: any) => tip.kind === "first_user" && tip.bot.id === quietOne && tip.quiet === true));
   assert.equal(tipsTo(USERS.fa.id).length, told);
   assert.deepEqual(await rows(quietOne), []);
+
+  // Two of Ev's bots get their first users at once: one tip goes, the other waits for the next day. The hello's DM card
+  // at a go-live counts too.
+  camelRun.settings.runReply = undefined;
+  const fig = await goLive("ev", "fig"), gum = await goLive("ev", "gum");
+  await db.query("update first_users_owners set hello_dm_at = now() where user_id = $1", [USERS.ev.id]);
+  await used(fig, OTHER);
+  await used(gum, OTHER);
+  await run();
+  assert.equal(tipsTo(USERS.ev.id).length, 0);
+  await db.query("update first_users_owners set hello_dm_at = null where user_id = $1", [USERS.ev.id]);
+  await run();
+  const firstOf = async () => [(await rows(fig)).length, (await rows(gum)).length];
+  assert.deepEqual((await firstOf()).sort(), [0, 1]);
+  assert.equal(tipsTo(USERS.ev.id).length, 1);
+  await run();
+  assert.equal(tipsTo(USERS.ev.id).length, 1);
+  assert.equal(await tips.deliver(new Date(now.getTime() + 25 * 3_600_000)), 1);
+  assert.deepEqual(await firstOf(), [1, 1]);
+  assert.match(tipsTo(USERS.ev.id)[1]!.body.content, /^\*\*Someone in Dice Goblins used \/(fig|gum) hello earlier\./);
 });

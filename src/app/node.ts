@@ -202,7 +202,7 @@ export interface NodeConfig {
    * and email through issueReports' mailer and sender. Nothing is sent unless `send` (true unless OWNER_NOTICES=off); `watch:
    * false` turns its rounds off (tests run them by hand).
    */
-  ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
+  ownerNotices?: { send?: boolean; tips?: boolean; watch?: boolean; intervalMs?: number };
   /** The first-user notice's idea (tests); by default one small run on the bots' model (camelRunIdeas). */
   firstUserIdea?: (bot: import("../ops/first-user-notices.ts").IdeaBot) => Promise<string | null>;
   /**
@@ -685,7 +685,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
-    ...(tips ? { tips } : {}),
+    ...(tips ? { tips, sendTips: config.ownerNotices?.tips !== false } : {}),
   }) : undefined;
   // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
   if (config.triage && config.web) {

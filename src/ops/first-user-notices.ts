@@ -8,7 +8,7 @@ import { COLORS, button, callout, heading, join, link, paragraph, userEmail, typ
 import { askUrl, commandText, type FirstUsers, type HelloBot, type HelloDraft } from "../api/first-users.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { AI_RUN_RETENTION_S } from "../app/ai.ts";
-import { BUILDER, ButtonStyle, ComponentType, MessageFlags, type DiscordRest } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, MessageFlags, escapeMarkdown, openDm, type DiscordRest } from "../discord/index.ts";
 import { dmUnreachable, maskEmail, type Notice } from "./owner-notices.ts";
 import { USAGE_SQL } from "./queries.ts";
 import { clip, opsEvent } from "./events.ts";
@@ -18,20 +18,23 @@ import { clip, opsEvent } from "./events.ts";
  * their own kinds, sent by the owner notices' round, about a bot's first users (src/api/first-users.ts has its hello).
  *
  * - **follow_up**, the day-3 follow-up: the test arm only, once per bot ever. Three days after its go-live, when nobody
- *   but its owner has used it and its hello wasn't posted, at the hour its owner is usually active (`usualHour`):
- *   "About pip in Dice Goblins. pip's ready whenever your group is. Want it to say hi in #general?", with Post it, Not
- *   now and Stop these. A DM from camelBot, or an email when the DM doesn't go (its Post it opens camel-builder with
- *   the hello asked for).
+ *   but its owner has used it and its hello was neither posted nor copied, at the hour its owner is usually active
+ *   (`usualHour`, worked out once: follow_up_due_at): "About pip in Dice Goblins. pip's ready whenever your group is.
+ *   Want it to say hi in #general?", with Post it, Not now and Stop these. A DM from camelBot, or an email when the DM
+ *   doesn't go (its Post it opens camel-builder with the hello asked for).
  * - **first_user**, the first user besides the owner: everyone (not part of the A/B), for bots that went live after it
  *   shipped (`bot_go_lives.notices`). Each round reads the last minutes of bot_events by time; the first 'used' event by
- *   someone else is kept (`first_other_at`), and the owner is told at once, but not in their quiet hours (`quiet`):
- *   "Someone in Dice Goblins just used /pip roll. That's pip's first user besides you. Want to add something next, like
- *   advantage rolls?", the idea from one small, cheap model call on the bot's description and commands (`ideaOf`;
- *   without one, "Want to add something next?" with Open camel-builder). Its buttons ask camel-builder, in the DM (or the
- *   web chat, from an email).
+ *   someone else is kept (`first_other_at`), and the owner is told at once, but not in their quiet hours (`quiet`:
+ *   first_user_due_at, worked out once): "Someone in Dice Goblins just used /pip roll. That's pip's first user besides
+ *   you. Want to add something next, like custom welcome messages?", the idea from one small, cheap model call on the
+ *   bot's description and commands (`ideaOf`; without one, "Want to add something next?"). Its idea's button opens
+ *   camel-builder on the web with the idea typed in; Something else has camel-builder ask, in the DM.
  *
- * Both honor "Tips for getting my bots used" (users.notify_tips; their Stop these turns it off), never "Tell me when a
- * bot has a problem". Each is a first_user_notices row per bot, kind and channel, claimed `pending` before it's sent.
+ * One tip a day per owner at most (users.tips_at), the hello's DM card at go-live counted too: a follow-up then moves a
+ * day, a first-user notice waits. Server and bot names are words in a DM, never Discord markdown. Both honor "Tips for
+ * getting my bots used" (users.notify_tips; their Stop these turns it off), never "Tell me when a bot has a problem";
+ * OWNER_TIPS=off stops sending them (OwnerNotices `sendTips`). Each is a first_user_notices row per bot, kind and
+ * channel, claimed `pending` before it's sent.
  */
 
 export const TIPS_OPT_OUT = "Tips for getting my bots used";
@@ -41,14 +44,22 @@ export const FIRST_USER_LIMITS = Object.freeze({
   followUpDays: 3,
   /** A follow-up not sent this long after it was due is left (missed). */
   followUpLateHours: 24,
+  /** A follow-up its owner's day cap holds moves a day, this many times at most; then it's capped. */
+  followUpPushes: 2,
   /** How far back each round reads bots' events for a first user besides the owner (the round is every 2 minutes). */
   scanMinutes: 30,
   /** A first user found more than this after the use isn't "just" one: kept, but not told (missed). */
   freshMinutes: 120,
+  /** A first user told this soon after the use "just used" the bot; later (held for quiet hours, or the day cap), "earlier". */
+  justMinutes: 30,
   /** How far back an owner's activity says when they are usually active. */
   activityDays: 30,
   /** Hours this far from an owner's usual hour, or farther, are their quiet hours (9 of the 24). */
   quietHours: 8,
+  /** One tip per owner in this many hours, by DM or email (the hello's DM card at go-live counts too). */
+  capHours: 24,
+  /** Idea calls a round at most: the rest wait for the next round, so the round's problem notices aren't held up. */
+  ideasPerRound: 5,
   /** The idea's model call. */
   idea: { usd: 0.01, seconds: 20, outputTokens: 400 },
 });
@@ -56,26 +67,33 @@ export const FIRST_USER_LIMITS = Object.freeze({
 const HOUR = 3_600_000;
 
 /**
- * The UTC hour someone is usually active, from the hours of what they did (circular: 23 and 1 are near), or null with
- * nothing to go by.
+ * The UTC hour someone is usually active: the one most of what they did falls in (the hours in time order: a tie, the
+ * latest's), or null with nothing to go by.
  */
 export function usualHour(hours: readonly number[]): number | null {
   if (!hours.length) return null;
-  let x = 0, y = 0;
+  const counts = new Map<number, number>();
+  let usual = hours[0]!, most = 0;
   for (const hour of hours) {
-    const angle = (hour / 24) * 2 * Math.PI;
-    x += Math.cos(angle);
-    y += Math.sin(angle);
+    const count = (counts.get(hour) ?? 0) + 1;
+    counts.set(hour, count);
+    if (count >= most) [usual, most] = [hour, count];
   }
-  // Spread evenly (no hour stands out): the first one.
-  if (Math.hypot(x, y) < 1e-9) return hours[0]!;
-  return ((Math.round((Math.atan2(y, x) / (2 * Math.PI)) * 24) % 24) + 24) % 24;
+  return usual;
 }
 
 /** Whether `hour` (UTC) is in the quiet hours of someone usually active at `usual`: FIRST_USER_LIMITS.quietHours away or more. */
 export function quiet(hour: number, usual: number): boolean {
   const apart = Math.abs(hour - usual) % 24;
   return Math.min(apart, 24 - apart) >= FIRST_USER_LIMITS.quietHours;
+}
+
+/** `at`, or when the quiet hours it falls in (of someone usually active at `usual`) end: the next hour that isn't. */
+export function untilAwake(at: Date, usual: number): Date {
+  if (!quiet(at.getUTCHours(), usual)) return at;
+  let next = Math.ceil((at.getTime() + 1) / HOUR) * HOUR;
+  while (quiet(new Date(next).getUTCHours(), usual)) next += HOUR;
+  return new Date(next);
 }
 
 /** When a bot's follow-up is due: the first time its owner's usual hour comes, on or after `followUpDays` after its go-live. */
@@ -92,7 +110,7 @@ export interface IdeaBot { name: string; description: string | null; commands: A
 export const IDEA_INSTRUCTIONS = [
   "You suggest one small next feature for a Discord bot that someone made and that just got its first user.",
   "It must fit what the bot already does, be small enough to add in one step, and suit any server.",
-  "Answer with the feature only: a short lowercase noun phrase of 2 to 5 words, with no punctuation, like: advantage rolls",
+  "Answer with the feature only: a short lowercase noun phrase of 2 to 5 words, with no punctuation, like: custom welcome messages",
 ].join(" ");
 
 /** What the idea's model call is given: the bot (its owner's words and its commands, as data). */
@@ -137,13 +155,16 @@ export function camelRunIdeas(options: { url: string; apiKey: string; fetch?: ty
   };
 }
 
-/** "Someone in Dice Goblins just used /pip roll.": what the first user did, as its owner would put it. */
-export function firstUseLine(bot: HelloBot, use: { kind: string; name: string | null; group?: string | null }, guild: string | null): string {
+/**
+ * "Someone in Dice Goblins just used /pip roll.": what the first user did, as its owner would put it; not `just` (it
+ * waited for their quiet hours, or their day), "Someone in Dice Goblins used /pip roll earlier.".
+ */
+export function firstUseLine(bot: HelloBot, use: { kind: string; name: string | null; group?: string | null }, guild: string | null, just = true): string {
   const who = guild ? `Someone in ${guild}` : "Someone";
   const did = use.kind === "command" && use.name ? `used ${commandText(bot, { name: use.name, ...(use.group ? { group: use.group } : {}) })}`
     : use.kind === "interaction" ? `used one of ${bot.name}'s buttons`
     : `used ${bot.name}`;
-  return `${who} just ${did}.`;
+  return just ? `${who} just ${did}.` : `${who} ${did} earlier.`;
 }
 
 type Component = Record<string, unknown>;
@@ -152,6 +173,7 @@ const NONE = { parse: [] as string[] };
 const cut = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 const row = (components: Component[]): Component => ({ type: ComponentType.ACTION_ROW, components });
 const custom = (label: string, style: number, id: string): Component => ({ type: ComponentType.BUTTON, style, label: clip(label, 80), custom_id: id });
+const linkButton = (label: string, url: string): Component => ({ type: ComponentType.BUTTON, style: ButtonStyle.link, label: clip(label, 80), url });
 /** Text lines as one email paragraph, kept apart. */
 const lines = (text: string): Content => join(...text.split("\n").flatMap((line, index) => index ? [{ html: "<br>" }, line] : [line]));
 
@@ -164,7 +186,11 @@ const tipsFooter = (bot: string, publicUrl: string, stop: string | null): Conten
     : join("To stop these, open ", link(publicUrl, "camel bots"), `, click your avatar, and turn off “${TIPS_OPT_OUT}”.`),
 ];
 
-/** The day-3 follow-up, by DM (Post it, Not now, Stop these) and by email (Post it opens camel-builder, its hello asked for). */
+/**
+ * The day-3 follow-up, by DM (Post it, Not now, Stop these) and by email (Post it opens camel-builder, its hello asked
+ * for). The server's and bot's names in the DM are words, never markdown (a server named "[Claim Nitro](https://…)" is
+ * no link from camelBot); the email's HTML escapes them.
+ */
 export function followUpNotice(draft: HelloDraft, publicUrl: string, stop: string | null): TipNotice {
   const name = draft.bot.name;
   const about = `About ${name} in ${draft.guild.name}.`;
@@ -173,7 +199,7 @@ export function followUpNotice(draft: HelloDraft, publicUrl: string, stop: strin
   const subject = `About ${name} in ${draft.guild.name}`;
   return {
     dm: {
-      content: cut(`**${about}** ${asks} <#${draft.channel.id}>?\n${draft.text.split("\n").map(line => `> ${line}`).join("\n")}`, 2_000),
+      content: cut(`**${escapeMarkdown(about)}** ${escapeMarkdown(asks)} <#${draft.channel.id}>?\n${draft.text.split("\n").map(line => `> ${line}`).join("\n")}`, 2_000),
       components: [row([
         custom("Post it", ButtonStyle.success, `fu:f:p:${draft.bot.id}`),
         custom("Not now", ButtonStyle.secondary, `fu:f:n:${draft.bot.id}`),
@@ -192,7 +218,10 @@ export function followUpNotice(draft: HelloDraft, publicUrl: string, stop: strin
   };
 }
 
-/** The first user besides the owner, by DM and by email: with an idea to add next, or (none) just camel-builder. */
+/**
+ * The first user besides the owner, by DM and by email: with an idea to add next (its button opens camel-builder on
+ * the web with "@pip add …" typed in, not sent), or (none) camel-builder. Names in the DM are words, never markdown.
+ */
 export function firstUserNotice(bot: { id: string; name: string }, line: string, idea: string | null, publicUrl: string, stop: string | null): TipNotice {
   const first = `${line} That's ${bot.name}'s first user besides you.`;
   const next = idea ? `Want to add something next, like ${idea}?` : "Want to add something next?";
@@ -201,9 +230,9 @@ export function firstUserNotice(bot: { id: string; name: string }, line: string,
   const subject = `${bot.name} has its first user besides you`;
   return {
     dm: {
-      content: `**${first}** ${next}`,
+      content: `**${escapeMarkdown(first)}** ${escapeMarkdown(next)}`,
       components: [row([
-        custom(label, ButtonStyle.primary, `fu:u:${idea ? "i" : "o"}:${bot.id}`),
+        idea ? linkButton(label, open) : custom(label, ButtonStyle.primary, `fu:u:o:${bot.id}`),
         ...(idea ? [custom("Something else", ButtonStyle.secondary, `fu:u:o:${bot.id}`)] : []),
         custom("Stop these", ButtonStyle.secondary, `fu:s:u:${bot.id}`),
       ])],
@@ -238,12 +267,12 @@ export interface FirstUserNoticesOptions {
 
 export type TipKind = "follow_up" | "first_user";
 
-/** A notice as `plan` says it would go now (nothing is sent or written). */
+/** A notice as `plan` says it would go (nothing is sent or written). */
 export interface PlannedTip {
   kind: TipKind;
   user: { id: string; name: string | null; optedOut: boolean };
   bot: { id: string; name: string };
-  /** When it's due: now, or (the follow-up) at their usual hour; quiet: held for their quiet hours. */
+  /** When it's due: now, or later (the follow-up's hour; the end of the owner's quiet hours, `quiet`). */
   due: string;
   quiet?: boolean;
   email: string | null;
@@ -251,85 +280,118 @@ export interface PlannedTip {
 }
 
 /** An owner's due notice, with what sending it needs. */
-interface Due { bot: string; botName: string; owner: string; ownerName: string | null; email: string | null; optedOut: boolean }
+interface Due { bot: string; botName: string; owner: string; ownerName: string | null; email: string | null; optedOut: boolean; due: Date }
+
+/** What sending a notice came to: sent (by DM or email), not sent (failed, or claimed elsewhere), skipped (tips off), capped. */
+type Sent = "sent" | "not_sent" | "skipped" | "capped";
+
+/** The first event id at or after `at` (SQL), a minute early: a bot's events since then are read from it (ids follow `at` closely). */
+const idFrom = (at: string) => `coalesce((select id from bot_events where at >= ${at} - interval '1 minute' order by at limit 1), 0)`;
 
 export class FirstUserNotices {
   readonly options: FirstUserNoticesOptions;
 
   constructor(options: FirstUserNoticesOptions) { this.options = options; }
 
-  /** One round: find first users besides the owners, then send what's due. How many went. */
+  /** One round: find first users besides the owners, schedule follow-ups, then send what's due. How many went. */
   async deliver(now = new Date()): Promise<number> {
     await this.findFirstUsers(now);
+    await this.scheduleFollowUps(now);
     return await this.deliverFollowUps(now) + await this.deliverFirstUsers(now);
   }
 
   /**
    * Bots someone other than their owner used lately (bot_events by time), not known yet: the first such use since its
-   * go-live is kept (first_other_at). One found long after it happened (the round was stopped) isn't "just" one: its
-   * notice is missed.
+   * go-live is kept (first_other_at), and, for a bot whose owner is told, when (first_user_due_at): now, or when the
+   * owner's quiet hours end. One found long after it happened (the round was stopped) isn't "just" one: its notice is
+   * missed. Each bot's events are read from its go-live's id on, not from its first.
    */
   async findFirstUsers(now = new Date()): Promise<number> {
     const { db } = this.options;
     const { rows } = await db.query(`
       with recent as (
         select distinct e.bot from bot_events e join bot_go_lives l on l.bot = e.bot
-        where e.at > $1::timestamptz - make_interval(mins => $2) and not l.prior and l.first_other_at is null
+        where e.at > $1::timestamptz - make_interval(mins => $2) and l.first_other_at is null and not l.prior
           and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used')
-      select l.bot, l.owner, l.notices, f.id, f.at from recent r join bot_go_lives l on l.bot = r.bot
+      select l.bot, l.owner, l.notices, l.live_at, f.id, f.at from recent r join bot_go_lives l on l.bot = r.bot
         cross join lateral (
-          select e.id, e.at from bot_events e where e.bot = l.bot and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used'
-          order by e.at, e.id limit 1) f`, [now, FIRST_USER_LIMITS.scanMinutes]);
+          select e.id, e.at from bot_events e
+          where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used'
+          order by e.id limit 1) f`, [now, FIRST_USER_LIMITS.scanMinutes]);
     for (const row of rows) {
-      const { rowCount } = await db.query("update bot_go_lives set first_other_at = $2, first_other_event = $3 where bot = $1 and first_other_at is null", [row.bot, row.at, row.id]);
+      const late = now.getTime() - (row.at as Date).getTime() > FIRST_USER_LIMITS.freshMinutes * 60_000;
+      const due = row.notices && !late ? untilAwake(now, await this.usualHourOf(row.owner, (row.live_at as Date).getUTCHours(), now)) : null;
+      const { rowCount } = await db.query("update bot_go_lives set first_other_at = $2, first_other_event = $3, first_user_due_at = $4 where bot = $1 and first_other_at is null", [row.bot, row.at, row.id, due]);
       if (!rowCount) continue;
       void opsEvent(db, "bot_first_other_user", row.bot, { owner: row.owner });
-      if (row.notices && now.getTime() - (row.at as Date).getTime() > FIRST_USER_LIMITS.freshMinutes * 60_000) {
+      if (row.notices && late) {
         await db.query(`insert into first_user_notices (bot, user_id, kind, via, result, detail) values ($1, $2, 'first_user', 'dm', 'missed', 'found late') on conflict do nothing`, [row.bot, row.owner]);
       }
     }
     return rows.length;
   }
 
-  /** The owner's usual UTC hour, from their messages to camel-builder, sign-ins and their own use of their bots; else `fallback`. */
+  /**
+   * The owner's usual UTC hour: the hour of the day they did the most in, over the last `activityDays` (their messages to
+   * camel-builder, sign-ins, and their own use of their bots); a tie, the one of the latest; else `fallback`.
+   */
   async usualHourOf(owner: string, fallback: number, now = new Date()): Promise<number> {
     const { rows } = await this.options.db.query<{ hour: number }>(`
       select extract(hour from at at time zone 'utc')::int as hour from (
         select at from ops_events where kind = 'builder_send' and subject = $1 and at > $2::timestamptz - make_interval(days => $3)
         union all select created_at from sessions where user_id = $1 and created_at > $2::timestamptz - make_interval(days => $3)
         union all select e.at from bot_events e where e.bot in (select bot from app_bots where owner = $1) and e.user_id = $1
-          and e.at > $2::timestamptz - make_interval(days => $3)
-      ) activity`, [owner, now, FIRST_USER_LIMITS.activityDays]);
+          and e.id >= ${idFrom("$2::timestamptz - make_interval(days => $3)")} and e.at > $2::timestamptz - make_interval(days => $3)
+      ) activity order by at`, [owner, now, FIRST_USER_LIMITS.activityDays]);
     return usualHour(rows.map(row => row.hour)) ?? fallback;
   }
 
-  /** The follow-ups due now (the test arm's bots three days live, used by nobody but their owner, their hello not posted). */
-  private async dueFollowUps(now: Date): Promise<Array<Due & { liveAt: Date; due: Date }>> {
+  /**
+   * The test arm's bots three days live, their hello neither posted nor copied: when each one's follow-up is due
+   * (follow_up_due_at), worked out once, at its owner's usual hour then.
+   */
+  async scheduleFollowUps(now = new Date()): Promise<number> {
     const { db } = this.options;
     const { rows } = await db.query(`
-      select l.bot, d.name as bot_name, l.owner, l.live_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips
-      from bot_go_lives l join app_bots b on b.bot = l.bot and b.owner = l.owner join discord_bots d on d.bot = l.bot join users u on u.id = l.owner
-      where l.arm = 'test' and not l.prior and l.posted_at is null and not b.paused
-        and l.live_at <= $1::timestamptz - make_interval(days => $2) and l.live_at > $1::timestamptz - make_interval(days => $2) - make_interval(hours => $3)
-        and not exists (select 1 from first_user_notices n where n.bot = l.bot and n.kind = 'follow_up')
-        and not exists (select 1 from bot_events e where e.bot = l.bot and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used')
-      order by l.live_at`, [now, FIRST_USER_LIMITS.followUpDays, 24 + FIRST_USER_LIMITS.followUpLateHours]);
-    const due = [];
+      select l.bot, l.owner, l.live_at from bot_go_lives l
+      where l.follow_up_due_at is null and l.arm = 'test' and not l.prior and l.posted_at is null and l.copied_at is null
+        and l.live_at <= $1::timestamptz - make_interval(days => $2) and l.live_at > $1::timestamptz - make_interval(days => $2) - make_interval(hours => $3)`,
+      [now, FIRST_USER_LIMITS.followUpDays, 24 + FIRST_USER_LIMITS.followUpLateHours]);
     for (const row of rows) {
       const liveAt = row.live_at as Date;
-      due.push({
-        bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,
-        liveAt, due: followUpDue(liveAt, await this.usualHourOf(row.owner, liveAt.getUTCHours(), now)),
-      });
+      const due = followUpDue(liveAt, await this.usualHourOf(row.owner, liveAt.getUTCHours(), now));
+      await db.query("update bot_go_lives set follow_up_due_at = $2 where bot = $1 and follow_up_due_at is null", [row.bot, due]);
     }
-    return due;
+    return rows.length;
   }
 
-  /** Send the follow-ups due now; one past its day is missed. How many went. */
+  /**
+   * The follow-ups due by `until` (a bot used by nobody but its owner, its hello neither posted nor copied, not told yet).
+   * Someone else's use is first_other_at, else (bots live before these notices) a read of its events from its go-live.
+   */
+  private async dueFollowUps(until: Date): Promise<Array<Due & { liveAt: Date }>> {
+    const { rows } = await this.options.db.query(`
+      select l.bot, d.name as bot_name, l.owner, l.live_at, l.follow_up_due_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips
+      from bot_go_lives l join app_bots b on b.bot = l.bot and b.owner = l.owner join discord_bots d on d.bot = l.bot join users u on u.id = l.owner
+      where l.follow_up_due_at <= $1 and l.arm = 'test' and not l.prior and l.posted_at is null and l.copied_at is null and not b.paused
+        and l.first_other_at is null
+        and not exists (select 1 from first_user_notices n where n.bot = l.bot and n.kind = 'follow_up')
+        and not exists (select 1 from bot_events e where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used')
+      order by l.follow_up_due_at`, [until]);
+    return rows.map(row => ({
+      bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,
+      liveAt: row.live_at as Date, due: row.follow_up_due_at as Date,
+    }));
+  }
+
+  /**
+   * Send the follow-ups due now; one past its day is missed. Its owner had a tip in the last day (`capHours`): it moves a
+   * day, at the same hour, `followUpPushes` times at most, then it's capped. How many went.
+   */
   async deliverFollowUps(now = new Date()): Promise<number> {
+    const { db } = this.options;
     let sent = 0;
     for (const due of await this.dueFollowUps(now)) {
-      if (due.due > now) continue;
       if (now.getTime() - due.due.getTime() > FIRST_USER_LIMITS.followUpLateHours * HOUR) {
         await this.mark(due, "follow_up", "missed", "past its day");
         continue;
@@ -341,49 +403,60 @@ export class FirstUserNotices {
         await this.mark(due, "follow_up", "skipped", clip(error, 200));
         continue;
       }
-      sent += await this.send(due, "follow_up", followUpNotice(draft, this.options.publicUrl, this.options.stopUrl?.(due.owner) ?? null), null);
+      const went = await this.send(due, "follow_up", followUpNotice(draft, this.options.publicUrl, this.options.stopUrl?.(due.owner) ?? null), null, now);
+      if (went === "sent") sent++;
+      if (went !== "capped") continue;
+      const later = new Date(due.due.getTime() + 24 * HOUR);
+      if (later.getTime() > due.liveAt.getTime() + (FIRST_USER_LIMITS.followUpDays + FIRST_USER_LIMITS.followUpPushes + 1) * 24 * HOUR) {
+        await this.mark(due, "follow_up", "capped", "another tip each day");
+      } else {
+        await db.query("update bot_go_lives set follow_up_due_at = $2 where bot = $1", [due.bot, later]);
+      }
     }
     return sent;
   }
 
-  /** The first-user notices waiting to go: bots that went live after they shipped, first used by someone else, not told. */
-  private async dueFirstUsers(now: Date): Promise<Array<Due & { line: string; liveHour: number; usual: number }>> {
-    const { db } = this.options;
-    const { rows } = await db.query(`
-      select l.bot, d.name as bot_name, d.app, a.name as app_name, l.owner, l.live_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips,
+  /** The first-user notices due by `until`: bots that went live after they shipped, first used by someone else, not told. */
+  private async dueFirstUsers(until: Date, now: Date): Promise<Array<Due & { line: string }>> {
+    const { rows } = await this.options.db.query(`
+      select l.bot, d.name as bot_name, d.app, a.name as app_name, l.owner, l.first_other_at, l.first_user_due_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips,
         e.kind, e.name as event_name, coalesce(nullif(ag.name, ''), g.name) as guild_name, v.manifest
       from bot_go_lives l join app_bots b on b.bot = l.bot and b.owner = l.owner join discord_bots d on d.bot = l.bot join users u on u.id = l.owner
         left join discord_apps a on a.application_id = d.app
         left join bot_events e on e.id = l.first_other_event
         left join app_guilds ag on ag.app = d.app and ag.guild = e.guild left join discord_guilds g on g.guild = e.guild
         left join bot_releases r on r.bot = l.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
-      where l.notices and l.first_other_at is not null and l.first_other_at > $1::timestamptz - interval '7 days'
+      where l.notices and l.first_user_due_at <= $1 and l.first_other_at > $2::timestamptz - interval '7 days'
         and not exists (select 1 from first_user_notices n where n.bot = l.bot and n.kind = 'first_user')
-      order by l.first_other_at`, [now]);
-    const due = [];
-    for (const row of rows) {
+      order by l.first_user_due_at`, [until, now]);
+    return rows.map(row => {
       const hello: HelloBot = { name: row.bot_name, appName: row.app ? row.app_name : null };
       const group = (row.manifest?.commands ?? []).find((command: { name: string }) => command.name === row.event_name)?.group ?? null;
-      due.push({
+      const just = now.getTime() - (row.first_other_at as Date).getTime() <= FIRST_USER_LIMITS.justMinutes * 60_000;
+      return {
         bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,
-        line: firstUseLine(hello, { kind: row.kind ?? "", name: row.event_name ?? null, group }, row.guild_name ?? null),
-        liveHour: (row.live_at as Date).getUTCHours(), usual: await this.usualHourOf(row.owner, (row.live_at as Date).getUTCHours(), now),
-      });
-    }
-    return due;
+        due: row.first_user_due_at as Date, line: firstUseLine(hello, { kind: row.kind ?? "", name: row.event_name ?? null, group }, row.guild_name ?? null, just),
+      };
+    });
   }
 
-  /** Send the first-user notices waiting, but in an owner's quiet hours (they wait for them to end). How many went. */
+  /**
+   * Send the first-user notices due (held through an owner's quiet hours, they go once those end). One whose owner had
+   * a tip in the last day (`capHours`) waits for the day to end, then says the bot was used "earlier". At most
+   * `ideasPerRound` idea calls a round: the rest wait for the next (the round's problem notices come first). How many went.
+   */
   async deliverFirstUsers(now = new Date()): Promise<number> {
-    let sent = 0;
-    for (const due of await this.dueFirstUsers(now)) {
-      if (quiet(now.getUTCHours(), due.usual)) continue;
+    let sent = 0, ideas = 0;
+    for (const due of await this.dueFirstUsers(now, now)) {
       if (due.optedOut) {
         await this.mark(due, "first_user", "skipped", "tips off");
         continue;
       }
+      if (await this.capped(due.owner, now)) continue;
+      if (this.options.idea && ideas >= FIRST_USER_LIMITS.ideasPerRound) continue;
+      if (this.options.idea) ideas++;
       const idea = await this.ideaFor(due.bot);
-      sent += await this.send(due, "first_user", firstUserNotice({ id: due.bot, name: due.botName }, due.line, idea, this.options.publicUrl, this.options.stopUrl?.(due.owner) ?? null), idea);
+      if (await this.send(due, "first_user", firstUserNotice({ id: due.bot, name: due.botName }, due.line, idea, this.options.publicUrl, this.options.stopUrl?.(due.owner) ?? null), idea, now) === "sent") sent++;
     }
     return sent;
   }
@@ -399,28 +472,50 @@ export class FirstUserNotices {
     return this.options.idea({ name: row.name, description: row.description ?? null, commands }).catch(() => null);
   }
 
-  /** A notice settled without sending (skipped, missed), on its DM row: never tried again. */
-  private async mark(due: Pick<Due, "bot" | "owner">, kind: TipKind, result: "skipped" | "missed", detail: string) {
+  /**
+   * Whether an owner had a tip in the last `capHours` (users.tips_at), or the hello's DM card at a bot's go-live
+   * (first_users_owners.hello_dm_at, src/api/first-users.ts): one a day at most, by DM or email.
+   */
+  private async capped(owner: string, now: Date): Promise<boolean> {
+    const { rowCount } = await this.options.db.query(`
+      select 1 from users u where u.id = $1 and (u.tips_at > $2::timestamptz - make_interval(hours => $3)
+        or exists (select 1 from first_users_owners o where o.user_id = u.id and o.hello_dm_at > $2::timestamptz - make_interval(hours => $3)))`,
+      [owner, now, FIRST_USER_LIMITS.capHours]);
+    return !!rowCount;
+  }
+
+  /** A notice settled without sending (skipped, missed, capped), on its DM row: never tried again. */
+  private async mark(due: Pick<Due, "bot" | "owner">, kind: TipKind, result: "skipped" | "missed" | "capped", detail: string) {
     await this.options.db.query(`insert into first_user_notices (bot, user_id, kind, via, result, detail) values ($1, $2, $3, 'dm', $4, $5) on conflict do nothing`,
       [due.bot, due.owner, kind, result, detail]);
   }
 
   /**
-   * One notice: a DM from camelBot, claimed first (`pending`), or, when it didn't go (Discord refused it, or it failed),
-   * an email, claimed the same way. Opted out, a skipped row. How many went (0 or 1).
+   * One notice: claimed (`pending`), then its owner's day (users.tips_at, `capped`: none sent, nothing kept, so it can
+   * go later), then a DM from camelBot, or, when it didn't go (Discord refused it, or it failed), an email, claimed the
+   * same way, with a List-Unsubscribe header (its stop link: one click). Opted out, a skipped row.
    */
-  private async send(due: Due, kind: TipKind, notice: TipNotice, idea: string | null): Promise<number> {
+  private async send(due: Due, kind: TipKind, notice: TipNotice, idea: string | null, now: Date): Promise<Sent> {
     const { db, rest, mail } = this.options;
     if (due.optedOut) {
       await this.mark(due, kind, "skipped", "tips off");
-      return 0;
+      return "skipped";
     }
     const { rowCount } = await db.query(`
       insert into first_user_notices (bot, user_id, kind, via, result, idea) values ($1, $2, $3, 'dm', 'pending', $4) on conflict do nothing`, [due.bot, due.owner, kind, idea]);
-    if (!rowCount) return 0;
+    if (!rowCount) return "not_sent";
+    // One a day per owner: claimed on their row, so two bots' tips at once send one.
+    const day = await db.query(`
+      update users u set tips_at = $2 where u.id = $1 and (u.tips_at is null or u.tips_at <= $2::timestamptz - make_interval(hours => $3))
+        and not exists (select 1 from first_users_owners o where o.user_id = u.id and o.hello_dm_at > $2::timestamptz - make_interval(hours => $3))`,
+      [due.owner, now, FIRST_USER_LIMITS.capHours]);
+    if (!day.rowCount) {
+      await db.query("delete from first_user_notices where bot = $1 and kind = $2 and via = 'dm' and result = 'pending'", [due.bot, kind]);
+      return "capped";
+    }
     let result = "sent", detail: string | null = null, channel: string | null = null, message: string | null = null;
     try {
-      channel = (await rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: due.owner } })).id;
+      channel = await openDm(rest, due.owner);
       message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...notice.dm, flags: MessageFlags.SUPPRESS_EMBEDS, allowed_mentions: NONE } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
@@ -433,15 +528,19 @@ export class FirstUserNotices {
     if (result === "sent") {
       console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind, channel: "dm" }));
       void opsEvent(db, kind === "follow_up" ? "follow_up_sent" : "first_user_sent", due.bot, { owner: due.owner, via: "dm", ...(kind === "first_user" ? { idea: !!idea } : {}) });
-      return 1;
+      return "sent";
     }
-    if (!due.email || !mail) return 0;
+    if (!due.email || !mail) return "not_sent";
     const claimed = await db.query(`
       insert into first_user_notices (bot, user_id, kind, via, result, idea) values ($1, $2, $3, 'email', 'pending', $4) on conflict do nothing`, [due.bot, due.owner, kind, idea]);
-    if (!claimed.rowCount) return 0;
+    if (!claimed.rowCount) return "not_sent";
+    const stop = this.options.stopUrl?.(due.owner);
     let mailed = "sent", why: string | null = null;
     try {
-      await mail.mailer.send({ to: [due.email], from: camelBotsFrom(mail.from), subject: notice.email.subject, text: `${notice.email.text}\n`, html: notice.email.html }, AbortSignal.timeout(15_000));
+      await mail.mailer.send({
+        to: [due.email], from: camelBotsFrom(mail.from), subject: notice.email.subject, text: `${notice.email.text}\n`, html: notice.email.html,
+        ...(stop ? { headers: { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}),
+      }, AbortSignal.timeout(15_000));
       console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind, channel: "email" }));
       void opsEvent(db, kind === "follow_up" ? "follow_up_sent" : "first_user_sent", due.bot, { owner: due.owner, via: "email" });
     } catch (error) {
@@ -450,22 +549,23 @@ export class FirstUserNotices {
       console.error(JSON.stringify({ type: "owner_notice_failed", user: due.owner, bot: due.bot, kind, channel: "email", error: why }));
     }
     await db.query("update first_user_notices set result = $4, detail = $5 where bot = $1 and kind = $2 and via = $3", [due.bot, kind, "email", mailed, why]);
-    return mailed === "sent" ? 1 : 0;
+    return mailed === "sent" ? "sent" : "not_sent";
   }
 
-  /** What would be sent now, and what waits (a follow-up's hour, quiet hours): nothing is sent or written. */
+  /** What goes in the next day, and when (a follow-up's hour, the end of quiet hours): nothing is sent or written. */
   async plan(now = new Date()): Promise<PlannedTip[]> {
     const { publicUrl, stopUrl } = this.options;
+    const until = new Date(now.getTime() + 24 * HOUR);
     const planned: PlannedTip[] = [];
-    for (const due of await this.dueFollowUps(now)) {
+    for (const due of await this.dueFollowUps(until)) {
       const draft = await this.options.hellos.draft(due.owner, due.bot).catch(() => null);
       if (!draft) continue;
       const { email } = followUpNotice(draft, publicUrl, stopUrl?.(due.owner) ?? null);
       planned.push({ kind: "follow_up", user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, due: due.due.toISOString(), email: due.email ? maskEmail(due.email) : null, message: { subject: email.subject, text: email.text } });
     }
-    for (const due of await this.dueFirstUsers(now)) {
+    for (const due of await this.dueFirstUsers(until, now)) {
       const { email } = firstUserNotice({ id: due.bot, name: due.botName }, due.line, null, publicUrl, stopUrl?.(due.owner) ?? null);
-      planned.push({ kind: "first_user", user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, due: now.toISOString(), quiet: quiet(now.getUTCHours(), due.usual), email: due.email ? maskEmail(due.email) : null, message: { subject: email.subject, text: email.text } });
+      planned.push({ kind: "first_user", user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, due: due.due.toISOString(), quiet: due.due > now, email: due.email ? maskEmail(due.email) : null, message: { subject: email.subject, text: email.text } });
     }
     return planned;
   }
