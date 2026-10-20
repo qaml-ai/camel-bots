@@ -4,7 +4,7 @@ import type { components } from "./openapi.gen";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
-  activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
@@ -25,6 +25,9 @@ export type Contract = [
   Check<Fits<S["CamelBot"], z.input<typeof camelBotSchema>>>,
   Check<Fits<S["Channel"], z.input<typeof channelSchema>>>,
   Check<Fits<S["NextSteps"], z.input<typeof nextStepsSchema>>>,
+  Check<Fits<S["Hello"], z.input<typeof helloSchema>>>,
+  Check<Fits<S["HelloResult"], z.input<typeof helloResultSchema>>>,
+  Check<Fits<{ action: HelloAction }, S["HelloEvent"]>>,
   Check<Fits<S["Bot"], z.input<typeof botSchema>>>,
   Check<Fits<S["FileEntry"], z.input<typeof botFileSchema>>>,
   Check<Fits<S["FileContent"], z.input<typeof fileContentSchema>>>,

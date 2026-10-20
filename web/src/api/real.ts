@@ -8,7 +8,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, helloSchema, helloResultSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -148,6 +148,8 @@ export const realApi: Api = {
   changes: (id) => json(botChangesSchema, "GET", `/api/bots/${enc(id)}/changes`),
   reach: (id) => json(botReachSchema, "GET", `/api/bots/${enc(id)}/reach`),
   nextSteps: (id) => json(nextStepsSchema, "GET", `/api/bots/${enc(id)}/next-steps`),
+  hello: async (id) => (await json(helloSchema, "GET", `/api/bots/${enc(id)}/hello`)).offer,
+  helloAction: async (id, action) => (await json(helloResultSchema, "POST", `/api/bots/${enc(id)}/hello`, { action })).url,
   release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
   rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
   versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),

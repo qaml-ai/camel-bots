@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, DISCORD_DM_REF, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
+import { CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -53,6 +53,8 @@ const USERS = {
   // Try it here's.
   xy: { id: "300000000000000027", username: "xy", global_name: "Xy", avatar: null },
   yy: { id: "300000000000000028", username: "yy", global_name: "Yy", avatar: null },
+  // The hello card's.
+  yz: { id: "300000000000000029", username: "yz", global_name: "Yz", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -61,10 +63,10 @@ const DMS: Record<Who, string> = {
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
-  yy: "700000000000000028",
+  yy: "700000000000000028", yz: "700000000000000029",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy"];
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1110,6 +1112,95 @@ test("a clear yes typed while an approval card waits approves that card; words f
   await eventually(async () => (await turnOf(other.requestId)).request === resumed, 8000);
   camelRun.end(agent().id, resumed, { reply: "Deleted." });
   await eventually(async () => (await turnOf(other.requestId)).state === "ended", 8000);
+});
+
+test("a bot's hello card (post_hello's form): Post it and Copy it answer it, Copy it sends the words alone, Not now declines it, and a clear yes is Post it", async () => {
+  const words = "Hi, I'm pip.\n- /pip roll · Roll dice";
+  const message = `pip is live in Dice Goblins. Want pip to say hi so your group knows it's there? It would post this in #general. Reply to change the words or the channel.\n\n${words}`;
+  const agent = () => agentOf("yz")!;
+  /** A hello card asked in a turn started by `text`, carded here; its posted card. */
+  const asked = async (text: string) => {
+    dm("yz", text);
+    const prompt = await prompted("yz", text);
+    const [input] = camelRun.suspend(agent().id, prompt.requestId, [{ kind: "form", message, detail: { requestedSchema: HELLO_FORM } }]);
+    await carded(prompt.requestId, input.id);
+    const id = (await turnOf(prompt.requestId)).inputs[input.id].message as string;
+    const card = posts("yz").find(request => idOf(request) === id)!;
+    return { prompt, input, card };
+  };
+  const finish = async (requestId: string) => {
+    const resumed = camelRun.resumeOf(requestId);
+    await eventually(async () => (await turnOf(requestId)).request === resumed, 8000);
+    camelRun.end(agent().id, resumed, { reply: "Done." });
+    await eventually(async () => (await turnOf(requestId)).state === "ended", 8000);
+  };
+  const post = await asked("add pip to discord");
+  assert.equal(post.card.body.content, `**pip is live in Dice Goblins. Want pip to say hi so your group knows it's there? It would post this in \\#general. Reply to change the words or the channel.**\n> Hi, I'm pip.\n> - /pip roll · Roll dice`);
+  assert.deepEqual(post.card.body.components[0].components.map((button: any) => [button.label, button.custom_id, button.style]), [
+    ["Post it", `cb:f:${post.input.id}:post`, 3], ["Copy it", `cb:f:${post.input.id}:copy`, 2], ["Not now", `cb:f:${post.input.id}:no`, 2],
+  ]);
+  await interact("yz", `cb:f:${post.input.id}:post`);
+  await until(() => post.input.state === "answered", 8000);
+  assert.deepEqual(post.input.answer!.content, { hello: "post" });
+  await until(() => contentOf("yz", post.card).content.endsWith("✅ Post it"), 8000);
+  await finish(post.prompt.requestId);
+
+  const copy = await asked("say hi again");
+  const before = posts("yz").length;
+  await interact("yz", `cb:f:${copy.input.id}:copy`);
+  await until(() => copy.input.state === "answered", 8000);
+  assert.deepEqual(copy.input.answer!.content, { hello: "copy" });
+  await until(() => posts("yz").slice(before).some(request => request.body.content === words), 8000);
+  await until(() => contentOf("yz", copy.card).content.endsWith("📋 Copied below."), 8000);
+  await finish(copy.prompt.requestId);
+
+  const no = await asked("and once more");
+  await interact("yz", `cb:f:${no.input.id}:no`);
+  await until(() => no.input.state === "declined", 8000);
+  await until(() => contentOf("yz", no.card).content.endsWith("-# Not now"), 8000);
+  await finish(no.prompt.requestId);
+
+  // Typed: a clear yes is Post it, never sent to camel-builder.
+  const yes = await asked("one more time");
+  dm("yz", "yes, post it");
+  await until(() => yes.input.state === "answered", 8000);
+  assert.deepEqual(yes.input.answer!.content, { hello: "post" });
+  assert.ok(!agent().prompts.some(entry => entry.text === "yes, post it"));
+  await finish(yes.prompt.requestId);
+});
+
+test("a DM reply to camelBot's hello card reaches camel-builder with a note naming the bot and channel; other replies don't get one", async () => {
+  const bot = "b0000000000000271";
+  const guild = "100000000000000271";
+  const channel = "200000000000000271";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'hoot', '{}')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.yz.id]);
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Owl House', true)", [guild]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, array[$3])", [bot, guild, channel]);
+  await db.query("insert into bot_channels (channel, guild, name) values ($1, $2, 'general')", [channel, guild]);
+  // Its hello DM card (src/api/first-users.ts), recorded as camel-builder's.
+  const card = snowflake();
+  await db.query(`insert into bot_go_lives (bot, owner, guild, channel, arm, hello_via, hello_dm, hello_dm_channel, hello_dm_message)
+    values ($1, $2, $3, $4, 'test', 'elsewhere', 'sent', $5, $6)`, [bot, USERS.yz.id, guild, channel, DMS.yz, card]);
+  await node.directory.recordSent(BUILDER, DMS.yz, card);
+  const sent = async (text: string) => {
+    await until(() => !!agentOf("yz")?.prompts.some(prompt => prompt.text.endsWith(text)), 5000);
+    const prompt = agentOf("yz")!.prompts.find(prompt => prompt.text.endsWith(text))!;
+    camelRun.end(agentOf("yz")!.id, prompt.requestId, { reply: "Done." });
+    await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+    return prompt.text;
+  };
+  dm("yz", "make it shorter", { message_reference: { message_id: card, channel_id: DMS.yz } });
+  const note = [
+    "<hello-card>",
+    "The person is replying to camelBot's DM card that offered to post @hoot's hello in #general (Owl House). If they want other words or another channel, call post_hello for @hoot with them; if they want it posted as it is, call post_hello with nothing changed.",
+    "</hello-card>",
+  ].join("\n");
+  assert.ok((await sent("make it shorter")).endsWith(`${note}\n\nmake it shorter`));
+  // A reply to another of camel-builder's messages: no note.
+  const other = (await db.query("select message from discord_sent where channel = $1 and bot = $2 and message <> $3 limit 1", [DMS.yz, BUILDER, card])).rows[0].message;
+  dm("yz", "and what about this", { message_reference: { message_id: other, channel_id: DMS.yz } });
+  assert.ok(!(await sent("and what about this")).includes("<hello-card>"));
 });
 
 test("camel-builder's Publish card closed unanswered (its expiry, a new message) is offered again as the app's own", async () => {

@@ -64,6 +64,21 @@ export const FrontDoorEvent = z.object({
   event: z.enum(FRONT_DOOR_EVENTS).describe("view: bots.camelai.com/ showed signed out (the sign-in page); sign_in: its Sign in with Discord was pressed"),
   source: z.enum(FRONT_DOOR_SOURCES).describe("How the visit came: ref (with a ?ref= the server keeps), referrer (from another site's page), direct (neither), retry (back from a sign-in that didn't finish)"),
 }).meta({ id: "FrontDoorEvent" });
+const Place = z.object({ id: snowflake, name: z.string() });
+export const HelloDraft = z.object({
+  text: z.string().describe("Its words, as the bot posts them (made from its commands)"),
+  guild: Place.describe("The server it goes to"),
+  channel: Place.describe("The channel it goes to: the one the bot went live in"),
+}).meta({ id: "HelloDraft" });
+export const Hello = z.object({
+  offer: HelloDraft.nullable().describe("The bot's hello as the success screen offers it now (its first go-live, in the test's arm that gets it, not offered in camel-builder's chat, not answered yet, within the hour); null: none"),
+}).meta({ id: "Hello" });
+export const HelloEvent = z.object({
+  action: z.enum(["shown", "post", "copied", "dismissed"]).describe("shown: the offer showed; post: post it now, as the bot; copied: Copy it; dismissed: Not now. Each is kept the first time"),
+}).meta({ id: "HelloEvent" });
+export const HelloResult = z.object({
+  url: z.string().nullable().describe("post: the message in Discord; otherwise null"),
+}).meta({ id: "HelloResult" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
 }).meta({ id: "CreateFlowStep" });

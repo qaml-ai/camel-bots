@@ -3,13 +3,15 @@ import { ExternalLink } from "lucide-react";
 import type { Bot, Channel, Guild, NextSteps } from "@/api";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { HelloOffer } from "./hello-offer";
 import { GuildIcon } from "./pickers";
 
 /**
  * It's in: in `channel`, or (null) in every channel of `guild`. The server shows with its picture, so a pick of another
  * server with a near-identical name is plain, with a way to add it to the right one (`onElsewhere`). A voice bot gets
  * what to do next in a call (`steps.voice`: its join command and name, from its code); one that needs no text channel
- * (`steps.needsChannel` false) says why it's in every channel.
+ * (`steps.needsChannel` false) says why it's in every channel. At a bot's first go-live, the server may offer its hello
+ * (HelloOffer).
  */
 export function Success({ bot, guild, channel, steps, onClose, onDashboard, onElsewhere }: {
   bot: Bot; guild: Guild; channel: Channel | null; steps?: NextSteps | undefined; onClose: () => void; onDashboard: () => void; onElsewhere?: (() => void) | undefined;
@@ -42,6 +44,8 @@ export function Success({ bot, guild, channel, steps, onClose, onDashboard, onEl
           </ol>
         </section>
       ) : null}
+      {/* Its hello at its first go-live, when the server offers it here. */}
+      <HelloOffer bot={bot} onLeave={onClose} />
       <div className="mt-6 grid gap-2">
         <Button asChild size="lg" className="gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]">
           <a href={`https://discord.com/channels/${guild.id}${channel ? `/${channel.id}` : ""}`} target="_blank" rel="noreferrer">

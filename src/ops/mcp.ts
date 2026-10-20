@@ -44,7 +44,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -343,6 +343,16 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "A bot that went live since the last watcher round (about 5 minutes) is in no row until the next.",
     input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90, as events say who for 90 days; 30 by default)") }),
     async run(args) { return { rows: await Q.usedByOthers(db, team, args.days) }; },
+  });
+
+  define({
+    name: "first_users", title: "First real users (A/B)",
+    description: "The first-real-users test (src/api/first-users.ts): owners outside the team, from their first bot's go-live (its first channel) after it shipped, split by a hash of their id into test (a hello offered at each bot's go-live, then a day-3 follow-up) and control (neither). One row per arm: " +
+      "owners (in it), bots (their bots' first go-lives since), deleted (of those, deleted since), offers (hellos shown: camel-builder's card, the web's success screen, /camel add's answer or the DM card), offers_builder and offers_elsewhere (where they were offered), posted, copied and dismissed (of those offered), " +
+      `and the deciding metric: bots_7d (bots live 7 days or more), used_by_others_7d (of those, used within 7 days of going live by a Discord user other than their owner: a visible use, ${VISIBLE}, the used_by_others tool's rule, from this go-live), used_by_others_7d_pct, owners_7d and owners_used_by_others_7d (the same by owner: any of their bots), and used_by_others_so_far (every bot, those live under 7 days too: used by someone else so far in its first 7 days). ` +
+      "A deleted bot's events go with it, so it counts as not used by others (deleted says how many).",
+    input: z.object({}),
+    async run() { return { rows: await Q.firstUsers(db, team) }; },
   });
 
   define({

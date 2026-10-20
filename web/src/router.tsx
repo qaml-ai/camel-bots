@@ -133,6 +133,11 @@ const botSearch = z.object({
   fix: z.string().optional(),
   /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
   tab: z.enum(["activity", "versions", "channels", "settings"]).optional().catch(undefined),
+  /**
+   * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
+   * camel-builder, src/api/first-users.ts).
+   */
+  ask: z.string().max(300).optional().catch(undefined),
 });
 export const botRoute = createRoute({
   getParentRoute: () => root,

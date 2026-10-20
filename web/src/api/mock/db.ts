@@ -1,4 +1,4 @@
-import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type TeamMessage, type TokenRequest } from "../types";
+import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
@@ -33,6 +33,10 @@ export interface MockBot {
   reach?: BotReach;
   /** What adding it asks next (`?mock=voice`: a voice bot that needs no text channel); none: a channel, no voice steps. */
   nextSteps?: NextSteps;
+  /** Its hello, offered on the success screen after its first add (src/api/first-users.ts); null once answered. */
+  hello?: HelloDraft | null;
+  /** What the success screen told the server about it (POST /api/bots/{id}/hello), in order. */
+  helloTold?: HelloAction[];
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */

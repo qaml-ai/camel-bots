@@ -926,6 +926,18 @@ export const nextStepsSchema = z.object({
 });
 export type NextSteps = z.output<typeof nextStepsSchema>;
 
+/**
+ * A bot's hello at its first go-live (GET /api/bots/{id}/hello; src/api/first-users.ts): its words, made from its
+ * commands, and where it would post them. `offer`: the one the success screen offers now, else null.
+ */
+const placeSchema = z.object({ id: z.string(), name: z.string() });
+export const helloDraftSchema = z.object({ text: z.string(), guild: placeSchema, channel: placeSchema });
+export type HelloDraft = z.output<typeof helloDraftSchema>;
+export const helloSchema = z.object({ offer: helloDraftSchema.nullable() });
+export const helloResultSchema = z.object({ url: z.string().nullable() });
+/** What happened to the offer (POST /api/bots/{id}/hello): `post` posts it now, as the bot. */
+export type HelloAction = "shown" | "post" | "copied" | "dismissed";
+
 /** An event the bot handled. */
 export const activitySchema = z.object({
   id: z.string(),

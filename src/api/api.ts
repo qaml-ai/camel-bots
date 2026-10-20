@@ -26,6 +26,7 @@ import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
+import type { FirstUsers } from "./first-users.ts";
 
 export interface ApiConfig {
   journey?: import("../journey/journey.ts").BotJourney;
@@ -34,6 +35,8 @@ export interface ApiConfig {
   ideas: Ideas;
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
+  /** A bot's hello at its go-live (src/api/first-users.ts): absent, none is offered, and its routes answer 503. */
+  firstUsers?: FirstUsers;
   directory: PgBotDirectory;
   /** Bring-your-own Discord apps; absent when they are off (their routes answer 503). */
   apps?: DiscordApps;
@@ -356,9 +359,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     console.log(JSON.stringify({ type: "install_completed", bot, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session: owner ? "owner" : signedInAs ? "other" : "none" }));
     // camel-builder's call that asked for it goes on, told where.
+    let resumed = false;
     if (claim.r && config.builder) {
-      await config.builder.installed(claim.u, claim.r, guildId, target).catch(error => failed("request_answer", { request: claim!.r, error: (error as Error).message }));
+      resumed = await config.builder.installed(claim.u, claim.r, guildId, target).catch(error => {
+        failed("request_answer", { request: claim!.r, error: (error as Error).message });
+        return false;
+      });
     }
+    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen, signed
+    // in as its owner (redirected there), or a DM card when no screen will show it.
+    await config.firstUsers?.offer(claim.u, bot, resumed ? "builder" : "elsewhere", owner ? "web" : "dm").catch(error => failed("hello_offer", { error: (error as Error).message }));
     const voice = steps.voice ? voiceChecklist(steps.voice) : undefined;
     if (target === ALL_CHANNELS) {
       if (owner) return new Response(null, { status: 302, headers: { location: `${botPage}?added=1&guildId=${guildId}&allChannels=1` } });
@@ -772,9 +782,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await managedGuild(session, guildId);
     const added = await bots.bind(bot, guildId, channelId);
     // camel-builder's request_install sends a bot Discord's one screen can't take here: its card settles with this.
-    await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error =>
-      console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message })));
+    const resumed = await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error => {
+      console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message }));
+      return false;
+    }) ?? false;
+    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen.
+    await config.firstUsers?.offer(session.user.id, bot, resumed ? "builder" : "elsewhere", "web").catch(error =>
+      console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message })));
     return ok(S.Bot, added, 201);
+  });
+  route("GET", "/api/bots/:id/hello", async (_request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    const offer = await config.firstUsers?.webOffer(session.user.id, bot).catch(error => {
+      if (error instanceof ApiError) return null;
+      throw error;
+    });
+    return ok(S.Hello, { offer: offer ? { text: offer.text, guild: offer.guild, channel: offer.channel } : null });
+  });
+  route("POST", "/api/bots/:id/hello", async (request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    const { action } = await body(request, S.HelloEvent);
+    if (!config.firstUsers) throw new ApiError(503, "hello_unavailable", "A bot's hello can't be posted from this server");
+    if (action !== "post") {
+      await config.firstUsers.record(session.user.id, bot, action);
+      return ok(S.HelloResult, { url: null });
+    }
+    // Only an open offer: none for the control arm, bots live before the test, or one copied or dismissed.
+    const posted = await config.firstUsers.postOffer(session.user.id, bot);
+    if ("closed" in posted) throw new ApiError(409, "no_offer", posted.closed);
+    if ("refused" in posted) throw new ApiError(409, "cannot_post", posted.refused);
+    return ok(S.HelloResult, { url: posted.posted.url });
   });
   // `channel` "all": out of every channel of the server, where it hears all of them.
   route("DELETE", "/api/bots/:id/bindings/:guild/:channel", async (_request, params, context) => {
@@ -965,7 +1002,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
@@ -991,6 +1028,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
+  { method: "GET", path: "/api/bots/{id}/hello", summary: "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here", response: S.Hello },
+  {
+    method: "POST", path: "/api/bots/{id}/hello", body: S.HelloEvent, response: S.HelloResult,
+    summary: "What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when it can't post there (nothing sent; the message says why: what its role lacks, or it isn't added there); 409 no_offer when there's no open offer (the control arm, a bot live before the test, or one copied or dismissed); 409 not_in_a_server; 503 hello_unavailable",
+  },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },

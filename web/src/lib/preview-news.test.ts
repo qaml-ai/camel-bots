@@ -62,6 +62,8 @@ it("hides the blocks for camel-builder alone (problems with the person's bots, s
   expect(splitPreviewNews(`${unpublished}\n\npublish it`).text).toBe("publish it");
   const noServer = "<no-server>\nWhen they signed up, the person managed no Discord server …\n\"Only a server's owner or admins can add bots. …\"\n</no-server>";
   expect(splitPreviewNews(`${apps}\n\n${unpublished}\n\n${noServer}\n\nmake me a dice bot`)).toEqual({ team: [], news: null, text: "make me a dice bot", files: [] });
+  const helloCard = "<hello-card>\nThe person is replying to camelBot's DM card that offered to post @pip's hello in #general (Dice Goblins). …\n</hello-card>";
+  expect(splitPreviewNews(`${apps}\n\n${helloCard}\n\nmake it shorter`)).toEqual({ team: [], news: null, text: "make it shorter", files: [] });
   // Only at the front: the same words later in a message are the person's.
   expect(splitPreviewNews(`hi\n\n${apps}`).text).toBe(`hi\n\n${apps}`);
 });
