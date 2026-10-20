@@ -361,7 +361,7 @@ function Dms(props: SceneProps) {
     <>
       <Log>
         <SceneMessage face={who.face} name={who.name} app>
-          👋 Hi {me.name}! Ask me anything.
+          {own ? `👋 Hi ${me.name}! Ask me anything.` : `👋 Hi ${me.name}! I'm camel-builder. Tell me what bot you want.`}
         </SceneMessage>
         {t >= sent ? (
           <SceneMessage enter face={<UserFace me={me} className="size-7 text-[28px]" />} name={me.name}>
@@ -377,7 +377,7 @@ function Dms(props: SceneProps) {
             app
             tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `DMs to ${who.name} go to camel-builder`}</Tag>}
           >
-            <Markdown text={own ? kind.reply : `This is camel-builder. Camel bots don't get DMs, so try /${name} ${word} in a server.`} />
+            <Markdown text={own ? kind.reply : `To use ${name}, try /${name} ${word} in your server.`} />
           </SceneMessage>
         ) : null}
       </Log>

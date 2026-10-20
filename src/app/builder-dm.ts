@@ -737,7 +737,7 @@ export class BuilderDm {
     return true;
   }
 
-  /** A message of camel-builder's own in a DM (no mentions), recorded as its, so a reply to it comes back here. */
+  /** A message of camel-builder's own in a DM (no mentions), in the ledger as its: no bot's button there is taken. */
   private async say(channel: Snowflake, content: string, components?: Component[], files: Array<{ name: string; data: Uint8Array; contentType: string }> = []) {
     const checked = files.length ? checkFiles(files) : [];
     const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, {

@@ -14,8 +14,8 @@ text. Await each call before the next: they run one at a time.
 - Messages reach a bot only with a `message` handler. In its channels it gets every message: one answering only when
   addressed checks `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM). A server's staff can
   add it to all channels there: then every channel and thread its app can view is one of its channels.
-- Slash commands work in servers. DMs reach a bot only under its own Discord app: messages, and commands with
-  `dms: true` (`event.guild` null; not with `requires`). On the camel app, every DM goes to camel-builder.
+- Slash commands work in servers. DMs reach a bot only under its own app: messages and `dms: true` commands
+  (`event.guild` null; not with `requires`).
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or
   prefix (`mochi, roll`) or replies to its message; every other bot there gets it with `forOtherBot: true`. A bot
   answering messages starts its `message` handler with this (another may join later), unless it must see every

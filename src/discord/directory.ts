@@ -1,6 +1,6 @@
 /**
  * Where the edge looks up which bot an event belongs to: bots' names and prefixes, their guild and channel bindings,
- * released manifests and handlers, which bot sent a message, and DM affinity. The real implementation is in Postgres
+ * released manifests and handlers, which bot sent a message, and installs. The real implementation is in Postgres
  * (pg-directory.ts); the in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild
  * never collide. The app layer changes bots through admin.ts, which also keeps Discord's commands in step.
  */
