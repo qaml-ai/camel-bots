@@ -1,8 +1,9 @@
 /**
  * Where the edge looks up which bot an event belongs to: bots' names and prefixes, their guild and channel bindings,
- * released manifests and handlers, which bot sent a message, and DM affinity. The real implementation is in Postgres
- * (pg-directory.ts); the in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild
- * never collide. The app layer changes bots through admin.ts, which also keeps Discord's commands in step.
+ * released manifests and handlers, which bot sent a message, and who people talk to in their DMs with the shared app.
+ * The real implementation is in Postgres (pg-directory.ts); the in-memory one here is for tests and local runs. Both use
+ * `checkCollision`, so bots in one guild never collide. The app layer changes bots through admin.ts, which also keeps
+ * Discord's commands in step.
  */
 
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
@@ -51,6 +52,23 @@ export interface GuildBot {
    * `hearsMessages`).
    */
   handlers?: HandlerName[];
+}
+
+/**
+ * A person's DM with the shared app (discord_dm; dm-chat.ts, docs/discord-ui.md "DMs with camelBot"): who they talk to,
+ * since when, when they last wrote, each bot's message with its button, and the last message from a bot that chats in
+ * DMs other than the one they talk to (for the asks to come).
+ */
+export interface DmTalk {
+  /** A bot's id, or camel-builder (BUILDER). */
+  to: string;
+  /** Since when, epoch ms. */
+  since: number;
+  /** When they last wrote there, epoch ms (null: not since this was kept). */
+  typedAt: number | null;
+  /** Bot → its newest DM message, which has its button (Talk to, Back to camel-builder). */
+  buttons: Record<string, Snowflake>;
+  lastBot: { bot: string; message: Snowflake; at: number } | null;
 }
 
 /** What `bind` takes for a bot that hears every channel of a guild its app can view (GuildBot.all). */
@@ -142,9 +160,27 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * message in `channels` (a message's channel and a thread's parent), else the first of them added to the guild.
    */
   mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]): Promise<string | null>;
-  /** The bot a user's DMs go to: the last bot whose command or component they used. */
-  setDmBot(user: Snowflake, bot: string): Promise<void>;
-  dmBot(user: Snowflake): Promise<string | null>;
+  /**
+   * Who a person is talking to in their DM with the shared app, and what it keeps (discord_dm; dm-chat.ts). Null: no
+   * row yet, so camel-builder.
+   */
+  dmTalk(user: Snowflake): Promise<DmTalk | null>;
+  /** They talk to `to` (a bot, or camel-builder: BUILDER) from now on. Returns who they talked to before. */
+  switchDm(user: Snowflake, to: string): Promise<string>;
+  /** They wrote in their DM just now (anything, a reply too). */
+  dmTyped(user: Snowflake): Promise<void>;
+  /**
+   * The message in their DM that has a bot's button (null: none). With `was`, only while it is that message: a click
+   * clears the record of the message it was on, never a newer one's.
+   */
+  setDmButton(user: Snowflake, bot: string, message: Snowflake | null, was?: Snowflake): Promise<void>;
+  /** A bot that chats in DMs messaged them, while they talk to someone else: kept as the last such (`DmTalk.lastBot`). */
+  dmFromBot(user: Snowflake, bot: string, message: Snowflake): Promise<void>;
+  /**
+   * Whether a bot chats in DMs now (`dmChat`, docs/discord-ui.md): on the shared app, released, its manifest's `dmChat`
+   * (else what migrations/111 carried over), with a message handler (or handlers not known), and not paused.
+   */
+  dmChats(bot: string): Promise<boolean>;
   /**
    * Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE), and the server's details for the team when an event
    * gives them (GUILD_CREATE, GUILD_UPDATE: guilds.ts); a detail left out keeps what was stored.
@@ -291,7 +327,11 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #depths = new Map<string, number>();
   /** Persona webhooks and own apps' bot users (Postgres reads discord_webhooks and discord_apps); tests add them here. */
   readonly camelSenders = new Set<Snowflake>();
-  readonly #dm = new Map<Snowflake, string>();
+  readonly #dm = new Map<Snowflake, DmTalk>();
+  /** Bots migrations/111 carried over as chatting in DMs (discord_bots.dm_chat_carried); tests add them here. */
+  readonly dmChatCarried = new Set<string>();
+  /** Paused bots (Postgres reads app_bots.paused); tests add them here. */
+  readonly paused = new Set<string>();
   readonly installed = new Map<Snowflake, string>();
   /** Each server's details, as the events gave them (`guildInstalled`). */
   readonly guildDetails = new Map<Snowflake, GuildDetails>();
@@ -468,14 +508,52 @@ export class MemoryBotDirectory implements BotDirectory {
     return spoke?.[1] ?? [...(this.#bindings.get(guild)?.keys() ?? [])].find((bot) => bots.includes(bot)) ?? null;
   }
 
-  async setDmBot(user: Snowflake, bot: string) {
+  /**
+   * A person's row, made (talking to camel-builder: "@builder", messages.ts BUILDER) when there is none; the most
+   * recently used kept, within `maxSent`.
+   */
+  #talk(user: Snowflake): DmTalk {
+    const talk = this.#dm.get(user) ?? { to: "@builder", since: Date.now(), typedAt: null, buttons: {}, lastBot: null };
     this.#dm.delete(user);
-    this.#dm.set(user, bot);
+    this.#dm.set(user, talk);
     if (this.#dm.size > this.#maxSent) this.#dm.delete(this.#dm.keys().next().value!);
+    return talk;
   }
 
-  async dmBot(user: Snowflake) {
-    return this.#dm.get(user) ?? null;
+  async dmTalk(user: Snowflake) {
+    const talk = this.#dm.get(user);
+    return talk ? { ...talk, buttons: { ...talk.buttons }, lastBot: talk.lastBot && { ...talk.lastBot } } : null;
+  }
+
+  async switchDm(user: Snowflake, to: string) {
+    const talk = this.#talk(user);
+    const was = talk.to;
+    if (was !== to) Object.assign(talk, { to, since: Date.now() });
+    return was;
+  }
+
+  async dmTyped(user: Snowflake) {
+    this.#talk(user).typedAt = Date.now();
+  }
+
+  async setDmButton(user: Snowflake, bot: string, message: Snowflake | null, was?: Snowflake) {
+    const talk = this.#talk(user);
+    if (was !== undefined && talk.buttons[bot] !== was) return;
+    if (message) talk.buttons[bot] = message;
+    else delete talk.buttons[bot];
+  }
+
+  async dmFromBot(user: Snowflake, bot: string, message: Snowflake) {
+    const talk = this.#talk(user);
+    if (talk.to !== bot) talk.lastBot = { bot, message, at: Date.now() };
+  }
+
+  async dmChats(bot: string) {
+    const profile = this.#bots.get(bot);
+    const manifest = this.#manifests.get(bot);
+    const handlers = this.#handlers.get(bot);
+    if (!profile || profile.app || !manifest || this.paused.has(bot)) return false;
+    return (manifest.dmChat ?? this.dmChatCarried.has(bot)) && (!handlers || handlers.includes("message"));
   }
 
   async guildInstalled(guild: Snowflake, name: string, details: GuildDetails = {}) {

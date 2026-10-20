@@ -1,8 +1,9 @@
 /**
  * What happens in people's DMs with the shared app, counted by UTC day (dm_counts, migrations/107_dm_counts.sql): where
- * their messages went, what became of those that went to bots, and what bots sent there. Before these, a DM that went
- * nowhere (to a bot with no message handler, say) left no trace. Counts by day and kind only: never who, which bot or
- * what was said. Own apps' DMs aren't counted: they are their own app's, not the shared one's.
+ * their messages went, what became of those that went to bots, their switches (dm-chat.ts), and what bots sent there.
+ * Before these, a DM that went nowhere (to a bot with no message handler, say) left no trace. Counts by day and kind
+ * only: never who, which bot or what was said. Own apps' DMs aren't counted: they are their own app's, not the shared
+ * one's.
  *
  * A kind is a name here, not in the table, so a new one needs no migration. Counting never fails or holds up a message:
  * each is one upsert, not waited for; one that fails is logged and lost.
@@ -11,9 +12,14 @@ import type { Db } from "../db.ts";
 
 /** Each kind, and what it counts (scripts/ops.ts dms and the ops connector's dms tool say these). */
 export const DM_KINDS = {
-  to_builder: "a person's DM that went to camel-builder: a reply to its message, or with no bot to go to",
-  to_bot_reply: "a person's DM that went to a bot, as a reply to its message",
-  to_bot_target: "a person's DM that went to a bot as their DM target: the bot whose command or button they used last",
+  to_builder: "a person's DM that went to camel-builder: a reply to its message, or they're talking to it",
+  to_bot_reply: "a person's DM that went to a bot as a reply to its message, just that once",
+  to_bot_target: "a person's DM that went to the bot they're talking to",
+  reply_refused: "a reply to a bot that doesn't chat in DMs: not sent, and camelBot said so",
+  fallback: "a DM to a bot they were talking to that no longer chats in DMs: it went to camel-builder, and they're talking to it now",
+  switch_button: "a switch by a button on a bot's DM message (Talk to, Back to camel-builder)",
+  no_room: "a bot's DM message with no room for its button, which stayed on its older message",
+  button_failed: "a failed fetch or edit of a bot's DM message for its button (moving, keeping, flipping or relabelling it)",
   skipped: "of those to bots, one to a bot with no message handler: it never ran, and nothing answered",
   not_run: "of those to bots, one to a bot that didn't run it: paused, or with no published version",
   heard: "of those to bots, one a bot ran on and posted nothing for (no message, reaction or agent turn)",

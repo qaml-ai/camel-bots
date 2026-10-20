@@ -13,7 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
-import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
+import { DiscordApps, LocalTokenVault, dmButtonRow } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -93,7 +93,8 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
   const shown = async (turn: string, posts: Array<{ body: any }>) => {
     const { rows } = await a.db.query("select stream from bot_agent_turns where id = $1", [turn]);
     return (rows[0].stream.messages as Array<{ id: string }>).map(({ id }, index) => {
-      const edit = rest.requests.filter(request => request.method === "PATCH" && request.path.endsWith(`/messages/${id}`)).at(-1);
+      // Its text as last written (the edit that puts the bot's button on a DM answer sets only its components).
+      const edit = rest.requests.filter(request => request.method === "PATCH" && request.path.endsWith(`/messages/${id}`) && request.body.content !== undefined).at(-1);
       return (edit ?? posts[index]).body.content as string;
     });
   };
@@ -275,11 +276,13 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd), 0.0123);
 });
 
-test("a shared-app bot's agent answering a DM: each message starts with the bot's name line, and is counted", { skip, timeout: 120_000 }, async () => {
+test("a shared-app bot's agent answering a DM: each message starts with the bot's name line, and is counted; the last gets its button once it is finished", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);
   const { camelRun, rest, a } = env;
   const DM = "200000000000000099";
+  // It chats in DMs (it answered someone in a DM before dmChat: carried over).
+  await a.db.query("update discord_bots set dm_chat_carried = true where bot = $1", [BOT]);
   camelRun.state.script = async turn => {
     // Ensure the answer starts before it grows. If the first poll sees the whole turn, no edit is needed.
     await turn.say("Checking order A-1001.");
@@ -298,9 +301,13 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
   const contents = await env.shown(row.id, posts);
   assert.ok(contents.every(content => content.startsWith("-# support\n") && content.length <= 2_000), JSON.stringify(contents.map(content => content.slice(0, 30))));
   assert.equal(contents.map(content => content.slice("-# support\n".length)).join(" ").replace(/\s+/g, " ").trim(), row.outcome.text.replace(/\s+/g, " ").trim());
-  // Every edit as it grew had the line too.
+  // Every edit as it grew had the line too; once finished, its last message got the bot's button, in an edit of its own.
   const edits = rest.find("PATCH", new RegExp(`^/channels/${DM}/messages/`));
-  assert.ok(edits.length && edits.every(edit => edit.body.content.startsWith("-# support\n")));
+  const [button, ...more] = edits.filter(edit => edit.body.components);
+  assert.ok(edits.length && edits.filter(edit => !edit.body.components).every(edit => edit.body.content.startsWith("-# support\n")));
+  assert.deepEqual([button!.path.split("/").at(-1), button!.body, more], [row.stream.messages.at(-1).id, { components: [dmButtonRow({ id: BOT, name: "support" }, false)] }, []]);
+  assert.equal(edits.at(-1), button, "after the answer was written");
+  assert.deepEqual((await a.directory.dmTalk(USER.id))?.buttons, { [BOT]: row.stream.messages.at(-1).id });
   // Its two messages, counted; the message it ran on started a turn, so it isn't heard.
   await a.dms.settled();
   const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
@@ -316,7 +323,7 @@ test("dispatched DMs: a shared-app bot's reply has its name line, shortened to f
   const DM = "200000000000000099";
   // A bot that clips its answers at Discord's 2,000.
   const pinger = await bundleBot({ "bot.ts": `
-    export const manifest = {};
+    export const manifest = { dmChat: true };
     export default { async message(event, ctx) { await ctx.reply("p".repeat(1995)); } };` }, "bot.ts", { pool: v8 });
   await a.directory.upsertBot({ id: "pinger", name: "pinger" });
   await a.release("pinger", (await a.versions.create("pinger", pinger.script, pinger.manifest, { handlers: pinger.handlers })).version);

@@ -10,7 +10,7 @@
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
-import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type DmTalk, type GuildBot, type ModerationAction } from "./directory.ts";
 import type { BreakerTrip } from "./breaker.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 import { retryRefusedWebhooks } from "./personas.ts";
@@ -266,13 +266,60 @@ export class PgBotDirectory implements BotDirectory {
     }
   }
 
-  async setDmBot(user: Snowflake, bot: string): Promise<void> {
-    await this.#db.query("insert into discord_dm (user_id, bot) values ($1, $2) on conflict (user_id) do update set bot = excluded.bot, updated_at = now()", [user, bot]);
+  // People's DMs with the shared app (migrations/111_dm_chat.sql): who they talk to is `talking_to` (null: camel-builder,
+  // '@builder', messages.ts BUILDER). The old `bot` column is never read: nodes running the old code still write it on
+  // server use during a deploy, which changes nothing. A row made here has '@builder' there. A row is made by whatever
+  // first needs one.
+
+  async dmTalk(user: Snowflake): Promise<DmTalk | null> {
+    const { rows: [row] } = await this.#db.query<{ to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null }>(
+      "select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at from discord_dm where user_id = $1", [user]);
+    if (!row) return null;
+    return {
+      to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
+      lastBot: row.last_bot && row.last_bot_message && row.last_bot_at ? { bot: row.last_bot, message: row.last_bot_message, at: row.last_bot_at.getTime() } : null,
+    };
   }
 
-  async dmBot(user: Snowflake): Promise<string | null> {
-    const { rows } = await this.#db.query<{ bot: string }>("select bot from discord_dm where user_id = $1", [user]);
-    return rows[0]?.bot ?? null;
+  async switchDm(user: Snowflake, to: string): Promise<string> {
+    const { rows: [row] } = await this.#db.query<{ was: string | null }>(`
+      with before as (select talking_to from discord_dm where user_id = $1)
+      insert into discord_dm (user_id, bot, talking_to) values ($1, '@builder', $2)
+      on conflict (user_id) do update set talking_to = excluded.talking_to, updated_at = now(),
+        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end
+      returning (select talking_to from before) as was`, [user, to === "@builder" ? null : to]);
+    return row?.was ?? "@builder";
+  }
+
+  async dmTyped(user: Snowflake): Promise<void> {
+    await this.#db.query("insert into discord_dm (user_id, bot, typed_at) values ($1, '@builder', now()) on conflict (user_id) do update set typed_at = now()", [user]);
+  }
+
+  async setDmButton(user: Snowflake, bot: string, message: Snowflake | null, was?: Snowflake): Promise<void> {
+    if (!message) {
+      await this.#db.query("update discord_dm set buttons = buttons - $2 where user_id = $1 and ($3::text is null or buttons ->> $2 = $3)", [user, bot, was ?? null]);
+      return;
+    }
+    await this.#db.query(`
+      insert into discord_dm (user_id, bot, buttons) values ($1, '@builder', jsonb_build_object($2::text, $3::text))
+      on conflict (user_id) do update set buttons = discord_dm.buttons || jsonb_build_object($2::text, $3::text)
+        where $4::text is null or discord_dm.buttons ->> $2 = $4`, [user, bot, message, was ?? null]);
+  }
+
+  async dmFromBot(user: Snowflake, bot: string, message: Snowflake): Promise<void> {
+    await this.#db.query(`
+      insert into discord_dm (user_id, bot, last_bot, last_bot_message, last_bot_at) values ($1, '@builder', $2, $3, now())
+      on conflict (user_id) do update set last_bot = excluded.last_bot, last_bot_message = excluded.last_bot_message, last_bot_at = now()
+        where discord_dm.talking_to is distinct from excluded.last_bot`, [user, bot, message]);
+  }
+
+  async dmChats(bot: string): Promise<boolean> {
+    const { rows: [row] } = await this.#db.query<{ chats: boolean }>(`
+      select coalesce((b.manifest ->> 'dmChat')::boolean, b.dm_chat_carried) and (v.handlers is null or 'message' = any (v.handlers))
+        and not coalesce(a.paused, false) as chats
+      from discord_bots b ${RELEASED} left join app_bots a on a.bot = b.bot
+      where b.bot = $1 and b.app is null and b.manifest is not null`, [bot]);
+    return row?.chats === true;
   }
 
   async guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void> {
