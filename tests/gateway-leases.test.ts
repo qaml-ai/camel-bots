@@ -54,7 +54,7 @@ test("preferred: stable, and a new member takes about its share and nothing from
 test("leases: one node takes all; a second takes its share as the first gives it; a leaver's and a dead node's move", { skip, timeout: 60_000 }, async () => {
   const prefix = "t1:";
   const units = Array.from({ length: 12 }, (_, i) => `${prefix}${i}`);
-  const a = await member("lease-a", { ttlMs: 1_500 });
+  const a = await member("lease-a");
   const planA = await a.leases.plan(prefix, units);
   assert.equal(planA.hold.size, 12, "alone, it takes every unit");
 
@@ -93,7 +93,7 @@ test("leases: one node takes all; a second takes its share as the first gives it
   const c = await member("lease-c");
   assert.equal((await c.leases.plan(prefix, units)).hold.size, 0, "a's are live: not c's to take");
   a.ownership.stop();
-  await new Promise(resolve => setTimeout(resolve, 1_700));
+  await pg!.db.query("update nodes set expires_at = now() - interval '1 millisecond' where node = $1", [a.node]);
   assert.equal((await c.leases.plan(prefix, units)).hold.size, 12);
 });
 

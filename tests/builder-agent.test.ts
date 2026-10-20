@@ -361,21 +361,16 @@ test("the open bot is the draft camelRun has at /bot: open_bot calls made at onc
 });
 
 test("the owner's lock is cheap to wait for: waiters hold no connection (other requests go on), another node's turn fails fast", async () => {
-  // A slow camelRun, and five open_bot calls at once: each turn holds the lock (and a connection) about 0.5 s.
-  camelRun.delay((_method, path) => path.endsWith("/mounts") ? 250 : 0);
+  // Hold a real mount until an unrelated request completes. This proves pool
+  // availability without requiring a loaded runner to answer within 400 ms.
+  const mount = camelRun.hold("PUT", /\/mounts$/);
+  const opening = [counter.id, dice.id, counter.id, dice.id, counter.id].map(bot => tool("open_bot", { bot }));
   try {
-    let finished = 0;
-    const opening = [counter.id, dice.id, counter.id, dice.id, counter.id].map(bot => tool("open_bot", { bot }).then(answer => { finished++; return answer; }));
-    await new Promise(resolve => setTimeout(resolve, 100));
-    // The node's pool has 4 connections: were the waiters holding one each, this would wait for the turns before it.
-    const started = Date.now();
+    await mount.arrived;
     assert.equal((await call(ana, "GET", "/api/bots")).status, 200);
-    const waited = Date.now() - started;
-    assert.ok(finished < 3, `the calls were still taking turns (${finished} done)`);
-    assert.ok(waited < 400, `an unrelated request waited ${waited} ms`);
-    const opened = await Promise.all(opening);
-    assert.ok(opened.every(answer => !answer.error), JSON.stringify(opened.filter(answer => answer.error)));
-  } finally { camelRun.delay(() => 0); }
+  } finally { mount.release(); }
+  const opened = await Promise.all(opening);
+  assert.ok(opened.every(answer => !answer.error), JSON.stringify(opened.filter(answer => answer.error)));
 
   // Another node holding the lock (here, a session of our own): a turn waits 5 s at most, and says why it gave up.
   const other = await pool().connect();

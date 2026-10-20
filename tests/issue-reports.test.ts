@@ -38,6 +38,13 @@ discord.handler = async req => {
 // The mail sent, and whether the next sends fail.
 const sent: OutgoingMail[] = [];
 const mail = { failing: 0 };
+let retry: (() => void) | undefined;
+function runRetry() {
+  assert.ok(retry, "a failed send schedules its retry");
+  const callback = retry;
+  retry = undefined;
+  callback();
+}
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
@@ -48,6 +55,14 @@ const node: BotsNode = await createNode({
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   issueReports: {
     to: "team@example.com, oncall@example.com", from: "camel-bots@mail.example.com", release: { version: "0.0.0", sha: "0123456789ab" }, retryMs: 50,
+    scheduleRetry(callback, delay) {
+      assert.equal(delay, 50);
+      // Retain a real cancellable handle for close(), while only this retry uses
+      // the controlled clock. Global timer mocks can stall Undici's HTTP work.
+      const timer = setTimeout(() => {}, 300_000);
+      retry = () => { clearTimeout(timer); callback(); };
+      return timer;
+    },
     mailer: { async send(message) { if (mail.failing > 0) { mail.failing--; throw new Error("SES said no"); } sent.push(message); } },
   },
 });
@@ -216,7 +231,7 @@ test("a failed send never fails the call: it is logged, kept, tried again later,
     assert.ok(errors.some(line => JSON.parse(line).type === "issue_report_email_failed" && JSON.parse(line).report === first.value.reportId));
 
     // Tried again once, a while later (retryMs).
-    for (let i = 0; i < 100 && !(await row(first.value.reportId)).emailed_at; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    runRetry();
     await node.reports!.settled();
     assert.ok((await row(first.value.reportId)).emailed_at);
     assert.deepEqual(sent.map(email => email.subject), ["[camel-bots bug] The chat froze"]);
@@ -226,7 +241,7 @@ test("a failed send never fails the call: it is logged, kept, tried again later,
     mail.failing = 2;
     const second = await tool("report_issue", { kind: "bug", summary: "Logs are empty" }, { as: asBo });
     await node.reports!.settled();
-    for (let i = 0; i < 100 && (await row(second.value.reportId)).email_attempts < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    runRetry();
     await node.reports!.settled();
     assert.equal((await row(second.value.reportId)).emailed_at, null);
     assert.equal((await tool("report_issue", { kind: "feedback", summary: "Otherwise great" }, { as: asBo })).error, false);

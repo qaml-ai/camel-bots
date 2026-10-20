@@ -44,7 +44,7 @@ import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
 import type { PromptMode } from "../api/guides.ts";
 import { Drafts } from "../api/drafts.ts";
-import { IssueReports, type Mailer } from "../api/issue-reports.ts";
+import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
@@ -147,7 +147,7 @@ export interface NodeConfig {
    * camel-builder's bug reports and feedback (report_issue; src/api/issue-reports.ts), with the web API: stored, and
    * emailed `to` (comma separated) `from` through `mailer` when all three are set. `release`: what this node runs.
    */
-  issueReports?: { to?: string; from?: string; mailer?: Mailer; release?: { version: string; sha: string | null }; retryMs?: number };
+  issueReports?: Omit<IssueReportsConfig, "db" | "node">;
   /**
    * Get help (src/api/help.ts), with the web API: requests are stored, and emailed `to` the team (HELP_TO;
    * support@camelai.com by default) through issueReports' mailer and sender, as are the codes that confirm an email a

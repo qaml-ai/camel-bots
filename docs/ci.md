@@ -5,12 +5,15 @@ the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection
 
 ## The pipeline
 
-CI's jobs all start together:
+CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`.
+Each sandbox consumer restores the source-keyed binary directly, building it on a cache miss; no artifact job gates tests.
+The test Postgres containers use tmpfs and disable durability only for disposable test data. Root dependencies
+are cached by lockfile. Local tests still default to four concurrent files; `TEST_DATABASE_PER_FILE` enables
+`scripts/test-worker-database.ts`, which accepts only loopback database hosts.
 
 | job | what | about |
 |---|---|---|
-| v8-exec | the bot sandbox's binary (sandbox/v8-exec), from the actions cache when its sources are unchanged | 10 s |
-| test (1-3) | a third of tests/*.test.ts each (`TEST_SHARD`, package.json, by file order), each with its own Postgres; test (3) also runs the root typecheck; waits for v8-exec | 2-3 min |
+| test (1-2) | half of tests/*.test.ts each (`TEST_SHARD`, package.json, by file order), 16 files at once; each file gets its own database and role; test (1) also runs the root typecheck | ~1 min |
 | web | web/: openapi.gen.ts up to date, typecheck, unit tests, the build | 45 s |
 | camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at the repository variable `CAMELRUN_REF` (set it to the commit production's camelRun runs; `main` without it), its own Postgres schema, a fake model. A node (end-user credits on, as always) runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it, each charged to the owner's bot bucket. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~1 min |
 | e2e | web/'s `@smoke` Playwright tests and the production-build checks, against a mock-mode build served by `vite preview`; the whole browser suite runs nightly (browser-regression.yml) | 1 min |
@@ -37,6 +40,12 @@ From a push to the deploy finishing, as medians of recent main runs:
 | before (2026-10-17, 20 runs) | 5.0 min: the suite grew to two 4.6 min shards, and one preview-agents test waited 120 s for agent answers it ended only afterwards | 1.5 min | 6.5 min |
 | after (2026-10-17, PR #322) | 3.4 min with three shards (one test: 1.8, 2.9 and 3.1 min), before the typecheck moved to the lightest | 1.5 min | ~5 min |
 
+The 2026-10-19 branch trial ran the final two-shard Blacksmith setup in 75 s and 54 s, versus
+332 s and 217 s on GitHub (four files per shard): means of 64.5 s and 274.5 s. These warm-cache
+branch dispatches skipped the main-only image job and Deploy; they do not measure production deployment time.
+[Blacksmith run](https://github.com/qaml-ai/camel-bots/actions/runs/39358025819),
+[GitHub comparison](https://github.com/qaml-ai/camel-bots/actions/runs/39358030766).
+
 ## When main is red
 
 1. Find the failing job and test: `gh run list --workflow CI --branch main -L 5`, then
@@ -46,8 +55,8 @@ From a push to the deploy finishing, as medians of recent main runs:
 2. Decide whether the test is broken or flaky. Was the commit before green, and does the failure follow the change?
    Rerun once: `gh run rerun <id> --failed`. A test that fails, then passes on the same commit, is flaky. Fix it
    before moving on. Don't just rerun until it passes.
-3. Reproduce a flake under load. The runners have 2 vCPUs, and each runs four test files at once, so timing-based
-   tests break there first:
+3. Reproduce a flake under load. CI runners have 16 vCPUs and run sixteen files at once. Timing-based tests can still break
+   when a process stalls:
    ```sh
    for i in {1..8}; do (while :; do :; done) & done   # 8 busy loops; kill them by PID afterwards
    for i in {1..20}; do TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres \
@@ -93,6 +102,13 @@ returned. It now ends the turn while the preview waits, and takes under a second
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
 ## Flaky tests fixed
+
+- Blacksmith branch trial (2026-10-19): shared-intents' 50 ms fake heartbeat added IDENTIFYs unrelated to
+  the 4014 intent test; it now uses an hour's heartbeat. issue-reports' 50 ms retry could run before the first
+  attempt was asserted; the test now advances its retry clock explicitly. gateway-leases no longer lets a
+  real 1.5 s heartbeat expire during setup: it expires the stopped member's row at the intended death.
+  builder-agent holds a mount until the unrelated request completes, instead of requiring a reply within 400 ms.
+  No test retries were added.
 
 - tests/app-voice.test.ts, joining and leaving voice (2026-10-19): the fake gateway's 50 ms heartbeat could miss an
   ack under CI load and reconnect during the command. Joining then reported reconnecting, or leaving recorded the
@@ -179,11 +195,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
 
-## Azure self-hosted CI
+## Former Azure self-hosted CI
 
-The test, v8-exec, web and e2e jobs select runners through the repository variable `CI_RUNNER_LABELS` (a JSON
-array of GitHub runner labels). With the variable unset, they use `ubuntu-latest`. PRs and non-main dispatches always use GitHub-hosted
-runners. The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
+CI no longer reads `CI_RUNNER_LABELS`; its test, camelrun, web and e2e jobs use Blacksmith on all refs.
+The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
+The former Azure pool is documented below for administration; using it again requires a workflow change.
 
 The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with four organization-scoped
 runners on `camel-devbox`: `camel-devbox-ci-1` through `camel-devbox-ci-4`. Their accounts are `camel-ci-1` through
@@ -207,9 +223,8 @@ caches must also live in separate runner account homes. System dependencies are 
 than installed with sudo during CI jobs.
 
 Inspect runner services with `sudo systemctl status 'actions.runner.qaml-ai.camel-devbox-ci-*'` and their logs with
-`sudo journalctl -u actions.runner.qaml-ai.camel-devbox-ci-1.service`. Use `gh workflow run CI` to
-verify all test jobs on the Azure VM without triggering a production deployment.
-Delete the variable to route new runs back to GitHub-hosted runners. The runner services need outbound GitHub
+`sudo journalctl -u actions.runner.qaml-ai.camel-devbox-ci-1.service`. The current `gh workflow run CI` uses Blacksmith and does not trigger a production deployment.
+Deleting the variable does not change current CI routing. The runner services need outbound GitHub
 access; Tailscale is used for VM administration.
 
 The `azure-ci` organization runner group allows only `qaml-ai/camel-bots`, `qaml-ai/run`, and `qaml-ai/camelAI`.

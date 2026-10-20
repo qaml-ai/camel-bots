@@ -34,6 +34,9 @@ test("withoutRefusedIntent: Server Members first, then Message Content, then not
 test("a 4014 on the shared gateway reconnects without the intent Discord took away", { timeout: 60_000 }, async () => {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
+  // Intent refusal is independent of heartbeat recovery. A stalled runner must not
+  // add IDENTIFYs between the explicit 4014 closes below.
+  gateway.heartbeatInterval = 3_600_000;
   let flags: number | null = AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
   rest.handler = (req) => {
     if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
