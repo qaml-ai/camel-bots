@@ -110,6 +110,9 @@ const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.tr
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
 const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
+// BIO_TEST: the About me line test (src/discord/bio-test.ts), on unless `off`. Off, each node's start sends the test's
+// servers the usual line back (docs/operations/README.md, "The About me line test").
+if (env.BIO_TEST && env.BIO_TEST !== "on" && env.BIO_TEST !== "off") throw new Error(`BIO_TEST is "on", "off" or unset, not ${JSON.stringify(env.BIO_TEST)}`);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 // HEAL_MODE: self-healing (docs/operations/self-heal.md). `off` (the default) attempts nothing; `shadow` attempts and
 // verifies fixes of live bots' failures on the watcher's rounds and records them (scripts/ops.ts heal --attempts),
@@ -167,6 +170,7 @@ const node = await createNode({
   ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
+  bioTest: env.BIO_TEST !== "off",
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
   // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.

@@ -46,6 +46,7 @@ import { shownReply } from "./reply-text.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { transaction } from "../db.ts";
 import { agreeToTerms, termsAgreed } from "../api/terms.ts";
+import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
@@ -126,6 +127,8 @@ export const TERMS_FIRST = "-# Click **I agree** above first.";
 export const SEND_AGAIN = "-# Please send your message again.";
 /** /camel create's answer, in the DM itself, beside the card (above or below it, as Discord shows the answer). */
 export const CREATE_CARD_ABOVE = "Check the card in this DM to get started.";
+/** Where an account /camel create makes came from (users.signup_ref): the ops dashboard says "/camel create". */
+export const CAMEL_CREATE_REF = "camel-create";
 
 /** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
@@ -756,10 +759,15 @@ export class BuilderDm {
    * `/camel create [idea]`: the person's DMs go to camel-builder from now on, and it greets them there (or, with an
    * idea, takes it as their first message). Someone who hasn't agreed to the Terms gets the card first (hold): the idea
    * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
-   * go on, or, when camel can't DM them, how to let it.
+   * go on, or, when camel can't DM them, how to let it, and the website instead.
+   *
+   * An account it makes comes from /camel create (signup_ref `camel-create`), and each run is kept with the server it
+   * was run in (`guild`, null in DMs), for the About me line test's readout (src/discord/bio-test.ts).
    */
-  async create(user: RawUser, channel: Snowflake | null, idea?: string): Promise<string> {
-    await this.options.builder.discordUser(user);
+  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null): Promise<string> {
+    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF });
+    await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
+      .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
     try { dm = (await this.options.rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: user.id } })).id; }
     catch (error) {
@@ -797,9 +805,10 @@ export class BuilderDm {
     return channel === dm ? "camel-builder is listening. Just write here." : elsewhere;
   }
 
+  /** /camel create's private answer when camel can't DM them: how to let it, or build on the website instead. */
   private unreachable() {
     const install = `https://discord.com/oauth2/authorize?client_id=${this.options.applicationId}&integration_type=1&scope=applications.commands`;
-    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again.`;
+    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camelBot to your apps (${install}), then try again. Or build your bot on the website: <${this.options.publicUrl}>`;
   }
 
   /**

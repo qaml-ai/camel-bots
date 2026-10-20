@@ -259,7 +259,7 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
 
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** A sign-up source in plain words: "discord-page" is the Discord page, "direct" no link tag. */
+/** A sign-up source in plain words: "discord-page" is the Discord page, "camel-create" /camel create, "direct" no link tag. */
 const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom(source));
 /** The day's title in a tooltip: today's says it is still going. */
 const dayTitle = (day: string, last: boolean) => `${dayLabel(day)}${last ? " (today, so far)" : ""}`;

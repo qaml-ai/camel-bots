@@ -25,6 +25,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry`; attempts in shadow mode (`HEAL_MODE`), `heal --attempts` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
+| [The About me line test](#the-about-me-line-test) | Reading the "Try /camel create" test, or turning it off (`BIO_TEST=off`) |
 | [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
 | [infra/terraform/README.md](../../infra/terraform/README.md) | Infrastructure: what exists, scaling, the camelRun tenant and its limits, logs, costs |
 
@@ -262,6 +263,35 @@ path is typechecked but not covered by the automatic tests.
 Roll back: `VOICE = "off"` (or remove it), apply, roll. Live calls end on their own (camelRun's idle and empty
 limits); `delete from voice_calls` clears what is left. Rotating the secret: `POST /v1/webhooks/:id/secret`, set the
 new one, roll (the old one signs for 24 hours).
+
+## The About me line test
+
+Approved by the founder on 2026-10-20 ([src/discord/bio-test.ts](../../src/discord/bio-test.ts)). In 1 in 5 of Camel's
+app's servers where a bot has a look, every camel bot's About me ends with "Made with camelAI. Try /camel create"
+instead of "Made with camelAI · bots.camelai.com". The address can't be clicked; `/camel create` can be run by anyone in
+the server, answers privately, and opens camel-builder in their DMs. The servers are picked by a salted hash of the
+server's id (salt `bio-camel-create-1`), the same on every node. Every other server keeps the usual line word for word.
+So do servers where no bot has a look (they show camelBot's own About me, one for all servers) and own apps.
+
+- **Rollout.** On unless `BIO_TEST=off`. The first node start with it on records the start (`bio_tests`) and queues the
+  test servers through the usual re-send (`ServerProfiles.backfill`): due 5 minutes after the start, a few servers a
+  tick per node, within Discord's rate limits, with a second look 10 minutes on. `server_profiles_backfill` in the logs
+  says how many. A restart queues nothing more: each server is compared with its own line.
+- **What's counted.** An account /camel create makes gets `signup_ref` `camel-create` ("/camel create" in the ops
+  dashboard's came-from; before, these showed as direct). Each run is kept in `camel_create_runs`, with its server and
+  what that server's About me showed then. Web sign-ups who share a server count once part 2's `signup_servers` table
+  exists (the readout checks for it).
+- **Reading it.** The ops `bio_test` tool ([observability.md](observability.md)): per week since the start and per arm,
+  the servers and members, /camel create's runs and accounts, web sign-ups, how many new builders had a bot live in a
+  server within 7 days, and that per 100 servers. `summary.showing_test_line` should reach the camel-create arm's
+  servers within half an hour of the deploy. A scheduled check-in reads it a week after launch.
+- **The stop rule.** After 7 days, if camel-create's `live_per_100_servers` is behind control's, turn it off.
+- **Turning it off.** `BIO_TEST = "off"` in `var.app_env` (infra/terraform/variables.tf), then apply and roll as in
+  [Model settings](#model-settings) ("To change one", steps 2 to 4). Without an operator, a one-line PR that makes
+  src/app/main.ts read `bioTest: env.BIO_TEST === "on"` does the same when it merges. Each node's start then queues the
+  test servers back to the usual line (the same re-send), and the first records the stop (`bio_test`'s `state` says
+  `off`). Check that `showing_test_line` falls to 0. A revert of the test's PR also sends the usual line back (the code
+  before it re-sends any server not ending with the usual line), but loses the `camel-create` ref and the runs.
 
 ## Protecting servers and owners
 

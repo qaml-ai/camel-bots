@@ -201,6 +201,11 @@ export interface NodeConfig {
    */
   ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
   /**
+   * The About me line test (src/discord/bio-test.ts): 1 in 5 of Camel's app's servers show "Made with camelAI. Try
+   * /camel create" on their bots' looks. Off unless true, so tests never split; main.ts sets it unless BIO_TEST=off.
+   */
+  bioTest?: boolean;
+  /**
    * The alert-triage agent's tool server at /ops/triage/mcp (src/ops/triage.ts; docs/operations/triage-agent.md), with
    * `web`: off without it, and then the route is a 404. `github`: the camel-triage GitHub App's credentials and the one
    * repository it files issues in. `writes` is dry-run unless set (TRIAGE_WRITES): nothing reaches GitHub. `digest`:
@@ -341,7 +346,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
@@ -541,6 +546,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       outbound,
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
+      ...(config.bioTest ? { bioTest: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),

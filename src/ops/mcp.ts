@@ -10,6 +10,9 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { bioTestReadout } from "./bio-test.ts";
+import { BIO_TEST } from "../discord/bio-test.ts";
+import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { ERROR_SOURCES, THEME_KEY, THEME_LOOKBACK_DAYS, appsOf, triageIssue, triageOccurrences, type TriageReader } from "./triage-view.ts";
 
 /**
@@ -40,7 +43,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -348,6 +351,22 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       parts: z.enum(["all", "days"]).default("all").describe("all (the default): rows, days and bots; days: days alone"),
     }),
     async run(args) { return args.parts === "days" ? await Q.blockerDays(db, team, args.days) : await Q.blockers(db, team, args.days, scrub); },
+  });
+
+  define({
+    name: "bio_test", title: "About me line test",
+    description: `The About me line test (approved 2026-10-20; src/discord/bio-test.ts): in Camel's app's servers where a bot has a look, 1 in ${BIO_TEST.oneIn} (picked by a salted hash of the server's id: arm camel-create) show "${BIO_TEST_LINE}" at the end of their bots' About me, and the rest (arm control) "${MADE_WITH_LINE}", as every server did before. ` +
+      "rows, one per week of the test and arm, oldest week first (the latest 12): week (1 is the first 7 days from summary.started_at, 2 the next 7: not calendar weeks), from and to (ISO; a week not over ends now, or at the stop), complete (the week is over), " +
+      "arm (camel-create, control, or outside: servers where no bot has a look show camelBot's own About me in both halves, so they're outside the test, there for scale), " +
+      "servers (Camel's app's servers in that arm now that joined before the week ended), members (their approximate member counts, summed), " +
+      "create_runs (/camel create runs in those servers that week; in camel-create and control, only where the server showed a bot's look when it was run), create_people (distinct people who ran it), create_accounts (accounts those runs made: signup_ref camel-create), " +
+      "web_signups (web sign-ups that week who share a server in that arm, from signup_servers; null until that table exists), new_builders (create_accounts and web_signups, each person once), " +
+      "live_7d (of new_builders, those who had a bot of theirs published and in a server within 7 days of signing up), waiting_7d (of new_builders, those with no bot live yet whose 7 days aren't over: live_7d can still grow), " +
+      "live_per_100_servers (live_7d per 100 of the arm's servers: the test's figure). " +
+      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_tracked (whether signup_servers exists), dm_runs (/camel create runs in DMs, in no arm). " +
+      "The founder's stop rule: after 7 days, if camel-create's live_per_100_servers is behind control's, switch the test off (BIO_TEST=off, docs/operations/README.md). Read a week once it's complete and waiting_7d is 0 in both arms; the counts are small, so look at them too, not the rate alone. The team's accounts are left out.",
+    input: z.object({}),
+    async run() { return await bioTestReadout(db, team); },
   });
 
   /** The triage agent's tools, or a 404 when they are off here. */

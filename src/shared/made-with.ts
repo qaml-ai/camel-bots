@@ -17,6 +17,11 @@
  * gets a second line. Camel's app's servers get the new line once after that deploy (ServerProfiles.backfill); an own
  * app gets it at its next save, never in a batch (apps.ts).
  *
+ * A test since 2026-10-20 (src/discord/bio-test.ts): 1 in 5 of Camel's app's servers get BIO_TEST_LINE in place of
+ * MADE_WITH_LINE on every camel bot's look there, so people already in the server can start building with
+ * /camel create. Every other server, and every own app, keeps MADE_WITH_LINE word for word. Reading back takes it off
+ * too, and it fits the same room. BIO_TEST=off ends it (docs/operations/README.md, "The About me line test").
+ *
  * No imports: the web app imports this file too, as `@shared/made-with` (web/vite.config.ts; the Dockerfile copies
  * src/shared into the web stage).
  */
@@ -26,8 +31,15 @@ export const MADE_WITH_LINE = "Made with camelAI · bots.camelai.com";
 /** The lines earlier releases added, newest first: still taken off when an About me is read back (ownAboutMe). */
 export const LEGACY_MADE_WITH_LINES: readonly string[] = Object.freeze(["Made with camelBots · bots.camelai.com"]);
 
-/** Every line an About me may end with: the current one, then the earlier ones. */
-const LINES: readonly string[] = [MADE_WITH_LINE, ...LEGACY_MADE_WITH_LINES];
+/**
+ * The test's line, on Camel's app only, in 1 in 5 servers while the test is on (src/discord/bio-test.ts). Not an
+ * earlier line: LEGACY_MADE_WITH_LINES is what own apps fall back to in a deploy's overlap (apps.ts), and this one
+ * never goes to an own app.
+ */
+export const BIO_TEST_LINE = "Made with camelAI. Try /camel create";
+
+/** Every line an About me may end with: the current one, the test's, then the earlier ones. */
+const LINES: readonly string[] = [MADE_WITH_LINE, BIO_TEST_LINE, ...LEGACY_MADE_WITH_LINES];
 
 /** Between the person's text and the line: a blank line, which Discord's profile shows as one. */
 export const MADE_WITH_SEPARATOR = "\n\n";
@@ -47,8 +59,9 @@ export type AboutMeApp = keyof typeof DISCORD_ABOUT_ME_MAX;
 export interface MadeWithOptions {
   line?: boolean;
   /**
-   * Which line: MADE_WITH_LINE, or an earlier one (LEGACY_MADE_WITH_LINES) while a node of a release that knows only
-   * that one still runs (apps.ts). Either fits the same room.
+   * Which line: MADE_WITH_LINE, an earlier one (LEGACY_MADE_WITH_LINES) while a node of a release that knows only
+   * that one still runs (apps.ts), or the test's (BIO_TEST_LINE) in a test server on Camel's app (server-profiles.ts).
+   * Each fits the same room.
    */
   madeWith?: string;
 }

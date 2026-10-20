@@ -574,6 +574,8 @@ describe("Support: what blocks builders", () => {
 describe("Top builders", () => {
   it("says where people came from in words, and finds them by their bots' names", () => {
     expect([cameFrom("discord-page"), cameFrom(null), cameFrom("direct"), cameFrom("reddit")]).toEqual(["Discord page", "Direct", "Direct", "reddit"]);
+    // An account /camel create made in Discord (src/app/builder-dm.ts).
+    expect(cameFrom("camel-create")).toBe("/camel create");
     const rows = builderRows([user({ id: "a", name: "ana", ref: "discord-page" }), user({ id: "t", name: "Rowan", team: true })], [bot({ id: "1", name: "trivia", owner_id: "a" })]);
     expect(rows[0]).toMatchObject({ came_from: "Discord page", bot_names: "trivia" });
     expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);

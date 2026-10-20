@@ -324,8 +324,9 @@ export function spend(spent: number | null, cap: number | null): { spent: string
 
 const total = <T>(rows: T[], value: (row: T) => number) => rows.reduce((sum, row) => sum + value(row), 0);
 
-/** Where a person came from, in plain words: their sign-up link's ref. */
-export const cameFrom = (ref: string | null | undefined) => (ref === "discord-page" ? "Discord page" : ref === "direct" || !ref ? "Direct" : ref);
+/** Where a person came from, in plain words: their sign-up link's ref, or "/camel create" for one it made in Discord. */
+export const cameFrom = (ref: string | null | undefined) =>
+  ref === "discord-page" ? "Discord page" : ref === "camel-create" ? "/camel create" : ref === "direct" || !ref ? "Direct" : ref;
 
 /**
  * A figure over `daily`'s last 7 full UTC days (today, still going, is left out, so an early hour never reads as a
