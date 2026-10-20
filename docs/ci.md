@@ -5,7 +5,11 @@ the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection
 
 ## The pipeline
 
-CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`.
+CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`
+for ready PRs from this repository and for main. Draft and fork PRs use `ubuntu-latest`, with four
+concurrent test files per shard. Marking a PR ready runs CI again on Blacksmith. Required job names stay the same.
+New pushes cancel older runs of the same PR or branch; each main SHA has its own concurrency group so CI
+can complete and trigger Deploy. Main reruns every check: this repository has no exact-tree PR-result reuse.
 Each sandbox consumer restores the source-keyed binary directly, building it on a cache miss; no artifact job gates tests.
 The test Postgres containers use tmpfs and disable durability only for disposable test data. Root dependencies
 are cached by lockfile. Local tests still default to four concurrent files; `TEST_DATABASE_PER_FILE` enables
@@ -202,7 +206,7 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Former Azure self-hosted CI
 
-CI no longer reads `CI_RUNNER_LABELS`; its test, camelrun, web and e2e jobs use Blacksmith on all refs.
+CI no longer reads `CI_RUNNER_LABELS`; its test, camelrun, web and e2e jobs use Blacksmith except on draft and fork PRs.
 The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
 The former Azure pool is documented below for administration; using it again requires a workflow change.
 

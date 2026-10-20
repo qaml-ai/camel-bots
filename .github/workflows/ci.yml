@@ -1,26 +1,29 @@
+# Keep every main commit eligible for the completed-CI deploy trigger.
 name: CI
 on:
   push: { branches: [main] }
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   # Only the newest commit of a PR needs checks; main commits keep their deployment gates.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     # Restore the sandbox directly: no artifact dependency or extra runner pickup.
-    # Two shards, each with 16 concurrent files and an isolated database and role per file.
+    # Two shards; 16 concurrent files on Blacksmith, four on GitHub for drafts and forks.
+    # Every file has an isolated database and role; check names stay the same on both runners.
     timeout-minutes: 20
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2] }
     env:
       TEST_SHARD: ${{ matrix.shard }}/2
-      TEST_CONCURRENCY: 16
+      TEST_CONCURRENCY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && '16' || '4' }}
       TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +41,7 @@ jobs:
     # variable: the commit production's camelRun runs; main without it), its own server and Postgres schema, a fake
     # model. The fakes miss what camelRun does that we didn't know to model (2026-10-15: qaml-ai/run#167).
     timeout-minutes: 20
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -68,7 +71,7 @@ jobs:
   web:
     # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
     timeout-minutes: 20
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     defaults:
       run: { working-directory: web }
     steps:
@@ -83,7 +86,7 @@ jobs:
   e2e:
     # Critical journeys on each commit; the full browser suite runs in browser-regression.yml.
     timeout-minutes: 20
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     defaults:
       run: { working-directory: web }
     steps:
