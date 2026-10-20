@@ -40,7 +40,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -182,6 +182,13 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "to_builder + to_bot_reply + to_bot_target are the people's DMs; skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first). Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
     async run(args) { return await Q.dms(db, args.days); },
+  });
+
+  define({
+    name: "front_door_daily", title: "Front door by day",
+    description: "The front door (the signed-out page at bots.camelai.com/, which says what camelBots is and starts sign-in) by UTC day, oldest first, today's so far included: rows of day (YYYY-MM-DD), views (the page showed, not counting landing there after signing out), sign_ins (its Sign in with Discord pressed: each starts a sign-in, some of which are cancelled or fail), sign_in_rate (sign_ins per view; null with no views) and direct_signups (accounts made that day outside the team with no ref: most came in through the front door, but not all, and a visitor whose link had a ?ref= counts under that ref instead). Beside the rows, totals: the same over the days. Only days with a count have a row (none before counting began). Counts only: never who.",
+    input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
+    async run(args) { return await Q.frontDoorDaily(db, team, args.days); },
   });
 
   define({

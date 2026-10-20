@@ -7,6 +7,17 @@
     <link rel="icon" href="/favicon-32.png" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Link previews (Discord, iMessage, X): the front door's, for every address (pages aren't rendered on the server).
+         The picture is public/og.png, from og/share.html (og/render.ts). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="camelAI" />
+    <meta property="og:title" content="Make your own Discord bot" />
+    <meta property="og:description" content="Describe what it should do. Camel builds it and runs it. Free while in beta." />
+    <meta property="og:image" content="https://bots.camelai.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Camel's picture above the words Make your own Discord bot" />
+    <meta name="twitter:card" content="summary_large_image" />
     <title>Camel</title>
     <script>
       // This must run before the entry script and stylesheet: neither React nor Vite's lazy-import handler can

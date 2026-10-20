@@ -15,7 +15,7 @@ const serverNames = (page: Page) =>
   page.evaluate(async () => ((await (window as unknown as MockWindow).api.bots()) as Array<{ name: string }>).map((bot) => bot.name));
 
 test("the sign-in page says signing in agrees to the Terms and Privacy Policy, and its button's sign-in does", { tag: "@smoke" }, async ({ page }) => {
-  await page.goto("/?mock=new&fast&mockTerms=ask");
+  await page.goto("/new?mock=new&fast&mockTerms=ask");
   const line = page.getByText("By signing in, you agree to our Terms and Privacy Policy.");
   await expect(line).toBeVisible();
   for (const [name, href] of [["Terms", TERMS_URL], ["Privacy Policy", PRIVACY_URL]]) {
@@ -86,7 +86,8 @@ test("Sign out in the dialog signs out, as the account menu's does", async ({ pa
   await page.goto("/new?mock=empty&fast&mockTerms=ask");
   await expect(dialog(page)).toBeVisible();
   await dialog(page).getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByText("You're signed out.")).toBeVisible();
+  // Home signed out: the front door, its Sign in with Discord focused.
+  await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeFocused();
 });

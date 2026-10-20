@@ -1010,3 +1010,29 @@ export async function dms(db: Db, days: number) {
   for (const row of counted) totals[row.kind] = (totals[row.kind] ?? 0) + row.count;
   return { rows: counted, totals };
 }
+
+/**
+ * The front door (front_door_days, src/api/front-door.ts) by UTC day over the last `days` UTC days, today's so far
+ * included, oldest first: views, sign-ins pressed and `sign_in_rate` (sign-ins per view), with the day's direct
+ * sign-ups outside the team beside them. Only days with a count have a row (none before counting began); `totals` sums
+ * the same over them.
+ */
+export async function frontDoorDaily(db: Db, team: string[], days: number) {
+  const [{ rows: counts }, { rows: signups }] = await Promise.all([
+    db.query(`
+      select to_char(day, 'YYYY-MM-DD') as day, coalesce(sum(count) filter (where event = 'view'), 0)::int as views,
+        coalesce(sum(count) filter (where event = 'sign_in'), 0)::int as sign_ins
+      from front_door_days where day > (now() at time zone 'utc')::date - $1::int group by day order by day`, [days]),
+    db.query(`
+      select to_char((u.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day, count(*)::int as direct from users u
+      where (u.created_at at time zone 'UTC')::date > (now() at time zone 'utc')::date - $2::int
+        and coalesce(nullif(u.signup_ref, ''), 'direct') = 'direct' and not ${TEAM_SQL("u.id")}
+      group by 1`, [team, days]),
+  ]);
+  const direct = new Map(signups.map(row => [row.day as string, row.direct as number]));
+  const shaped = (views: number, signIns: number, directSignups: number) =>
+    ({ views, sign_ins: signIns, sign_in_rate: views ? Math.round((signIns / views) * 1000) / 1000 : null, direct_signups: directSignups });
+  const rows = counts.map(row => ({ day: row.day as string, ...shaped(row.views as number, row.sign_ins as number, direct.get(row.day) ?? 0) }));
+  const total = (key: "views" | "sign_ins" | "direct_signups") => rows.reduce((sum, row) => sum + row[key], 0);
+  return { rows, totals: shaped(total("views"), total("sign_ins"), total("direct_signups")) };
+}

@@ -6,11 +6,11 @@ import { TermsDialog } from "@/components/discord/terms-dialog";
 import { SignedOut } from "./discord/signed-out";
 
 /**
- * Renders its children with the signed-in person, or the page to sign in on. `notice`: why the last sign-in didn't
- * finish. Someone who hasn't agreed to the Terms as they are now gets the page with a dialog over it that asks;
+ * Renders its children with the signed-in person, or the page to sign in on: `signedOut` (the index's front door), else
+ * the plain one. Someone who hasn't agreed to the Terms as they are now gets the page with a dialog over it that asks;
  * `termsNext`: what agreeing starts there (TermsDialog's `next`).
  */
-export function RequireMe({ children, notice, termsNext }: { children: (me: Me) => ReactNode; notice?: string; termsNext?: string }) {
+export function RequireMe({ children, signedOut, termsNext }: { children: (me: Me) => ReactNode; signedOut?: ReactNode; termsNext?: string }) {
   const me = useMe();
   if (me.isPending) return <div className="min-h-dvh" aria-busy="true" />;
   if (me.isError)
@@ -30,5 +30,5 @@ export function RequireMe({ children, notice, termsNext }: { children: (me: Me) 
         {me.data.termsAgreed ? null : <TermsDialog next={termsNext} />}
       </>
     );
-  return <SignedOut notice={notice} />;
+  return signedOut ?? <SignedOut />;
 }

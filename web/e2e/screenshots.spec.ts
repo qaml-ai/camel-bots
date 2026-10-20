@@ -23,8 +23,8 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: mobile ? 844 : 900 });
 
     await page.goto("/?mock=new&fast");
-    await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
-    await shot(page, "01-signed-out", width);
+    await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
+    await shot(page, "01-front-door", width);
 
     // The create flow, a step at a time.
     await page.getByRole("button", { name: "Sign in with Discord" }).click();

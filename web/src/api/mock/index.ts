@@ -348,6 +348,15 @@ export const mockApi: Api = {
     at.searchParams.delete("mockTerms");
     window.location.assign(signInReturn(at));
   },
+  frontDoor(event) {
+    // What the front door counted, across its page loads: sessionStorage's `camel-bots:mock:front-door`.
+    try {
+      const key = "camel-bots:mock:front-door";
+      window.sessionStorage.setItem(key, JSON.stringify([...JSON.parse(window.sessionStorage.getItem(key) ?? "[]"), event]));
+    } catch {
+      // Without storage nothing is kept.
+    }
+  },
   async signOut() {
     await latency();
     state.signedIn = false;

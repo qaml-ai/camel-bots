@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,20 @@ export function focusSignInNext() {
   focusNext = true;
 }
 
+/** Whether the sign-in page showing now follows signing out in this tab (its button hasn't taken focus yet). */
+export function signedOutJustNow() {
+  return focusNext;
+}
+
+/** The sign-in button, `ref`, takes focus when the page shows just after signing out (focusSignInNext). */
+export function useSignInFocus(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!focusNext) return;
+    focusNext = false;
+    ref.current?.focus();
+  }, [ref]);
+}
+
 /**
  * The Discord-style UI signed out: Camel, Sign in with Discord, under it that signing in agrees to the Terms and
  * Privacy Policy (the button's sign-in says so: the server records it), and the camelAI Discord for questions.
@@ -22,11 +36,7 @@ export function focusSignInNext() {
  */
 export function SignedOut({ notice }: { notice?: string }) {
   const signIn = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!focusNext) return;
-    focusNext = false;
-    signIn.current?.focus();
-  }, []);
+  useSignInFocus(signIn);
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-4 text-center">
       <CamelAvatar className="size-18" />

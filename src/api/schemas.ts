@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { FRONT_DOOR_EVENTS } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
@@ -51,6 +52,9 @@ export const AgreeToTerms = z.object({
 export const CommunityCardEvent = z.object({
   action: z.enum(COMMUNITY_CARD_ACTIONS).describe("eligible: their first live bot's page opened while they have the card (either bucket); shown: it showed; join_clicked: Join the camelAI Discord; dismissed: its ×. Join and dismiss close it for good"),
 }).meta({ id: "CommunityCardEvent" });
+export const FrontDoorEvent = z.object({
+  event: z.enum(FRONT_DOOR_EVENTS).describe("view: the signed-out page at / showed; sign_in: its Sign in with Discord was pressed"),
+}).meta({ id: "FrontDoorEvent" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
 }).meta({ id: "CreateFlowStep" });

@@ -16,17 +16,19 @@ async function signedOut(page: Page) {
   await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { error: "signed out" } }));
 }
 
-test("the shipped build loads the sign-in page", async ({ page }) => {
+test("the shipped build loads the front door, and the sign-in page elsewhere", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await signedOut(page);
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
   await expect(page.locator("#startup")).toHaveCount(0);
+  await page.goto("/new");
+  await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("from a link with a source (the sales site's LOG IN, /?ref=nav-login), Sign in with Discord takes it to the server", async ({ page }) => {
+test("from a link with a source (the sales site's LOG IN, /?ref=nav-login), the front door's Sign in with Discord takes it to the server", async ({ page }) => {
   await signedOut(page);
   const asked: string[] = [];
   await page.route((url) => url.pathname === "/auth/discord", (route) => {

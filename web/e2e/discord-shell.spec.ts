@@ -122,8 +122,8 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
-  await expect(page.getByText("You're signed out.")).toBeVisible();
+  // Home signed out: the front door, its Sign in with Discord focused.
+  await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
   await expect(page.getByRole("link", { name: "camelAI Discord" })).toHaveAttribute("href", "https://discord.gg/7aMc7s9V3h");
   await expect(rail(page)).toHaveCount(0);
   const signIn = page.getByRole("button", { name: "Sign in with Discord" });
@@ -154,9 +154,9 @@ test("signing in comes back to the page it started from", { tag: "@smoke" }, asy
   await expect(page.getByText("You're signed out.")).toHaveCount(0);
 });
 
-test("from a link with a source (the sales site's LOG IN): the usual sign-in page, and the source goes with the sign-in", async ({ page }) => {
+test("from a link with a source (the sales site's LOG IN): the front door, and the source goes with the sign-in", async ({ page }) => {
   await page.goto("/?mock=new&fast&ref=nav-login");
-  await expect(page.getByText("You're signed out.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   // Still on the address when the button reads it (signInUrl, src/lib/sign-in.ts, sends it to /auth/discord).
   expect(new URL(page.url()).searchParams.get("ref")).toBe("nav-login");
@@ -170,9 +170,9 @@ test("from a link with a source (the sales site's LOG IN): the usual sign-in pag
   await expect(page.getByText("You're signed out.")).toHaveCount(0);
 });
 
-test("signed out, its own sign-in page, with why the last sign-in didn't finish", { tag: "@smoke" }, async ({ page }) => {
+test("signed out, home is the front door, with why the last sign-in didn't finish", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast&signinError=signin_cancelled");
-  await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saw a bot made with camelAI? Make your own." })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "You cancelled on Discord" })).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /Describe a Discord bot/ })).toHaveCount(0);

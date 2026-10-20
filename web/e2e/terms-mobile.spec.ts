@@ -13,7 +13,7 @@ const fits = async (box: { x: number; width: number } | null) => {
 };
 
 test("phone: the sign-in page's line fits under the button", { tag: "@smoke" }, async ({ page }) => {
-  await page.goto("/?mock=new&fast");
+  await page.goto("/new?mock=new&fast");
   const line = page.getByText("By signing in, you agree to our Terms and Privacy Policy.");
   await expect(line).toBeVisible();
   await fits(await line.boundingBox());

@@ -8,6 +8,7 @@ import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
 import { StartFromIdea } from "@/pages/discord/create/start-idea";
+import { FrontDoor } from "@/pages/discord/front-door";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
 import { PageError } from "@/pages/page-error";
@@ -53,7 +54,8 @@ const index = createRoute({
     const search = index.useSearch();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
-    return <RequireMe notice={notice}>{(me) => <DiscordHome me={me} />}</RequireMe>;
+    // Signed out, the front door; every other page has the plain sign-in page.
+    return <RequireMe signedOut={<FrontDoor notice={notice} />}>{(me) => <DiscordHome me={me} />}</RequireMe>;
   },
 });
 

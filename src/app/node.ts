@@ -37,6 +37,7 @@ import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
+import { FrontDoorCounts } from "../api/front-door.ts";
 import { OAuth } from "../api/oauth.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
@@ -581,7 +582,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
+    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
