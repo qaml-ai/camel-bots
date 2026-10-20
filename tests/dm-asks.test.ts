@@ -35,11 +35,14 @@ const APP_USER = "999000000000000001";
 const stored = new Map<string, { channel: string; body: any; posted: any }>();
 /** DM channels where Discord refuses camelBot's question (a 500). */
 const refusing = new Set<string>();
+/** What happens elsewhere while camelBot's question is being posted in a DM channel, before Discord answers. */
+const whilePosting = new Map<string, () => Promise<unknown>>();
 beforeEach(() => {
-  fake.handler = (req) => {
+  fake.handler = async (req) => {
     const path = req.path.split("?")[0]!;
     const posted = /^\/channels\/(\d+)\/messages$/.exec(path);
     if (req.method === "POST" && posted && refusing.has(posted[1]!) && req.body?.content === WHO_FOR) return { status: 500, body: { message: "Internal Server Error", code: 0 } };
+    if (req.method === "POST" && posted && req.body?.content === WHO_FOR) await whilePosting.get(posted[1]!)?.();
     if (req.method === "POST" && posted) {
       const id = fake.nextId();
       stored.set(id, { channel: posted[1]!, body: req.body, posted: req.body });
@@ -331,7 +334,7 @@ test("one question at a time: what they type joins it, a bot that wrote since ge
   await ago(jo, "last_bot_at", 10 * MIN);
   const counted = a.counted.length;
   await a.type(jo, "I'm back");
-  assert.deepEqual(labels(questions(jo)[0]!), ["aria", "mochi", "camel-builder"]);
+  assert.deepEqual(labels(questions(jo)[0]!), ["mochi", "aria", "camel-builder"], "the bot they talk to first");
   assert.deepEqual(a.counted.slice(counted), ["held", "asked_bot", "asked_away"]);
   await a.pick(jo, "aria1");
   assert.deepEqual([(await talk(jo)).to, boxes(jo), contents(a.events).at(-1)], ["aria1", ["You're talking to aria now."], ["aria1", "I'm back"]]);
@@ -599,17 +602,21 @@ test("a pick is delivered by the node that took it while it lives; a sweep takes
   await b.asks.settled();
   assert.deepEqual([b.events.map((event) => [event.bot, event.message.id]), await held(yg)], [[["aria1", message.id]], undefined]);
 
-  // A picked row that kept failing for 23 hours goes too, its question saying "Not sent.".
+  // 23 hours old: one a live node began delivering under 10 minutes ago is left to finish; one stuck longer goes too,
+  // its question saying "Not sent.".
   const yh = person("yh");
   await a.says(yh, ARIA, "Coming?");
   await a.type(yh, "yes");
   await pg!.db.query("update nodes set expires_at = now() + interval '1 minute' where node = 'slow-node'");
   await pg!.db.query("update dm_held set picked = 'aria1', switches = false, picked_at = now(), picked_node = 'slow-node', picked_session = 's1', created_at = now() - interval '23 hours 1 minute' where user_id = $1", [yh.id]);
   await b.asks.sweep();
+  assert.deepEqual([(await held(yh))?.picked_node, b.events.length], ["slow-node", 1], "left to finish");
+  await pg!.db.query("update dm_held set picked_at = now() - interval '11 minutes' where user_id = $1", [yh.id]);
+  await b.asks.sweep();
   assert.deepEqual([await held(yh), questions(yh)[0]!.body.content, b.events.length], [undefined, NOT_SENT, 1]);
 });
 
-test("the newest 4 bots that wrote get buttons, then camel-builder; one that writes again is the newest", { skip }, async () => {
+test("the newest 4 bots that wrote get buttons, then camel-builder (the bot they talk to always keeps one, first); one that writes again is the newest", { skip }, async () => {
   const a = await node("many-a");
   const yi = person("yi");
   const bots = [1, 2, 3, 4, 5].map((n) => ({ id: `writer${n}`, name: `writer${n}` }));
@@ -628,6 +635,20 @@ test("the newest 4 bots that wrote get buttons, then camel-builder; one that wri
   assert.deepEqual(labels(questions(yi)[0]!), ["writer3", "writer4", "writer5", "writer1", "camel-builder"]);
   await a.pick(yi, "writer1");
   assert.equal(a.events.filter((event) => event.bot === "writer1").length, 6);
+
+  // Talking to mochi: mochi's button stays, first, then the 3 newest others.
+  const yk = person("yk");
+  await directory.switchDm(yk.id, MOCHI.id);
+  for (const bot of bots) {
+    await a.says(yk, bot, "hey!");
+    await a.type(yk, `hey ${bot.name}`);
+  }
+  assert.deepEqual(labels(questions(yk)[0]!), ["mochi", "writer3", "writer4", "writer5", "camel-builder"]);
+  await a.says(yk, bots[0]!, "me again");
+  await a.type(yk, "ok writer1");
+  assert.deepEqual(labels(questions(yk)[0]!), ["mochi", "writer4", "writer5", "writer1", "camel-builder"]);
+  await a.pick(yk, "mochi1");
+  assert.equal(a.events.filter((event) => event.channel === yk.dm && event.bot === "mochi1").length, 6);
 });
 
 test("one message is held or sent on, never both: another session's copy after the pick goes nowhere", { skip }, async () => {
@@ -637,9 +658,63 @@ test("one message is held or sent on, never both: another session's copy after t
   await a.says(yj, MOCHI, "Roll for initiative!");
   const message = { id: snowflake(), channel_id: yj.dm, author: { id: yj.id, username: yj.name }, content: "rolling" };
   await a.handle("MESSAGE_CREATE", message);
-  assert.deepEqual(labels(questions(yj)[0]!), ["mochi", "aria", "camel-builder"]);
+  assert.deepEqual(labels(questions(yj)[0]!), ["aria", "mochi", "camel-builder"]);
   await a.pick(yj, "mochi1");
   // The copy another session got comes late, once nothing is held and they talk to aria: aria doesn't get it.
   await b.handle("MESSAGE_CREATE", message);
   assert.deepEqual([...contents(a.events), ...contents(b.events)], [["mochi1", "rolling"]]);
+});
+
+test("a pick stuck on a live node (its delivery and its letting go both failed) is delivered by a sweep 10 minutes on", { skip }, async () => {
+  const cannotLetGo = { query: (text: string, values?: unknown[]) => /set picked_node = null/.test(text) ? Promise.reject(new Error("the database blipped")) : pg!.db.query(text, values) } as unknown as Pick<Db, "query">;
+  const a = await node("stuck-a", { db: cannotLetGo }), b = await node("stuck-b", { limits: { redeliverMs: 0 } });
+  await pg!.db.query("insert into nodes (node, session, expires_at) values ('stuck-a', 'stuck-a-session', now() + interval '1 hour') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  const yl = person("yl");
+  await a.says(yl, ARIA, "Coming?");
+  const message = await a.type(yl, "yes");
+  a.failing.add(`held:${message.id}`);
+  assert.equal((await a.pick(yl, "aria1")).data.content, "Sent to aria.");
+  assert.deepEqual([a.events.length, (await held(yl)).picked_node], [0, "stuck-a"]);
+  // Its node lives on: under 10 minutes, the sweep leaves it; past them, it delivers it.
+  await b.asks.sweep();
+  assert.equal(b.events.length, 0);
+  await pg!.db.query("update dm_held set picked_at = now() - interval '11 minutes' where user_id = $1", [yl.id]);
+  await b.asks.sweep();
+  await b.asks.settled();
+  assert.deepEqual([b.events.map((event) => [event.bot, event.message.id]), await held(yl)], [[["aria1", message.id]], undefined]);
+});
+
+test("a second question posted meanwhile says \"Not sent.\" at once, and never puts buttons back on an answered one", { skip }, async () => {
+  const a = await node("extra-a");
+  // Another node's question won while this one was posted: this one asks nothing.
+  const ym = person("ym");
+  await unasked(ym, ["hello?"], ["aria1"]);
+  whilePosting.set(ym.dm, () => pg!.db.query("update dm_held set ask = '1100000000000000999' where user_id = $1", [ym.id]));
+  await a.asks.sweep();
+  const [late] = questions(ym);
+  assert.deepEqual([late!.body.content, late!.body.components, (await held(ym)).ask], [NOT_SENT, [], "1100000000000000999"]);
+  // Answered meanwhile (picked on the other one): the same.
+  const yn = person("yn");
+  await unasked(yn, ["hi?"], ["aria1"]);
+  whilePosting.set(yn.dm, () => pg!.db.query("update dm_held set picked = 'aria1', switches = false, picked_at = now(), picked_node = 'extra-a', picked_session = 'extra-a-session' where user_id = $1", [yn.id]));
+  await a.asks.sweep();
+  // (The same sweep then delivers that pick, its node having no heartbeat here: the question that won says where.)
+  assert.deepEqual([questions(yn)[0]!.body.content, questions(yn)[0]!.body.components, contents(a.events)], [NOT_SENT, [], [["aria1", "hi?"]]]);
+});
+
+test("a question Discord refuses sends each held message on by itself: one that fails stays for a later sweep, the others go", { skip }, async () => {
+  const a = await node("refused-a");
+  const yo = person("yo");
+  await directory.switchDm(yo.id, MOCHI.id);
+  const [one, two] = await unasked(yo, ["one", "two"], ["aria1", "mochi1"]);
+  refusing.add(yo.dm);
+  a.failing.add(`held:${one!.id}`);
+  await a.asks.sweep();
+  assert.deepEqual([contents(a.events), (await held(yo)).messages.map((m: RawMessage) => m.id)], [[["mochi1", "two"]], [one!.id]]);
+  // The next sweep a minute on (still refused) sends it on.
+  a.failing.delete(`held:${one!.id}`);
+  await pg!.db.query("update dm_held set asking_at = now() - interval '2 minutes' where user_id = $1", [yo.id]);
+  await a.asks.sweep();
+  assert.deepEqual([contents(a.events), await held(yo)], [[["mochi1", "two"], ["mochi1", "one"]], undefined]);
+  assert.equal(two!.content, "two");
 });

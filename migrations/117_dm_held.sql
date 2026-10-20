@@ -5,12 +5,14 @@
 --     bots have no account): their DM channel; first_message, the first held message's id, which the question's
 --     buttons name; messages, the held messages as Discord sent them (id, content, files, author), what they type while
 --     it asks joining them (a message they delete leaves, one they edit changes); candidates, the bots offered, in the
---     order they came (the newest 4 get buttons, then camel-builder); away, the 3-day case applies (the pick becomes
---     who they talk to); ask, the question's message id, and asking_at, when a node began posting it (one not posted
---     a minute on is posted again, or what it holds sent on); picked, switches and picked_at once a button was
---     clicked, and picked_node and picked_session, the node delivering it (another's sweep takes it when that node is
---     gone, or let it go). Any row 23 hours old goes, its question saying "Not sent.": Discord's file links expire
---     after about a day, and what people said is kept no longer than delivering it needs.
+--     order they came, and talking_to, the one of them they talk to (its button first, then the newest others', 4
+--     bots in all, then camel-builder's); away, the 3-day case applies (the pick becomes who they talk to); ask, the
+--     question's message id, and asking_at, when a node began posting it (one not posted a minute on is posted again,
+--     or what it holds sent on); picked, switches and picked_at once a button was clicked, and picked_node and
+--     picked_session, the node delivering it (another's sweep takes it when that node is gone, let it go, or took 10
+--     minutes). Any row 23 hours old goes, its question saying "Not sent." (but one a live node began delivering in the
+--     last 10 minutes): Discord's file links expire after about a day, and what people said is kept no longer than
+--     delivering it needs.
 --   discord_dm.picked_once: the bot their held DMs went to just once at the last question, so picking it again at the
 --     next one switches them to it.
 --   discord_dm.cant_read_bot, cant_read_message and cant_read_at: the last message from a bot that can't read DMs (no
@@ -21,6 +23,7 @@ create table dm_held (
   first_message text not null,
   messages jsonb not null,
   candidates jsonb not null,
+  talking_to text,
   away boolean not null default false,
   ask text,
   asking_at timestamptz not null default now(),
