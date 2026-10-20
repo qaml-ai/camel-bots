@@ -415,6 +415,11 @@ export function builderTurns(messages: any[], content: boolean): BuilderTurn[] {
 
 /** Whether the user `column` names is the team's: on `$1` (OPS_MCP_USERS), or an operator-made account (pw_). */
 export const TEAM_SQL = (column: string) => `(${column} = any($1::text[]) or ${column} like 'pw\\_%')`;
+/**
+ * Whether a kept bot's owner (bot_days, bot_lifetimes) `column` names is outside the team: null is a deleted bot's,
+ * anonymized (rollUpBots), and only an outside bot is kept so (the team's are deleted).
+ */
+export const OUTSIDE_KEPT_SQL = (column: string) => `(${column} is null or not ${TEAM_SQL(column)})`;
 
 /** Today as a UTC date, in SQL. */
 const UTC_TODAY = "(now() at time zone 'utc')::date";
@@ -706,14 +711,15 @@ const activeSeries = (name: string, active: string, first: (id: string) => strin
  * Who keeps coming back, by UTC day, the last `days` (oldest first, today the last and still going; a day with nothing a
  * row of zeros), outside the team, for builders and for bots. Builders: people with a builder_daily day (they messaged
  * camel-builder, any source: daily's builders_active). Bots: bots in use (bot_days and today's and yesterday's events,
- * botDaysNow: a used or quiet event, as daily's bots_active), deleted ones included, by their owner then. For each day:
- * that day, the 7 and 30 UTC days ending it, and of the 7 days' ones how many are new (their first day ever is in the
- * 7), returning (active in the 7 days before too) or back (not in the 7 before, but some time earlier): new + returning
- * + back = the 7 days'; and lost: active in the 7 before, not in the 7. activeSeries says how. One statement, so both
- * read one today. Reads builder_daily and bot_days by day from 29 days before the first row (its 30 days, and the 7
- * before its 7), each id's first day by its primary key, and bot_events for today and yesterday: about 1.5 s for 90
- * days of 7,000 bots and 900 builders active a day on a laptop (daily: 3 s for the same). A day before migrations/063
- * counts commands and buttons alone as a bot's use (bot_days is rolled up from the events as they were recorded).
+ * botDaysNow: a used or quiet event, as daily's bots_active), deleted ones included (anonymized, with no owner:
+ * OUTSIDE_KEPT_SQL). For each day: that day, the 7 and 30 UTC days ending it, and of the 7 days' ones how many are new
+ * (their first day ever is in the 7), returning (active in the 7 days before too) or back (not in the 7 before, but
+ * some time earlier): new + returning + back = the 7 days'; and lost: active in the 7 before, not in the 7.
+ * activeSeries says how. One statement, so both read one today. Reads builder_daily and bot_days by day from 29 days
+ * before the first row (its 30 days, and the 7 before its 7), each id's first day by its primary key, and bot_events
+ * for today and yesterday: about 1.5 s for 90 days of 7,000 bots and 900 builders active a day on a laptop (daily: 3 s
+ * for the same). A day before migrations/063 counts commands and buttons alone as a bot's use (bot_days is rolled up
+ * from the events as they were recorded).
  */
 export async function actives(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
@@ -722,7 +728,7 @@ export async function actives(db: Db, team: string[], days: number) {
     ${botDaysNow(`${first} - 29`)},
     ${activeSeries("builders", `select d.owner as id, d.day from builder_daily d where d.day >= ${first} - 29 and not ${TEAM_SQL("d.owner")}`,
       id => `(select min(f.day) from builder_daily f where f.owner = ${id})`)},
-    ${activeSeries("bots", `select n.bot as id, n.day from bot_days_now n where not ${TEAM_SQL("n.owner")}`,
+    ${activeSeries("bots", `select n.bot as id, n.day from bot_days_now n where ${OUTSIDE_KEPT_SQL("n.owner")}`,
       id => `(select min(f.day) from bot_days f where f.bot = ${id})`)}
     select to_char(b.day, 'YYYY-MM-DD') as day,
       b.n as builders, b.n_7d as builders_7d, b.n_30d as builders_30d, b.n_new as builders_new, b.n_returning as builders_returning,
@@ -750,15 +756,15 @@ const TRACKED_FROM = ["063_bot_event_acted.sql", "065_bot_event_worked.sql"];
 
 /**
  * Do bots stay in use? cohorts for bots: outside bots grouped by the UTC week they first went live in (bot_lifetimes'
- * first_live_at, their first version; deleted ones included, kept since migrations/105), the last `weeks` weeks (this
- * one the last), and for each week since its go-live (0: its first 7 days, go-live day included; 1: the 7 after...) up
- * to `weeks` - 1: `reached` (bots whose week n has begun), `active` (of them, with a day in use in it: bot_days, and
- * today's and yesterday's events, botDaysNow) and `complete` (week n is over for every bot, today being unfinished).
- * Week 0 isn't all of them: a bot can go live and never be used. `minimum`: the cell's days reach back to the day the
- * later of TRACKED_FROM was applied (schema_migrations.applied_at) or before, when only commands and buttons counted, so
- * its share is a minimum. A bot that first went live in the last watcher round is in no cohort until the next (the
- * rollup keeps bot_lifetimes). A cell no bot has reached yet has no row. Reads bot_days by its primary key (bot, day),
- * from each bot's go-live day.
+ * first_live_at, their first version; deleted ones included, kept anonymized since migrations/105: OUTSIDE_KEPT_SQL),
+ * the last `weeks` weeks (this one the last), and for each week since its go-live (0: its first 7 days, go-live day
+ * included; 1: the 7 after...) up to `weeks` - 1: `reached` (bots whose week n has begun), `active` (of them, with a
+ * day in use in it: bot_days, and today's and yesterday's events, botDaysNow) and `complete` (week n is over for every
+ * bot, today being unfinished). Week 0 isn't all of them: a bot can go live and never be used. `minimum`: the cell's
+ * days reach back to the day the later of TRACKED_FROM was applied (schema_migrations.applied_at) or before, when only
+ * commands and buttons counted, so its share is a minimum. A bot that first went live in the last watcher round is in
+ * no cohort until the next (the rollup keeps bot_lifetimes). A cell no bot has reached yet has no row. Reads bot_days
+ * by its primary key (bot, day), from each bot's go-live day.
  */
 export async function botCohorts(db: Db, team: string[], weeks: number) {
   const start = `(date_trunc('week', ${UTC_TODAY}::timestamp)::date - 7 * ($2::int - 1))`;
@@ -766,7 +772,7 @@ export async function botCohorts(db: Db, team: string[], weeks: number) {
     with members as (
       select l.bot as id, (l.first_live_at at time zone 'utc')::date as live, date_trunc('week', l.first_live_at at time zone 'utc')::date as cohort
       from bot_lifetimes l
-      where l.first_live_at >= ${start}::timestamp at time zone 'utc' and not ${TEAM_SQL("l.owner")}
+      where l.first_live_at >= ${start}::timestamp at time zone 'utc' and ${OUTSIDE_KEPT_SQL("l.owner")}
     ),
     ${botDaysNow(start)},
     sizes as (select cohort, count(*)::int as size, min(live) as first_live, max(live) as last_live from members group by cohort),

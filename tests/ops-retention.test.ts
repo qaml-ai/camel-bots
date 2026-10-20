@@ -1,7 +1,8 @@
-// Bots' days in use and lives, kept for good (migrations/105_bot_days.sql; src/ops/activity.ts rollUpBots, and
-// keepDeletedBot, which Bots.remove calls before a bot's events go), and the retention tools that read them with
-// builder_daily (src/ops/queries.ts actives and botCohorts, as src/ops/mcp.ts's tools answer them). Each test has its
-// own schema. tests/api.test.ts deletes a real bot through the API and checks what stays.
+// Bots' days in use and lives, kept for the team's retention figures (migrations/105_bot_days.sql; src/ops/activity.ts
+// rollUpBots, and keepDeletedBot, which Bots.remove calls before a bot's events go), anonymized once a bot is deleted,
+// and the retention tools that read them with builder_daily (src/ops/queries.ts actives and botCohorts, as
+// src/ops/mcp.ts's tools answer them). Each test has its own schema. tests/api.test.ts deletes a real bot through the
+// API and checks what stays.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BOT_ROLLUP_KEY, keepDeletedBot, rollUpBots } from "../src/ops/activity.ts";
@@ -38,11 +39,13 @@ const event = (db: Db, bot: string, when: string, kind: string, fields: { ok?: b
 
 const botDays = async (db: Db) => (await db.query("select bot, owner, to_char(day, 'YYYY-MM-DD') as day from bot_days order by bot, day")).rows;
 const lifetimes = async (db: Db) => (await db.query(`
-  select bot, owner, created_at, first_live_at, deleted_at is not null as deleted from bot_lifetimes order by bot`)).rows;
+  select bot, owner, created_at, first_live_at, deleted_at, deleted_at is not null as deleted from bot_lifetimes order by bot`)).rows;
 
+/** A rollup as the watcher runs it, with the team (OPS_MCP_USERS) it removes deleted bots of. */
+const roll = (db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}) => rollUpBots(db, { team: [TEAM], ...options });
 /** Rollups until every day back to the first event is read (each reads a month of days at most). */
 async function rollUpAll(db: Db) {
-  while (!(await rollUpBots(db)).caughtUp);
+  while (!(await roll(db)).caughtUp);
 }
 
 /** What Bots.remove does to the database once keepDeletedBot has run: its events, releases, versions and row go. */
@@ -71,7 +74,7 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   // A bot with no app_bots row (scripts/release.ts's) has no owner to keep.
   await event(db, ORPHAN, at(9), "command");
 
-  const first = await rollUpBots(db);
+  const first = await roll(db);
   // Back to the first event, a UTC day at a time: from noon 9 days ago to now is 10 days.
   assert.deepEqual([first.kept, first.days, first.caughtUp, first.added], [3, 10, true, 5]);
   const days = [
@@ -90,7 +93,7 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   assert.equal(JSON.parse(state.value).at, first.through);
 
   // Again: the last minutes only, and nothing new.
-  const again = await rollUpBots(db);
+  const again = await roll(db);
   assert.deepEqual([again.kept, again.added, again.days, again.caughtUp], [0, 0, 1, true]);
   assert.deepEqual(await botDays(db), days);
 
@@ -99,7 +102,7 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [R2]);
   await event(db, R2, "now() - interval '2 minutes'", "command");
   await db.query("update ops_state set value = $2 where key = $1", [BOT_ROLLUP_KEY, JSON.stringify({ at: new Date().toISOString() })]);
-  const published = await rollUpBots(db);
+  const published = await roll(db);
   assert.deepEqual([published.kept, published.added], [1, 1]);
   assert.deepEqual((await lifetimes(db)).map(row => [row.bot, row.first_live_at !== null]), [[R1, true], [R2, true], [R3, true]]);
   const { rows: [r2Day] } = await db.query("select to_char((at at time zone 'utc')::date, 'YYYY-MM-DD') as day from bot_events where bot = $1", [R2]);
@@ -108,53 +111,90 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   // Read again from the start, a few days a call: each call goes on from where the last got, to the same rows.
   await db.query("delete from bot_days");
   await db.query("delete from ops_state where key = $1", [BOT_ROLLUP_KEY]);
-  const partial = await rollUpBots(db, { maxDays: 4 });
+  const partial = await roll(db, { maxDays: 4 });
   assert.deepEqual([partial.days, partial.caughtUp, partial.through], [4, false, new Date(`${dayAgo(5)}T00:00:00Z`).toISOString()]);
   assert.deepEqual(await botDays(db), [{ bot: R1, owner: ANA, day: dayAgo(9) }, { bot: R1, owner: ANA, day: dayAgo(8) }, { bot: R3, owner: TEAM, day: dayAgo(9) }]);
-  assert.equal((await rollUpBots(db, { signal: AbortSignal.abort() })).days, 0, "stopped: no day read, its progress kept");
-  assert.equal((await rollUpBots(db)).caughtUp, true);
+  assert.equal((await roll(db, { signal: AbortSignal.abort() })).days, 0, "stopped: no day read, its progress kept");
+  assert.equal((await roll(db)).caughtUp, true);
   assert.deepEqual(await botDays(db), [...days.slice(0, 4), { bot: R2, owner: ANA, day: r2Day.day }, days[4]]);
 
-  // A kept bot whose app_bots row went another way than Bots.remove (its making failed) is marked deleted; its days stay.
+  // A kept bot whose app_bots row went another way than Bots.remove (its making failed) is marked deleted, and
+  // anonymized in the same round: its day stays, under a random id with no owner.
   await deleteRows(db, R2);
-  await rollUpBots(db);
-  assert.deepEqual((await lifetimes(db)).map(row => [row.bot, row.deleted]), [[R1, false], [R2, true], [R3, false]]);
-  assert.equal((await botDays(db)).filter(row => row.bot === R2).length, 1);
+  assert.equal((await roll(db)).anonymized, 1);
+  const kept2 = await lifetimes(db);
+  assert.deepEqual(kept2.map(row => [row.bot.startsWith("gone_") ? "gone" : row.bot, row.owner, row.deleted]), [[R1, ANA, false], [R3, TEAM, false], ["gone", null, true]]);
+  assert.deepEqual((await botDays(db)).filter(row => row.owner === null), [{ bot: kept2[2].bot, owner: null, day: r2Day.day }]);
+  assert.ok(!JSON.stringify([await botDays(db), kept2]).includes(R2));
 });
 
-test("a deleted bot keeps its days, those no rollup read yet too, and its life, marked deleted", async () => {
+test("a deleted bot's days stay, those no rollup read yet too; the next rollup anonymizes them, and removes the team's", async () => {
   const { db, rows } = await world();
-  const [GONE, KEPT] = ["b0000000000000g01", "b0000000000000g02"];
-  await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
-  await db.query(`insert into app_bots (bot, owner, created_at) values ($1, $3, ${at(20)}), ($2, $3, ${at(20)})`, [GONE, KEPT, ANA]);
+  const DEE = "300000000000000002", REVIEWER = "pw_retention000001";
+  const [GONE, KEPT, QUICK, TEAMS, REVIEWED] = ["b0000000000000g01", "b0000000000000g02", "b0000000000000g03", "b0000000000000g04", "b0000000000000g05"];
+  await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Dee'), ($3, 'Teammate'), ($4, 'Reviewer')", [ANA, DEE, TEAM, REVIEWER]);
+  // Dee's bot and Ana's, both live 15 days ago; Ana's is never used nor deleted.
+  await db.query(`insert into app_bots (bot, owner, created_at) values ($1, $3, ${at(20)}), ($2, $4, ${at(20)})`, [GONE, KEPT, DEE, ANA]);
   await db.query(`insert into bot_versions (bot, version, script, manifest, created_at) values ($1, 1, '', '{}', ${at(15)}), ($2, 1, '', '{}', ${at(15)})`, [GONE, KEPT]);
   await event(db, GONE, at(14), "command");
   await event(db, GONE, at(13), "message", { acted: false, worked: false });
-  await rollUpBots(db);
-  // Used again since that rollup, and quietly too, then deleted before the next.
+  await roll(db);
+  // Used again since that rollup, and quietly too, then deleted before the next: kept with its id and owner till then.
   await event(db, GONE, TODAY_AT, "message", { acted: false, worked: true });
   await event(db, GONE, at(1), "command");
-  const firstLive = (await db.query("select created_at from bot_versions where bot = $1", [GONE])).rows[0].created_at;
+  const firstLive = (await db.query("select created_at from bot_versions where bot = $1", [GONE])).rows[0].created_at as Date;
   await keepDeletedBot(db, GONE);
   await deleteRows(db, GONE);
-  assert.deepEqual((await botDays(db)).filter(row => row.bot === GONE).map(row => row.day), [dayAgo(14), dayAgo(1), dayAgo(0)]);
+  assert.deepEqual((await botDays(db)).filter(row => row.bot === GONE).map(row => [row.owner, row.day]), [[DEE, dayAgo(14)], [DEE, dayAgo(1)], [DEE, dayAgo(0)]]);
   const gone = (await lifetimes(db)).find(row => row.bot === GONE);
-  assert.deepEqual([gone.owner, gone.first_live_at, gone.deleted], [ANA, firstLive, true]);
-  // A rollup after changes nothing of it; deleting again (a delete that failed after this step) keeps the same.
-  await rollUpBots(db);
+  assert.deepEqual([gone.owner, gone.first_live_at, gone.deleted], [DEE, firstLive, true]);
+  // Deleting again (a delete that failed after this step) keeps the same.
   await keepDeletedBot(db, GONE);
   assert.deepEqual((await botDays(db)).filter(row => row.bot === GONE).map(row => row.day), [dayAgo(14), dayAgo(1), dayAgo(0)]);
-  // Never kept by a rollup (made and deleted between two): its row is made from app_bots and bot_versions then.
-  const QUICK = "b0000000000000g03";
-  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [QUICK, ANA]);
-  await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [QUICK]);
-  await event(db, QUICK, TODAY_AT, "command");
-  await keepDeletedBot(db, QUICK);
-  await deleteRows(db, QUICK);
-  assert.deepEqual((await lifetimes(db)).filter(row => row.bot === QUICK).map(row => [row.owner, row.first_live_at !== null, row.deleted]), [[ANA, true, true]]);
+  // Made and deleted between two rollups, Dee's and the team's (an OPS_MCP_USERS member's, and an operator-made
+  // account's): their rows are made from app_bots and bot_versions then.
+  for (const [bot, owner] of [[QUICK, DEE], [TEAMS, TEAM], [REVIEWED, REVIEWER]]) {
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [bot]);
+    await event(db, bot, TODAY_AT, "command");
+    await keepDeletedBot(db, bot);
+    await deleteRows(db, bot);
+  }
+  assert.deepEqual((await lifetimes(db)).filter(row => row.bot === QUICK).map(row => [row.owner, row.first_live_at !== null, row.deleted]), [[DEE, true, true]]);
   assert.deepEqual((await botDays(db)).filter(row => row.bot === QUICK).map(row => row.day), [dayAgo(0)]);
 
-  // Both still count where they were used: actives and bot_cohorts read the days kept.
+  // A day of a bot gone with no life kept (made after a round and deleted before the next by a node from before this
+  // release, without keepDeletedBot): nothing to keep it by.
+  await db.query("insert into bot_days (bot, owner, day) values ('b0000000000000g06', $1, (now() at time zone 'utc')::date)", [DEE]);
+
+  // The next rollup: Dee's two under random ids with no owner, their times cut to the UTC day; the team's gone, and the
+  // day of the one never kept.
+  const rollup = await roll(db);
+  assert.deepEqual([rollup.anonymized, rollup.removed], [2, 3]);
+  const days = await botDays(db), lives = await lifetimes(db);
+  const text = JSON.stringify([days, lives]);
+  for (const id of [GONE, QUICK, TEAMS, REVIEWED, "b0000000000000g06", DEE, TEAM, REVIEWER]) assert.ok(!text.includes(id), `${id} is still in a row`);
+  assert.deepEqual(lives.filter(row => row.owner !== null).map(row => [row.bot, row.owner]), [[KEPT, ANA]]);
+  const anonymous = lives.filter(row => row.owner === null);
+  assert.equal(anonymous.length, 2);
+  for (const row of anonymous) {
+    assert.match(row.bot, /^gone_[0-9a-f]{16}$/);
+    assert.equal(row.deleted, true);
+    for (const time of [row.created_at, row.first_live_at, row.deleted_at]) assert.equal((time as Date).toISOString().slice(10), "T00:00:00.000Z");
+  }
+  const anonymousOf = (live: Date) => anonymous.find(row => row.first_live_at.toISOString().slice(0, 10) === live.toISOString().slice(0, 10))!;
+  const [goneNow, quickNow] = [anonymousOf(firstLive), anonymousOf(new Date())];
+  assert.notEqual(goneNow.bot, quickNow.bot);
+  assert.deepEqual(days.filter(row => row.bot === goneNow.bot).map(row => [row.owner, row.day]), [[null, dayAgo(14)], [null, dayAgo(1)], [null, dayAgo(0)]]);
+  assert.deepEqual(days.filter(row => row.bot === quickNow.bot).map(row => [row.owner, row.day]), [[null, dayAgo(0)]]);
+
+  // Again: nothing to do, the same rows. Dee's account deleted: the anonymized rows stay (they have no owner).
+  assert.deepEqual(await roll(db).then(again => [again.anonymized, again.removed]), [0, 0]);
+  assert.deepEqual([await botDays(db), await lifetimes(db)], [days, lives]);
+  await db.query("delete from users where id = $1", [DEE]);
+  assert.deepEqual([await botDays(db), await lifetimes(db)], [days, lives]);
+
+  // Both still count where they were used: actives and bot_cohorts read the days kept, an owner-less one as outside.
   const today = (await rows("actives", { days: 1 }))[0];
   assert.deepEqual([today.bots, today.bots_7d, today.bots_30d], [2, 2, 2], "the two deleted bots used today and yesterday; the kept one only 15 days back");
   const fifteen = (await rows("actives", { days: 15 })).find(entry => entry.day === dayAgo(14));
@@ -166,7 +206,7 @@ test("a deleted bot keeps its days, those no rollup read yet too, and its life, 
   };
   const cohorts = await rows("bot_cohorts", { weeks: 4 });
   assert.equal(cohorts.find(entry => entry.cohort === weekOf(15) && entry.week === 0).size, 2, "the deleted bot is still one of its go-live week's");
-  assert.equal(cohorts.find(entry => entry.cohort === weekOf(0) && entry.week === 0)?.size, 1, "the one made and deleted today too");
+  assert.equal(cohorts.find(entry => entry.cohort === weekOf(0) && entry.week === 0)?.size, 1, "the one made and deleted today too, not the team's");
 });
 
 test("actives: per UTC day, who was active that day and in the 7 and 30 days ending it, and of the 7 days' ones who is new, returning or back, and who was lost", async () => {
@@ -207,6 +247,7 @@ test("actives: per UTC day, who was active that day and in the 7 and 30 days end
   await rollUpAll(db);
   await keepDeletedBot(db, bots.B3);
   await deleteRows(db, bots.B3);
+  assert.equal((await roll(db)).anonymized, 1, "B3, from here on under a random id");
   await event(db, bots.B2, TODAY_AT, "command");
   assert.equal((await db.query(`select count(*)::int as n from bot_days where bot = $1 and day = ${day(0)}`, [bots.B2])).rows[0].n, 0, "B2's use today is in no rollup yet");
 
@@ -280,7 +321,9 @@ test("bot_cohorts: outside bots by the UTC week they went live, and how many wer
   await event(db, bot("cc1"), TODAY_AT, "command", { ok: false });
   await keepDeletedBot(db, bot("ca3"));
   await deleteRows(db, bot("ca3"));
-  await rollUpBots(db);
+  await roll(db);
+  assert.deepEqual((await db.query("select count(*) filter (where bot = $1)::int as old, count(*) filter (where owner is null)::int as anonymous from bot_lifetimes", [bot("ca3")])).rows[0],
+    { old: 0, anonymous: 1 }, "A3, anonymized");
   await event(db, bot("cb1"), TODAY_AT, "command");
   // What bots did was recorded from the day after 065 was applied (063 the day before): ten days after that Monday.
   await db.query(`update schema_migrations set applied_at = (${monday(21)} + 9 + time '08:00') at time zone 'utc' where name = '063_bot_event_acted.sql'`);

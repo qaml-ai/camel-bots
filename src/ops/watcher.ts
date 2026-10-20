@@ -1464,13 +1464,14 @@ export class OpsWatcher {
 
   /**
    * bot_lifetimes and bot_days (rollUpBots), by the lease holder each round, in the background so the checks never wait
-   * on it: the last few minutes of bot events, and after this release's deploy every day back to the first event, a
-   * month of days a round. Logged when it read more than today and yesterday.
+   * on it: deleted bots' rows anonymized (the team's, `team`, removed), the last few minutes of bot events, and after
+   * this release's deploy every day back to the first event, a month of days a round. Logged, in counts, when it read
+   * more than today and yesterday or anonymized or removed a bot.
    */
   private startBotRollup() {
     if (this.rolling) return;
-    this.rolling = rollUpBots(this.options.db, { signal: this.stopping.signal })
-      .then(rollup => { if (rollup.days > 2) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
+    this.rolling = rollUpBots(this.options.db, { team: this.options.team, signal: this.stopping.signal })
+      .then(rollup => { if (rollup.days > 2 || rollup.anonymized || rollup.removed) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
       .catch(error => console.error(JSON.stringify({ type: "bot_rollup_failed", error: clip(error, 200) })))
       .finally(() => { this.rolling = undefined; });
   }

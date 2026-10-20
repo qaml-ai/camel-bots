@@ -650,8 +650,9 @@ export class Bots {
   }
 
   /**
-   * Delete a bot: its commands leave every guild, and its versions, schedules, files, databases, logs and events go. Its
-   * days in use and when it went live stay, for the team's retention figures (keepDeletedBot: counts and days only).
+   * Delete a bot: its commands leave every guild, and its versions, schedules, files, databases, logs and events go. The
+   * days it was in use and the day it went live stay for the team's retention figures, anonymized within a watcher round
+   * (keepDeletedBot, then rollUpBots: no id, no owner, days only; the team's bots' go).
    */
   async remove(user: string, bot: string) {
     const { previewGeneration } = await this.owned(user, bot);
@@ -667,7 +668,7 @@ export class Bots {
     // Its logs (what its code logged, message text included) and its events' rows (who, where, an error's text).
     await this.deps.db.query("delete from bot_logs where bot = $1", [bot]);
     // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions
-    // they come from go: a failure here fails the delete, which can be asked again.
+    // they come from go: a failure here fails the delete, which can be asked again. The next rollup anonymizes them.
     await keepDeletedBot(this.deps.db, bot);
     await this.deps.db.query("delete from bot_events where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);

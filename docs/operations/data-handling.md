@@ -18,7 +18,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `bot_event_payloads` (self-heal, [self-heal.md](self-heal.md)) | Yes: failed events, and the first 2 successful events a day per bot, kind and name. Tokens, emails and keys scrubbed; strings cut at 2,000 characters; attachment URLs dropped | Failed: 3 days, to reproduce and fix the failure. A successful message or edit: 24 hours. Other successful samples: 3 days | Yes |
 | `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (up to 100 more between trims; src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
 | `bot_events` | No text field: kind, user id and name, channel, server, and a failure's error text (which can quote text) | The member's user id and name: **90 days**, then cleared (set to null) by the watcher's daily job (src/ops/events.ts `forgetEventMembers`; it looks 7 days past the 90, so after a watcher outage longer than a week run it once with a longer `lookbackDays`). The rest of the row (kind, channel, server, outcome, times): no time limit, for usage figures; people-reached counts stop at 90 days back | Yes |
-| `bot_days`, `bot_lifetimes` (src/ops/activity.ts) | No: the bot's id, its owner's user id, the UTC days it was used, and when it was made, went live and was deleted. No Discord member's id | No time limit, for the team's retention figures | No: kept when the bot is deleted, deleted with its owner's account |
+| `bot_days`, `bot_lifetimes` (src/ops/activity.ts) | No: the bot's id, its owner's user id, the UTC days it was used, and when it was made, went live and was deleted. No Discord member's id | No time limit, for the team's retention figures | Anonymized: within one watcher round (about 5 minutes) the rows lose the bot's id (a random one instead) and its owner, and their times are cut to the UTC day; the team's bots' are deleted. A row with an owner goes with their account |
 | `discord_sent`, `discord_gateway_events` | No: ids only | 30 days, 1 day | n/a |
 | `preview_runs` | What the owner typed into their own test panel, not Discord members' messages | Newest 300 a bot | Yes |
 | The bot's own database (SQLite, `ctx.sql`/`kv`; changesets in `bot_log`, snapshots in S3) | Only what the owner's code saves | As long as the bot exists: the owner's data, which the owner can export (`GET /api/bots/{id}/export`) | Yes |
@@ -56,8 +56,9 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
 
 - Deleting a bot (web app or camel-builder) deletes its database (live and preview, S3 snapshots included), its
   payloads, logs, events, agents, versions, schedules and preview data (`Bots.remove`, src/api/bots.ts). The days it
-  was used and when it went live stay (`bot_days`, `bot_lifetimes`: ids and days only), so retention counts the bots
-  people gave up on.
+  was used and the day it went live stay, anonymized, so retention counts the bots people gave up on: within one
+  watcher round (about 5 minutes) its `bot_days` and `bot_lifetimes` rows lose the bot's id (a random one instead, not
+  made from it) and its owner, and their times are cut to the UTC day; the team's bots' rows are deleted.
 - When a member deletes a Discord message, bots that ask for `edits` get an ids-only event; whether the bot deletes its
   own copy is up to its code.
 - Removing the app from a server does not delete what bots saved: that is the owner's data, deleted with the bot.

@@ -24,8 +24,8 @@ The code is in src/ops/, and the tables are in migrations/035_ops.sql (and the f
 060_builder_activity.sql (`builder_daily`, `user_days`), 061_guild_details.sql (the servers), 062_bot_insights.sql
 (the profiler's), 063_bot_event_acted.sql (`bot_events.acted` and `guild`), 064_version_handlers.sql (which handlers a
 released version has: messages reach only a bot with a message handler), 065_bot_event_worked.sql
-(`bot_events.worked`, quiet use) and 105_bot_days.sql (`bot_days`, `bot_lifetimes`: bots' days in use, kept when a bot is
-deleted).
+(`bot_events.worked`, quiet use) and 105_bot_days.sql (`bot_days`, `bot_lifetimes`: bots' days in use, kept anonymized
+when a bot is deleted).
 
 ## Setup
 
@@ -167,26 +167,40 @@ who wrote after it has only those messages counted that day. `user_days` before 
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
 
-### Bots' days in use, kept for good
+### Bots' days in use, kept anonymized after a bot is deleted
 
 Deleting a bot deletes its `bot_events`, `bot_versions` and `app_bots` row, so a figure read from them loses every bot
-that was given up on and deleted, and retention looks better than it is. Two tables outlive the bot (deleted only with
-its owner's account; src/ops/activity.ts, migrations/105_bot_days.sql):
+that was given up on and deleted, and retention looks better than it is. Two tables outlive the bot, anonymized
+(src/ops/activity.ts, migrations/105_bot_days.sql):
 
 - **`bot_days`**: one row per UTC day a bot was in use, as daily's `bots_active` counts it: a used or quiet event
   ([what "used" means](#what-used-means)); heard, failed-only, untracked and AI events don't count. With its owner
-  then, so the team's bots stay the team's. A bot without an `app_bots` row (scripts/release.ts's, local only) has no
-  owner and none.
-- **`bot_lifetimes`**: each bot's owner, when it was made, when it first went live (its first `bot_versions` row; null:
-  never) and when it was deleted (null: still here).
+  while the bot is here, so the team's bots stay the team's; no owner once it is deleted and anonymized. A bot without
+  an `app_bots` row (scripts/release.ts's, local only) has no owner and none.
+- **`bot_lifetimes`**: each bot's owner (none once anonymized), when it was made, when it first went live (its first
+  `bot_versions` row; null: never) and when it was deleted (null: still here).
+
+**Deleted bots are anonymized.** The privacy policy says deleting a bot deletes its data, so a deleted bot's rows
+keep no id and no owner. Within one watcher round of its deletion (about 5 minutes), once its `app_bots` row is gone,
+the rollup gives an outside bot's rows a random id (`gone_` and 16 random hex, from Node's crypto: never made from the
+bot's id), in both tables, clears the owner and cuts `created_at`, `first_live_at` and `deleted_at` to their UTC day,
+so no id, owner or time leads back to the bot. Which days it was used, and the day it went live, stay: retention
+still counts it, as outside the team. The team's deleted bots (`OPS_MCP_USERS` and `pw_` accounts) are removed from
+both tables instead, and so are the last days of a bot gone with no `bot_lifetimes` row at all (one made after a round
+and deleted before the next by a node from before this release, which doesn't keep rows). One bot a transaction. An anonymized row has no owner, so deleting the owner's account later
+leaves it; a row with an owner goes with their account. Nothing can write the old id again: the bot's events and its
+`app_bots` row are gone (an event recorded after that has no `app_bots` row, which every write joins), bot ids are
+random and never made again, and every write to these tables takes one advisory lock first, so a statement that read
+the bot before its deletion can't write after its rows were renamed.
 
 **The rollup.** Each watcher round, on the node holding its lease and in the background (never holding up the checks),
 `rollUpBots` adds bots not kept yet and the first-live times of those that went live since (one statement over
 `app_bots`, reading `bot_versions` by its primary key for bots not live yet), marks deleted a kept bot whose `app_bots`
-row went without `Bots.remove` (one whose making failed), then reads `bot_events` from where the last round got to now
-through `bot_events_at`, a UTC day per statement. Where it got is `ops_state` `bot_days_rollup` (`at`); each round reads
-again from 5 minutes before it, since an event's `at` is when its insert began. In steady state that is the last few
-minutes of events, about 40 ms. Nothing is written per event: `Dispatcher.record` is unchanged.
+row went without `Bots.remove` (one whose making failed), anonymizes the deleted bots (above), then reads `bot_events`
+from where the last round got to now through `bot_events_at`, a UTC day per statement. Where it got is `ops_state`
+`bot_days_rollup` (`at`); each round reads again from 5 minutes before it, since an event's `at` is when its insert
+began. In steady state that is the last few minutes of events, about 40 ms. Nothing is written per event:
+`Dispatcher.record` is unchanged.
 
 **The backfill** is the same rollup's first rounds: with no `bot_days_rollup` yet, it starts at the first event in
 `bot_events` and reads at most 31 days a round, its progress kept after each day, so a deploy never waits on it (it runs
@@ -198,11 +212,12 @@ with their events: they are in neither table.
 **A bot deleted between rounds** keeps every day: `Bots.remove` calls `keepDeletedBot` before its events and versions
 go, which writes all of its days from its own events (`bot_events_bot`), the ones no round has read yet included, and
 its `bot_lifetimes` row marked deleted (made from `app_bots` and `bot_versions` if no round kept it yet), in one
-transaction. Should it fail, the delete fails and can be asked again. Should the delete fail after it, the bot stays
-with `deleted_at` set until it is deleted again.
+transaction, with its id and owner until the next round anonymizes them. Should it fail, the delete fails and can be
+asked again. Should the delete fail after it, the bot stays with `deleted_at` set (and is not anonymized: its
+`app_bots` row is still there) until it is deleted again.
 
-A round that read more than two days (the backfill) logs a `metric` line `bot_rollup` with its counts; a failed one
-logs `bot_rollup_failed`, and the next round tries again from the same place.
+A round that read more than two days (the backfill), or anonymized or removed a deleted bot, logs a `metric` line
+`bot_rollup` with its counts; a failed one logs `bot_rollup_failed`, and the next round tries again from the same place.
 
 ### Spend, kept by day
 
@@ -415,7 +430,8 @@ began on 2026-10-12: a week before it knows only what could be rebuilt (sign-ins
 camel-builder messages from its history), so its share is a minimum, and the page marks it so (≥).
 
 `bot_cohorts` asks the same of bots: do they stay in use? Outside bots are grouped by the UTC week they first went
-live in (`bot_lifetimes.first_live_at`: their first version), deleted ones included, and each bot's weeks count from
+live in (`bot_lifetimes.first_live_at`: their first version), deleted ones included (anonymized, as outside the
+team), and each bot's weeks count from
 its own go-live day. `reached` is how many bots' week has begun, `active` how many of them have a `bot_days` day in it
 (today's and yesterday's read from `bot_events` too, so a bot used since the last round counts already), `complete`
 whether it is over for every bot. Week 0 is not 100%: a bot can go live and never be used. `minimum` marks a cell whose
