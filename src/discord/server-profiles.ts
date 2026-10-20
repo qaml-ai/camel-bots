@@ -23,7 +23,8 @@
  *
  * The bio Discord gets ends with the made-with line (src/shared/made-with.ts), added when it is sent: a profile keeps the bio as
  * its owner wrote it. A server whose look was set before the line, or that shows an earlier line, is queued once when a
- * node starts (`backfill`).
+ * node starts (`backfill`). Which line is per server: the About me line test's in its test servers while it is on
+ * (src/discord/bio-test.ts), the usual one everywhere else.
  */
 
 import { createHash } from "node:crypto";
@@ -31,7 +32,8 @@ import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
-import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, MADE_WITH_LINE, ownAboutMe } from "../shared/made-with.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, ownAboutMe } from "../shared/made-with.ts";
+import { BIO_TEST, madeWithLineFor, recordBioTest } from "./bio-test.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -295,6 +297,8 @@ export interface ServerProfilesOptions {
   tickMs?: number;
   /** Servers applied at once per tick. */
   batch?: number;
+  /** The About me line test (src/discord/bio-test.ts): its servers' looks end with its line. Off unless true. */
+  bioTest?: boolean;
 }
 
 export class ServerProfiles {
@@ -303,6 +307,8 @@ export class ServerProfiles {
   readonly #appId: Snowflake | null;
   readonly #tickMs: number;
   readonly #batch: number;
+  /** The About me line test: BIO_TEST, until settleBioTest finds it stopped for good. */
+  #bioTest: boolean;
   #timer: ReturnType<typeof setInterval> | undefined;
   #secondLook: ReturnType<typeof setTimeout> | undefined;
   #running: Promise<number> | null = null;
@@ -313,13 +319,34 @@ export class ServerProfiles {
     this.#appId = options.appId ?? null;
     this.#tickMs = options.tickMs ?? 5_000;
     this.#batch = options.batch ?? 5;
+    this.#bioTest = options.bioTest === true;
+  }
+
+  /** The made-with line `guild`'s looks end with (madeWithLineFor). */
+  lineFor(guild: Snowflake): string {
+    return madeWithLineFor(guild, this.#bioTest);
+  }
+
+  /**
+   * The About me line test's start or stop, recorded as this node starts (recordBioTest), and gone by: a test stopped
+   * for good stays off here, even with BIO_TEST on (an old task restarting in the rollout that turned it off). Whether
+   * it is on here.
+   */
+  async settleBioTest(): Promise<boolean> {
+    const on = await recordBioTest(this.#db, this.#bioTest);
+    if (this.#bioTest && !on) console.log(JSON.stringify({ type: "bio_test_stopped", salt: BIO_TEST.salt }));
+    this.#bioTest = on;
+    return on;
   }
 
   start(): void {
     if (!this.#timer) {
       const backfill = (options?: { delayMs?: number }) =>
         void this.backfill(options).catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
-      backfill();
+      // The About me line test first (a stopped one stays off), then the backfill against each server's own line.
+      void this.settleBioTest()
+        .catch(error => console.error(JSON.stringify({ type: "bio_test_record_failed", error: (error as Error).message })))
+        .finally(() => backfill());
       // And once more, after the deploy's overlap: a server a node of the release before applied meanwhile (a change
       // there then) shows the line that release added. Due at once; a settled server isn't queued again.
       this.#secondLook = setTimeout(() => backfill({ delayMs: 0 }), SECOND_LOOK_MS);
@@ -412,7 +439,7 @@ export class ServerProfiles {
 
   /**
    * What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one).
-   * Its bio ends with the made-with line, the line alone when it has none.
+   * Its bio ends with the server's made-with line (lineFor), the line alone when it has none.
    */
   async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
     const bots = await this.#serverBots(this.#db, guild);
@@ -420,7 +447,7 @@ export class ServerProfiles {
     const found = identity && bots.find(entry => entry.bot === identity.bot)!;
     if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
     const profile = found.profile;
-    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp") } };
+    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp", { madeWith: this.lineFor(guild) }) } };
   }
 
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
@@ -471,13 +498,15 @@ export class ServerProfiles {
   }
 
   /**
-   * Queue the servers whose look Discord shows without the made-with line: those camel is in with a bot's look whose
-   * bio, as applied, doesn't end with it (set before the line, never applied, or ending with an earlier line) and that
-   * differ from what they should show now. Not one already due or held, nor one that refused (tried again at its next
-   * change). Run when a node starts (and once more 10 minutes later), so they're all sent once after the deploy that
-   * brought the line or changed it; after that it finds none: what's applied then ends with the line. Due in `delayMs`
-   * (5 minutes): by then a node still running the code before this one has stopped (a deploy starts the new task
-   * first), so this code applies them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
+   * Queue the servers whose look Discord shows without their made-with line (lineFor, per server): those camel is in
+   * with a bot's look whose bio, as applied, doesn't end with it (set before the line, never applied, ending with an
+   * earlier line, or with the usual line where the About me line test's goes, or the reverse once the test is off) and
+   * that differ from what they should show now. Not one already due or held, nor one that refused (tried again at its
+   * next change). Run when a node starts (and once more 10 minutes later), so they're all sent once after the deploy
+   * that brought the line or changed it, or the start that turned the test on or off; after that it finds none: what's
+   * applied then ends with each server's own line, so a restart queues nothing. Due in `delayMs` (5 minutes): by then a
+   * node still running the code before this one has stopped (a deploy starts the new task first), so this code applies
+   * them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
    *
    * First, a bio saved before the line that no longer fits (up to 190 characters then) is cut to fit, ending in "…",
    * and kept so: the profile shows what Discord shows, and saving it never fails on the bio it has.
@@ -490,10 +519,13 @@ export class ServerProfiles {
       select g.guild, (array_agg(q.applied))[1] as applied
       from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
         left join guild_bot_profiles q on q.guild = g.guild
-      where d.app is null and q.due_at is null and q.error is null and right(coalesce(q.applied->>'bio', ''), $1) is distinct from $2
-      group by g.guild`, [MADE_WITH_LINE.length, MADE_WITH_LINE]);
+      where d.app is null and q.due_at is null and q.error is null
+      group by g.guild`);
     const due: Snowflake[] = [];
     for (const row of rows) {
+      // Each server against its own line: one ending with it is settled, whatever else differs (a name Discord refused
+      // is tried again when camel's roles change: retryRefusedName).
+      if ((row.applied?.bio ?? "").endsWith(this.lineFor(row.guild))) continue;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       if (FIELDS.some(field => applied[field] !== member[field])) due.push(row.guild);
