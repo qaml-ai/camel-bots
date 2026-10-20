@@ -9,9 +9,9 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { postNonce } from "../src/discord/post-as.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -70,9 +70,9 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const go = async (path: string, cookie?: string) => (await fetch(`${base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} })).headers.get("location")!;
   /** Sign in from `start` (a sign-in link), answering Discord as `user`: the session, and where it went after. */
   const signIn = async (user: keyof typeof USERS, start = "/auth/discord") => {
-    const state = new URL(await go(start)).searchParams.get("state")!;
-    const callback = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, next: callback.headers.get("location") };
+    const started = await startSignIn(base, start);
+    const back = await callback(base, started, `${user}:${started.state}`);
+    return { cookie: sessionOf(back)!, next: back.headers.get("location") };
   };
   const ana = (await signIn("ana")).cookie;
   const bo = (await signIn("bo")).cookie;
@@ -182,7 +182,9 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.ok((await call("post_hello", said, { key: "hello-3" })).asked);
   const posted = (await call("post_hello", said, { key: "hello-3", answer: { action: "accept", content: { hello: "post" } } })).value;
   const message = discord.requests.find(req => req.method === "POST" && req.path === `/channels/${DICE}/messages`)!;
-  assert.deepEqual(message.body, { content: "Hi @everyone, I'm dice.", allowed_mentions: { parse: [] }, nonce: postNonce(bot, DICE, "Hi @everyone, I'm dice."), enforce_nonce: true });
+  const { nonce, ...body } = message.body;
+  assert.deepEqual(body, { content: "Hi @everyone, I'm dice.", allowed_mentions: { parse: [] }, enforce_nonce: true });
+  assert.match(nonce, /^[\w-]{25}$/);
   const { rows: [sent] } = await db.query("select message, bot from discord_sent where channel = $1", [DICE]);
   assert.equal(sent.bot, bot);
   assert.deepEqual(posted, { posted: true, bot: { id: bot, name: "dice" }, channel: "#dice", url: `https://discord.com/channels/${GUILD}/${DICE}/${sent.message}`, text: "Hi @everyone, I'm dice." });

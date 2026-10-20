@@ -12,6 +12,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, LocalTokenVault, MODERATION_PERMISSIONS, ROLE_PERMISSIONS, SHARED_APP_PERMISSIONS } from "../src/discord/index.ts";
 import { randomBytes } from "node:crypto";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -95,12 +96,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   await until(() => globalCommands.length === 1);
   assert.deepEqual([globalCommands[0].name, globalCommands[0].options.map((o: { name: string }) => o.name)], ["camel", ["create", "add", "remove", "help"]]);
 
-  const signIn = async (user: keyof typeof USERS) => {
-    const authorize = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!);
-    const state = authorize.searchParams.get("state")!;
-    const callback = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-    return callback.headers.get("set-cookie")!.split(";")[0]!;
-  };
+  const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const ana = await signIn("ana");
   const bo = await signIn("bo");
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {

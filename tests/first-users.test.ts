@@ -12,7 +12,6 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { migrate } from "../src/db.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { postNonce } from "../src/discord/post-as.ts";
 import { DiscordRest, InteractionType, LocalTokenVault, Permissions, type RawInteraction } from "../src/discord/index.ts";
 import { FIRST_USERS, FirstUsers, HELLO_LIMITS, commandText, firstUsersArm, helloChannelOf, helloText, offerText, refusalText, type HelloDraft } from "../src/api/first-users.ts";
 import { communityBucket } from "../src/api/community-card.ts";
@@ -21,6 +20,7 @@ import { typedApproval } from "../src/shared/card-answers.ts";
 import { USAGE_SQL, firstUsers as readout } from "../src/ops/queries.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, signRequest, until } from "./discord/fakes.ts";
+import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -97,7 +97,7 @@ test("the offer's words: a reply changes it in camel-builder's chat, Ask camel-b
 });
 
 test("bots live before the release are kept as prior: never offered anything, and their owners never in the test", async () => {
-  const { pool } = await testDatabase({ upTo: "114_bio_test.sql" });
+  const { pool } = await testDatabase({ upTo: "117_dm_held.sql" });
   const db = pool();
   await db.query("insert into users (id, name) values ('300000000000000091', 'Old'), ('300000000000000092', 'New')");
   for (const [bot, owner] of [["b0000000000000091", "300000000000000091"], ["b0000000000000092", "300000000000000091"], ["b0000000000000093", "300000000000000091"], ["b0000000000000094", "300000000000000092"]]) {
@@ -419,11 +419,7 @@ test("the hello at a bot's first go-live: offered once where a screen shows it (
   });
   const base = node.url;
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Dice Goblins', true)", [GUILD]);
-  const signIn = async (name: Name) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  };
-  const cookies = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async name => [name, await signIn(name as Name)]))) as Record<Name, string>;
+  const cookies = Object.fromEntries(await Promise.all(Object.keys(USERS).map(async name => [name, await signIn(base, name)]))) as Record<Name, string>;
   const api = async (name: Name, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { cookie: cookies[name], ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
@@ -473,7 +469,9 @@ test("the hello at a bot's first go-live: offered once where a screen shows it (
   const posted = await api("ana", "POST", `/api/bots/${pip}/hello`, { action: "post" });
   assert.equal(posted.status, 200);
   assert.equal(posts(GENERAL).length, 1);
-  assert.deepEqual(posts(GENERAL)[0]!.body, { content: text, allowed_mentions: { parse: [] }, nonce: postNonce(pip, GENERAL, text), enforce_nonce: true });
+  const { nonce, ...body } = posts(GENERAL)[0]!.body;
+  assert.deepEqual(body, { content: text, allowed_mentions: { parse: [] }, enforce_nonce: true });
+  assert.match(nonce, /^[\w-]{25}$/);
   const { rows: [sent] } = await db.query("select message, bot from discord_sent where channel = $1", [GENERAL]);
   assert.equal(sent.bot, pip);
   assert.equal(posted.body.url, `https://discord.com/channels/${GUILD}/${GENERAL}/${sent.message}`);

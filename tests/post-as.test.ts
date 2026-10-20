@@ -68,13 +68,15 @@ test("a post as a bot: only where it's added, checked first, mentioning no one, 
   const sends = (fake: FakeRest, channel: string) => fake.requests.filter(req => req.method === "POST" && req.path === `/channels/${channel}/messages`);
 
   // One of its channels: posted, mentioning no one, with its nonce, recorded as its message.
-  const posted = await postAsBot(deps, "pip", GENERAL, "Hi @everyone, I'm pip.");
+  const posted = await postAsBot(deps, "pip", GENERAL, "Hi @everyone, I'm pip.", "claim-1");
   assert.ok("posted" in posted);
-  assert.deepEqual(sends(shared, GENERAL).map(req => req.body), [{ content: "Hi @everyone, I'm pip.", allowed_mentions: { parse: [] }, nonce: postNonce("pip", GENERAL, "Hi @everyone, I'm pip."), enforce_nonce: true }]);
+  assert.deepEqual(sends(shared, GENERAL).map(req => req.body), [{ content: "Hi @everyone, I'm pip.", allowed_mentions: { parse: [] }, nonce: postNonce("pip", GENERAL, "Hi @everyone, I'm pip.", "claim-1"), enforce_nonce: true }]);
   assert.deepEqual(recorded, [["pip", GENERAL, posted.posted]]);
-  assert.equal(postNonce("pip", GENERAL, "Hi"), postNonce("pip", GENERAL, "Hi"));
-  assert.notEqual(postNonce("pip", GENERAL, "Hi"), postNonce("tick", GENERAL, "Hi"));
-  assert.ok(postNonce("pip", GENERAL, "Hi").length <= 25);
+  // One post's nonce (its claim's): the same post sent twice is one message; the same words later, a new one.
+  assert.equal(postNonce("pip", GENERAL, "Hi", "claim-1"), postNonce("pip", GENERAL, "Hi", "claim-1"));
+  assert.notEqual(postNonce("pip", GENERAL, "Hi", "claim-1"), postNonce("pip", GENERAL, "Hi", "claim-2"));
+  assert.notEqual(postNonce("pip", GENERAL, "Hi", "claim-1"), postNonce("tick", GENERAL, "Hi", "claim-1"));
+  assert.ok(postNonce("pip", GENERAL, "Hi", "claim-1").length <= 25);
 
   // A channel it isn't added to (another owner's bot's, on the shared app): nothing sent, whatever its role may do.
   assert.deepEqual(await postAsBot(deps, "pip", OTHER, "Hi"), { cannot: "not_added" });
@@ -105,9 +107,14 @@ test("a post as a bot: only where it's added, checked first, mentioning no one, 
   assert.equal(sends(shared, GENERAL).length, 1);
 
   // Its look where camel bots share the server: through its webhook persona, with the nonce, not as camelBot.
-  const crowded = await postAsBot(deps, "crowded", GENERAL, "Hi, I'm crowded.");
+  const crowded = await postAsBot(deps, "crowded", GENERAL, "Hi, I'm crowded.", "claim-2");
   assert.deepEqual(crowded, { posted: "900000000000000001", guild: GUILD });
-  assert.deepEqual(personaSends.map(entry => [entry.persona.bot, entry.body, entry.nonce]), [["crowded", { content: "Hi, I'm crowded.", allowed_mentions: { parse: [] } }, postNonce("crowded", GENERAL, "Hi, I'm crowded.")]]);
+  assert.deepEqual(personaSends.map(entry => [entry.persona.bot, entry.body, entry.nonce]), [["crowded", { content: "Hi, I'm crowded.", allowed_mentions: { parse: [] } }, postNonce("crowded", GENERAL, "Hi, I'm crowded.", "claim-2")]]);
+  // The same words again later (another claim, or none): a nonce of its own, so personas.ts never hands back the
+  // earlier message (which may be deleted) for it.
+  await postAsBot(deps, "crowded", GENERAL, "Hi, I'm crowded.", "claim-3");
+  await postAsBot(deps, "crowded", GENERAL, "Hi, I'm crowded.");
+  assert.equal(new Set(personaSends.map(entry => entry.nonce)).size, 3);
   assert.equal(sends(shared, GENERAL).length, 1);
 
   // On its own app: its app's client and member, never the shared app's.

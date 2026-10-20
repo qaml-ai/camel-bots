@@ -9,10 +9,12 @@
  * too, so this is checked here, right before sending, whatever the caller checked. Then the app's role must be allowed
  * to view the channel and send there (in a thread, send in threads), from the server's roles, the app's member and the
  * channel's overwrites (reach.ts). Otherwise nothing is sent, and the result says why. Its nonce (Discord enforces it
- * for a few minutes, and personas.ts finds a message sent with it) makes the same post sent twice one message.
+ * for a few minutes, and personas.ts finds a message sent with it for good) makes the same post sent twice one message:
+ * the same post is the caller's `scope` (a hello's claim), so the same words posted again later are a new message, never
+ * the link to an earlier one that may be deleted.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Snowflake } from "../types.ts";
 import { Permissions, THREAD_TYPES } from "./api.ts";
 import type { AppClient } from "./apps.ts";
@@ -115,12 +117,18 @@ async function lacking(rest: DiscordRest, self: Snowflake, channel: RawChannel &
   return allowed & send[0] ? [] : [send[1]];
 }
 
-/** The post's nonce: the same bot, channel and words make the same one, so a second send of it is the first message. */
-export const postNonce = (bot: string, channel: Snowflake, content: string) =>
-  createHash("sha256").update(`post-as\n${bot}\n${channel}\n${content}`).digest("base64url").slice(0, 25);
+/**
+ * The post's nonce: the same bot, channel, words and `scope` make the same one, so a second send of it is the first
+ * message. Without a scope, each call's own.
+ */
+export const postNonce = (bot: string, channel: Snowflake, content: string, scope: string) =>
+  createHash("sha256").update(`post-as\n${bot}\n${channel}\n${content}\n${scope}`).digest("base64url").slice(0, 25);
 
-/** Post `content` in `channel` as `bot`, once, mentioning no one; nothing sent when it may not post there, saying why. */
-export async function postAsBot(deps: PostAsDeps, bot: string, channel: Snowflake, content: string): Promise<PostResult> {
+/**
+ * Post `content` in `channel` as `bot`, once, mentioning no one; nothing sent when it may not post there, saying why.
+ * `scope`: what makes it one post (a hello's claim), for its nonce; without it, this call alone.
+ */
+export async function postAsBot(deps: PostAsDeps, bot: string, channel: Snowflake, content: string, scope: string = randomUUID()): Promise<PostResult> {
   const { app, rest, self } = await clientOf(deps, bot);
   const bound = await deps.directory.isBoundChannel(bot, channel);
   let found: RawChannel;
@@ -138,7 +146,7 @@ export async function postAsBot(deps: PostAsDeps, bot: string, channel: Snowflak
   if (missing.length) return { refused: missing };
   const guild = found.guild_id;
   const body = { content, allowed_mentions: NONE };
-  const nonce = postNonce(bot, channel, content);
+  const nonce = postNonce(bot, channel, content, scope);
   const persona = !app && deps.personas ? await deps.personas.persona(bot, guild, channel) : null;
   if (persona) {
     const id = await deps.personas!.send(persona, body, undefined, nonce);

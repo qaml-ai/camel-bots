@@ -1095,7 +1095,7 @@ export async function voice(db: Db, seconds: number) {
 }
 
 /**
- * The first-real-users test (src/api/first-users.ts, migrations/116): per arm, its owners outside the team, their bots'
+ * The first-real-users test (src/api/first-users.ts, migrations/118): per arm, its owners outside the team, their bots'
  * first go-lives, the hello offered (shown) and what came of it, and the deciding metric: bots used by someone other
  * than their owner within 7 days of first going live, of those live 7 days or more, by bot and by owner. "Used by
  * someone other than its owner" is `usedByOthers`' rule (the bots tool's people_reached_others_7d): a visible use,

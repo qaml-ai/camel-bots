@@ -15,6 +15,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -73,10 +74,7 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 
-const signIn = async (name: Name) => {
-  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  return (await fetch(`${node.url}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (name: Name) => signInAt(node.url, name);
 const me = async (cookie: string, patch?: unknown) => (await fetch(`${node.url}/api/me`, patch === undefined ? { headers: { cookie } } : {
   method: "PATCH", headers: { cookie, "x-requested-with": "fetch", origin: publicUrl, "content-type": "application/json" }, body: JSON.stringify(patch),
 })).json() as Promise<any>;

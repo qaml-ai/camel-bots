@@ -80,7 +80,7 @@ Every command takes `--json` for the raw answer.
 | `inbox` | The event inbox: pending events, how many are older than 2 min, how many are retrying, the most attempts, the oldest, done in the last hour, and given up in 24 h. Then the 10 oldest pending events. |
 | `health` | Nodes: live or not, bots held, the release they run (sha) and their gateway shards. Then the last deploys (each sha's first node start), the shared gateway's closes and stalls in 24 h, saved gateway sessions, recent drains with their duration, camelRun's spend this month against its cap, the camel app's server count, and how many findings are open. |
 | `findings [--waiting]` | The watcher's findings: actionable open ones (add `--waiting` for `waiting_on_owner`), and ones resolved in the last 7 days, with their class, when each was opened, last seen and resolved, and whether it was emailed. |
-| `dms [--days 30]` | What happened in people's DMs with camelBot (the shared app), by UTC day (`dm_counts`, src/discord/dm-counts.ts; counts only, kept for good): DMs that went to camel-builder or to a bot (`to_bot_reply`: a reply to its message, just that once; `to_bot_target`: the bot they talk to), what became of those to bots (`skipped`: no message handler; `not_run`: paused or unpublished; `heard`: it ran and posted nothing; `failed`), replies not sent (`reply_refused`: the bot doesn't chat in DMs), switches (`switch_button`: Talk to or Back; `fallback`: the bot they talked to stopped chatting in DMs, so camel-builder), a bot's message with no room for its button (`no_room`), a failed fetch or edit for a button (`button_failed`), and bots' messages there (`bot_reply`, `bot_dm`, `bot_ephemeral`). A column per kind, a total, and what each kind counts. Own apps' DMs aren't counted. |
+| `dms [--days 30]` | What happened in people's DMs with camelBot (the shared app), by UTC day (`dm_counts`, src/discord/dm-counts.ts; counts only, kept for good): DMs that went to camel-builder or to a bot (`to_bot_reply`: a reply to its message, just that once; `to_bot_target`: the bot they talk to), what became of those to bots (`skipped`: no message handler; `not_run`: paused or unpublished; `heard`: it ran and posted nothing; `failed`), replies not sent (`reply_refused`: the bot doesn't chat in DMs), switches (`switch_button`: Talk to or Back; `fallback`: the bot they talked to stopped chatting in DMs, so camel-builder), "Who's this for?" (src/discord/dm-asks.ts: `held` DMs, questions `asked_bot` and `asked_away`, picks `picked_once`, `picked_switch`, `picked_same` and `picked_builder`, held DMs sent to a bot `to_bot_held`, held rows 23 hours old `ask_expired`, and `cant_read`, the note after a bot that can't read DMs), a bot's message with no room for its button (`no_room`), a failed fetch or edit for a button (`button_failed`), and bots' messages there (`bot_reply`, `bot_dm`, `bot_ephemeral`). A column per kind, a total, and what each kind counts. Own apps' DMs aren't counted. |
 | `reports [--since 7d]` | Bug reports and feedback camel-builder sent for its people (`report_issue`; listed in the daily digest, not emailed one by one), and Get help requests from the web app (kind `help`, ids `HR-…`, emailed to `HELP_TO`), newest first: the report id, when, kind, the user (name and id), the summary, and our replies to it (pending, seen, or delivered to camel-builder). |
 | `triage [--since 24h]` | The alert-triage agent (triage-agent.md, "Reading its record"): its mode, last tick and breaker; each problem with its class, open occurrences, issue and `next`; statuses; users' faults below the line with the draft replies; every write and refusal in the window. |
 | `budget <user> [<usd>\|default] [--as <name>]` | A user's daily AI budget for each of their bots, and what each bot spent today (UTC). Everyone's is `AI_DAILY_USD` ($5). With an amount (more than 0, $50 at most), they get their own (`POST /ops/budget`; `users.ai_daily_usd`): each of their bots may spend that a day, `ctx.ai` and agents alike, from its next AI call, today's spend counting against it. `default` gives them everyone's again. For someone who asked for more. Recorded as `ai_budget_set`, with who set it (`--as`, default git `user.name`). |
@@ -272,17 +272,35 @@ rests on camelRun's count of each person's `builder` bucket, read as messages co
 ### Sign-ins with Discord
 
 Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
-be told from sign-ins failing (src/api/auth.ts, `signinCompleted` and `signinFailed`). The person sees nothing new: a
-failure still sends them to `/?signinError=<code>`. The event is written after the redirect, never waited for.
+be told from sign-ins failing (src/api/auth.ts, `signinCompleted`, `signinHeld` and `signinFailed`). A failure sends
+the person to `/?signinError=<code>`. The event is written after the answer, never waited for.
+
+**Only the browser it started in is signed in.** `GET /auth/discord` sets a cookie for that sign-in alone
+(`__Host-camel_signin_<its state's first 16 characters>`, an HMAC of the state, SameSite=Lax, 10 minutes), and the
+callback signs in directly only when it comes back. Without it, the callback signs nobody in: it shows "Finish
+signing in here?" with whose Discord account it is (name, picture, @handle) and, when that browser is signed in as
+someone else, who. The sign-in waits there (`signin_holds`, migrations/116, encrypted, 10 minutes, used once) until
+the person presses Finish signing in (`POST /auth/discord/finish`: the page's own form, from this site by its Origin
+or Sec-Fetch-Site, with that browser's `__Host-camel_hold` cookie, SameSite=Strict) or Cancel. So a link to someone
+else's finished sign-in can't sign a browser into their account (login CSRF), which matters most for the ChatGPT app:
+its consent page connects whoever is signed in. Real returns to another browser (a phone handing the sign-in to the
+Discord app, which sends it back to the default browser) keep working, with one more press. A browser signed in as
+that same person already isn't asked.
 
 - **`signin_completed`**: the subject is the user. `isNew` says this sign-in made their account; `ref` is the link it
   came from (`/new?…&ref=`, or `/?ref=` through the sign-in page's button, `/auth/discord?ref=`), or null. An
   existing account keeps the ref it signed up with, but the event has this sign-in's. How it went
   ([After a sign-up](#after-a-sign-up)): `to` (where it went: `app`, the web app; `mcp`, the MCP consent page;
   `install`, a bot's install link), `started` (`page`, from a page of this site; `link`, from anywhere else),
-  `sameBrowser` (it came back to the browser it started in), and the kind of browser that finished it (`device`,
-  `inApp`) and that started it (`startDevice`, `startInApp`). Log line (stdout): the same fields,
-  `{"type":"signin_completed","user":…,"isNew":…,"ref":…,"to":…,…}`.
+  `sameBrowser` (it came back to the browser it started in), `confirmed` (it didn't, and the person pressed Finish
+  signing in there; false with `sameBrowser` false: that browser was signed in as them already), and the kind of
+  browser that finished it (`device`, `inApp`) and that started it (`startDevice`, `startInApp`). Log line (stdout):
+  the same fields, `{"type":"signin_completed","user":…,"isNew":…,"ref":…,"to":…,…}`.
+- **`signin_held`**: a sign-in back in another browser, shown "Finish signing in here?". The subject is the Discord
+  user who signed in, who may have no account yet (`isNew`). `here`: `other_account` when that browser was signed in
+  as someone else, else `signed_out`. Then `to`, `started`, `device`, `inApp`, `startDevice`, `startInApp` as above.
+  Finishing it is a `signin_completed` with `confirmed`; a held sign-in with none after it was cancelled or left.
+  Log line (stdout): `{"type":"signin_held","user":…,…}`.
 - **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
   is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
   40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its
@@ -296,6 +314,7 @@ failure still sends them to `/?signinError=<code>`. The event is written after t
 | `token` | Exchanging the code. `invalid_grant` is a used, expired or wrong code. `invalid_client` means our client id or secret is wrong, and every sign-in fails. | `discord_refused`, `signin_failed` (Discord unreachable or too slow) |
 | `me` | Asking Discord who signed in (`GET /users/@me`). | `rate_limited`, `discord_error`, `unauthenticated`, `discord_unavailable` |
 | `save` | Saving their account and session, or the idea's bot after. | `signin_failed` (with `error`) |
+| `confirm` | Finish signing in or Cancel on a held sign-in's page: the form came from another site (`csrf`), or its hold isn't this browser's, is older than 10 minutes, or was used (`signin_expired`). | `csrf`, `signin_expired` |
 
 Anyone can open the callback, so a few `callback` and `state` failures are normal (an old tab, a crawler). Failures
 at `token` or `me` are Discord's answer to a real sign-in. A node records at most 30 failures a minute (above); the
@@ -316,10 +335,11 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
   readouts still tell.
   Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
 - **How its sign-in went** (`signin_completed`, above). `started` reads the browser's `Sec-Fetch-Site` at
-  `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from a
-  cookie set there for that sign-in alone (`camel_signin_<its state's start>`, sent only to the callback, 10 minutes,
-  cleared there): false means the callback ran in another cookie jar than the start, as when a phone hands the sign-in
-  to another app or browser, or cookies are off. The sign-in works the same either way; the cookie only tells.
+  `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from the
+  cookie set there for that sign-in alone ([Sign-ins with Discord](#sign-ins-with-discord)): false means the callback
+  ran in another cookie jar than the start, as when a phone hands the sign-in to another app or browser, or cookies
+  are off. Such a sign-in is held until the person finishes it there (`signin_held`, then `confirmed`). One held and
+  never finished made no account, so it is only in `after_signin`'s `signins`.
 - **Whether the web app started** (`users.app_booted_at`, `app_booted`): once `/api/me` answers signed in, the app tells
   the server once (`POST /api/me/booted`; web/src/lib/app-start.ts), and once a browser per person. The server keeps
   the first. An account from before this release gets it at its next visit.
@@ -427,7 +447,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | tool | arguments | one row per |
 |---|---|---|
 | `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
-| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words) |
+| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |

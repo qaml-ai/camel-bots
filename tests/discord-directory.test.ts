@@ -281,6 +281,17 @@ for (const [label, make, skipped] of implementations) {
     await d.dmFromBot(user, a, m3);
     const { lastBot } = (await d.dmTalk(user))!;
     assert.deepEqual([lastBot?.bot, lastBot?.message], [a, m3]);
+    // The last message from a bot that can't read DMs, until camelBot's note about it (once); the bot picked just once.
+    await d.dmCantRead(user, b, m1);
+    assert.deepEqual([(await d.dmTalk(user))!.cantRead?.bot, (await d.dmTalk(user))!.cantRead?.message], [b, m1]);
+    assert.equal(await d.dmNoted(user, m2), false);
+    assert.equal(await d.dmNoted(user, m1), true);
+    assert.equal(await d.dmNoted(user, m1), false);
+    assert.equal((await d.dmTalk(user))!.cantRead, null);
+    await d.dmPicked(user, a);
+    assert.equal((await d.dmTalk(user))!.picked, a);
+    await d.dmPicked(user, null);
+    assert.equal((await d.dmTalk(user))!.picked, null);
     // Rows are made by whatever needs one first.
     const other = `8${guild.slice(1)}`;
     await d.setDmButton(other, a, m1);

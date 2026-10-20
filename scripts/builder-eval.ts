@@ -34,6 +34,7 @@ const { V8Exec } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
 const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
+const { signIn: signInAt } = await import("../tests/signin.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
 const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
 const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport } = await import("./builder-eval-grade.ts");
@@ -111,11 +112,7 @@ const node = await createNode({
 });
 const base = node.url;
 
-const signIn = async (user: string) => {
-  const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const callback = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-  return callback.headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (user: string) => signInAt(base, user);
 const call = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${base}${path}`, {
     method, redirect: "manual",

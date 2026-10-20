@@ -105,7 +105,7 @@ hear nothing. The same round tells the owner (`deliverPlacement`), once per bot 
 
 Owners whose bot gets used by people other than themselves come back far more often (2026-10-20: 16% when nobody
 does, 61% with 2 to 5 people, 94% with 6 or more), so a new bot is helped to its first users. Code:
-src/api/first-users.ts (`FirstUsers`), src/discord/post-as.ts. Tables: migrations/116_first_users.sql.
+src/api/first-users.ts (`FirstUsers`), src/discord/post-as.ts. Tables: migrations/118_first_users.sql.
 
 - **Its go-live**: a bot's first channel (`Bots.bind`, whatever the path) is a `bot_go_lives` row: when, where (the
   channel picked; in every channel of a server, #general there, else its system channel, else the first it can view),
@@ -128,8 +128,9 @@ src/api/first-users.ts (`FirstUsers`), src/discord/post-as.ts. Tables: migration
   a channel the bot is added to (a thread under one, or any channel where it hears every channel: checked again right
   before sending, as other owners' bots' channels are camelBot's too), and only after checking its role may view and
   send there; recorded in `discord_sent` as the bot's. Claimed first (`posting_at`), so one node posts it; a claim 2
-  minutes old is taken over, and the post's nonce makes a second send the first message. An offer's Post it posts only
-  an open offer (test arm, offered, not copied or dismissed: else 409 `no_offer`).
+  minutes old is taken over. The post's nonce is its claim's, so a send of it repeated is the first message, while the
+  same words posted again later are a new one (never a link to an earlier message that may be deleted). An offer's Post
+  it posts only an open offer (test arm, offered, not copied or dismissed: else 409 `no_offer`).
 - **Kept**: `offered_at` (first shown: the chat's card, the success screen, or the DM card sent), `posted_at` with
   `hello_channel` and `hello_message`, `copied_at`, `dismissed_at`; and ops events bot_went_live, hello_offered,
   hello_shown, hello_posted, hello_refused, hello_copied, hello_dismissed.
@@ -146,7 +147,7 @@ them, first-user notices sent, and Stop these.
 ### Its tips: the day-3 follow-up and the first user besides you
 
 Two more notices of this round, about getting a bot used (src/ops/first-user-notices.ts, `FirstUserNotices`, called by
-`OwnerNotices`; migrations/117_first_user_notices.sql). They are tips, not problems: the account menu's own switch,
+`OwnerNotices`; migrations/119_first_user_notices.sql). They are tips, not problems: the account menu's own switch,
 **Tips for getting my bots used** (`users.notify_tips`, `PATCH /api/me` `notifyTips`), turns them off, not "Tell me when
 a bot has a problem". Each has **Stop these**, which turns it off too. Neither repeats; there is no digest.
 

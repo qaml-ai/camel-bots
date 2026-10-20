@@ -348,7 +348,7 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 | `ai_run_failed` | a bot's `ctx.ai` call failed (`bot`, `code`, `error`) |
 | `ai_model_fallback` | `ctx.ai` retried on `BOT_MODEL_FALLBACK` after the bots' model failed (`bot`, why, `spent`) |
 | `ai_spend_limit` | a bot's `ctx.ai` run was cut at its daily AI budget (`limit: end_user`, camelRun's end-user credit) or the service's (`service`) |
-| `signin_failed`, `signin_completed` | a sign-in with Discord failed (`code`, `stage`, Discord's `status` and error, `ref`), or worked (`isNew`) |
+| `signin_failed`, `signin_completed`, `signin_held` | a sign-in with Discord failed (`code`, `stage`, Discord's `status` and error, `ref`), worked (`isNew`, `sameBrowser`, `confirmed`), or came back to another browser and waits for the person to finish it there |
 | `builder_definition_applied`, `builder_definition_failed` | camel-builder's definition saved by a node (once per process) and applied to live builders (`revision`, `agents`, `failed`) |
 | `agent_definition_applied`, `agent_model_followed` | a bot's agents updated at a release, or moved to a new `BOT_MODEL` at their next send |
 | `metric` with `name` `moderation_breaker_tripped` | a bot's breaker tripped (`bot`, `kind`, `count`, `max`, `until`); filter `{ $.type = "metric" && $.name = "moderation_breaker_tripped" }` |

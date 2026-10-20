@@ -61,10 +61,16 @@ const auth = new Auth({
   apiBase: `http://127.0.0.1:${(discord.address() as AddressInfo).port}`,
 });
 
-/** A sign-in with Discord as `who`, start to finish, as GET /auth/discord and its callback run it. */
+/**
+ * A sign-in with Discord as `who`, start to finish, as GET /auth/discord and its callback run it, back in the browser it
+ * started in (its start cookie).
+ */
 async function signIn(who: string, ref?: string) {
-  const state = new URL(await auth.start(undefined, ref ? { prompt: null, ref } : undefined)).searchParams.get("state")!;
-  return auth.finish(new URL(`https://bots.example/auth/discord/callback?code=${who}&state=${state}`));
+  const authorize = await auth.start(undefined, ref ? { prompt: null, ref } : undefined);
+  const callback = new URL(`https://bots.example/auth/discord/callback?code=${who}&state=${new URL(authorize).searchParams.get("state")}`);
+  const signed = await auth.finish(callback, new Request(callback, { headers: { cookie: auth.startCookie(authorize)!.split(";")[0]! } }));
+  assert.ok(!signed.held);
+  return signed;
 }
 
 /** Runs `run` with console.log and console.error captured: their JSON lines. */

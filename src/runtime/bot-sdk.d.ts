@@ -24,9 +24,10 @@ declare module "camel-bots" {
   /**
    * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM (`guild` null). On
    * the camel app a DM reaches a bot only with the manifest's `dmChat`: everything the person types while they talk to
-   * it (after **Talk to**), and a reply to one of its DM messages. Under its own app, every DM to the app. Messages by
-   * bots (other camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is
-   * set), and a bot never gets its own.
+   * it (after **Talk to**), and a reply to one of its DM messages. When camel asks the person who a DM is for (another
+   * bot just wrote, or they were away 3 days), it reaches the bot once they pick it, so later than it was written
+   * (`at` says when). Under its own app, every DM to the app. Messages by bots (other camel bots too) and webhooks
+   * arrive only with the manifest's `hearBots` (then `message.fromBot` is set), and a bot never gets its own.
    */
   export interface MessageEvent extends EventBase {
     kind: "message";

@@ -22,6 +22,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const camelRun = await fakeCamelRun();
@@ -165,8 +166,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   await node.creditsConfigured;
   assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 });
 
-  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const cookie = (await fetch(`${node.url}/auth/discord/callback?code=eve:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+  const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {
     const response = await fetch(`${node.url}${path}`, {
       method, redirect: "manual",

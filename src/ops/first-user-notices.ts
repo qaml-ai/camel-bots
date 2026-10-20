@@ -14,7 +14,7 @@ import { USAGE_SQL } from "./queries.ts";
 import { clip, opsEvent } from "./events.ts";
 
 /**
- * First real users' notices (docs/operations/owner-notices.md, "First real users"; migrations/117): owner notices of
+ * First real users' notices (docs/operations/owner-notices.md, "First real users"; migrations/119): owner notices of
  * their own kinds, sent by the owner notices' round, about a bot's first users (src/api/first-users.ts has its hello).
  *
  * - **follow_up**, the day-3 follow-up: the test arm only, once per bot ever. Three days after its go-live, when nobody

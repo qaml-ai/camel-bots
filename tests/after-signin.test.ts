@@ -114,22 +114,31 @@ async function eventOf(kind: string, subject: string | null, nth = 1): Promise<R
 
 /**
  * Sign in as `who`: start at `start` (a path of the site) in one browser, and come back to the callback in `back`
- * (the same browser, with the start cookie, or another one without it). The callback's answer, and its session cookie.
+ * (the same browser, with the start cookie, or another one without it, where they press Finish signing in). Where it
+ * lands, and the session cookie.
  */
 async function signIn(who: Person, start: string, browsers: { start: Record<string, string>; back: { ua: string; same: boolean } }) {
   const begun = await fetch(`${base}${start}`, { redirect: "manual", headers: browsers.start });
   assert.equal(begun.status, 302);
   const state = new URL(begun.headers.get("location")!).searchParams.get("state")!;
-  const marker = begun.headers.getSetCookie().find(cookie => cookie.startsWith("camel_signin_"))!;
-  assert.match(marker, /^camel_signin_[\w-]{16}=1; Path=\/auth\/discord\/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=600$/);
-  const back = await fetch(`${base}/auth/discord/callback?code=${who}:${state}&state=${state}`, {
+  const marker = begun.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-camel_signin_"))!;
+  assert.match(marker, /^__Host-camel_signin_[\w-]{16}=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=600$/);
+  let back = await fetch(`${base}/auth/discord/callback?code=${who}:${state}&state=${state}`, {
     redirect: "manual", headers: { "user-agent": browsers.back.ua, ...(browsers.back.same ? { cookie: marker.split(";")[0] } : {}) },
   });
-  assert.equal(back.status, 302);
-  const cookies = back.headers.getSetCookie();
   // The start cookie, cleared where it came back.
-  assert.equal(cookies.some(cookie => /^camel_signin_[\w-]{16}=; .*Max-Age=0$/.test(cookie)), browsers.back.same);
-  return { location: back.headers.get("location")!, session: cookies.find(cookie => cookie.startsWith("camel_session="))!.split(";")[0] };
+  assert.equal(back.headers.getSetCookie().some(cookie => /^__Host-camel_signin_[\w-]{16}=; .*Max-Age=0$/.test(cookie)), browsers.back.same);
+  if (!browsers.back.same) {
+    // Another browser: held there until they press Finish signing in (tests/signin-same-browser.test.ts).
+    assert.equal(back.status, 200);
+    const hold = /name="hold" value="([\w-]+)"/.exec(await back.text())![1]!;
+    back = await fetch(`${base}/auth/discord/finish`, {
+      method: "POST", redirect: "manual", body: new URLSearchParams({ hold, decision: "finish" }),
+      headers: { "user-agent": browsers.back.ua, origin: publicUrl, cookie: back.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-camel_hold="))!.split(";")[0]! },
+    });
+    assert.equal(back.status, 303);
+  } else assert.equal(back.status, 302);
+  return { location: back.headers.get("location")!, session: back.headers.getSetCookie().find(cookie => cookie.startsWith("camel_session="))!.split(";")[0] };
 }
 
 test("a sign-in records where it went, where it started and whether it came back to that browser; the account, how it was made", async () => {
@@ -139,17 +148,21 @@ test("a sign-in records where it went, where it started and whether it came back
   });
   assert.equal(ana.location, "/");
   assert.deepEqual(await eventOf("signin_completed", people.ana.id), {
-    isNew: true, ref: null, to: "app", started: "page", sameBrowser: true, device: "phone", inApp: null, startDevice: "phone", startInApp: null,
+    isNew: true, ref: null, to: "app", started: "page", sameBrowser: true, confirmed: false, device: "phone", inApp: null, startDevice: "phone", startInApp: null,
   });
   // Its source is the sign-in's (SIGNUP_SOURCE_SQL): no ref, a Discord @handle.
   assert.equal(await sourceOf(people.ana.id), "direct");
 
-  // Bo: a link in Instagram's browser (no Sec-Fetch-Site, another site's Referer), finished in Safari: another cookie jar.
+  // Bo: a link in Instagram's browser (no Sec-Fetch-Site, another site's Referer), finished in Safari: another cookie
+  // jar, so held there, and finished.
   await signIn("bo", "/auth/discord", {
     start: { "user-agent": UA.iphoneInstagram, referer: "https://www.instagram.com/" }, back: { ua: UA.iphoneSafari, same: false },
   });
+  assert.deepEqual(await eventOf("signin_held", people.bo.id), {
+    isNew: true, here: "signed_out", to: "app", started: "link", device: "phone", inApp: null, startDevice: "phone", startInApp: "instagram",
+  });
   assert.deepEqual(await eventOf("signin_completed", people.bo.id), {
-    isNew: true, ref: null, to: "app", started: "link", sameBrowser: false, device: "phone", inApp: null, startDevice: "phone", startInApp: "instagram",
+    isNew: true, ref: null, to: "app", started: "link", sameBrowser: false, confirmed: true, device: "phone", inApp: null, startDevice: "phone", startInApp: "instagram",
   });
 
   // Signing in again isn't a new account: how it was made stays.
@@ -157,7 +170,7 @@ test("a sign-in records where it went, where it started and whether it came back
     start: { "user-agent": UA.macChrome, referer: `${publicUrl}/` }, back: { ua: UA.macChrome, same: true },
   });
   assert.deepEqual(await eventOf("signin_completed", people.ana.id, 2), {
-    isNew: false, ref: null, to: "install", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
+    isNew: false, ref: null, to: "install", started: "page", sameBrowser: true, confirmed: false, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
   });
   assert.equal(await sourceOf(people.ana.id), "direct");
 });
@@ -179,7 +192,7 @@ test("an account made for the ChatGPT app: the consent page is its only page; it
   });
   assert.equal(cy.location, authorize);
   assert.deepEqual(await eventOf("signin_completed", people.cy.id), {
-    isNew: true, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
+    isNew: true, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: true, confirmed: false, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null,
   });
   // The sign-in page passed the client as its ref (mcpSignupRef): the account's source is ChatGPT.
   assert.equal(await sourceOf(people.cy.id), "chatgpt");
@@ -236,12 +249,12 @@ test("the web app's start (the first kept) and its failures (anyone's, with any 
 test("a sign-in that fails clears the start cookie too, and a state that isn't ours names no cookie", async () => {
   const begun = await fetch(`${base}/auth/discord`, { redirect: "manual", headers: { "user-agent": UA.macChrome } });
   const state = new URL(begun.headers.get("location")!).searchParams.get("state")!;
-  const marker = begun.headers.getSetCookie().find(cookie => cookie.startsWith("camel_signin_"))!.split(";")[0];
+  const marker = begun.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-camel_signin_"))!.split(";")[0]!;
   const cancelled = await fetch(`${base}/auth/discord/callback?error=access_denied&state=${state}`, { redirect: "manual", headers: { cookie: marker } });
   assert.equal(cancelled.headers.get("location"), "/?signinError=signin_cancelled");
-  assert.deepEqual(cancelled.headers.getSetCookie(), [`${marker.split("=")[0]}=; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`]);
+  assert.deepEqual(cancelled.headers.getSetCookie(), [`${marker.split("=")[0]}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`]);
   // Anyone can send the callback anything: a state that isn't one of ours clears nothing.
-  const forged = await fetch(`${base}/auth/discord/callback?code=x&state=${encodeURIComponent("a=b; Path=/")}`, { redirect: "manual", headers: { cookie: "camel_signin_a=1" } });
+  const forged = await fetch(`${base}/auth/discord/callback?code=x&state=${encodeURIComponent("a=b; Path=/")}`, { redirect: "manual", headers: { cookie: "__Host-camel_signin_a=1" } });
   assert.equal(forged.headers.get("location"), "/?signinError=signin_expired");
   assert.deepEqual(forged.headers.getSetCookie(), []);
 });
@@ -314,7 +327,7 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   assert.equal(drop("400000000000000006").detail?.mcpConsent, "allowed");
 
   const tool = opsTools(db, []).find(entry => entry.name === "after_signin")!;
-  const answer = await tool.run({ days: 1 }) as { rows: Array<Record<string, unknown>>; stalled: Array<Record<string, unknown>> };
+  const answer = await tool.run({ days: 1 }) as { rows: Array<Record<string, unknown>>; stalled: Array<Record<string, unknown>>; signins: Array<Record<string, unknown>> };
   const count = (stopped: string) => answer.rows.filter(row => row.stopped === stopped).reduce((sum, row) => sum + (row.accounts as number), 0);
   // With the earlier tests' real sign-ins, made just now, who built nothing either: Ana (her app started), Bo (back in
   // another browser) and Cy (Deny on the ChatGPT app's page).
@@ -327,4 +340,11 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   const stalled = answer.stalled.find(row => row.id === "400000000000000004")!;
   assert.equal(stalled.where, "the web app didn't start (startup error; phone, an app's built-in browser)");
   assert.equal(stalled.appErrors, 1);
+  // Every sign-in, new account or not, by the browsers at each end: Bo's came back to another browser, held there and
+  // finished. The accounts above, made by hand, count too (one back in another browser before holds, from Discord's).
+  const signins = (start: string, inApp: string | null, device: string) =>
+    answer.signins.find(row => row.start_device === start && row.start_in_app === inApp && row.device === device && row.in_app === null);
+  assert.deepEqual(signins("phone", "instagram", "phone"), { start_device: "phone", start_in_app: "instagram", device: "phone", in_app: null, completed: 1, other_browser: 1, confirmed: 1, held: 1 });
+  assert.deepEqual(signins("phone", "discord", "phone"), { start_device: "phone", start_in_app: "discord", device: "phone", in_app: null, completed: 1, other_browser: 1, confirmed: 0, held: 0 });
+  assert.equal(signins("desktop", null, "desktop")!.other_browser, 0);
 });

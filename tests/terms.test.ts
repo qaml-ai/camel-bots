@@ -11,6 +11,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -57,13 +58,12 @@ const base = node.url;
 const FROM_APP = { "sec-fetch-site": "same-origin" }, FROM_ELSEWHERE = { "sec-fetch-site": "cross-site" };
 /** Sign in as `name` from `/auth/discord<query>` (by default, as the app's own button does): the session cookie. */
 const signIn = async (name: string, query = "", headers: Record<string, string> = FROM_APP) => {
-  const start = await fetch(`${base}/auth/discord${query}`, { redirect: "manual", headers });
-  assert.equal(start.status, 302);
-  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-  const callback = await fetch(`${base}/auth/discord/callback?code=${name}:${state}&state=${state}`, { redirect: "manual" });
-  assert.equal(callback.status, 302);
-  assert.doesNotMatch(callback.headers.get("location")!, /signinError/);
-  return callback.headers.get("set-cookie")!.split(";")[0];
+  const started = await startSignIn(base, `/auth/discord${query}`, headers);
+  assert.equal(started.response.status, 302);
+  const back = await callback(base, started, `${name}:${started.state}`);
+  assert.equal(back.status, 302);
+  assert.doesNotMatch(back.headers.get("location")!, /signinError/);
+  return sessionOf(back)!;
 };
 const call = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${base}${path}`, {
@@ -86,13 +86,12 @@ const events = async (count: number) => {
 };
 
 test("the sign-in page's button: signing in with agree=<the current version> records it, via signin", async () => {
-  const start = await fetch(`${base}/auth/discord?next=%2Fnew&agree=${TERMS_VERSION}`, { redirect: "manual", headers: FROM_APP });
-  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+  const started = await startSignIn(base, `/auth/discord?next=%2Fnew&agree=${TERMS_VERSION}`, FROM_APP);
   // Kept with the sign-in until Discord sends them back; nothing is recorded before.
-  assert.deepEqual((await db.query("select next, terms_version from oauth_states where state = $1", [state])).rows, [{ next: "/new", terms_version: TERMS_VERSION }]);
-  const callback = await fetch(`${base}/auth/discord/callback?code=ana:${state}&state=${state}`, { redirect: "manual" });
-  assert.equal(callback.headers.get("location"), "/new");
-  const ana = callback.headers.get("set-cookie")!.split(";")[0];
+  assert.deepEqual((await db.query("select next, terms_version from oauth_states where state = $1", [started.state])).rows, [{ next: "/new", terms_version: TERMS_VERSION }]);
+  const back = await callback(base, started, `ana:${started.state}`);
+  assert.equal(back.headers.get("location"), "/new");
+  const ana = sessionOf(back)!;
   const [row] = await agreements("ana");
   assert.deepEqual({ version: row.version, via: row.via }, { version: TERMS_VERSION, via: "signin" });
   assert.equal((await call(ana, "GET", "/api/me")).body.termsAgreed, true);
@@ -122,17 +121,15 @@ test("any other sign-in records nothing: no agree (an install link, /new?prompt=
   assert.equal((await call(linked, "GET", "/api/me")).body.termsAgreed, false);
 
   // A version that isn't the current one isn't even kept with the sign-in.
-  const start = await fetch(`${base}/auth/discord?agree=${OLD_VERSION}`, { redirect: "manual", headers: FROM_APP });
-  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-  assert.equal((await db.query("select terms_version from oauth_states where state = $1", [state])).rows[0].terms_version, null);
-  await fetch(`${base}/auth/discord/callback?code=cy:${state}&state=${state}`, { redirect: "manual" });
+  const old = await startSignIn(base, `/auth/discord?agree=${OLD_VERSION}`, FROM_APP);
+  assert.equal((await db.query("select terms_version from oauth_states where state = $1", [old.state])).rows[0].terms_version, null);
+  await callback(base, old, `cy:${old.state}`);
   assert.deepEqual(await agreements("cy"), []);
 
   // From the button, but the Terms changed before Discord sent them back (a deploy meanwhile): not these Terms.
-  const before = await fetch(`${base}/auth/discord?agree=${TERMS_VERSION}`, { redirect: "manual", headers: FROM_APP });
-  const waiting = new URL(before.headers.get("location")!).searchParams.get("state")!;
-  await db.query("update oauth_states set terms_version = $2 where state = $1", [waiting, OLD_VERSION]);
-  await fetch(`${base}/auth/discord/callback?code=dee:${waiting}&state=${waiting}`, { redirect: "manual" });
+  const waiting = await startSignIn(base, `/auth/discord?agree=${TERMS_VERSION}`, FROM_APP);
+  await db.query("update oauth_states set terms_version = $2 where state = $1", [waiting.state, OLD_VERSION]);
+  await callback(base, waiting, `dee:${waiting.state}`);
   assert.deepEqual(await agreements("dee"), []);
 
   // /new?prompt= signs in straight away, with no agree.
