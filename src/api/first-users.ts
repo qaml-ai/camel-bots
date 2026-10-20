@@ -631,12 +631,14 @@ export class FirstUsers {
       return !!rowCount;
     };
     const already = () => this.settleCard(interaction, "-# Already answered.");
-    if (row.answer) return void await already();
     if (kind === "s") {
-      if (!await claim("stopped")) return void await already();
+      // Opting out always wins, on a card answered already too (another button, another device): tips go off; it's the
+      // tip's answer only when it had none.
       await db.query("update users set notify_tips = false where id = $1", [user.id]);
+      await claim("stopped");
       return void await this.settleCard(interaction, "-# You won't get these tips anymore. To turn them back on, open camel bots and click your avatar.");
     }
+    if (row.answer) return void await already();
     if (kind === "f" && action === "n") {
       if (!await claim("dismissed")) return void await already();
       return void await this.settleCard(interaction, "-# Not now");

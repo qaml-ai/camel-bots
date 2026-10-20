@@ -407,7 +407,7 @@ export class FirstUserNotices {
       if (went === "sent") sent++;
       if (went !== "capped") continue;
       const later = new Date(due.due.getTime() + 24 * HOUR);
-      if (later.getTime() > due.liveAt.getTime() + (FIRST_USER_LIMITS.followUpDays + FIRST_USER_LIMITS.followUpPushes + 1) * 24 * HOUR) {
+      if (later.getTime() >= due.liveAt.getTime() + (FIRST_USER_LIMITS.followUpDays + FIRST_USER_LIMITS.followUpPushes + 1) * 24 * HOUR) {
         await this.mark(due, "follow_up", "capped", "another tip each day");
       } else {
         await db.query("update bot_go_lives set follow_up_due_at = $2 where bot = $1", [due.bot, later]);
@@ -492,8 +492,9 @@ export class FirstUserNotices {
 
   /**
    * One notice: claimed (`pending`), then its owner's day (users.tips_at, `capped`: none sent, nothing kept, so it can
-   * go later), then a DM from camelBot, or, when it didn't go (Discord refused it, or it failed), an email, claimed the
-   * same way, with a List-Unsubscribe header (its stop link: one click). Opted out, a skipped row.
+   * go later), then a DM from camelBot, or, when Discord refused it (unreachable: one that failed otherwise, a timeout
+   * say, may have gone), an email, claimed the same way, with a List-Unsubscribe header (its stop link: one click).
+   * Opted out, a skipped row.
    */
   private async send(due: Due, kind: TipKind, notice: TipNotice, idea: string | null, now: Date): Promise<Sent> {
     const { db, rest, mail } = this.options;
@@ -530,7 +531,8 @@ export class FirstUserNotices {
       void opsEvent(db, kind === "follow_up" ? "follow_up_sent" : "first_user_sent", due.bot, { owner: due.owner, via: "dm", ...(kind === "first_user" ? { idea: !!idea } : {}) });
       return "sent";
     }
-    if (!due.email || !mail) return "not_sent";
+    // By email only when Discord refused the DM: one that failed otherwise (a timeout) may have gone, and two would be one too many.
+    if (result !== "unreachable" || !due.email || !mail) return "not_sent";
     const claimed = await db.query(`
       insert into first_user_notices (bot, user_id, kind, via, result, idea) values ($1, $2, $3, 'email', 'pending', $4) on conflict do nothing`, [due.bot, due.owner, kind, idea]);
     if (!claimed.rowCount) return "not_sent";

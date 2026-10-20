@@ -23,6 +23,12 @@ import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
  */
 export const NOTICES_ACTOR = "ops:owner-notices";
 
+/**
+ * Owner notices' settings from the environment (src/app/main.ts): OWNER_NOTICES=off sends none; OWNER_TIPS=off sends
+ * no first-real-users tips (src/ops/first-user-notices.ts), and the problem notices go on.
+ */
+export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => ({ send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off" });
+
 export const NOTICE_LIMITS = Object.freeze({
   /** How long an app is down before its owner is told. */
   downMin: 10,
