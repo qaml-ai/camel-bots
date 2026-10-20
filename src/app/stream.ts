@@ -60,6 +60,8 @@ export interface StreamState {
   messages: Array<{ id: Snowflake; via: "hook" | "channel" | "webhook"; webhook?: Snowflake }>;
   /** Images presented so far, and whether they are attached (once, when the turn finishes). */
   images?: PresentedImage[];
+  /** Builder files Discord cannot attach inline: shown with download links when the answer finishes. */
+  linkedFiles?: string[];
   attached?: boolean;
   /** The images it could fetch, and so showed (by path): one that couldn't be isn't shown. */
   shown?: string[];
@@ -84,6 +86,8 @@ export interface TurnStreamOptions {
   personas?: { sends: Pick<Personas, "persona" | "send" | "edit" | "delete">; guild: Parameters<Personas["persona"]>[1]; replyLine?: string };
   /** A presented image's bytes (its signed link), at most `maxBytes`. */
   download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
+  /** A builder's non-image files, such as HTML and ZIP: fresh download links instead of silently dropping them. */
+  fileLink?: (path: string) => Promise<string | null>;
   /**
    * A shared-app bot's answer in a DM (src/discord/dm-line.ts): each of its messages starts with this line, the bot's
    * name, as its other DM messages do. camel-builder's answers have none.
@@ -153,7 +157,12 @@ export class TurnStream {
   async finish(text: string, note = "") {
     clearTimeout(this.timer);
     this.timer = undefined;
-    this.text = text;
+    const links = await Promise.all((this.state.linkedFiles ?? []).map(async path => {
+      const name = (path.split("/").pop() || "file").replace(/[\s`<>]/g, " ");
+      const url = await this.options.fileLink?.(path).catch(() => null);
+      return url ? `Download ${name}: ${url}` : `The download for ${name} couldn't be made. Open your chat in camelBots to try again.`;
+    }));
+    this.text = [text, ...links].filter(Boolean).join("\n\n");
     this.status = note;
     await this.flush(true);
     this.stopped = true;
@@ -164,12 +173,19 @@ export class TurnStream {
 
   /**
    * A file the turn presented: an image (PNG, JPEG, WebP or GIF) is kept to attach to the answer, up to Discord's
-   * count; other files are not shown.
+   * count; builders show other files with download links.
    */
   async present(file: { path?: unknown; contentType?: unknown; size?: unknown } | undefined, url?: unknown) {
     const contentType = typeof file?.contentType === "string" ? file.contentType.split(";")[0]!.trim() : "";
     const images = this.state.images ??= [];
-    if (typeof file?.path !== "string" || !IMAGE_TYPES[contentType] || images.length >= FILE_LIMITS.files || images.some(image => image.path === file.path)) return;
+    if (typeof file?.path !== "string" || images.length + (this.state.linkedFiles?.length ?? 0) >= FILE_LIMITS.files || images.some(image => image.path === file.path) || this.state.linkedFiles?.includes(file.path)) return;
+    if (!IMAGE_TYPES[contentType]) {
+      if (this.options.fileLink) {
+        (this.state.linkedFiles ??= []).push(file.path);
+        await this.options.save(this.state);
+      }
+      return;
+    }
     // A name Discord takes (files.ts): the path's last part, its extension the type's.
     const base = (file.path.split("/").pop() ?? "").replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "image";
     let name = `${base}.${IMAGE_TYPES[contentType]}`;
@@ -259,6 +275,8 @@ export class TurnStream {
 
   /** Whether the turn presented an image: its answer may then be the image alone. */
   get hasImages(): boolean { return !!this.state.images?.length; }
+
+  get hasFiles(): boolean { return this.hasImages || !!this.state.linkedFiles?.length; }
 
   /** The paths of the images the turn presented and its answer showed (those that couldn't be fetched aren't). */
   get presented(): string[] { return this.state.shown ?? []; }

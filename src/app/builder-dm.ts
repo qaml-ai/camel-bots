@@ -1144,6 +1144,7 @@ export class BuilderDm {
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
       // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
       download: (image, maxBytes) => this.options.camelRun.download(turn.agent, image, maxBytes),
+      fileLink: async path => (await this.options.camelRun.link(turn.agent, path, 86_400))?.url ?? null,
       messages: BUILDER_DM_LIMITS.answerMessages,
       cut: `-# (cut short: the whole answer is in the web chat, ${this.options.publicUrl})`,
     });
@@ -1403,11 +1404,11 @@ export class BuilderDm {
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
     // An answer may be the image it presented alone.
-    const written = shown.text.trim() || (shown.note || stream.hasImages ? "" : NO_ANSWER_MESSAGE);
+    const written = shown.text.trim() || (shown.note || stream.hasFiles ? "" : NO_ANSWER_MESSAGE);
     await stream.finish(written, shown.note);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
-    if (!stream.messages.length && !stream.hasImages) {
+    if (!stream.messages.length && !stream.hasFiles) {
       await this.say(turn.channel, clipText([written, shown.note ? `-# ${shown.note}` : ""].filter(Boolean).join("\n\n"), 1_900))
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
     }

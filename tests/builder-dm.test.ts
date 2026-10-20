@@ -43,6 +43,7 @@ const USERS = {
   tt: { id: "300000000000000020", username: "tt", global_name: "Tt", avatar: null },
   uu: { id: "300000000000000021", username: "uu", global_name: "Uu", avatar: null },
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
+  wx: { id: "300000000000000023", username: "wx", global_name: "Wx", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -50,9 +51,10 @@ const DMS: Record<Who, string> = {
   ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
+  wx: "700000000000000023",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz"];
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -354,6 +356,30 @@ test("set_bot_profile's card says what its look becomes, the person's words on o
   const removeAll = { bot: "b1", displayName: "", bio: "", avatar: "none", banner: "none" };
   assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", look)).lines, ["-# Name in Discord: back to dice", "-# It shows in its servers. DMs still show camelBot."]);
   assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", null)).lines, ["-# It shows in its servers. DMs still show camelBot."]);
+});
+
+test("builder DM presented HTML and ZIP files arrive as working download links, not discarded images", async () => {
+  dm("wx", "send me the website files");
+  const prompt = await prompted("wx", "send me the website files");
+  const agent = agentOf("wx")!;
+  const files = [["index.html", "text/html", "<p>Website fixture</p>"], ["website.zip", "application/zip", "zip fixture"]];
+  for (const [name, contentType, bytes] of files) {
+    camelRun.workspace(agent.id).put(`/${name}`, Buffer.from(bytes!));
+    const event = { type: "file_presented", file: { type: "file", path: `/workspace/${name}`, contentType, size: bytes!.length } };
+    camelRun.emit(agent.id, prompt.requestId, event);
+    camelRun.emit(agent.id, prompt.requestId, event); // a replay must not duplicate the download
+  }
+  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: "/workspace/missing.zip", contentType: "application/zip" } });
+  camelRun.end(agent.id, prompt.requestId, { reply: "Here are the files." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+  const text = posts("wx").map(post => contentOf("wx", post).content).join("\n");
+  assert.match(text, /Here are the files/);
+  for (const [name, , bytes] of files) {
+    const line = text.split("\n").filter(line => line.startsWith(`Download ${name}: `));
+    assert.equal(line.length, 1, text);
+    assert.equal(await (await fetch(line[0]!.slice(`Download ${name}: `.length))).text(), bytes);
+  }
+  assert.match(text, /The download for missing.zip couldn't be made/);
 });
 
 test("a picture camel-builder draws in a DM is attached to its answer, before the card that sets it; what it cost is the person's day", async () => {
