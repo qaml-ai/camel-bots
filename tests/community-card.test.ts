@@ -102,10 +102,13 @@ const bot = async (name: string, id: string, daysAgo?: number) => {
   }
 };
 const row = async (name: string) => (await db.query("select bot, bucket, eligible_at is not null as eligible, shown_at is not null as shown, closed from community_cards where user_id = $1", [USERS[name].id])).rows[0] ?? null;
-/** The community_card_* ops events (written after, never waited for) for `name`, once there are `count`. */
+/**
+ * The community_card_* ops events for `name`, by kind, once there are `count`. They are written after, never waited for,
+ * so two from one request (eligible and shown) can land in either order.
+ */
 const events = async (name: string, count: number) => {
   for (let tries = 0; tries < 250; tries++) {
-    const { rows } = await db.query("select kind, detail from ops_events where kind like 'community_card_%' and subject = $1 order by id", [USERS[name].id]);
+    const { rows } = await db.query("select kind, detail from ops_events where kind like 'community_card_%' and subject = $1 order by kind", [USERS[name].id]);
     if (rows.length >= count) return rows;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
@@ -142,7 +145,7 @@ test("the shown bucket: the card for the first bot to go live, each action kept 
   await events("ana", 3);
   // A moment for any event that shouldn't be there: none is (Join came after the ×).
   await new Promise(resolve => setTimeout(resolve, 100));
-  assert.deepEqual((await events("ana", 3)).map(event => event.kind), ["community_card_eligible", "community_card_shown", "community_card_dismissed"]);
+  assert.deepEqual((await events("ana", 3)).map(event => event.kind), ["community_card_dismissed", "community_card_eligible", "community_card_shown"]);
   // PATCH /api/me answers the card too (it's still closed).
   assert.equal((await call(ana, "PATCH", "/api/me", { notifyOffline: false })).body.communityCard, null);
 });
