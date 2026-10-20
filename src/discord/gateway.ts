@@ -20,6 +20,7 @@ import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
 import { BUILDER, dmEvent, dmRoute, routeMessage, type BotMessageOptions } from "./messages.ts";
+import type { DmAsks } from "./dm-asks.ts";
 import type { DmChat } from "./dm-chat.ts";
 import type { DmCounter } from "./dm-counts.ts";
 import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
@@ -590,6 +591,11 @@ export function gatewayHandler(options: {
    * the bot they talk to no longer chats in DMs.
    */
   dmChat?: Pick<DmChat, "refused" | "switchTo">;
+  /**
+   * camelBot's "Who's this for?" (dm-asks.ts): a typed DM it holds to ask, or sends to camel-builder after a bot that
+   * can't read DMs messaged them, is taken there (claimed under the message's key) and goes no further here.
+   */
+  asks?: Pick<DmAsks, "typed">;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -637,11 +643,13 @@ export function gatewayHandler(options: {
    * A person's DM, where `dmRoute` says, once (a bot's event under its message's key; else claimed under it): to a bot,
    * to camel-builder, or, a reply to a bot that doesn't chat in DMs, nowhere but camelBot's note saying so. When the
    * bot they talk to no longer chats in DMs, they're switched to camel-builder first. Counted (dm-counts.ts), and when
-   * they last wrote kept.
+   * they last wrote kept. What they type may be held first, while camelBot asks who it's for (`asks`).
    */
   const personDm = async (message: RawMessage) => {
     const key = `MESSAGE_CREATE:${message.id}`;
     const dm = await dmRoute(options.directory, message);
+    // Should that fail before it was taken, the DM goes where dmRoute says.
+    if (options.asks && (await options.asks.typed(message, dm).catch((error) => { onError(error); return false; }))) return;
     const typed = () => options.directory.dmTyped(message.author.id).catch(onError);
     if (dm.to !== null && dm.to !== BUILDER) {
       // Another session's copy isn't taken, nor counted again.

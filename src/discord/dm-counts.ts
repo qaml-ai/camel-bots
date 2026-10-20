@@ -1,6 +1,7 @@
 /**
  * What happens in people's DMs with the shared app, counted by UTC day (dm_counts, migrations/107_dm_counts.sql): where
- * their messages went, what became of those that went to bots, their switches (dm-chat.ts), and what bots sent there.
+ * their messages went, what became of those that went to bots, their switches (dm-chat.ts), camelBot's questions about
+ * who a DM is for (dm-asks.ts), and what bots sent there.
  * Before these, a DM that went nowhere (to a bot with no message handler, say) left no trace. Counts by day and kind
  * only: never who, which bot or what was said. Own apps' DMs aren't counted: they are their own app's, not the shared
  * one's.
@@ -17,6 +18,16 @@ export const DM_KINDS = {
   to_bot_target: "a person's DM that went to the bot they're talking to",
   reply_refused: "a reply to a bot that doesn't chat in DMs: not sent, and camelBot said so",
   fallback: "a DM to a bot they were talking to that no longer chats in DMs: it went to camel-builder, and they're talking to it now",
+  held: "a typed DM camelBot held to ask \"Who's this for?\" (one typed while it asks joins the question, and counts too); once picked, it counts again where it went",
+  asked_bot: "a question asked because another bot that chats in DMs messaged them in the last hour, since they last wrote",
+  asked_away: "a question asked because they talk to a bot and last wrote 3 days ago or more (with asked_bot, both count)",
+  picked_once: "a question answered with the bot that just messaged them: what was held went to it just that once",
+  picked_switch: "a question answered with a bot they talk to from now on: the same one as at the question before, or after 3 days away",
+  picked_same: "a question answered with the bot they talk to: nothing changed",
+  picked_builder: "a question answered with camel-builder (after 3 days away, they talk to it from now on)",
+  to_bot_held: "a held DM that went to the bot they picked",
+  ask_expired: "a question left 23 hours: it says \"Not sent.\", and what it held was dropped",
+  cant_read: "camelBot's note that a bot can't read messages: they typed after it messaged them in the last hour, and it went to camel-builder (once per such message)",
   switch_button: "a switch by a button on a bot's DM message (Talk to, Back to camel-builder)",
   chat_button: "a click on a bot's Chat in DMs button that left them talking to it in their DM (in a server: the DM opened there; on its DM message: switched); a double click isn't counted again",
   dms_closed: "a Chat in DMs click in a server whose DM Discord refused (50007: their DMs closed): told how to open them, and the bot got nothing",

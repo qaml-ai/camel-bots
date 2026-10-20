@@ -1,0 +1,38 @@
+-- "Who's this for?" in DMs with camelBot, the shared app (docs/discord-ui.md, "DMs with camelBot"; src/discord/dm-asks.ts):
+-- camelBot holds what a person typed and asks who it's for, when another bot that chats in DMs just messaged them, or
+-- when they come back after 3 days to the bot they talk to.
+--   dm_held (one row per person, so one question at a time; keyed by Discord user, not users: people who only chat with
+--     bots have no account): their DM channel; first_message, the first held message's id, which the question's
+--     buttons name; messages, the held messages as Discord sent them (id, content, files, author), what they type while
+--     it asks joining them; candidates, whom the buttons offer, in order (bots' ids, '@builder' for camel-builder);
+--     away, the 3-day case applies (the pick becomes who they talk to); ask, the question's message id; picked,
+--     switches and picked_at once a button was clicked (a node that stops before delivering leaves it to another's
+--     sweep). A question left 23 hours says "Not sent." and its row goes: Discord's file links expire after about a
+--     day, and what people said is kept no longer than delivering it needs.
+--   discord_dm.picked_once: the bot their held DMs went to just once at the last question, so picking it again at the
+--     next one switches them to it.
+--   discord_dm.cant_read_bot, cant_read_message and cant_read_at: the last message from a bot that can't read DMs (no
+--     dmChat), for the note "remindy can't read messages, so this went to camel-builder.", once per such message.
+create table dm_held (
+  user_id text primary key,
+  channel text not null,
+  first_message text not null,
+  messages jsonb not null,
+  candidates jsonb not null,
+  away boolean not null default false,
+  ask text,
+  picked text,
+  switches boolean,
+  picked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- discord_dm is read on every DM: waiting 5 s at most for its lock, a deploy behind a long transaction fails fast
+-- (072_get_help.sql says how).
+set local lock_timeout = '5s';
+
+alter table discord_dm
+  add column picked_once text,
+  add column cant_read_bot text,
+  add column cant_read_message text,
+  add column cant_read_at timestamptz;

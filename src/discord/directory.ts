@@ -68,7 +68,12 @@ export interface DmTalk {
   typedAt: number | null;
   /** Bot → its newest DM message, which has its button (Talk to, Back to camel-builder). */
   buttons: Record<string, Snowflake>;
+  /** The last message from a bot that chats in DMs other than the one they talk to (`dmFromBot`). */
   lastBot: { bot: string; message: Snowflake; at: number } | null;
+  /** The last message from a bot that can't read DMs (`dmCantRead`), until camelBot's note about it (`dmNoted`). */
+  cantRead: { bot: string; message: Snowflake; at: number } | null;
+  /** The bot their held DMs went to just once at the last "Who's this for?" (dm-asks.ts), or null. */
+  picked: string | null;
 }
 
 /** What `bind` takes for a bot that hears every channel of a guild its app can view (GuildBot.all). */
@@ -176,6 +181,12 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   setDmButton(user: Snowflake, bot: string, message: Snowflake | null, was?: Snowflake): Promise<void>;
   /** A bot that chats in DMs messaged them, while they talk to someone else: kept as the last such (`DmTalk.lastBot`). */
   dmFromBot(user: Snowflake, bot: string, message: Snowflake): Promise<void>;
+  /** A bot that can't read DMs messaged them: kept as the last such (`DmTalk.cantRead`). */
+  dmCantRead(user: Snowflake, bot: string, message: Snowflake): Promise<void>;
+  /** camelBot's note about that message is said: forgotten. Whether it was still kept (so the note is said once). */
+  dmNoted(user: Snowflake, message: Snowflake): Promise<boolean>;
+  /** The bot their held DMs went to just once at a "Who's this for?" (null: none, or anything else). */
+  dmPicked(user: Snowflake, bot: string | null): Promise<void>;
   /**
    * Whether a bot chats in DMs now (`dmChat`, docs/discord-ui.md): on the shared app, released, its manifest's `dmChat`
    * (else what migrations/111 carried over), with a message handler (or handlers not known), and not paused.
@@ -513,7 +524,7 @@ export class MemoryBotDirectory implements BotDirectory {
    * recently used kept, within `maxSent`.
    */
   #talk(user: Snowflake): DmTalk {
-    const talk = this.#dm.get(user) ?? { to: "@builder", since: Date.now(), typedAt: null, buttons: {}, lastBot: null };
+    const talk = this.#dm.get(user) ?? { to: "@builder", since: Date.now(), typedAt: null, buttons: {}, lastBot: null, cantRead: null, picked: null };
     this.#dm.delete(user);
     this.#dm.set(user, talk);
     if (this.#dm.size > this.#maxSent) this.#dm.delete(this.#dm.keys().next().value!);
@@ -522,7 +533,7 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async dmTalk(user: Snowflake) {
     const talk = this.#dm.get(user);
-    return talk ? { ...talk, buttons: { ...talk.buttons }, lastBot: talk.lastBot && { ...talk.lastBot } } : null;
+    return talk ? { ...talk, buttons: { ...talk.buttons }, lastBot: talk.lastBot && { ...talk.lastBot }, cantRead: talk.cantRead && { ...talk.cantRead } } : null;
   }
 
   async switchDm(user: Snowflake, to: string) {
@@ -546,6 +557,21 @@ export class MemoryBotDirectory implements BotDirectory {
   async dmFromBot(user: Snowflake, bot: string, message: Snowflake) {
     const talk = this.#talk(user);
     if (talk.to !== bot) talk.lastBot = { bot, message, at: Date.now() };
+  }
+
+  async dmCantRead(user: Snowflake, bot: string, message: Snowflake) {
+    this.#talk(user).cantRead = { bot, message, at: Date.now() };
+  }
+
+  async dmNoted(user: Snowflake, message: Snowflake) {
+    const talk = this.#dm.get(user);
+    if (talk?.cantRead?.message !== message) return false;
+    talk.cantRead = null;
+    return true;
+  }
+
+  async dmPicked(user: Snowflake, bot: string | null) {
+    this.#talk(user).picked = bot;
   }
 
   async dmChats(bot: string) {

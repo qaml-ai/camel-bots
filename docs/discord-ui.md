@@ -316,7 +316,7 @@ Every bot on Camel's app shares one Discord app, camelBot. In a DM with it Disco
 - **The button**, one per bot, on its newest DM message: **Back to camel-builder** while they talk to it, **Talk to aria** while they don't and it chats in DMs, none when it can't. When the bot posts again the button moves (the older message is edited without it); a message with no room (5 rows, a layout near 40 components, or a layout showing its own files) leaves it on the older one. An agent's streamed answer gets it once, at the end. A bot's edit that sets that message's rows keeps it. Custom ids `dm:`, caught beside camel-builder's `cb:` before any bot: bots' ids are always `b:` or `f:`.
 - **A click** switches them and flips the clicked message's button (Talk to aria becomes Back to camel-builder, and back), so a mistaken click is one click to undo. When they really switched, the switch box follows: a small embed from camelBot with the bot's name and picture (camel-builder's: the site's icon), "You're talking to aria now." The bot they talked to before gets its button's new label. A button on a message the ledger says is another's is out of date; one it no longer names (it keeps 30 days) works, as only camelBot makes `dm:` ids (since PR 2b; before, it too was out of date). `/camel create` switches to camel-builder too, with the box when it changes.
 - **Counts:** `switch_button`, `fallback`, `reply_refused`, `no_room`, `button_failed` (a fetch or edit for a button that failed: each bot DM message can cost a GET and a PATCH of its older one), beside PR 1's.
-- Recorded now for PR 3: the last message from a bot that chats in DMs other than the one they talk to (`discord_dm.last_bot`).
+- Recorded for PR 3: the last message from a bot that chats in DMs other than the one they talk to (`discord_dm.last_bot`).
 
 **Live (PR 2b):** dm-chat.ts (`#chatButton`), validate.ts (`dm: true`), builder-dm.ts (`tryCard`).
 
@@ -328,9 +328,16 @@ Every bot on Camel's app shares one Discord app, camelBot. In a DM with it Disco
 - A switch to a bot (Chat in DMs, Try it here) relabels its newest DM message's button too: Talk to aria becomes Back to camel-builder.
 - **Counts:** `chat_button` (a Chat in DMs click that left them talking to the bot), `dms_closed`, `try_here` (a switch by Try it here).
 
+**Live (PR 3):** src/discord/dm-asks.ts, migrations/117_dm_held.sql.
+
+- **When camelBot asks.** It holds what they type (not a reply, not a forward) and asks **Who's this for?** when a bot that chats in DMs, other than the one they talk to, messaged them in the last hour, since they last wrote (a bot they just replied to counts, by its answer), or when they talk to a bot and last wrote 3 days ago or more. The buttons (`dm:w:<first held message>:<bot>`) name the bot that wrote, the one they talk to, and camel-builder, once each. Bots that no longer chat in DMs are never offered; with no bot left, nothing is asked.
+- **One question at a time** (`dm_held`, one row per person, by Discord user: people who only chat with bots have no account). What they type while it asks joins it, and a bot that writes meanwhile is added to its buttons. Left 23 hours, it says "Not sent." and what it held is dropped (Discord's file links expire after about a day).
+- **A pick.** The bot that just wrote gets what was held just that once, like a reply: who they talk to stays, and its answer carries **Talk to**. The same bot picked at their next question switches them to it (`discord_dm.picked_once`). The bot or camel-builder they talk to gets it, and nothing changes; camel-builder while they talk to a bot, just that once. After 3 days away, the pick is who they talk to from now on, with the switch box when that changes. The question then says "Sent to aria." without buttons. A bot gets each held message as its own event (its own id and time) under an inbox key of its own (`held:<message id>`): once, and after a restart; camel-builder gets them through its receive path, so its Terms card still comes first. A pick whose node stopped before delivering it is delivered by another node's sweep.
+- **Bots that can't read.** A bot without `dmChat` messaged them in the last hour, since they last wrote, and they type: camel-builder gets it, after a grey line from camelBot, "remindy can't read messages, so this went to camel-builder." Once per message of that bot (`discord_dm.cant_read_*`). When a question applies too, it asks instead.
+- **Counts:** `held`, `asked_bot`, `asked_away`, `picked_once`, `picked_switch`, `picked_same`, `picked_builder`, `to_bot_held`, `ask_expired`, `cant_read`.
+
 **Coming:**
 
-- **PR 3.** camelBot holds what you typed and asks **Who's this for?** when another bot that chats in DMs messaged you in the last hour, or after 3 days away while talking to a bot. One question at a time; left a day, "Not sent."
 - **PR 4.** camel-builder is told who you were talking to and who last messaged you, so it can point to **Talk to aria**.
 - **Later.** The web create flow's DM wording: its DMs scene and the comparison say Chat in DMs and Try it here.
 - Not in the first version: `/camel talk`, talking to a bot that never messaged you, a picture in the name line.
