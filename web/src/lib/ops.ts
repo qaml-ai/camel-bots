@@ -1,4 +1,4 @@
-import type { OpsBlocker, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsight, OpsCohort, OpsDay, OpsFailingBot, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsTriage, OpsTriageIssue, OpsUser } from "@/api";
+import type { OpsActiveDay, OpsBlocker, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsight, OpsCohort, OpsDay, OpsFailingBot, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsSpendDay, OpsTriage, OpsTriageIssue, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
@@ -421,6 +421,17 @@ const DAY_MS = 86_400_000;
  */
 export function cohortGrid(rows: OpsCohort[], from = 1, trackedFrom = ACTIVE_DAYS_FROM): { weeks: number[]; cohorts: CohortRow[] } {
   const tracked = Date.parse(`${trackedFrom}T00:00:00Z`);
+  return grid(rows, from, (row) => Date.parse(`${row.cohort}T00:00:00Z`) + row.week * 7 * DAY_MS < tracked);
+}
+
+/**
+ * The bots' retention grid (`bot_cohorts`): go-live weeks oldest first, by weeks since going live from week 0 (each bot's
+ * own first 7 days, which isn't every bot by definition: one can go live and never be used). Which cells are minimums
+ * the server says (`minimum`: some of their days came before what bots did was recorded).
+ */
+export const botCohortGrid = (rows: OpsBotCohort[]) => grid(rows, 0, (row) => row.minimum);
+
+function grid<T extends OpsCohort>(rows: T[], from: number, minimum: (row: T) => boolean): { weeks: number[]; cohorts: CohortRow[] } {
   const last = Math.max(from - 1, ...rows.map((row) => row.week));
   const weeks = Array.from({ length: last - from + 1 }, (_, index) => from + index);
   const by = new Map<string, CohortRow>();
@@ -429,11 +440,86 @@ export function cohortGrid(rows: OpsCohort[], from = 1, trackedFrom = ACTIVE_DAY
     by.set(row.cohort, entry);
     const index = row.week - from;
     if (index >= 0 && index < weeks.length && row.reached > 0) {
-      const begins = Date.parse(`${row.cohort}T00:00:00Z`) + row.week * 7 * DAY_MS;
-      entry.cells[index] = { week: row.week, active: row.active, reached: row.reached, share: row.active / row.reached, complete: row.complete, minimum: begins < tracked };
+      entry.cells[index] = { week: row.week, active: row.active, reached: row.reached, share: row.active / row.reached, complete: row.complete, minimum: minimum(row) };
     }
   }
   return { weeks, cohorts: [...by.values()] };
+}
+
+/**
+ * Since when a deleted bot's go-live day and days in use are kept (anonymized), so `bot_cohorts` (and `actives`) still
+ * count it, as a UTC day: the day migrations/105_bot_days.sql deployed. Bots deleted before it are missing from the
+ * grid, so its early weeks may look better than they were. null: not known (the note then names no day).
+ */
+export const KEPT_SINCE: string | null = "2026-10-20";
+
+/** Who an `actives` series counts: people who messaged camel-builder, or outside bots in use. */
+export type ActiveKind = "builders" | "bots";
+/** Each kind's fields in an `actives` row. */
+const ACTIVE_FIELDS = {
+  builders: { day: "builders", week: "builders_7d", month: "builders_30d", new: "builders_new", returning: "builders_returning", back: "builders_back", lost: "builders_lost" },
+  bots: { day: "bots", week: "bots_7d", month: "bots_30d", new: "bots_new", returning: "bots_returning", back: "bots_back", lost: "bots_lost" },
+} as const satisfies Record<ActiveKind, Record<string, keyof OpsActiveDay>>;
+
+/**
+ * The Daily Active cards' three lines over `actives`' last `range` days (today, still going, the last): active that day,
+ * in the 7 days ending it and in the 30 ending it (what product people call DAU, WAU and MAU).
+ */
+export function activeLines(rows: OpsActiveDay[], range: number, kind: ActiveKind): { days: string[]; day: number[]; week: number[]; month: number[] } {
+  const shown = rows.slice(-range), fields = ACTIVE_FIELDS[kind];
+  return { days: shown.map((row) => row.day), day: shown.map((row) => row[fields.day]), week: shown.map((row) => row[fields.week]), month: shown.map((row) => row[fields.month]) };
+}
+
+/** Fewest full days with someone active that a stickiness is worked out over. */
+const STICKY_MIN_DAYS = 7;
+
+/**
+ * How sticky (DAU/MAU): the average day of the last 30 full UTC days (today, still going, left out) as a share of
+ * everyone active in those 30 days, which is the last full day's 30-day count. While the 30 days begin before anyone
+ * was active (the weeks after launch: actives answers those days as zeros), over the days from the first active one
+ * instead, so they don't pull the average down; `days` says how many. Null with fewer than STICKY_MIN_DAYS of them, or
+ * when nobody was active.
+ */
+export function stickiness(rows: OpsActiveDay[], kind: ActiveKind): { share: number; days: number } | null {
+  const fields = ACTIVE_FIELDS[kind];
+  const full = rows.slice(0, -1).slice(-30);
+  const month = full.at(-1)?.[fields.month];
+  const since = full.findIndex((row) => row[fields.day] > 0);
+  if (!month || since < 0 || full.length - since < STICKY_MIN_DAYS) return null;
+  const days = full.slice(since);
+  return { share: total(days, (row) => row[fields.day]) / days.length / month, days: days.length };
+}
+
+/**
+ * The 7 days ending each day, split by who they are (growth accounting): stacked above zero in this order, from zero up
+ * (so what was gained, new and back, meets what was lost at zero), and lost below it. The 7 days' count is new +
+ * returning + back, and its change on the 7 days before is new + back − lost.
+ */
+export const TURNOVER_PARTS = [
+  { key: "new", label: "New" },
+  { key: "back", label: "Back after a gap" },
+  { key: "returning", label: "Returning" },
+] as const;
+export type TurnoverPart = (typeof TURNOVER_PARTS)[number]["key"];
+export interface Turnover {
+  days: string[];
+  /** Per part, per day: above zero. */
+  parts: Record<TurnoverPart, number[]>;
+  /** Per day: below zero. */
+  lost: number[];
+  /** Per day: everyone active in the 7 days ending it. */
+  active: number[];
+}
+
+/** The 7 days' new, back, returning and lost over `actives`' last `range` days, today (still going) the last. */
+export function turnover(rows: OpsActiveDay[], range: number, kind: ActiveKind): Turnover {
+  const shown = rows.slice(-range), fields = ACTIVE_FIELDS[kind];
+  return {
+    days: shown.map((row) => row.day),
+    parts: { new: shown.map((row) => row[fields.new]), back: shown.map((row) => row[fields.back]), returning: shown.map((row) => row[fields.returning]) },
+    lost: shown.map((row) => row[fields.lost]),
+    active: shown.map((row) => row[fields.week]),
+  };
 }
 
 /** One row per Discord server: the first of any given twice (the tool answers the biggest first). */

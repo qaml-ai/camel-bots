@@ -2,16 +2,16 @@ import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OpsBlockerDay, OpsRange } from "@/api";
 import {
-  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup, type CohortRow,
-  type FunnelStep, type SignupDays, type SpendDays, type SpendKind,
+  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup,
+  type CohortRow, type FunnelStep, type SignupDays, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
 
 /**
  * The team's dashboard's charts, drawn by hand in SVG (no chart library): thin columns with a 4px rounded end on a
- * single baseline, a 2px gap between stacked parts, hairline grid, a legend for two or more series, and a tooltip on
- * every column. Each has a table view.
+ * single baseline (or both ways from zero), a 2px gap between stacked parts, 2px lines, hairline grid, a legend for two
+ * or more series, and a tooltip on every column (on lines, at the nearest day). Each has a table view.
  */
 
 const HEIGHT = 200;
@@ -45,17 +45,47 @@ export function ticks(max: number, wanted = 4, least = 1): number[] {
 }
 const compact = (value: number) => (value >= 1000 ? `${+(value / 1000).toFixed(1)}K` : String(value));
 
+/**
+ * Clean ticks both ways from 0, for columns above and below it: one step for both sides (about `wanted` ticks over the
+ * whole span), up to `max` and down to −`low`, lowest first.
+ */
+export function signedTicks(max: number, low: number, wanted = 4, least = 1): number[] {
+  if (low <= 0) return ticks(max, wanted, least);
+  const [, step] = ticks(max + low, wanted, least);
+  const up = Math.ceil(max / step), down = Math.ceil(low / step);
+  return Array.from({ length: up + down + 1 }, (_, index) => +((index - down) * step).toPrecision(12));
+}
+/** A tick's text with a real minus below zero. */
+const signed = (axis: (value: number) => string) => (value: number) => (value < 0 ? `−${axis(-value)}` : axis(value));
+
+/** A column's width in its band: thin, at most `maxWidth`, and 2px of the card between neighbours. */
+const columnWidth = (band: number, maxWidth: number) => Math.max(1, Math.min(maxWidth, band - 2, band * 0.7 > 3 ? band * 0.7 : band - 1));
+/** A chart of UTC days' widest column: 24px, 8px past 45 days. */
+const dayColumn = (days: number) => (days > 45 ? 8 : 24);
+
 /** A column's outline: its top corners rounded (r), square at the bottom. */
 function column(x: number, y: number, width: number, height: number, r: number) {
   const radius = Math.min(r, width / 2, height);
   return `M${x},${y + height}V${y + radius}Q${x},${y} ${x + radius},${y}H${x + width - radius}Q${x + width},${y} ${x + width},${y + radius}V${y + height}Z`;
+}
+/** A column below zero: square at the top (zero), its bottom corners rounded (r). */
+function columnDown(x: number, y: number, width: number, height: number, r: number) {
+  const radius = Math.min(r, width / 2, height);
+  return `M${x},${y}V${y + height - radius}Q${x},${y + height} ${x + radius},${y + height}H${x + width - radius}Q${x + width},${y + height} ${x + width},${y + height - radius}V${y}Z`;
 }
 
 interface Tip {
   x: number;
   y: number;
   title: string;
-  lines: Array<{ label: string; value: string; color?: string }>;
+  /** `line`: keyed with a short stroke (a line's series), not a square. */
+  lines: Array<{ label: string; value: string; color?: string; line?: boolean }>;
+}
+
+/** A series' key beside its name: a square for columns, a short stroke for a line. */
+function Key({ color, line, size }: { color: string; line?: boolean; size: "tip" | "legend" }) {
+  if (line) return <span aria-hidden className={cn("h-0.5 shrink-0 rounded-full", size === "tip" ? "w-2.5" : "w-3")} style={{ background: color }} />;
+  return <span aria-hidden className={cn("shrink-0 rounded-[2px]", size === "tip" ? "size-2" : "size-2.5")} style={{ background: color }} />;
 }
 
 function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
@@ -69,7 +99,7 @@ function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
       <div className="mb-0.5 text-muted-foreground">{tip.title}</div>
       {tip.lines.map((line) => (
         <div key={line.label} className="flex items-center gap-1.5 text-popover-foreground">
-          {line.color ? <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: line.color }} /> : null}
+          {line.color ? <Key color={line.color} line={line.line} size="tip" /> : null}
           <span className="flex-1 whitespace-nowrap">{line.label}</span>
           <span className="pl-3 tabular-nums">{line.value}</span>
         </div>
@@ -78,12 +108,13 @@ function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
   );
 }
 
-export function Legend({ items }: { items: Array<{ label: string; color: string }> }) {
+/** The series' names and colours: a square for columns, `line` for a line's (a short stroke, as it is drawn). */
+export function Legend({ items }: { items: Array<{ label: string; color: string; line?: boolean }> }) {
   return (
     <ul aria-label="Legend" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2.5 rounded-[2px]" style={{ background: item.color }} />
+          <Key color={item.color} line={item.line} size="legend" />
           {item.label}
         </li>
       ))}
@@ -133,6 +164,8 @@ interface Column {
   title: string;
   /** Bottom to top. */
   parts: Array<{ label: string; value: number; color: string }>;
+  /** Below zero, from zero down (people lost): drawn downwards, their values given as positive numbers. */
+  below?: Array<{ label: string; value: number; color: string }>;
   /** More lines for its tooltip, after the parts (a day's total). */
   more?: Array<{ label: string; value: string }>;
 }
@@ -140,7 +173,8 @@ interface Column {
 /**
  * Stacked columns over a band each, with a y axis of clean ticks and a tooltip per column. Counts by default; `format`
  * and `axis` write the values and ticks otherwise (dollars), `least` is the smallest tick step, and without `zeros` a
- * tooltip leaves out the parts that are 0.
+ * tooltip leaves out the parts that are 0. Columns with parts `below` grow down from a zero line too, the axis ticked
+ * both ways.
  */
 function Columns({ columns, label, maxWidth = 24, format = count, axis = compact, least = 1, zeros = true }: {
   columns: Column[]; label: string; maxWidth?: number; format?: (value: number) => string; axis?: (value: number) => string; least?: number; zeros?: boolean;
@@ -148,13 +182,15 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
   const [ref, width] = useWidth();
   const [tip, setTip] = useState<Tip | null>(null);
   const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: HEIGHT - MARGIN.bottom };
-  const max = Math.max(0, ...columns.map((entry) => entry.parts.reduce((sum, part) => sum + part.value, 0)));
-  const yTicks = ticks(max, 4, least);
-  const top = yTicks.at(-1)!;
-  const y = (value: number) => plot.bottom - (value / top) * (plot.bottom - plot.top);
+  const sum = (parts: Column["parts"] = []) => parts.reduce((total, part) => total + part.value, 0);
+  const max = Math.max(0, ...columns.map((entry) => sum(entry.parts)));
+  const low = Math.max(0, ...columns.map((entry) => sum(entry.below)));
+  const yTicks = signedTicks(max, low, 4, least);
+  const top = yTicks.at(-1)!, floor = yTicks[0];
+  const y = (value: number) => plot.bottom - ((value - floor) / Math.max(top - floor, Number.EPSILON)) * (plot.bottom - plot.top);
+  const tickText = signed(axis);
   const band = (plot.right - plot.left) / Math.max(1, columns.length);
-  // Thin: at most `maxWidth`, and 2px of the card between neighbours.
-  const barWidth = Math.max(1, Math.min(maxWidth, band - 2, band * 0.7 > 3 ? band * 0.7 : band - 1));
+  const barWidth = columnWidth(band, maxWidth);
   return (
     <div ref={ref} className="relative" onMouseLeave={() => setTip(null)}>
       {width ? (
@@ -162,13 +198,14 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
           {yTicks.map((tick) => (
             <g key={tick}>
               <line x1={plot.left} x2={plot.right} y1={y(tick)} y2={y(tick)} stroke={tick ? "var(--chart-grid)" : "var(--chart-axis)"} strokeWidth={1} shapeRendering="crispEdges" />
-              <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{axis(tick)}</text>
+              <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{tickText(tick)}</text>
             </g>
           ))}
           {columns.map((entry, index) => {
             const x = plot.left + index * band + (band - barWidth) / 2;
             const shown = entry.parts.filter((part) => part.value > 0);
-            let base = 0;
+            const under = (entry.below ?? []).filter((part) => part.value > 0);
+            let base = 0, depth = 0;
             return (
               <g key={entry.key}>
                 {shown.map((part, partIndex) => {
@@ -178,6 +215,14 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
                   // 2px of the card between stacked parts: each part but the top gives up its upper 2px.
                   const height = Math.max(0.5, bottom - upper - (last ? 0 : 2));
                   return <path key={part.label} d={column(x, bottom - height, barWidth, height, last ? 4 : 0)} fill={part.color} />;
+                })}
+                {under.map((part) => {
+                  // Below zero, the same 2px of the card: each part gives up the 2px nearest zero (the first, its gap from
+                  // the parts above), the last its end rounded.
+                  const upper = y(-depth), lower = y(-(depth + part.value));
+                  depth += part.value;
+                  const height = Math.max(0.5, lower - upper - 2);
+                  return <path key={part.label} d={columnDown(x, lower - height, barWidth, height, part === under.at(-1) ? 4 : 0)} fill={part.color} />;
                 })}
                 {entry.tick ? (
                   <text x={plot.left + index * band + band / 2} y={HEIGHT - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{entry.tick}</text>
@@ -194,7 +239,7 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
                     setTip({
                       x: event.clientX - box.left, y: event.clientY - box.top, title: entry.title,
                       lines: [
-                        ...entry.parts.filter((part) => zeros || part.value > 0).map((part) => ({ label: part.label, value: format(part.value), color: part.color })),
+                        ...[...entry.parts, ...(entry.below ?? [])].filter((part) => zeros || part.value > 0).map((part) => ({ label: part.label, value: format(part.value), color: part.color })),
                         ...(entry.more ?? []),
                       ],
                     });
@@ -231,7 +276,7 @@ export function SignupsChart({ data }: { data: SignupDays }) {
   return (
     <>
       {data.sources.length > 1 ? <Legend items={data.sources.map((source, slot) => ({ label: sourceLabel(source), color: seriesColor(source, slot) }))} /> : null}
-      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={data.days.length > 45 ? 8 : 24} />
+      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={dayColumn(data.days.length)} />
       <TableView
         head={["Day", ...data.sources.map(sourceLabel), "Total"]}
         rows={data.days
@@ -351,8 +396,149 @@ export function DailyChart({ days, values, label, name, color = "var(--chart-1)"
   }));
   return (
     <>
-      <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
+      <Columns columns={columns} label={label} maxWidth={dayColumn(days.length)} />
       <TableView head={["Day", name]} rows={days.map((day, index) => ({ key: day, cells: [dayLabel(day), values[index]] })).filter((row) => row.cells[1] !== 0).reverse()} />
+    </>
+  );
+}
+
+export interface Line {
+  label: string;
+  values: number[];
+  color: string;
+}
+
+/**
+ * Lines over UTC days (today, so far, the last; its stretch dashed, as it is still going), on one y axis of clean ticks
+ * from 0. With `bars`, one series drawn as DailyChart's columns under the lines (its widths, today's column as any
+ * other), the ticks from the largest value of all, and each line on a 1px ring of the card so it reads where it crosses
+ * a column. Hovering anywhere over the plot snaps a hairline to the nearest day and marks each line's point there, and a
+ * tooltip lists every series' value that day. A legend names them (a square for the columns, a stroke for a line); the
+ * table view has every figure.
+ */
+export function LinesChart({ days, lines, bars, label }: { days: string[]; lines: Line[]; bars?: Line; label: string }) {
+  const [ref, width] = useWidth();
+  const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
+  const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: HEIGHT - MARGIN.bottom };
+  // Every series, the columns first: the legend, the tooltip and the table list them in this order.
+  const series = [...(bars ? [{ ...bars, line: false }] : []), ...lines.map((line) => ({ ...line, line: true }))];
+  const max = Math.max(0, ...series.flatMap((entry) => entry.values));
+  const yTicks = ticks(max, 4, 1);
+  const top = yTicks.at(-1)!;
+  const y = (value: number) => plot.bottom - (value / top) * (plot.bottom - plot.top);
+  // Each day at the middle of its band, as the column charts beside it place theirs.
+  const band = (plot.right - plot.left) / Math.max(1, days.length);
+  const x = (index: number) => plot.left + index * band + band / 2;
+  const barWidth = columnWidth(band, dayColumn(days.length));
+  const every = Math.max(1, Math.ceil(days.length / 5));
+  const path = (values: number[]) => values.map((value, index) => `${index ? "L" : "M"}${x(index)},${y(value)}`).join("");
+  const last = days.length - 1;
+  const at = hover?.index ?? null;
+  return (
+    <>
+      <Legend items={series} />
+      <div ref={ref} className="relative" onMouseLeave={() => setHover(null)}>
+        {width ? (
+          <svg role="img" aria-label={label} width={width} height={HEIGHT} className="block overflow-visible">
+            {yTicks.map((tick) => (
+              <g key={tick}>
+                <line x1={plot.left} x2={plot.right} y1={y(tick)} y2={y(tick)} stroke={tick ? "var(--chart-grid)" : "var(--chart-axis)"} strokeWidth={1} shapeRendering="crispEdges" />
+                <text x={plot.left - 6} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{compact(tick)}</text>
+              </g>
+            ))}
+            {days.map((day, index) =>
+              (last - index) % every === 0 ? (
+                <text key={day} x={x(index)} y={HEIGHT - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{dayLabel(day)}</text>
+              ) : null,
+            )}
+            {bars?.values.map((value, index) => {
+              if (value <= 0) return null;
+              const height = Math.max(0.5, plot.bottom - y(value));
+              return <path key={days[index]} d={column(x(index) - barWidth / 2, plot.bottom - height, barWidth, height, 4)} fill={bars.color} />;
+            })}
+            {at !== null ? <line x1={x(at)} x2={x(at)} y1={plot.top} y2={plot.bottom} stroke="var(--chart-axis)" strokeWidth={1} shapeRendering="crispEdges" /> : null}
+            {/* The first line named on top, the last (the widest context) under it. */}
+            {[...lines].reverse().map((line) => {
+              const done = path(line.values.slice(0, Math.max(1, last)));
+              const today = last > 0 ? `M${x(last - 1)},${y(line.values[last - 1])}L${x(last)},${y(line.values[last])}` : "";
+              return (
+                <g key={line.label} fill="none" strokeLinecap="round" strokeLinejoin="round">
+                  {bars ? <path d={done + today} stroke="var(--card)" strokeWidth={4} /> : null}
+                  <path d={done} stroke={line.color} strokeWidth={2} />
+                  {today ? <path d={today} stroke={line.color} strokeWidth={2} strokeDasharray="3 4" /> : null}
+                </g>
+              );
+            })}
+            {at !== null
+              ? lines.map((line) => <circle key={line.label} cx={x(at)} cy={y(line.values[at])} r={4} fill={line.color} stroke="var(--card)" strokeWidth={2} />)
+              : null}
+            {/* The whole plot is the hover target: the nearest day, wherever the pointer is. */}
+            <rect
+              x={plot.left}
+              y={plot.top}
+              width={plot.right - plot.left}
+              height={plot.bottom - plot.top}
+              fill="transparent"
+              onMouseMove={(event) => {
+                const box = ref.current!.getBoundingClientRect();
+                const index = Math.max(0, Math.min(last, Math.floor((event.clientX - box.left - plot.left) / band)));
+                setHover({ index, x: event.clientX - box.left, y: event.clientY - box.top });
+              }}
+            />
+          </svg>
+        ) : (
+          <div style={{ height: HEIGHT }} />
+        )}
+        <Tooltip
+          tip={at !== null && hover ? { x: hover.x, y: hover.y, title: dayTitle(days[at], at === last), lines: series.map((entry) => ({ label: entry.label, value: count(entry.values[at]), color: entry.color, line: entry.line })) } : null}
+          width={width}
+        />
+      </div>
+      <TableView
+        head={["Day", ...series.map((entry) => entry.label)]}
+        rows={days
+          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...series.map((entry) => entry.values[index])] }))
+          .filter((row) => row.cells.slice(1).some((value) => value !== 0))
+          .reverse()}
+      />
+    </>
+  );
+}
+
+/** The turnover chart's colours (index.css --chart-*): back after a gap violet, so it isn't taken for lost's amber. */
+const TURNOVER_COLORS: Record<TurnoverPart | "lost", string> = { new: "var(--chart-1)", back: "var(--chart-6)", returning: "var(--chart-3)", lost: "var(--chart-4)" };
+const LOST = "Lost";
+const change = (value: number) => (value > 0 ? `+${count(value)}` : value < 0 ? `−${count(-value)}` : "±0");
+
+/**
+ * Who was active in the 7 days ending each UTC day (today, so far, the last): new, back after a gap and returning
+ * stacked up from zero, lost (active the 7 days before, not these) down from it. A tooltip adds the 7 days' count and
+ * its change on the 7 days before (new + back − lost).
+ */
+export function TurnoverChart({ data, label }: { data: Turnover; label: string }) {
+  const { days } = data;
+  const every = Math.max(1, Math.ceil(days.length / 5));
+  const columns: Column[] = days.map((day, index) => {
+    const gained = data.parts.new[index] + data.parts.back[index];
+    return {
+      key: day, title: dayTitle(day, index === days.length - 1),
+      tick: (days.length - 1 - index) % every === 0 ? dayLabel(day) : undefined,
+      parts: TURNOVER_PARTS.map((part) => ({ label: part.label, value: data.parts[part.key][index], color: TURNOVER_COLORS[part.key] })),
+      below: [{ label: LOST, value: data.lost[index], color: TURNOVER_COLORS.lost }],
+      more: [{ label: "Last 7 days", value: count(data.active[index]) }, { label: "vs the 7 days before", value: change(gained - data.lost[index]) }],
+    };
+  });
+  return (
+    <>
+      <Legend items={[...TURNOVER_PARTS.map((part) => ({ label: part.label, color: TURNOVER_COLORS[part.key] })), { label: LOST, color: TURNOVER_COLORS.lost }]} />
+      <Columns columns={columns} label={label} maxWidth={dayColumn(days.length)} />
+      <TableView
+        head={["Day", ...TURNOVER_PARTS.map((part) => part.label), LOST, "Last 7 days"]}
+        rows={days
+          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...TURNOVER_PARTS.map((part) => data.parts[part.key][index]), data.lost[index], data.active[index]] }))
+          .filter((row) => row.cells.slice(1).some((value) => value !== 0))
+          .reverse()}
+      />
     </>
   );
 }
@@ -413,7 +599,7 @@ export function SpendChart({ data }: { data: SpendDays }) {
     <>
       <Legend items={kinds.map((kind) => ({ label: spendLabel(kind), color: spendColor(kind) }))} />
       <Columns
-        columns={columns} format={money} axis={dollarTick} least={0.01} zeros={false} maxWidth={bars.length > 45 ? 8 : 24}
+        columns={columns} format={money} axis={dollarTick} least={0.01} zeros={false} maxWidth={dayColumn(bars.length)}
         label={`AI spend per day: ${known.length ? `${money(total)} in ${bars.length} days` : `camelRun's total not known for these ${bars.length} days`}`}
       />
       <TableView
@@ -473,7 +659,7 @@ export function HBars({ items, label, max, format = count, selected, onSelect, u
                 aria-pressed={on}
                 aria-label={`${item.label}: ${format(item.value)}${unit ? ` ${unit}` : ""}.${item.definition ? ` ${item.definition}.` : ""}`}
                 onClick={() => onSelect(item.key)}
-                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
+                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
               >
                 {inner}
               </button>
@@ -519,34 +705,59 @@ export function SplitBar({ parts, unit, label }: { parts: Array<{ label: string;
   );
 }
 
-/** Blues from few to many (the dark chart slot's ramp), 50% or more the lightest. */
+/** Blues from few to many (the dark chart slot's ramp), a table's `top` share or more the lightest. */
 const RAMP = ["#0d366b", "#104281", "#184f95", "#1c5cab", "#256abf", "#2a78d6", "#3987e5", "#5598e7", "#6da7ec", "#86b6ef"];
-const rampOf = (share: number) => RAMP[Math.min(RAMP.length - 1, Math.floor((share / 0.5) * RAMP.length))];
+const rampOf = (share: number, top: number) => RAMP[Math.min(RAMP.length - 1, Math.floor((share / top) * RAMP.length))];
 /** Dark or white text, whichever reads on the cell. */
 const inkOn = (hex: string) => {
   const n = parseInt(hex.slice(1), 16);
   return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255 > 0.55 ? "#0b0b0d" : "#ffffff";
 };
 const weekOf = (monday: string) => `Week of ${dayLabel(monday)}`;
+/** A column's week since the group's start, in words: the first week, or "2 weeks later". */
+const weekName = (week: number) => (week === 0 ? "first week" : `${week} ${week === 1 ? "week" : "weeks"} later`);
+
+/** What a retention grid counts, in its words: people who came back, or bots used. */
+export interface CohortWords {
+  /** The table's name. */
+  label: string;
+  /** The first column's head: what each row's week is of. */
+  group: string;
+  /** The size column's head. */
+  size: string;
+  /** What a cell's members did: "came back". */
+  did: string;
+  /** The ramp's low end: "Fewer came back". */
+  fewer: string;
+  /** A dashed cell, after "Still going.". */
+  going: string;
+  /** The ≥ cells, after "≥ means a minimum.". */
+  minimum: string;
+}
+export const BUILDER_WORDS: CohortWords = {
+  label: "Share of each sign-up week who came back, by weeks since they signed up", group: "Signed up", size: "People", did: "came back", fewer: "Fewer came back",
+  going: "That week isn't over for everyone yet.", minimum: `Before ${dayLabel(ACTIVE_DAYS_FROM)} we only know some visits.`,
+};
 
 /**
- * Do people come back: a row per sign-up week (oldest first), its size, then per week since sign-up the share of those
- * who had reached it and came back. A week not over for everyone yet is outlined, dashed.
+ * Do people come back (or bots stay in use): a row per week (oldest first), its size, then per week since the start the
+ * share of those who had reached it and came back (were used). A week not over for everyone yet is outlined, dashed.
+ * `top`: the share shaded lightest, and all above it (people rarely come back half the time; bots are often used more).
  */
-export function CohortTable({ weeks, cohorts }: { weeks: number[]; cohorts: CohortRow[] }) {
+export function CohortTable({ weeks, cohorts, words = BUILDER_WORDS, top = 0.5 }: { weeks: number[]; cohorts: CohortRow[]; words?: CohortWords; top?: number }) {
   return (
     <>
       <div className="overflow-x-auto overscroll-x-contain pb-1">
-        <table aria-label="Share of each sign-up week who came back, by weeks since they signed up" className="w-full border-separate border-spacing-0.5 text-xs tabular-nums">
+        <table aria-label={words.label} className="w-full border-separate border-spacing-0.5 text-xs tabular-nums">
           <thead>
             <tr>
-              <th scope="col" className="sticky left-0 z-[1] bg-card px-1.5 py-1 text-left align-bottom font-medium whitespace-nowrap text-muted-foreground">Signed up</th>
-              <th scope="col" className="px-1.5 py-1 text-right align-bottom font-medium whitespace-nowrap text-muted-foreground">People</th>
+              <th scope="col" className="sticky left-0 z-[1] bg-card px-1.5 py-1 text-left align-bottom font-medium whitespace-nowrap text-muted-foreground">{words.group}</th>
+              <th scope="col" className="px-1.5 py-1 text-right align-bottom font-medium whitespace-nowrap text-muted-foreground">{words.size}</th>
               {weeks.map((week) => (
                 <th key={week} scope="col" className="px-1 py-1 text-center align-bottom leading-tight font-medium text-muted-foreground">
-                  {week} {week === 1 ? "week" : "weeks"}
+                  {week === 0 ? "First" : `${week} ${week === 1 ? "week" : "weeks"}`}
                   <br />
-                  later
+                  {week === 0 ? "week" : "later"}
                 </th>
               ))}
             </tr>
@@ -558,8 +769,8 @@ export function CohortTable({ weeks, cohorts }: { weeks: number[]; cohorts: Coho
                 <td className="px-1.5 py-1 text-right text-muted-foreground">{count(cohort.size)}</td>
                 {cohort.cells.map((cell, index) => {
                   if (!cell) return <td key={index} className="min-w-14 px-1 py-2 text-center text-dc-faint">·</td>;
-                  const fill = rampOf(cell.share);
-                  const what = `${weekOf(cohort.cohort)}, ${cell.week} ${cell.week === 1 ? "week" : "weeks"} later: ${cell.minimum ? "at least " : ""}${count(cell.active)} of ${count(cell.reached)} came back${cell.complete ? "" : " so far"}`;
+                  const fill = rampOf(cell.share, top);
+                  const what = `${weekOf(cohort.cohort)}, ${weekName(cell.week)}: ${cell.minimum ? "at least " : ""}${count(cell.active)} of ${count(cell.reached)} ${words.did}${cell.complete ? "" : " so far"}`;
                   // A minimum (some of its week before active days were recorded): the ramp's colour as stripes, and "≥".
                   const style = cell.minimum
                     ? { background: `repeating-linear-gradient(135deg, ${fill} 0 5px, color-mix(in oklab, ${fill} 72%, var(--card)) 5px 10px)`, color: inkOn(fill) }
@@ -583,20 +794,20 @@ export function CohortTable({ weeks, cohorts }: { weeks: number[]; cohorts: Coho
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-2">
-          Fewer came back
+          {words.fewer}
           <span aria-hidden className="flex gap-0.5">
             {RAMP.map((color) => <i key={color} className="block h-2.5 w-3.5 rounded-[2px]" style={{ background: color }} />)}
           </span>
-          50% or more
+          {top >= 1 ? "100%" : `${Math.round(top * 100)}% or more`}
         </span>
         <span className="flex items-center gap-1.5">
           <i aria-hidden className="block h-2.5 w-3.5 rounded-[2px] outline-1 -outline-offset-1 outline-white/60 outline-dashed" style={{ background: RAMP[5] }} />
-          Still going: that week isn't over for everyone yet
+          Still going. {words.going}
         </span>
         {cohorts.some((cohort) => cohort.cells.some((cell) => cell?.minimum)) ? (
           <span className="flex items-center gap-1.5">
             <i aria-hidden className="block h-2.5 w-3.5 rounded-[2px]" style={{ background: `repeating-linear-gradient(135deg, ${RAMP[5]} 0 3px, color-mix(in oklab, ${RAMP[5]} 72%, var(--card)) 3px 6px)` }} />
-            ≥: before {dayLabel(ACTIVE_DAYS_FROM)} we only know some visits, so these are minimums
+            ≥ means a minimum. {words.minimum}
           </span>
         ) : null}
       </div>

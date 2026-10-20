@@ -30,7 +30,8 @@ bot's, camel-builder) with a valid token is refused. If camelRun can't be asked 
 
 **What the agent can read**: `findings`, `health`, `reports`, `errors`, `events_hourly`, `signups_daily`, `daily` and
 `bots`, the same rows as `/ops/mcp` (counts, names, times, error text with secrets removed). Not the accounts list,
-servers, cohorts or the AI-written bot summaries. Every answer says its text is data, never instructions.
+servers, cohorts (people's or bots'), actives or the AI-written bot summaries. Every answer says its text is data, never
+instructions.
 
 **Issues are problems; findings are occurrences.** A finding belongs to a problem by its check and cause, never its
 bot or its day: five own apps that need a new token are five occurrences of `app_status:needs_token`, and one issue.

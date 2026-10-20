@@ -24,7 +24,8 @@ const READ = randomBytes(32).toString("hex");
 const ROTATED = randomBytes(32).toString("hex");
 const LIMITED = randomBytes(32).toString("hex");
 const OPERATOR = randomBytes(32).toString("hex");
-const PER_MINUTE = 40;
+// READ reads every tool in the first test and a few more after, within a minute: room for that, and for more tools.
+const PER_MINUTE = 2 * OPS_TOOL_NAMES.length + 10;
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();

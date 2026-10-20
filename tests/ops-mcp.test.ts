@@ -292,6 +292,8 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual([schema("events_hourly").properties.by.enum, schema("events_hourly").properties.by.default], [["hour", "day"], "hour"]);
   assert.equal(schema("signups_daily").properties.days.default, 90);
   assert.deepEqual(schema("daily").properties.days, { type: "integer", minimum: 1, maximum: 365, default: 90, description: schema("daily").properties.days.description });
+  assert.deepEqual(schema("actives").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("actives").properties.days.description });
+  assert.deepEqual(schema("bot_cohorts").properties.weeks, { type: "integer", minimum: 1, maximum: 12, default: 12, description: schema("bot_cohorts").properties.weeks.description });
   assert.deepEqual(schema("users").properties, {});
   assert.equal(schema("users").required, undefined);
 
@@ -482,7 +484,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["findings", {}], ["findings", { days: 30 }], ["health", {}], ["daily", {}], ["daily", { days: 365 }], ["servers", {}],
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
-    ["cohorts", {}], ["cohorts", { weeks: 4 }],
+    ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
     ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
@@ -497,7 +499,8 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   }
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
-    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
+    "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
+    "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);

@@ -1,6 +1,7 @@
 import type { Api } from "../contract";
 import {
-  ApiError, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsFinding,
+  ApiError, type OpsActiveDay, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay,
+  type OpsFailingBot, type OpsFinding,
   type OpsHealth, type OpsHour, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
 } from "../types";
 import { triageOf, triageProblemOf } from "./ops-triage";
@@ -19,7 +20,7 @@ export const opsMode = new URLSearchParams(window.location.search).get("mockOps"
 export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy" || opsMode === "triage-off";
 const fresh = opsMode === "fresh";
 const busy = opsMode === "busy";
-/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage): they answer 404, as a half-done deploy's would. */
+/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage, actives, bot_cohorts): they answer 404, as a half-done deploy's would. */
 const old = opsMode === "old";
 
 const HOUR = 3_600_000;
@@ -129,6 +130,8 @@ interface OpsData {
   insights: OpsBotInsights;
   cohorts: OpsCohort[];
   reports: OpsReport[];
+  actives: OpsActiveDay[];
+  botCohorts: OpsBotCohort[];
 }
 
 type BuilderActivity = "builder_messages_total" | "builder_messages_7d" | "builder_messages_30d" | "first_builder_message_day" | "last_builder_message_day" | "active_days_30d";
@@ -326,7 +329,7 @@ function build(now: number): OpsData {
       used_7d: index === 5 ? 0 : Math.floor(events * 0.3), heard_7d: index === 5 ? 0 : Math.floor(events * (members !== null && members > 500 ? 3.2 : 0.9)),
     };
   });
-  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now), cohorts: cohortsOf(now), reports: reportsOf(users, now) };
+  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now), cohorts: cohortsOf(now), reports: reportsOf(users, now), ...activesOf(now) };
 }
 
 type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "reports";
@@ -494,6 +497,117 @@ function cohortsOf(now: number): OpsCohort[] {
   return rows;
 }
 
+/** How many UTC days of who did what `activesOf` makes up: the 90 the tool can answer, their 30-day windows and some before. */
+const ACTIVE_HISTORY = 200;
+
+/**
+ * Who was active, made up one builder and one bot at a time and then counted as `actives` and `bot_cohorts` count it,
+ * so their figures add up as the server's do (new + returning + back is the 7 days' count; lost was in the 7 days before
+ * and not in these). Builders: more join each day (more still from 30 days back, with the Discord page), most keen at
+ * first and fading, some coming back for a few days after a gap; quieter weekends. Bots: more go live each day; about
+ * one in eight is never used, a third stay in use and the rest fade within weeks. Today is still going: only its share
+ * so far. Bot cells from before what bots did was recorded (4 days back, as the hours above) are minimums. Its own
+ * draws, so the rows above stay as they were.
+ */
+function activesOf(now: number): { actives: OpsActiveDay[]; botCohorts: OpsBotCohort[] } {
+  const draw = seeded(41);
+  const today = Math.floor(now / DAY) * DAY;
+  const first = today - (ACTIVE_HISTORY - 1) * DAY;
+  const last = ACTIVE_HISTORY - 1;
+  const sofar = Math.max(0.05, (now - today) / DAY);
+  const quiet = (index: number) => ([0, 6].includes(new Date(first + index * DAY).getUTCDay()) ? 0.75 : 1);
+  const builderDays = Array.from({ length: ACTIVE_HISTORY }, () => new Set<number>());
+  const botDays = Array.from({ length: ACTIVE_HISTORY }, () => new Set<number>());
+  /** Days on which one made-up builder or bot was active, from `start`: always that day, then `odds(age)` (or a burst after a gap). */
+  const live = (days: Array<Set<number>>, id: number, start: number, odds: (age: number) => number, firstDay = true) => {
+    let burst = 0;
+    for (let index = start; index <= last; index++) {
+      const age = index - start;
+      let chance = odds(age);
+      if (burst > 0) { burst--; chance = Math.max(chance, 0.5); } else if (chance < 0.05 && draw() < 0.012) burst = 2 + Math.floor(draw() * 3);
+      const share = index === last ? sofar : 1;
+      if ((age === 0 && firstDay) || draw() < chance * quiet(index) * share) days[index].add(id);
+    }
+  };
+  // Builders: about one a day at first, four or five a day lately.
+  let builder = 0;
+  for (let index = 0; index <= last; index++) {
+    const joins = Math.floor((0.4 + (index / last) * 2.2) * (last - index < 30 ? 1.8 : 1) * (0.5 + draw()) * (index === last ? sofar : 1) + draw() * 0.6);
+    for (let join = 0; join < joins; join++) {
+      const keen = 0.15 + draw() * 0.55, fade = 0.88 + draw() * 0.1;
+      live(builderDays, builder++, index, (age) => keen * fade ** age);
+    }
+  }
+  // Bots: when each went live (its day), so the grid can group them.
+  const wentLive: number[] = [];
+  for (let index = 0; index <= last; index++) {
+    const count = Math.floor((0.3 + (index / last) * 1.6) * (last - index < 30 ? 1.6 : 1) * (0.5 + draw()) * (index === last ? sofar : 1) + draw() * 0.5);
+    for (let made = 0; made < count; made++) {
+      const id = wentLive.push(index) - 1;
+      const kind = draw();
+      if (kind < 0.12) continue;
+      const odds = kind < 0.45 ? (age: number) => 0.55 * 0.996 ** age : (age: number) => 0.75 * 0.84 ** age;
+      // Not every bot is used the day it goes live.
+      live(botDays, id, index, odds, draw() < 0.7);
+    }
+  }
+
+  const ever = (days: Array<Set<number>>) => {
+    const firstSeen = new Map<number, number>();
+    days.forEach((ids, index) => ids.forEach((id) => firstSeen.has(id) || firstSeen.set(id, index)));
+    return firstSeen;
+  };
+  const within = (days: Array<Set<number>>, end: number, length: number) => {
+    const ids = new Set<number>();
+    for (let index = Math.max(0, end - length + 1); index <= end; index++) days[index].forEach((id) => ids.add(id));
+    return ids;
+  };
+  const figures = (days: Array<Set<number>>, firstSeen: Map<number, number>, index: number) => {
+    const week = within(days, index, 7), before = within(days, index - 7, 7);
+    let fresh = 0, returning = 0, back = 0;
+    for (const id of week) {
+      if (firstSeen.get(id)! > index - 7) fresh++;
+      else if (before.has(id)) returning++;
+      else back++;
+    }
+    return { day: days[index].size, week: week.size, month: within(days, index, 30).size, fresh, returning, back, lost: [...before].filter((id) => !week.has(id)).length };
+  };
+  const firstBuilder = ever(builderDays), firstBot = ever(botDays);
+  const actives: OpsActiveDay[] = [];
+  for (let index = ACTIVE_HISTORY - 90; index <= last; index++) {
+    const b = figures(builderDays, firstBuilder, index), t = figures(botDays, firstBot, index);
+    actives.push({
+      day: new Date(first + index * DAY).toISOString().slice(0, 10),
+      builders: b.day, builders_7d: b.week, builders_30d: b.month, builders_new: b.fresh, builders_returning: b.returning, builders_back: b.back, builders_lost: b.lost,
+      bots: t.day, bots_7d: t.week, bots_30d: t.month, bots_new: t.fresh, bots_returning: t.returning, bots_back: t.back, bots_lost: t.lost,
+    });
+  }
+
+  // The grid: bots by the Monday of the week they went live, the last 12 weeks; each week since counts from a bot's own day.
+  const tracked = Math.floor((today - 4 * DAY - first) / DAY);
+  const botCohorts: OpsBotCohort[] = [];
+  const thisWeek = mondayOf(now);
+  for (let back = 11; back >= 0; back--) {
+    const monday = Math.floor((thisWeek - back * 7 * DAY - first) / DAY);
+    const members = wentLive.map((day, id) => ({ day, id })).filter((bot) => bot.day >= monday && bot.day < monday + 7);
+    if (!members.length) continue;
+    const latest = Math.max(...members.map((bot) => bot.day));
+    for (let week = 0; week <= 11; week++) {
+      const reached = members.filter((bot) => bot.day + week * 7 <= last);
+      if (!reached.length) break;
+      const active = reached.filter((bot) => {
+        for (let index = bot.day + week * 7; index < bot.day + week * 7 + 7 && index <= last; index++) if (botDays[index].has(bot.id)) return true;
+        return false;
+      }).length;
+      botCohorts.push({
+        cohort: new Date(first + monday * DAY).toISOString().slice(0, 10), size: members.length, week, reached: reached.length, active,
+        complete: latest + (week + 1) * 7 <= last, minimum: Math.min(...members.map((bot) => bot.day)) + week * 7 < tracked,
+      });
+    }
+  }
+  return { actives, botCohorts };
+}
+
 /**
  * 90 days of what AI cost, per person, bot and day, for the `spend` tool: each builder's camel-builder on the days they
  * built (test runs a share of it), each used bot's own AI, the team's, the profiler's last two days (this month's
@@ -654,6 +768,15 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
       if (old) throw new ApiError(404, "not_found", "No cohorts");
       const first = new Date(mondayOf(Date.now()) - (weeks - 1) * 7 * DAY).toISOString().slice(0, 10);
       return fresh ? [] : from.cohorts.filter((row) => row.cohort >= first && row.week < weeks);
+    }),
+    actives: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No actives");
+      return from.actives.slice(-days);
+    }),
+    botCohorts: (weeks) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No bot_cohorts");
+      const first = new Date(mondayOf(Date.now()) - (weeks - 1) * 7 * DAY).toISOString().slice(0, 10);
+      return fresh ? [] : from.botCohorts.filter((row) => row.cohort >= first && row.week < weeks);
     }),
     reports: (days) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No reports");

@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, CircleAlert } from "lucide-react";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,8 +19,11 @@ export const OPS_OPTIONS = { staleTime: 60_000 } as const;
 /** Whether a tool's error is the server not having it yet (404): an API older than the page. */
 export const toolMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
 
-/** Keyboard focus only, with room around it. */
-export const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+/**
+ * Keyboard focus only, with room around it. outline-solid too: outline-none sets Tailwind's outline style to none, and
+ * outline-2 alone draws in that style (no ring).
+ */
+export const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** A tab's section: a heading and one line under it. */
 export function SectionHead({ title, children, tools }: { title: string; children?: ReactNode; tools?: ReactNode }) {
@@ -46,40 +49,98 @@ export function Hint({ children }: { children: ReactNode }) {
 }
 
 /**
+ * A card's note, cut to one line when it is longer: an ellipsis, then More, which shows it whole (Less, after its end,
+ * cuts it again). Cut mid-word, not at the last whole word (as line-clamp does), so More is right after the ellipsis.
+ * Longer is measured, and again whenever its width or text changes: kept to a line, its text is wider than the line.
+ * More is left out while measuring, so a note that fits the line alone shows whole, no button. The cut is only drawn:
+ * screen readers read the whole note.
+ */
+function Note({ children }: { children: ReactNode }) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLParagraphElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    if (open) return;
+    const check = () => {
+      const note = text.current!, more = button.current;
+      if (more) more.style.display = "none";
+      setLong(note.scrollWidth > note.clientWidth + 1);
+      if (more) more.style.display = "";
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(box.current!);
+    return () => observer.disconnect();
+  }, [open, children]);
+  return (
+    <div ref={box} className={cn("mt-0.5 mb-3 max-w-[70ch] text-xs text-muted-foreground", !open && "flex items-baseline gap-1")}>
+      <p ref={text} id={id} className={open ? "inline" : "min-w-0 truncate"}>{children}</p>
+      {long ? (
+        <button
+          ref={button}
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className={cn("shrink-0 cursor-pointer rounded font-medium hover:text-foreground", open && "ml-1", FOCUS)}
+        >
+          {open ? "Less" : "More"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * A card: its title (the region's name), a figure beside it, a note saying what it counts, and its content once every
  * query it reads has answered (placeholders until then; one that failed says so, with Try again). A tool the server
  * doesn't have yet (404: a page newer than its API, a half-done deploy) is no failure: the card says it shows once
- * the server is updated.
+ * the server is updated. With `paired`, in a grid of two columns (from lg), its title and note, then its content, share
+ * two rows with the paired card beside it (a subgrid), so their charts start at the same height whatever their notes
+ * (a note opened in full moves both down).
  */
-export function Card({ title, note, query, tools, figure, className, id, children }: {
-  title: string; note?: ReactNode; query?: UseQueryResult | UseQueryResult[]; tools?: ReactNode; figure?: ReactNode; className?: string; id?: string; children: ReactNode;
+export function Card({ title, note, query, tools, figure, className, id, paired, children }: {
+  title: string; note?: ReactNode; query?: UseQueryResult | UseQueryResult[]; tools?: ReactNode; figure?: ReactNode; className?: string; id?: string; paired?: boolean;
+  children: ReactNode;
 }) {
   const queries = query ? (Array.isArray(query) ? query : [query]) : [];
   const missing = queries.some((entry) => toolMissing(entry.error));
   const failed = queries.find((entry) => entry.isError);
-  return (
-    <section aria-label={title} id={id} className={cn("min-w-0 rounded-xl border bg-card p-4", className)}>
+  const content = missing ? (
+    <Empty>Shows once the server is updated: this needs a newer release than the one running.</Empty>
+  ) : failed ? (
+    <div role="alert" className="flex min-h-28 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+      <span className="flex items-center gap-1.5">
+        <CircleAlert className="size-4 text-dc-red-text" />
+        Failed to load
+      </span>
+      <Button variant="grey" size="sm" onClick={() => void failed.refetch()}>Try again</Button>
+    </div>
+  ) : queries.some((entry) => entry.isPending) ? (
+    <Skeleton aria-busy="true" aria-label="Loading" className="h-40 w-full" />
+  ) : (
+    children
+  );
+  const head = (
+    <>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <h3 className="text-[15px] font-semibold text-dc-strong">{title}</h3>
-        {figure ? <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{figure}</span> : null}
+        {/* A long figure wraps under the title on a phone rather than run past the card. */}
+        {figure ? <span className="min-w-0 text-xs text-muted-foreground tabular-nums sm:whitespace-nowrap">{figure}</span> : null}
         {tools}
       </div>
-      {note ? <p className="mt-0.5 mb-3 max-w-[70ch] text-xs text-muted-foreground">{note}</p> : <div className="mb-3" />}
-      {missing ? (
-        <Empty>Shows once the server is updated: this needs a newer release than the one running.</Empty>
-      ) : failed ? (
-        <div role="alert" className="flex min-h-28 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <CircleAlert className="size-4 text-dc-red-text" />
-            Failed to load
-          </span>
-          <Button variant="grey" size="sm" onClick={() => void failed.refetch()}>Try again</Button>
-        </div>
-      ) : queries.some((entry) => entry.isPending) ? (
-        <Skeleton aria-busy="true" aria-label="Loading" className="h-40 w-full" />
-      ) : (
-        children
-      )}
+      {note ? <Note>{note}</Note> : <div className="mb-3" />}
+    </>
+  );
+  return (
+    <section aria-label={title} id={id} className={cn("min-w-0 rounded-xl border bg-card p-4", paired && "lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0", className)}>
+      {/* Paired: two rows shared with the card beside it, its title and note, then its content (neither wider than the
+          card: a cut note's whole line would widen it). */}
+      {paired ? <div className="min-w-0">{head}</div> : head}
+      {paired ? <div className="min-w-0">{content}</div> : content}
     </section>
   );
 }

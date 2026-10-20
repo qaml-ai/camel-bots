@@ -12,6 +12,8 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
+import { USAGE_SQL } from "../src/ops/queries.ts";
+import { rollUpBots } from "../src/ops/activity.ts";
 import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -1052,10 +1054,34 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const paused = await node.dispatcher.dispatch({ kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: "tp" } });
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, 'log', 'someone said hi', now())", [bot.id]);
+  // No rollup has read its events yet (the watcher's first round is 5 minutes in): its days in use and first version.
+  const { rows: [usedOn] } = await db.query(`
+    select (select array_agg(day order by day) from (select distinct to_char((e.at at time zone 'utc')::date, 'YYYY-MM-DD') as day
+        from bot_events e where e.bot = $1 and ${USAGE_SQL("e")} in ('used', 'quiet')) used) as days,
+      (select min(created_at) from bot_versions where bot = $1) as first_live`, [bot.id]);
+  assert.ok(usedOn.days?.length, "its live commands were used");
+  assert.equal((await db.query("select count(*)::int as n from bot_days where bot = $1", [bot.id])).rows[0].n, 0);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   // Its logs and events' rows go with it.
   assert.deepEqual((await db.query("select (select count(*)::int from bot_logs where bot = $1) as logs, (select count(*)::int from bot_events where bot = $1) as events", [bot.id])).rows[0], { logs: 0, events: 0 });
+  // Its days in use and its life stay, for the team's retention figures: counts and days only, with its id and owner
+  // until the next watcher round's rollup anonymizes them.
+  assert.deepEqual((await db.query("select array_agg(to_char(day, 'YYYY-MM-DD') order by day) as days, min(owner) as owner from bot_days where bot = $1", [bot.id])).rows[0],
+    { days: usedOn.days, owner: USERS.ana.id });
+  assert.deepEqual((await db.query("select owner, first_live_at, deleted_at is not null as deleted from bot_lifetimes where bot = $1", [bot.id])).rows,
+    [{ owner: USERS.ana.id, first_live_at: usedOn.first_live, deleted: true }]);
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
+  assert.equal((await rollUpBots(db, { team: [] })).anonymized, 1);
+  // Then no row has its id or Ana (who has no other bot): under a random id, with no owner, its times cut to the day.
+  const keptRows = { days: (await db.query("select * from bot_days")).rows, lives: (await db.query("select * from bot_lifetimes")).rows };
+  for (const id of [bot.id, USERS.ana.id]) assert.ok(!JSON.stringify(keptRows).includes(id), id);
+  const { rows: [anonymous] } = await db.query(`
+    select l.bot, l.owner, l.first_live_at = date_trunc('day', $1::timestamptz, 'UTC') as live_day,
+      l.created_at = date_trunc('day', l.created_at, 'UTC') and l.deleted_at = date_trunc('day', l.deleted_at, 'UTC') as cut,
+      (select array_agg(to_char(d.day, 'YYYY-MM-DD') order by d.day) from bot_days d where d.bot = l.bot and d.owner is null) as days
+    from bot_lifetimes l where l.owner is null`, [usedOn.first_live]);
+  assert.match(anonymous.bot, /^gone_[0-9a-f]{16}$/);
+  assert.deepEqual([anonymous.owner, anonymous.live_day, anonymous.cut, anonymous.days], [null, true, true, usedOn.days]);
   // Its draft volume (taken out of camel-builder, where it was open), live and preview databases went with it; the
   // owner's camel-builder stays.
   assert.deepEqual([...camelRun.agents.values()].map(entry => [entry.id, entry.mounts.map(mount => mount.path)]), [[agent.id, ["/workspace"]]]);

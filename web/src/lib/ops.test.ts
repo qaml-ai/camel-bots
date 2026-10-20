@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
-  opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsBlocker, type OpsBot, type OpsBotInsight, type OpsCohort, type OpsDay, type OpsFailingBot, type OpsHour,
+  opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsActiveDay, type OpsBlocker, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsCohort, type OpsDay,
+  type OpsFailingBot, type OpsHour,
   type OpsServer, type OpsTriage, type OpsUser,
 } from "@/api/types";
 import {
-  ACTIVITY_RANGES, FAILING, activity, appStatus, blockerTiles, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
+  ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
   filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, nextSort, nextStep,
   outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople,
-  takeaway, tokensLine, triageLists, triageMode, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
+  stickiness, takeaway, tokensLine, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -281,6 +282,70 @@ describe("cohorts", () => {
   it("has no columns before anyone reaches their second week", () => {
     expect(cohortGrid([cell("2026-10-05", 2, 0, 2, 2, false)]).weeks).toEqual([]);
     expect(cohortGrid([])).toEqual({ weeks: [], cohorts: [] });
+  });
+});
+
+describe("bot cohorts", () => {
+  const cell = (cohort: string, size: number, week: number, reached: number, active: number, complete = true, minimum = false): OpsBotCohort => ({ cohort, size, week, reached, active, complete, minimum });
+  it("lays go-live weeks out from week 0 (a bot's first 7 days, under 100% when some were never used), minimums as the server marks them", () => {
+    const grid = botCohortGrid([
+      cell("2026-10-05", 4, 0, 4, 3, true, true), cell("2026-10-05", 4, 1, 4, 2, false), cell("2026-09-28", 5, 2, 5, 1), cell("2026-09-28", 5, 0, 5, 5, true, true),
+      cell("2026-09-28", 5, 1, 5, 2, true, true),
+    ]);
+    expect(grid.weeks).toEqual([0, 1, 2]);
+    expect(grid.cohorts.map((row) => [row.cohort, row.size, row.cells.map((entry) => entry && [entry.share, entry.complete, entry.minimum])])).toEqual([
+      ["2026-09-28", 5, [[1, true, true], [0.4, true, true], [0.2, true, false]]],
+      ["2026-10-05", 4, [[0.75, true, true], [0.5, false, false], null]],
+    ]);
+    // A week nobody has reached yet has no cell; no rows, no grid.
+    expect(botCohortGrid([cell("2026-10-19", 2, 0, 0, 0, false)]).cohorts[0].cells).toEqual([null]);
+    expect(botCohortGrid([])).toEqual({ weeks: [], cohorts: [] });
+  });
+});
+
+/** `n` days of actives, oldest first, ending Oct 20 (today, still going); `make` sets each day's figures. */
+const activeRows = (n: number, make: (index: number) => Partial<OpsActiveDay> = () => ({})): OpsActiveDay[] =>
+  Array.from({ length: n }, (_, index) => ({
+    day: new Date(Date.UTC(2026, 9, 20) - (n - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+    builders: 0, builders_7d: 0, builders_30d: 0, builders_new: 0, builders_returning: 0, builders_back: 0, builders_lost: 0,
+    bots: 0, bots_7d: 0, bots_30d: 0, bots_new: 0, bots_returning: 0, bots_back: 0, bots_lost: 0, ...make(index),
+  }));
+
+describe("who is active", () => {
+  it("draws three lines from actives over the range, today last: that day, the last 7 days and the last 30, for builders or bots", () => {
+    const rows = activeRows(40, (index) => ({ builders: index, builders_7d: index * 2, builders_30d: index * 3, bots: 100 + index, bots_7d: 200 + index, bots_30d: 300 + index }));
+    expect(activeLines(rows, 3, "builders")).toEqual({ days: rows.slice(-3).map((row) => row.day), day: [37, 38, 39], week: [74, 76, 78], month: [111, 114, 117] });
+    expect(activeLines(rows, 2, "bots")).toEqual({ days: ["2026-10-19", "2026-10-20"], day: [138, 139], week: [238, 239], month: [338, 339] });
+  });
+  it("takes stickiness as the average of the last 30 full days over the last full day's 30-day count, today left out", () => {
+    // 31 days: 10 a day for 15 days, then 20 a day, and today (still going) 2; 50 people in the 30 days up to yesterday.
+    const rows = activeRows(31, (index) => ({ builders: index === 30 ? 2 : index < 15 ? 10 : 20, builders_30d: index === 29 ? 50 : 999, bots: 6, bots_30d: index === 29 ? 24 : 0 }));
+    expect(stickiness(rows, "builders")?.share).toBeCloseTo(15 / 50);
+    expect(stickiness(rows, "builders")?.days).toBe(30);
+    expect(stickiness(rows, "bots")?.share).toBeCloseTo(0.25);
+    // More days than 30: only the last 30 full ones count.
+    expect(stickiness([...activeRows(10, () => ({ builders: 500 })), ...rows], "builders")?.share).toBeCloseTo(15 / 50);
+    // Fewer than 30 full days: the days there are.
+    expect(stickiness(rows.slice(1), "builders")).toEqual({ share: expect.closeTo((14 * 10 + 15 * 20) / 29 / 50), days: 29 });
+    // Nobody in them: no figure.
+    expect(stickiness(activeRows(31), "builders")).toBeNull();
+  });
+  it("takes stickiness from the first active day when the 30 days begin before launch, and needs a week of them", () => {
+    // 90 days, nobody until 12 full days ago, then 25 a day; 140 in the 30 days up to yesterday.
+    const launched = activeRows(91, (index) => ({ builders: index >= 78 && index < 90 ? 25 : index === 90 ? 3 : 0, builders_30d: index === 89 ? 140 : 0 }));
+    expect(stickiness(launched, "builders")).toEqual({ share: expect.closeTo(25 / 140), days: 12 });
+    // Under a week of active days: no figure yet.
+    expect(stickiness(launched.map((row, index) => (index < 84 ? { ...row, builders: 0 } : row)), "builders")).toBeNull();
+  });
+  it("splits each day's 7 days into new, back after a gap and returning, with lost apart, over the range", () => {
+    const rows = activeRows(10, (index) => ({
+      builders_7d: 10 + index, builders_new: 2, builders_back: 1, builders_returning: 7 + index, builders_lost: index, bots_7d: 5, bots_new: 5, bots_lost: 1,
+    }));
+    const builders = turnover(rows, 2, "builders");
+    expect(builders).toEqual({ days: ["2026-10-19", "2026-10-20"], parts: { new: [2, 2], back: [1, 1], returning: [15, 16] }, lost: [8, 9], active: [18, 19] });
+    // The parts add up to the 7 days' count.
+    builders.active.forEach((active, index) => expect(builders.parts.new[index] + builders.parts.back[index] + builders.parts.returning[index]).toBe(active));
+    expect(turnover(rows, 1, "bots")).toEqual({ days: ["2026-10-20"], parts: { new: [5], back: [0], returning: [0] }, lost: [1], active: [5] });
   });
 });
 

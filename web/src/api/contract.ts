@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type {
-  OpsBlockerDay, OpsBlockers, OpsBot, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
+  OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
@@ -193,6 +193,10 @@ export interface Api {
     botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
     /** Do people come back: outside sign-ups by week, the last `weeks` (1 to 12), and how many came back each week since. */
     cohorts(weeks: number): Promise<OpsCohort[]>;
+    /** Who is active, by UTC day, the last `days` (1 to 90): builders and bots that day, in 7 and in 30 days, and the 7 days' new, returning, back and lost. */
+    actives(days: number): Promise<OpsActiveDay[]>;
+    /** Do bots stay in use: outside bots by the week they first went live, the last `weeks` (1 to 12), and how many were used each week since. */
+    botCohorts(weeks: number): Promise<OpsBotCohort[]>;
     /** What AI cost the last `days` UTC days (1 to 90), by what it went to, who and which bots; `team`: the team's accounts counted in too. */
     spend(days: number, team: boolean): Promise<OpsSpend>;
     /** camel-builder's issue reports of the last `days` (1 to 30), newest first: the tool's one-line summary, never more. */
