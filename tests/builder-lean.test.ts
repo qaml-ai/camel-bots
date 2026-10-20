@@ -13,6 +13,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skipV8 = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -44,8 +45,7 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 
-const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-const cookie = (await fetch(`${node.url}/auth/discord/callback?code=ana:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+const cookie = await signIn(node.url, "ana");
 const session = await (await fetch(`${node.url}/api/builder/session`, { method: "POST", headers: { cookie, "x-requested-with": "fetch", origin: publicUrl } })).json() as { agentId: string };
 
 type Identity = { subject: string; context: Record<string, unknown>; agent: string; parentAgentId?: string; rootAgentId?: string };

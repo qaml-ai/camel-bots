@@ -14,6 +14,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -69,10 +70,7 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
     serverProfilesTickMs: 3600_000,
   });
   const base = node.url;
-  const signIn = async (user: keyof typeof USERS) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  };
+  const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   // Ana agreed to the Terms (her DMs go straight to camel-builder, with no card first).
   await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS.ana.id, TERMS_VERSION]);

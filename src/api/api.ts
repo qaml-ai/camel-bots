@@ -3,7 +3,8 @@ import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTU
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session, type SigninStart } from "./auth.ts";
+import { SigninError, type Auth, type Session, type SignedIn, type SigninStart } from "./auth.ts";
+import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
@@ -199,27 +200,59 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const agreed = url.searchParams.get("agree") === TERMS_VERSION && request.headers.get("sec-fetch-site") === "same-origin";
     return signin(request, url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined, agreed);
   });
-  // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
-  // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
+  const withCookies = (response: Response, set: Array<string | null>) => {
+    for (const cookie of set) if (cookie) response.headers.append("set-cookie", cookie);
+    return response;
+  };
+  /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
+  const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
+    // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
+    const { user, idea } = signed;
+    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : signed.next ?? "/";
+    auth.signinCompleted(user.id, signed.isNew, signed.ref, signed.path);
+    return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
+  };
+  /** A sign-in that failed: home, saying why (`/?signinError=<code>`). What fails after saving (the idea's bot) is save's. */
+  const signinFailedTo = (error: unknown, ref: string | null, status: 302 | 303, set: Array<string | null>) => {
+    const failure = SigninError.of(error, "save", ref);
+    auth.signinFailed(failure);
+    return withCookies(new Response(null, { status, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } }), set);
+  };
+  // Every outcome is logged and recorded (signin_completed, with whether it made the account; signin_held, back in
+  // another browser; or signin_failed, with the step it failed at), so a drop in sign-ups can be told from sign-ins
+  // failing.
   route("GET", "/auth/discord/callback", async request => {
     let ref: string | null = null;
     const url = new URL(request.url), cleared = auth.startCookieCleared(url, request);
     try {
-      const { cookie, user, isNew, ref: from, next, idea, path } = await auth.finish(url, request);
-      ref = from;
-      // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
-      const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
-      auth.signinCompleted(user.id, isNew, ref, path);
-      const response = new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
-      if (cleared) response.headers.append("set-cookie", cleared);
-      return response;
+      const finished = await auth.finish(url, request);
+      if (finished.held) {
+        // Back in another browser than it started in: nobody is signed in until they press Finish signing in here.
+        auth.signinHeld(finished);
+        return withCookies(finishSigninPage(finished), [cleared]);
+      }
+      ref = finished.ref;
+      return await signedInto(finished, 302, [cleared]);
     } catch (error) {
-      // What fails after finish (the idea's bot) is its save step's.
-      const failure = SigninError.of(error, "save", ref);
-      auth.signinFailed(failure);
-      const response = new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
-      if (cleared) response.headers.append("set-cookie", cleared);
-      return response;
+      return signinFailedTo(error, ref, 302, [cleared]);
+    }
+  });
+  // The held sign-in's page's form (src/api/finish-signin.ts). A page's own form can't send X-Requested-With, so this
+  // checks it came from this site itself: its Origin, or without one Sec-Fetch-Site same-origin. Its hold must be this
+  // browser's (Auth.confirm). Finish signs in, Cancel goes home signed out as before.
+  route("POST", FINISH_SIGNIN_PATH, async request => {
+    let ref: string | null = null;
+    const cleared = auth.holdCookieCleared(request), from = request.headers.get("origin");
+    try {
+      if (from === null ? request.headers.get("sec-fetch-site") !== "same-origin" : from !== origin) {
+        throw new SigninError(new ApiError(403, "csrf", "Cross-site request refused"), "confirm", null);
+      }
+      const signed = await auth.confirm(request, new URLSearchParams(await request.text()));
+      if (!signed) return withCookies(new Response(null, { status: 303, headers: { location: "/" } }), [cleared]);
+      ref = signed.ref;
+      return await signedInto(signed, 303, [cleared]);
+    } catch (error) {
+      return signinFailedTo(error, ref, 303, [cleared]);
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -863,7 +896,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
-      if (mutation(request.method)) {
+      // The held sign-in's form, a page's own, checks where it came from in its route.
+      if (mutation(request.method) && path !== FINISH_SIGNIN_PATH) {
         const from = request.headers.get("origin");
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
       }

@@ -25,6 +25,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -74,8 +75,7 @@ const ops = (path: string, token: string | null = TOKEN, init: RequestInit = {})
   fetch(`${node.url}/ops/${path}`, { ...init, headers: { ...(token !== null ? { authorization: `Bearer ${token}` } : {}), ...init.headers } });
 
 // Ana signs in, and her camel-builder chat opens (its agent made in camelRun).
-const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-const cookie = (await fetch(`${node.url}/auth/discord/callback?code=ana:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+const cookie = await signIn(node.url, "ana");
 const session = await (await fetch(`${node.url}/api/builder/session`, { method: "POST", headers: { cookie, "x-requested-with": "fetch", origin: publicUrl } })).json() as { agentId: string };
 
 // A bot of hers under her own app, with a failing event whose error holds a bot token.
