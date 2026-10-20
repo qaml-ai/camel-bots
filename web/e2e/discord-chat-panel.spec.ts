@@ -246,7 +246,10 @@ test("the test channel tries joins, reactions and edits on the saved code, as wh
   await page.getByRole("menuitem", { name: "React 🎉" }).click();
   await expect(channel).toContainText("Alex reacted 🎉");
   await welcome.getByRole("button", { name: "Take the 🎉 reaction off" }).click();
-  await expect(channel).toContainText("removed the 🎉 reaction as Alex");
+  await expect(channel).toContainText("The bot finished without replying.");
+  // A removal has no reply. Its trigger text exists only while the run is pending,
+  // so check the completed result instead of racing that temporary line.
+  await expect(welcome.getByRole("button", { name: "Take the 🎉 reaction off" })).toHaveCount(0);
 
   // A message of Alex's, edited by Alex: the bot hears the new text.
   await field.fill("hello there");
