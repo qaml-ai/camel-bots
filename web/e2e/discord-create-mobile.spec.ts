@@ -96,7 +96,7 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
   expect(tabs.y).toBeGreaterThan(compare.y + compare.height);
   await expect(page.getByRole("img", { name: /, with / })).toHaveCount(1);
   await page.getByRole("tab", { name: "DMs" }).tap();
-  await expect(page.getByRole("img", { name: "DMs, with Camel's app" })).toContainText("camelBot answers each person's DMs for the Camel bot they used last");
+  await expect(page.getByRole("img", { name: "DMs, with Camel's app" })).toContainText("DMs to camelBot go to camel-builder");
   await docked(page);
   await noSideScroll(page);
 

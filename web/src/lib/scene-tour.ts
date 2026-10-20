@@ -58,7 +58,7 @@ export function profileTimes() {
   return { start: 500, open, len: open + 3600 };
 }
 
-/** DMs: a message to it, then its reply. */
+/** DMs: a message to it, then the reply (on Camel's app, camel-builder's). */
 export function dmsTimes({ command }: SceneText) {
   const sent = START + command.length * TYPE_MS + 700;
   const reply = sent + 900;

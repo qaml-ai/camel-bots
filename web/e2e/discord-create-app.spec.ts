@@ -143,9 +143,9 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await expect(stage(page)).toContainText("its profile in this server: camelBot in small print");
   await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelAI\s·\sbots\.camelai\.com\s*Message @brainy/);
   await expect(stage(page)).not.toContainText("🎯 Playing trivia");
-  // DMs are with camelBot: a look is per server.
+  // DMs are with camelBot (a look is per server), and camel-builder answers them.
   await tab(page, "DMs").click();
-  await expect(stage(page)).toContainText(/camelBot\s*APP.*camelBot answers each person's DMs for the Camel bot they used last/);
+  await expect(stage(page)).toContainText(/camelBot\s*APP.*DMs to camelBot go to camel-builder\s*This is camel-builder\. Camel bots don't get DMs, so try \/brainy trivia in a server\./);
   await tab(page, "Profile").click();
 
   await pickCard(page, "Your own app");
@@ -202,7 +202,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(commands).toContainText("/brainy trivia");
   await expect(commands).toContainText("/trivia");
   await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
-    "DMs show camelBot, not its look. camelBot answers each person's DMs for the Camel bot they used last.",
+    "DMs show camelBot, not its look. People can't DM it. Their DMs to camelBot go to camel-builder.",
   );
   await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
     "In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /brainy and /mochi.",
