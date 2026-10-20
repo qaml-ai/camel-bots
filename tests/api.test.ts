@@ -190,7 +190,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     // Their first: it made the account. No link's ref; to the web app, from a link (no page of the site), and back
     // with the start cookie (the browser it started in); Node's fetch is no known browser.
     assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: {
-      isNew: true, ref: null, to: "app", started: "link", sameBrowser: true, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
+      isNew: true, ref: null, to: "app", started: "link", sameBrowser: true, confirmed: false, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
     } });
     // The state is used up.
     const again = await callback(base, started, `${user}:${state}`);

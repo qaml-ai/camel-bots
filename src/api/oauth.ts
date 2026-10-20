@@ -1,6 +1,7 @@
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { escapeHtml } from "./http.ts";
+import { page } from "./page.ts";
 import type { Auth } from "./auth.ts";
 import { localPath } from "./auth.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
@@ -85,14 +86,6 @@ class OAuthError extends Error {
 
 /** Clients in browsers call the metadata, registration, token and revocation endpoints directly: they take no cookies. */
 const OPEN = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "Authorization, Content-Type, MCP-Protocol-Version", "cache-control": "no-store" };
-/**
- * The sign-in and consent pages: never framed or cached. Referrer-Policy same-origin, never no-referrer: with
- * no-referrer Chrome posts the page's forms with `Origin: null`, which the same-origin check refuses.
- */
-const PAGE_HEADERS = {
-  "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "same-origin",
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'",
-};
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...OPEN, ...headers } });
 
@@ -312,7 +305,7 @@ export class OAuth {
     return this.origins.includes(origin);
   }
 
-  private page(status: number, title: string, body: string) { return new Response(PAGE(title, body), { status, headers: PAGE_HEADERS }); }
+  private page(status: number, title: string, body: string) { return page(status, title, body); }
   private forbidden() { return this.page(403, "Forbidden", "<h1>Forbidden</h1><p>This form must be sent from this site.</p>"); }
   /** Someone outside the team asking to connect to /ops/mcp. */
   private notTeam(name: string) {
@@ -501,15 +494,3 @@ function redirectMatches(registered: string, given: string) {
     return a.protocol === "http:" && b.protocol === "http:" && LOOPBACK.has(a.hostname) && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
   } catch { return false; }
 }
-
-const PAGE = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} · camelBots</title><link rel="icon" href="/favicon.svg"><style>
-:root{color-scheme:light dark;--bg:#f2f3f5;--fg:#060607;--muted:#5c5e66;--card:#fff;--line:#e3e5e8;--accent:#5865f2;--on:#fff;--link:#4e5bdf}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1f22;--fg:#f2f3f5;--muted:#b5bac1;--card:#2b2d31;--line:#3f4147;--accent:#5865f2;--on:#fff;--link:#00a8fc}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;padding:16px;box-sizing:border-box}
-main{max-width:440px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px;box-sizing:border-box}
-h1{font-size:20px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}code{font-size:13px}a{color:var(--link)}
-button,.button{display:inline-block;border:1px solid var(--accent);background:var(--accent);color:var(--on);border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer;text-decoration:none}
-.secondary{background:transparent;color:var(--fg);border-color:var(--line)}label{display:block;font-size:13px}input[type=password],input[type=email]{display:block;width:100%;box-sizing:border-box;margin:4px 0 12px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}.legal{margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}.terms{margin:12px 0 0;font-size:13px}.terms a{text-decoration:underline}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}
-<p class="muted legal"><a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy</a> · <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a></p></main></body></html>`;

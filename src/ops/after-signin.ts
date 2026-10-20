@@ -18,7 +18,7 @@ export const STOPPED = [
 ] as const;
 export type Stopped = (typeof STOPPED)[number];
 
-type SigninDetail = { to?: string; started?: string | null; sameBrowser?: boolean; device?: string; inApp?: string | null; startDevice?: string | null; startInApp?: string | null };
+type SigninDetail = { to?: string; started?: string | null; sameBrowser?: boolean; confirmed?: boolean; device?: string; inApp?: string | null; startDevice?: string | null; startInApp?: string | null };
 type BootDetail = { page?: string; device?: string; inApp?: string | null };
 type ErrorDetail = { stage?: string; reason?: string; page?: string; device?: string; inApp?: string | null; error?: string };
 
@@ -102,8 +102,12 @@ export const afterSignupDetail = (after: AfterSignup) => ({
 
 /**
  * The after_signin tool: accounts made in the last `days` days outside the team, counted by how they were made and
- * where they stopped (rows: via, to, started, same_browser, device, in_app, stopped, accounts), most first; and up to
- * `limit` of those that built nothing, newest first (stalled), each with its facts and the words for where it stopped.
+ * where they stopped (rows: via, to, started, same_browser, device, in_app, stopped, accounts), most first; up to
+ * `limit` of those that built nothing, newest first (stalled), each with its facts and the words for where it stopped;
+ * and every sign-in of those days outside the team, new account or not (signins), by the kinds of browser it started
+ * and finished in: how many signed in (completed), how many of those came back to another browser (other_browser),
+ * how many of those the person finished on "Finish signing in here?" (confirmed), and how many were held there
+ * (held; held minus confirmed never finished, or not yet).
  */
 export async function afterSignin(db: Db, team: string[], days: number, limit = 40) {
   const { rows } = await db.query(`
@@ -125,5 +129,15 @@ export async function afterSignin(db: Db, team: string[], days: number, limit = 
       stalled.push({ id: row.id, name: row.name, joined: (row.created_at as Date).toISOString(), ref: row.signup_ref ?? null, ...afterSignupDetail(after), flow_step: after.flowStep, where: stopped.text });
     }
   }
-  return { rows: [...groups.values()].sort((a, b) => b.accounts - a.accounts), stalled };
+  const { rows: signins } = await db.query(`
+    select e.detail->>'startDevice' as start_device, e.detail->>'startInApp' as start_in_app, e.detail->>'device' as device, e.detail->>'inApp' as in_app,
+      (count(*) filter (where e.kind = 'signin_completed'))::int as completed,
+      (count(*) filter (where e.kind = 'signin_completed' and not (e.detail->>'sameBrowser')::boolean))::int as other_browser,
+      (count(*) filter (where e.kind = 'signin_completed' and coalesce((e.detail->>'confirmed')::boolean, false)))::int as confirmed,
+      (count(*) filter (where e.kind = 'signin_held'))::int as held
+    from ops_events e
+    where e.kind in ('signin_completed', 'signin_held') and e.at > now() - make_interval(days => $2) and e.detail ? 'to' and not ${TEAM_SQL("e.subject")}
+    group by 1, 2, 3, 4
+    order by count(*) desc, 1, 2, 3, 4`, [team, days]);
+  return { rows: [...groups.values()].sort((a, b) => b.accounts - a.accounts), stalled, signins };
 }
