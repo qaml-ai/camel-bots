@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { Auth } from "../src/api/auth.ts";
 import { keepDeletedBot, rollUpBots } from "../src/ops/activity.ts";
 import { opsTools } from "../src/ops/mcp.ts";
+import { BOT_DAYS_SQL, OUTSIDE_KEPT_SQL, USAGE_SQL, usedByOthers } from "../src/ops/queries.ts";
 import { chatsInDms, noServerHelp } from "../src/shared/no-server.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -17,15 +18,17 @@ const ANA = "300000000000000001";
 const NINA = { id: "300000000000000010", username: "nina", global_name: "Nina", avatar: null };
 const OMAR = { id: "300000000000000011", username: "omar", global_name: null, avatar: null };
 const PIA = { id: "300000000000000012", username: "pia", global_name: null, avatar: null };
-const PEOPLE: Record<string, { id: string; username: string; global_name: string | null; avatar: null }> = { nina: NINA, omar: OMAR, pia: PIA };
+const [QUINN, RAY, SAM] = ["quinn", "ray", "sam"].map((username, index) => ({ id: `30000000000000002${index}`, username, global_name: null, avatar: null }));
+const PEOPLE: Record<string, { id: string; username: string; global_name: string | null; avatar: null }> = { nina: NINA, omar: OMAR, pia: PIA, quinn: QUINN, ray: RAY, sam: SAM };
 /** Servers: camelBot with Ana's bot; camelBot with the team's alone; Ana's own app; the team's own app; camelBot with no bot; none of ours. */
 const [G_ANA, G_TEAM, G_OWN, G_TEAM_OWN, G_EMPTY, G_ELSEWHERE] = ["100000000000000001", "100000000000000002", "100000000000000003", "100000000000000004", "100000000000000005", "100000000000000006"];
 
 // Discord: OAuth (the code names the person), who they are, and their servers, as each person's are set below. A
-// person's list of servers can fail (`status`) or be held until released (`hold`).
+// person's list of servers can fail (`status`; a 429 with a short wait), `times` times or until set back, or be held
+// until released (`hold`).
 type Listed = { id: string; name?: string; owner?: boolean; permissions?: string };
 const servers: Record<string, Listed[]> = {};
-let guildsAnswer: { status: number; hold?: Promise<void> } | null = null;
+let guildsAnswer: { status: number; hold?: Promise<void>; times?: number } | null = null;
 let guildCalls = 0;
 const discord = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
@@ -40,7 +43,9 @@ const discord = createServer(async (req: IncomingMessage, res: ServerResponse) =
   if (req.url === "/users/@me/guilds") {
     guildCalls++;
     const answer = guildsAnswer;
+    if (answer?.times !== undefined && --answer.times <= 0) guildsAnswer = null;
     await answer?.hold;
+    if (answer?.status === 429) return send(429, { message: "You are being rate limited.", retry_after: 0.05, global: false });
     if (answer && answer.status !== 200) return send(answer.status, { message: "Something broke", code: 0 });
     return send(200, (servers[who] ?? []).map(guild => ({ name: "A server", icon: null, ...guild })));
   }
@@ -158,6 +163,49 @@ test("Discord failing to list their servers never holds up or fails the sign-in:
   assert.ok(!JSON.stringify(lines).includes("token-pia"));
 });
 
+test("Discord's short rate limit on their servers is waited out once; again, and they stay unknown", async () => {
+  // Once: asked again after the wait, and recorded.
+  servers.quinn = [{ id: G_ANA, owner: true }];
+  guildsAnswer = { status: 429, times: 1 };
+  let calls = guildCalls;
+  await logged(async () => (await signIn("quinn")).signupContext);
+  assert.equal(guildCalls - calls, 2);
+  assert.deepEqual(await context(QUINN.id), { manages: true, servers: [G_ANA] });
+  // Twice: no third try; unknown, said with Discord's code.
+  servers.ray = [{ id: G_ANA, owner: true }];
+  guildsAnswer = { status: 429 };
+  calls = guildCalls;
+  const { lines } = await logged(async () => (await signIn("ray")).signupContext);
+  guildsAnswer = null;
+  assert.equal(guildCalls - calls, 2);
+  assert.deepEqual(await context(RAY.id), { manages: null, servers: [] });
+  assert.deepEqual(lines.find(line => line.type === "signup_context_failed"), { type: "signup_context_failed", user: RAY.id, error: "rate_limited" });
+});
+
+test("camel-builder's first message can wait a moment for a sign-up's servers (signupContextRead), never long", async () => {
+  let release!: () => void;
+  guildsAnswer = { status: 200, hold: new Promise<void>(resolve => { release = resolve; }) };
+  servers.sam = [{ id: G_ELSEWHERE, permissions: "0" }];
+  await logged(async () => {
+    const signed = await signIn("sam");
+    // Still being read: it gives up after `ms`.
+    const started = Date.now();
+    await auth.signupContextRead(SAM.id, 50);
+    assert.ok(Date.now() - started < 1_000);
+    assert.deepEqual(await context(SAM.id), { manages: null, servers: [] });
+    // Read: it waits for it.
+    const waiting = auth.signupContextRead(SAM.id);
+    release();
+    await waiting;
+    assert.deepEqual(await context(SAM.id), { manages: false, servers: [] });
+    await signed.signupContext;
+  });
+  guildsAnswer = null;
+  // Nothing under way: at once.
+  await auth.signupContextRead(SAM.id, 60_000);
+  await auth.signupContextRead("300000000000000099", 60_000);
+});
+
 test("the readouts: sign-ups by day and source with their servers, people reached besides the owner, and new bots used by others", async () => {
   const { pool } = await testDatabase();
   const db = pool();
@@ -221,6 +269,69 @@ test("the readouts: sign-ups by day and source with their servers, people reache
   assert.deepEqual(of(3), { day: dayAgo(3), bots_first_live: 1, deleted: 0, used_7d: 1, used_by_others_7d: 0, complete: false });
   assert.deepEqual(of(5), { day: dayAgo(5), bots_first_live: 0, deleted: 0, used_7d: 0, used_by_others_7d: 0, complete: false });
   assert.equal(used.at(-1)!.day, today);
+});
+
+test("used_by_others reads each bot's first week by event ids, and answers what reading every event answered", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  // A seeded random: the same world every run.
+  let seed = 7;
+  const random = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+  const pick = <T>(items: T[]) => items[Math.floor(random() * items.length)];
+  const owners = ["o1", "o2", "o3", "o4", TEAM];
+  await db.query("insert into users (id, name) select unnest($1::text[]), 'Someone'", [owners]);
+  const HOUR = 3_600_000, now = Date.now();
+  const events: Array<{ bot: string; at: number; user: string | null; kind: string; acted: boolean | null; worked: boolean | null; ok: boolean }> = [];
+  for (let n = 0; n < 40; n++) {
+    const bot = `b_${n}`, owner = pick(owners), live = now - Math.floor(random() * 24 * 24) * HOUR;
+    await db.query("insert into discord_bots (bot, name) values ($1, $1)", [bot]);
+    await db.query("insert into app_bots (bot, owner, created_at) values ($1, $2, $3)", [bot, owner, new Date(live - 2 * HOUR)]);
+    await db.query("insert into bot_versions (bot, version, script, manifest, created_at) values ($1, 1, '', '{}', $2)", [bot, new Date(live)]);
+    for (let e = Math.floor(random() * 25); e > 0; e--) {
+      const at = live - 2 * HOUR + Math.floor(random() * (now - live + 2 * HOUR));
+      events.push({ bot, at, user: pick([owner, owner, "reader-1", "reader-2", null]), kind: pick(["command", "message", "message", "schedule"]), acted: pick([true, false, null]), worked: pick([true, false, null]), ok: random() > 0.1 });
+    }
+  }
+  // Written in time order, as a node writes them, give or take seconds: ids follow `at` closely, not exactly.
+  events.sort((a, b) => a.at - b.at);
+  for (const e of events) {
+    await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at) values ($1, 1, $2, $3, 5, 'n', $4, $5, $6, $7)",
+      [e.bot, e.kind, e.ok, e.user, e.acted, e.worked, new Date(Math.min(now - 1_000, e.at + Math.floor(random() * 20_000) - 10_000))]);
+  }
+  for (const bot of ["b_3", "b_17"]) {
+    await keepDeletedBot(db, bot);
+    for (const table of ["bot_events", "bot_releases", "bot_versions", "app_bots"]) await db.query(`delete from ${table} where bot = $1`, [bot]);
+  }
+  while (!(await rollUpBots(db, { team: [TEAM] })).caughtUp);
+
+  // What it answered before reading by ids: each bot's events through all of them.
+  const today = "(now() at time zone 'utc')::date", first = `(${today} - ($2::int - 1))`;
+  const { rows: before } = await db.query(`
+    with span as (select d::date as day from generate_series(${first}, ${today}, interval '1 day') d),
+    members as (
+      select l.bot, l.owner, (l.first_live_at at time zone 'utc')::date as live, l.deleted_at is not null as deleted
+      from bot_lifetimes l where l.first_live_at >= ${first}::timestamp at time zone 'utc' and ${OUTSIDE_KEPT_SQL("l.owner")}
+    ),
+    bot_days_now as (
+      select bot, owner, day from bot_days where day >= ${first}
+      union all select * from (${BOT_DAYS_SQL(`e.at >= ((${today} - 1)::timestamp at time zone 'utc')`)}) live
+    ),
+    counted as (
+      select m.live as day, count(*)::int as bots, count(*) filter (where m.deleted)::int as deleted,
+        count(*) filter (where exists (select 1 from bot_days_now n where n.bot = m.bot and n.day >= m.live and n.day < m.live + 7))::int as used,
+        count(*) filter (where not m.deleted and exists (
+          select 1 from bot_events e where e.bot = m.bot and e.at >= m.live::timestamp at time zone 'utc' and e.at < (m.live + 7)::timestamp at time zone 'utc'
+            and e.user_id <> m.owner and ${USAGE_SQL("e")} = 'used'))::int as others
+      from members m group by m.live
+    )
+    select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(c.bots, 0) as bots_first_live, coalesce(c.deleted, 0) as deleted,
+      coalesce(c.used, 0) as used_7d, coalesce(c.others, 0) as used_by_others_7d, s.day + 7 <= ${today} as complete
+    from span s left join counted c using (day) order by s.day`, [[TEAM], 30]);
+  const now30 = await usedByOthers(db, [TEAM], 30);
+  assert.deepEqual(now30, before);
+  // Not an empty world: some bots were used by others, some only by their owners, a deleted one among them.
+  const sum = (key: "bots_first_live" | "used_7d" | "used_by_others_7d" | "deleted") => now30.reduce((total, row) => total + row[key], 0);
+  assert.ok(sum("used_by_others_7d") > 0 && sum("used_by_others_7d") < sum("used_7d") && sum("deleted") > 0, JSON.stringify(now30));
 });
 
 test("the help for someone with no server: talking to the bot in DMs only for one that can (none can yet)", () => {

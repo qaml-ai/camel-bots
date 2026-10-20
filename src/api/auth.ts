@@ -111,6 +111,8 @@ export class Auth {
   private readonly apiBase: string;
   /** Discord calls as a user under way, by token and path: the same one asked again meanwhile shares its answer. */
   private readonly asking = new Map<string, Promise<unknown>>();
+  /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
+  private readonly signingUp = new Map<string, Promise<void>>();
   readonly redirectUri: string;
 
   constructor(config: AuthConfig) {
@@ -242,9 +244,29 @@ export class Auth {
    * one a second per person; Auth.discord shares it with a GET /api/guilds asked meanwhile), made while the sign-in
    * redirects, never waited for. Any failure leaves both unknown (users.manages_a_server null), logged as
    * `signup_context_failed` with the error's code or text, never the token; it never throws. Logged as `signup_context`
-   * with how many servers matched, never which.
+   * with how many servers matched, never which. Kept while under way, for signupContextRead.
    */
-  async signupContext(user: string, accessToken: string): Promise<void> {
+  signupContext(user: string, accessToken: string): Promise<void> {
+    const reading: Promise<void> = this.readSignupContext(user, accessToken).finally(() => {
+      if (this.signingUp.get(user) === reading) this.signingUp.delete(user);
+    });
+    this.signingUp.set(user, reading);
+    return reading;
+  }
+
+  /**
+   * Once `user`'s servers are read, if a sign-in on this node is reading them now, or after `ms` at most: an idea link's
+   * sign-in can send camel-builder its first message before then (Builder.noServer). Never fails.
+   */
+  async signupContextRead(user: string, ms = 2_000): Promise<void> {
+    const reading = this.signingUp.get(user);
+    if (!reading) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([reading, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
+    clearTimeout(timer);
+  }
+
+  private async readSignupContext(user: string, accessToken: string): Promise<void> {
     try {
       const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
       if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");

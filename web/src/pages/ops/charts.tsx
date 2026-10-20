@@ -319,7 +319,7 @@ export function SignupServersTable({ rows }: { rows: SignupServers[] }) {
   );
 }
 
-const utcDay =(at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const utcDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /**
  * Each group's own slot (index.css --chart-*, "other" grey), the same whichever groups a range has; what bots only saw

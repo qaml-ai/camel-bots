@@ -216,7 +216,7 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   await send(ana, CHAT_PATH, "make a dice bot");
   assert.equal(prompts.at(-1)!.text, [
     "<no-server>",
-    "When they signed up, the person managed no Discord server (they own none and are admin of none), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
+    "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
     "\"Only a server's owner or admins can add bots. Ask whoever runs your server to add it, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.\"",
     "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
     "</no-server>",

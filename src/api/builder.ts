@@ -508,6 +508,8 @@ export class Builder {
    */
   async noServer(owner: string): Promise<string | null> {
     try {
+      // Signed in from an idea's link, their first message comes at once: their servers may still be being read.
+      await this.config.auth.signupContextRead(owner);
       // Claimed as it is read: a message from another place at the same moment doesn't tell it twice.
       const { rowCount } = await this.config.db.query(`
         insert into builder_app_news (owner, key)
@@ -517,7 +519,7 @@ export class Builder {
       if (!rowCount) return null;
       return [
         "<no-server>",
-        "When they signed up, the person managed no Discord server (they own none and are admin of none), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
+        "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
         `"${noServerHelp("it", false)}"`,
         "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
         "</no-server>",

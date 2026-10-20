@@ -84,9 +84,10 @@ export interface MockState {
   community?: { bucket: "shown" | "holdout"; botId: string | null; closed?: "joined" | "dismissed"; actions: string[] };
   /**
    * The servers they manage (GET /api/guilds), past the usual ones: `?mockServers=none`, none; `later`, none the first
-   * time they're asked, then the usual ones (they made a server meanwhile).
+   * time they're asked, then the usual ones (they made a server meanwhile); `fail`, Discord's long rate limit the first
+   * time (not retried by itself), then the usual ones.
    */
-  servers?: "none" | "later";
+  servers?: "none" | "later" | "fail";
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -572,9 +573,9 @@ export function load(): MockState {
     state.community = { bucket: community, botId: state.bots.find((entry) => entry.bot.releasedVersion !== null)?.bot.id ?? null, actions: [] };
     save(state);
   }
-  // `?mockServers=none` (or `later`): they manage no server (until asked again).
+  // `?mockServers=none` (or `later`): they manage no server (until asked again); `fail`: the list fails once.
   const servers = params.get("mockServers");
-  if (servers === "none" || servers === "later") {
+  if (servers === "none" || servers === "later" || servers === "fail") {
     state.servers = servers;
     save(state);
   }

@@ -153,6 +153,21 @@ test("someone who manages no server: who can add a bot, what to do until then, a
   await expect(later).toContainText("Pick where it should live.");
 });
 
+test("the list of servers failing: why, with Try again, never the help for having no server", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=not-installed&mockServers=fail&fast");
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  const problem = dialog.getByRole("alert");
+  await expect(problem).toContainText("Discord asked us to slow down. Try again in 30 s.");
+  await expect(dialog).not.toContainText("Only a server's owner");
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toHaveCount(0);
+  // Asked again, it answers: the picker.
+  await problem.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
 test("an app deleted on Discord: the notice says so, and Remove app moves the bot to Camel's app, in no server", async ({ page }) => {
   await page.goto("/bots/bot_pebble?mock=app-deleted&fast");
   await expect(page.locator("main > div").first()).toContainText("Discord app deleted");

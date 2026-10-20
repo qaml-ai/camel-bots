@@ -681,9 +681,9 @@ export async function cohorts(db: Db, team: string[], weeks: number) {
  * `bot_days_now`, a CTE of bot, owner and day from `since` (a date, in SQL) on: bot_days, and today's and yesterday's
  * read from bot_events as the rollup reads them (BOT_DAYS_SQL, through bot_events_at), so a bot used since the last
  * rollup (a watcher round, 5 minutes) is in already. A day both have is in it twice: count distinct. A deleted bot's
- * days are bot_days' alone.
+ * days are bot_days' alone. `materialized`: read once, for a query that looks it up per row.
  */
-const botDaysNow = (since: string) => `bot_days_now as (
+const botDaysNow = (since: string, materialized = false) => `bot_days_now as ${materialized ? "materialized " : ""}(
     select bot, owner, day from bot_days where day >= ${since}
     union all select * from (${BOT_DAYS_SQL(`e.at >= ((${UTC_TODAY} - 1)::timestamp at time zone 'utc')`)}) live
   )`;
@@ -820,8 +820,13 @@ export async function botCohorts(db: Db, team: string[], weeks: number) {
  * included: a used or quiet event, whoever's, as bot_cohorts' week 0 counts it); used_by_others_7d (in the same days, a
  * visible use, USAGE_SQL's 'used', by a Discord user other than the bot's owner: the rule of the bots tool's
  * people_reached_others_7d). A deleted bot's events go with it, so it is never in used_by_others_7d. complete: every
- * bot's 7 days are over. Events say who for MEMBER_RETENTION_DAYS (90), so `days` stops there. Reads each bot's events
- * through bot_events_bot, stopping at the first one by someone else.
+ * bot's 7 days are over. Events say who for MEMBER_RETENTION_DAYS (90), so `days` stops there.
+ *
+ * Reads bot_days_now once (materialized), and each bot's events through bot_events_bot (bot, id) over its first week's
+ * ids alone, stopping at the first one by someone else: `ids` finds each go-live day's week's first and last event id
+ * through bot_events_at, a minute wider each side (ids follow `at` closely, not exactly), and `at` still decides. Without
+ * the id range a bot with many events is read back to its first: 14 to 19 s on synthetic production-shaped data, 0.3 s
+ * with it.
  */
 export async function usedByOthers(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
@@ -832,13 +837,21 @@ export async function usedByOthers(db: Db, team: string[], days: number) {
       from bot_lifetimes l
       where l.first_live_at >= ${first}::timestamp at time zone 'utc' and ${OUTSIDE_KEPT_SQL("l.owner")}
     ),
-    ${botDaysNow(first)},
+    ${botDaysNow(first, true)},
+    used as (select distinct m.bot from members m join bot_days_now n on n.bot = m.bot and n.day >= m.live and n.day < m.live + 7),
+    ids as (
+      select s.day,
+        (select id from bot_events where at >= s.day::timestamp at time zone 'utc' - interval '1 minute' order by at limit 1) as lo,
+        (select id from bot_events where at < (s.day + 7)::timestamp at time zone 'utc' + interval '1 minute' order by at desc limit 1) as hi
+      from span s
+    ),
     counted as (
       select m.live as day, count(*)::int as bots, count(*) filter (where m.deleted)::int as deleted,
-        count(*) filter (where exists (select 1 from bot_days_now n where n.bot = m.bot and n.day >= m.live and n.day < m.live + 7))::int as used,
+        count(*) filter (where m.bot in (select bot from used))::int as used,
         count(*) filter (where not m.deleted and exists (
           select 1 from bot_events e
-          where e.bot = m.bot and e.at >= m.live::timestamp at time zone 'utc' and e.at < (m.live + 7)::timestamp at time zone 'utc'
+          where e.bot = m.bot and e.id between (select lo from ids where day = m.live) and (select hi from ids where day = m.live)
+            and e.at >= m.live::timestamp at time zone 'utc' and e.at < (m.live + 7)::timestamp at time zone 'utc'
             and e.user_id <> m.owner and ${USAGE_SQL("e")} = 'used'))::int as others
       from members m group by m.live
     )

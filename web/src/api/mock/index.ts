@@ -366,12 +366,14 @@ export const mockApi: Api = {
   async guilds() {
     await latency();
     countCall("guilds");
-    // None they manage (`?mockServers`): for good, or this once.
+    // None they manage (`?mockServers`): for good, or this once; or Discord's long rate limit, this once.
     if (state.servers) {
-      if (state.servers === "later") {
+      const servers = state.servers;
+      if (servers !== "none") {
         state.servers = undefined;
         save(state);
       }
+      if (servers === "fail") throw new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 30 s", 30);
       return [];
     }
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
