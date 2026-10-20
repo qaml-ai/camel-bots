@@ -71,27 +71,40 @@ PY
   aws ecs update-service --cluster "$CLUSTER" --service "$service" --task-definition "${revision[$service]}" >/dev/null
 done
 
+# Read-only after update-service: never retry a failed revision or undo ECS's rollback.
+# Used again after the smoke and drain checks: healthy targets alone do not mean ECS completed the rollout.
+check_deployment() {
+  # The service's desired count, not the new deployment's: ECS starts a deployment at 0 and raises it.
+  local status
+  status=$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
+    --query 'services[0].[desiredCount, deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState]][]' --output text | tr '\n' ' ') || { echo "$service: could not read deployment status" >&2; exit 1; }
+  read -r desired deployment primary rollout <<<"$status"
+  if [[ ! "$desired" =~ ^[0-9]+$ || "$deployment" != ecs-svc/* || ! "$primary" =~ :[0-9]+$ ]]; then
+    echo "$service: invalid deployment status; refusing to report success" >&2
+    exit 1
+  fi
+  if [[ "$primary" != "$arn" ]]; then
+    # Same family: a higher revision is a newer deploy that replaced this one (another run of this script, or the
+    # Deploy workflow), which its own run waits for; a lower one is the circuit breaker rolling back.
+    if ((${primary##*:} > ${arn##*:})); then
+      echo "$service: superseded by a newer deployment ($primary), whose deploy waits for it; not waiting for ${arn##*/}" >&2
+      superseded=1
+      return
+    fi
+    echo "::error::$service rolled back to $primary (circuit breaker): ${arn##*/} did not become healthy" >&2
+    exit 1
+  fi
+  [[ "$rollout" != FAILED ]] || { echo "::error::$service rollout failed" >&2; exit 1; }
+}
+
 # Wait for each service's new deployment's tasks to be healthy in the target group, not for old ones to stop.
 tg=$(aws elbv2 describe-target-groups --names "$NAME" --query 'TargetGroups[0].TargetGroupArn' --output text)
 deadline=$((SECONDS + 1800))
 for service in "${SERVICES[@]}"; do
   arn=${revision[$service]}
   while :; do
-    # The service's desired count, not the new deployment's: ECS starts a deployment at 0 and raises it.
-    read -r desired deployment primary rollout <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
-      --query 'services[0].[desiredCount, deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState]][]' --output text | tr '\n' ' ')"
-    if [[ "$primary" != "$arn" ]]; then
-      # Same family: a higher revision is a newer deploy that replaced this one (another run of this script, or the
-      # Deploy workflow), which its own run waits for; a lower one is the circuit breaker rolling back.
-      if ((${primary##*:} > ${arn##*:})); then
-        echo "$service: superseded by a newer deployment ($primary), whose deploy waits for it; not waiting for ${arn##*/}" >&2
-        superseded=1
-        break
-      fi
-      echo "$service rolled back to $primary (circuit breaker): ${arn##*/} did not become healthy" >&2
-      exit 1
-    fi
-    [[ "$rollout" != FAILED ]] || { echo "$service rollout failed" >&2; exit 1; }
+    check_deployment
+    [[ -z "${superseded:-}" ]] || break
     if ((desired == 0)); then echo "$service: 0 tasks, nothing to wait for"; break; fi
     tasks=$(aws ecs list-tasks --cluster "$CLUSTER" --started-by "$deployment" --desired-status RUNNING --query taskArns --output text)
     ips=()
@@ -109,7 +122,6 @@ for service in "${SERVICES[@]}"; do
     sleep 5
   done
 done
-if [[ -n "${superseded:-}" ]]; then echo "superseded: a newer deployment took over before $image was waited for"; else echo "deployed: $image"; fi
 
 # Every target in the group healthy (the gate), then each public name through Cloudflare (informational: a name's DNS
 # may point elsewhere, as bots.camelai.com did before the cutover).
@@ -122,7 +134,7 @@ done
 
 # The post-deploy smoke (src/ops/smoke.ts): the release's first node runs one real agent turn and ctx.ai call of a team
 # bot (SMOKE_BOT) on camelRun. Healthy targets don't show that bots' AI works (2026-10-15: every agent turn failed while
-# /healthz was green), so its result is the last gate. "off": SMOKE_BOT unset. A dirty or superseded tag isn't waited for.
+# /healthz was green), so its result is a release gate. "off": SMOKE_BOT unset. A dirty or superseded tag isn't waited for.
 if [[ -z "${superseded:-}" && "$tag" != *-dirty-* ]]; then
   # The web service's revision: its nodes answer at the public name (src/app/main.ts, smokeRelease).
   web=${revision[${SERVICES[0]}]##*/}
@@ -170,4 +182,26 @@ if [[ -z "${superseded:-}" ]]; then
     ((SECONDS < check_deadline)) || { echo "deploy check FAILED: gateway messages still pending after 10 minutes" >&2; exit 1; }
     sleep 5
   done
+fi
+
+# A rollback may happen after the first healthy-target check, even while smoke or draining succeeds.
+# Require ECS completion for the requested revisions before reporting deployment success.
+if [[ -z "${superseded:-}" ]]; then
+  deadline=$((SECONDS + 1800))
+  for service in "${SERVICES[@]}"; do
+    arn=${revision[$service]}
+    while :; do
+      check_deployment
+      [[ -z "${superseded:-}" ]] || break
+      if ((desired == 0)) || [[ "$rollout" == COMPLETED ]]; then break; fi
+      ((SECONDS < deadline)) || { echo "$service rollout not completed after 30 minutes" >&2; exit 1; }
+      echo "$service: waiting for ECS rollout completion ($rollout)"
+      sleep 5
+    done
+  done
+fi
+if [[ -n "${superseded:-}" ]]; then
+  echo "superseded: a newer deployment took over before $image was waited for"
+else
+  echo "deployed: $image"
 fi

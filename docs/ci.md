@@ -32,6 +32,9 @@ definition revision for each service, rolls both services (new task first; the c
 rollout) and waits for the new tasks to be healthy in the target group. The rollout takes about a minute: the task
 start, then two health checks 10 s apart. infra/terraform/ecs.tf and alb.tf hold those settings. Then it waits (up to
 10 minutes) for the post-deploy smoke at `/healthz/smoke` and fails when it failed (docs/operations/README.md, "Deploys").
+After the smoke and gateway drain checks, it requires ECS to complete the requested revisions before reporting
+success. A circuit-breaker rollback at either revision check exits 1 and emits an Actions error annotation; Deploy
+propagates the failure. The script leaves rollback to ECS and never retries the failed revision.
 
 ## Timings
 

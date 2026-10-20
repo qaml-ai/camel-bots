@@ -302,6 +302,31 @@ infra/ecs-deploy.sh <tag>    # deploy an image already in ECR
 When Terraform changes the environment, secrets, or CPU and memory, it registers a new revision with `image_tag`,
 but the services keep running the old one. To ship the change, deploy the running tag.
 
+Both ECS services, `aws_ecs_service.app["nodes"]` (`camel-bots`) and
+`aws_ecs_service.app["gateway"]` (`camel-bots-gateway`), already set
+`deployment_circuit_breaker { enable = true, rollback = true }` in `ecs.tf`. Enabling rollback requires no
+Terraform change. No task definitions, IAM policies, health settings or other resources change for this check.
+Only an operator's guarded plan can establish whether production has drifted; none is needed to validate this code.
+
+`ecs-deploy.sh` checks the requested revisions both at the healthy-target gate and after smoke and gateway drain
+checks. It waits for ECS `rolloutState=COMPLETED` before printing `deployed` (except services at zero tasks).
+A failed rollout or rollback exits 1; rollback also emits a GitHub Actions error annotation. Deploy runs the script
+directly, without `continue-on-error`, so the workflow fails too. The script never retries `update-service`, forces
+another deployment, or stops tasks to undo ECS's rollback. The two services roll back independently; the script does
+not roll a successful service back when the other fails. A newer revision still counts as a superseding deploy.
+
+The existing 100% minimum healthy / 200% maximum lets replacement tasks start while old tasks remain available,
+including at desired count 1. It needs capacity for the overlap. The 60-second health-check grace period ignores
+unhealthy load-balancer checks during startup; it is not a fixed rollback timer or protection against a task exiting.
+Rollback needs a previous completed deployment. See [AWS's circuit breaker documentation](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html)
+and [service settings](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_UpdateService.html).
+
+Gateway replacements can acquire leases while old and new tasks overlap, including during rollback. SIGTERM drains
+and saves resumable Discord sessions, releases leases, and lets surviving members take them within about 2 seconds.
+The task's 120-second stop timeout allows that drain. A crash instead waits for the 30-second node heartbeat expiry
+and can lose events. Rollback does not restore leases or guarantee lossless handover: keep the smoke and
+`/healthz/deploy` message checks. See [gateway leases](../../docs/operations/gateway-leases.md).
+
 The workflow assumes `camel-bots-github-deploy` through the account's existing GitHub OIDC provider. It may do so
 only from the repository's `production` environment (variable `AWS_DEPLOY_ROLE_ARN`), which admits only main.
 
