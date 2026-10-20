@@ -545,7 +545,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const postAs = { rest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
     const hellos: FirstUsers = new FirstUsers({
       db, publicUrl, rest, applicationId: config.discord.applicationId,
-      post: (bot, channel, content) => postAsBot(postAs, bot, channel, content),
+      post: (bot, channel, content, scope) => postAsBot(postAs, bot, channel, content, scope),
       channels: (bot, guild) => bots.channels(guild, bot),
       systemChannel: (bot, guild) => bots.systemChannel(guild, bot),
       channelOf: (bot, channel) => channelAs(postAs, bot, channel),

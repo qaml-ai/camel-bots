@@ -8,7 +8,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import { HELLO_ASK } from "../shared/hello.ts";
 
 /**
- * First real users (docs/operations/owner-notices.md, "First real users"; migrations/116_first_users.sql). Owners whose
+ * First real users (docs/operations/owner-notices.md, "First real users"; migrations/118_first_users.sql). Owners whose
  * bot gets used by people other than themselves come back far more often, so each new bot is helped to its first users.
  *
  * - Its go-live: a bot's first channel (Bots.bind) is a bot_go_lives row. An owner's first go-live puts them in the A/B
@@ -144,7 +144,7 @@ export interface FirstUsersOptions {
   rest: DiscordRest;
   applicationId: Snowflake;
   /** Post as a bot (src/discord/post-as.ts `postAsBot`). */
-  post(bot: string, channel: Snowflake, content: string): Promise<PostResult>;
+  post(bot: string, channel: Snowflake, content: string, scope?: string): Promise<PostResult>;
   /** A server's text channels the bot's app can view (Bots.channels), to find one by name. */
   channels?(bot: string, guild: Snowflake): Promise<Array<{ id: Snowflake; name: string }>>;
   /** A server's system channel (Bots.systemChannel), for a hello where the bot hears every channel. */
@@ -357,7 +357,8 @@ export class FirstUsers {
     const claim = await this.claim(owner, draft, options.again ?? true);
     if (!("claimed" in claim)) return claim;
     try {
-      const result = await this.options.post(bot, draft.channel.id, draft.text);
+      // Its claim makes it one post (its nonce): the same words posted again later are a new message.
+      const result = await this.options.post(bot, draft.channel.id, draft.text, claim.claimed ?? undefined);
       if ("refused" in result) {
         void opsEvent(db, "hello_refused", bot, { owner, missing: result.refused });
         return { refused: refusalText(draft, result.refused) };
