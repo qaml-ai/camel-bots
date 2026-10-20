@@ -1,7 +1,7 @@
 /**
  * `/camel create [idea]`: build a bot by talking to camel-builder in DMs (src/app/builder-dm.ts), without the website.
- * Anyone may, anywhere `/camel` can be used: the camel app DMs them, and their DMs to it go to camel-builder from then
- * on (until they use one of their bots' commands, whose DMs go to that bot).
+ * Anyone may, anywhere `/camel` can be used: the camel app DMs them, and camel-builder answers there (every DM to the
+ * camel app is camel-builder's, with or without this command).
  */
 
 import type { Snowflake } from "../../types.ts";
@@ -10,7 +10,7 @@ import type { CamelReply, CamelSubcommand } from "./index.ts";
 
 /** What `/camel create` needs: camel-builder's DMs. */
 export interface CamelBuilder {
-  /** Point the user's DMs at camel-builder and greet them there; `channel`: where they ran it. What to answer them. */
+  /** Greet the user in their DMs with the camel app; `channel`: where they ran it. What to answer them. */
   create(user: RawUser, channel: Snowflake | null, idea?: string): Promise<string>;
 }
 

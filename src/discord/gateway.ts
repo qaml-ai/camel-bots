@@ -19,7 +19,7 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmTarget, routeMessage, type BotMessageOptions } from "./messages.ts";
+import { routeMessage, toBuilder, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
@@ -577,7 +577,7 @@ export function gatewayHandler(options: {
    * run at least once and once into each bot, a key seen before skipped (src/app/inbox.ts).
    */
   inbox?(key: string, events: BotEvent[]): Promise<unknown>;
-  /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
+  /** A DM by a person, which is camel-builder's (`toBuilder`), claimed as a bot's message is; without it DMs go nowhere. */
   builder?: (message: RawMessage) => void | Promise<void>;
   /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker. */
   bots?: BotMessageOptions;
@@ -684,7 +684,7 @@ export function gatewayHandler(options: {
         case "MESSAGE_CREATE": {
           if (!(await me())) return;
           const message = data as RawMessage;
-          if (options.builder && !message.guild_id && !message.author.bot && !message.webhook_id && (await dmTarget(options.directory, message)) === BUILDER) {
+          if (options.builder && toBuilder(message)) {
             if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
             await Promise.resolve(options.builder(message)).catch(onError);
             return;

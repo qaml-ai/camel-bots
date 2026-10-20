@@ -2,9 +2,10 @@
  * camel-builder in Discord DMs: a person builds their bots by talking to the shared camel app, with the same agent, and
  * so the same conversation, as the web chat (src/api/builder.ts).
  *
- * - A DM for camel-builder (`dmTarget`: no bot's) is sent to the person's agent as them, within the same limits as the
- *   web (Builder.admit). Its files go along by URL (camelRun fetches them, and transcribes a voice message). A plain
- *   reply while camel-builder waits on its question answers the question instead.
+ * - Every DM a person sends the camel app is camel-builder's (src/discord/messages.ts, `toBuilder`), even a reply to a
+ *   bot's DM: it is sent to the person's agent as them, within the same limits as the web (Builder.admit). Its files go
+ *   along by URL (camelRun fetches them, and transcribes a voice message). A plain reply while camel-builder waits on
+ *   its question answers the question instead.
  * - Someone who hasn't agreed to the Terms of Service and Privacy Policy as they are now (src/api/terms.ts) gets a card
  *   first, with their links and I agree (`cb:t:<version>`), for a DM or /camel create; nothing goes to camelRun
  *   before. What they send meanwhile waits in Postgres (builder_dm_waiting: 20 DMs, 23 hours at most), and goes to
@@ -750,10 +751,10 @@ export class BuilderDm {
   // --- /camel create ---
 
   /**
-   * `/camel create [idea]`: the person's DMs go to camel-builder from now on, and it greets them there (or, with an
-   * idea, takes it as their first message). Someone who hasn't agreed to the Terms gets the card first (hold): the idea
-   * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
-   * go on, or, when camel can't DM them, how to let it.
+   * `/camel create [idea]`: camel-builder greets the person in their DMs with the camel app, which are all its own (or,
+   * with an idea, takes it as their first message). Someone who hasn't agreed to the Terms gets the card first (hold):
+   * the idea waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately:
+   * where to go on, or, when camel can't DM them, how to let it.
    */
   async create(user: RawUser, channel: Snowflake | null, idea?: string): Promise<string> {
     await this.options.builder.discordUser(user);
@@ -763,7 +764,6 @@ export class BuilderDm {
       console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
       return this.unreachable();
     }
-    await this.options.directory.setDmBot(user.id, BUILDER);
     const elsewhere = `Check your DMs: https://discord.com/channels/@me/${dm}`;
     const given = idea?.trim();
     const waiting: Waiting = { channel: dm, text: given ?? "", attached: [], kind: given ? "idea" : "greet" };

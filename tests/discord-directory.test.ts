@@ -198,7 +198,7 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.appBot(second), null);
   });
 
-  test(`${label}: the sent-message record, DM affinity and installs`, { skip: skipped }, async () => {
+  test(`${label}: the sent-message record and installs`, { skip: skipped }, async () => {
     const d = make();
     const { a, b, guild } = ids();
     const message = `3${guild.slice(1)}`;
@@ -206,11 +206,6 @@ for (const [label, make, skipped] of implementations) {
     await d.recordSent(b, C1, message);
     assert.equal(await d.sentBy(C1, message), a, "the first record stands");
     assert.equal(await d.sentBy(C2, message), null);
-    const user = `4${guild.slice(1)}`;
-    assert.equal(await d.dmBot(user), null);
-    await d.setDmBot(user, a);
-    await d.setDmBot(user, b);
-    assert.equal(await d.dmBot(user), b);
     await d.guildInstalled(guild, "Cafe");
     await d.guildRemoved(guild);
     if (d instanceof PgBotDirectory) assert.equal(await d.isInstalled(guild), false);

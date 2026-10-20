@@ -159,7 +159,6 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
     },
   );
   assert.ok(Math.abs(event.at - Date.now()) < 5000, "at comes from the snowflake");
-  assert.equal(await directory.dmBot(USER.id), "mochi1", "using a command points the user's DMs at the bot");
 
   const h = host(event);
   const first = await h.reply(event, "You rolled 7");

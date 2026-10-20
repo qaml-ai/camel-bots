@@ -586,7 +586,8 @@ export class DiscordBotHost implements DiscordHost {
       const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: member } }));
       if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
       const sent = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { body: { ...payload, ...this.#nonce() }, ...uploading(files) }));
-      // Their replies to it come back to this bot (dmTarget reads the ledger).
+      // In the ledger, so the bot can edit or delete it and its buttons are checked as its own. Replies to it reach the
+      // bot only under its own app: on the camel app, DMs are camel-builder's (messages.ts).
       id = await this.#record(channel.id, sent);
     }, undefined, { limiter: this.#dmLimiter, again: true });
     if (!id) throw new HostError("Discord didn't return the message");

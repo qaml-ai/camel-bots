@@ -266,15 +266,6 @@ export class PgBotDirectory implements BotDirectory {
     }
   }
 
-  async setDmBot(user: Snowflake, bot: string): Promise<void> {
-    await this.#db.query("insert into discord_dm (user_id, bot) values ($1, $2) on conflict (user_id) do update set bot = excluded.bot, updated_at = now()", [user, bot]);
-  }
-
-  async dmBot(user: Snowflake): Promise<string | null> {
-    const { rows } = await this.#db.query<{ bot: string }>("select bot from discord_dm where user_id = $1", [user]);
-    return rows[0]?.bot ?? null;
-  }
-
   async guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void> {
     // One write, as before the details: they are checked (guilds.ts), so they can't fail it.
     const { rows } = await this.#db.query<{ was: boolean | null }>(

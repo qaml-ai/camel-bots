@@ -43,6 +43,7 @@ const USERS = {
   tt: { id: "300000000000000020", username: "tt", global_name: "Tt", avatar: null },
   uu: { id: "300000000000000021", username: "uu", global_name: "Uu", avatar: null },
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
+  ww: { id: "300000000000000023", username: "ww", global_name: "Ww", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -50,6 +51,7 @@ const DMS: Record<Who, string> = {
   ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
+  ww: "700000000000000023",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz"];
@@ -797,23 +799,16 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   }
 });
 
-test("routing: a DM goes to the bot the person last used, a reply to camel-builder comes back to it, and /camel create takes DMs back", async () => {
-  await node.directory.upsertBot({ id: "pets", name: "pets", description: "Pets" });
-  await node.directory.setDmBot(USERS.ana.id, "pets");
-  const prompts = agentOf("ana")!.prompts.length;
-  dm("ana", "feed the cat");
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal(agentOf("ana")!.prompts.length, prompts, "the pets bot's, not camel-builder's");
+test("/camel create: in a server the DM opens with a greeting; in the DM itself an idea is the first message; with DMs closed, how to open them", async () => {
+  // A reply to camel-builder's own message is camel-builder's, as every DM is.
   const mine = (await db.query("select message from discord_sent where channel = $1 and bot = $2 limit 1", [DMS.ana, BUILDER])).rows[0].message;
   dm("ana", "about what you said", { message_reference: { message_id: mine, channel_id: DMS.ana } });
   await prompted("ana", "about what you said");
 
-  // /camel create, in a server: the DM opens with a greeting, and DMs are camel-builder's again.
   const greeting = posts("ana").length;
   const inServer = { channel_id: "800000000000000001", guild_id: "810000000000000001", member: { user: USERS.ana, permissions: "0" } };
   const answer = await create(inServer);
   assert.deepEqual(answer, { type: 4, data: { content: `Check your DMs: https://discord.com/channels/@me/${DMS.ana}`, flags: 64, allowed_mentions: { parse: [] } } });
-  assert.equal(await node.directory.dmBot(USERS.ana.id), BUILDER);
   const hello = posts("ana").slice(greeting)[0];
   assert.match(hello.body.content, /^What do you want your bot to do\?/);
   assert.equal(await node.directory.sentBy(DMS.ana, idOf(hello)), BUILDER);
@@ -1075,6 +1070,32 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   dm("jo", "and a /stats command");
   await prompted("jo", "and a /stats command");
   assert.equal(cards("jo").length, 1);
+});
+
+test("every DM to the camel app is camel-builder's: from someone who just used a bot's button (the Terms card first, then camel-builder), and a reply to the bot's DM", async () => {
+  // A bot of someone else's that DMed Ww (ctx.discord.dm) with a button, which Ww clicks: an interaction, the bot's.
+  await node.directory.upsertBot({ id: "pets", name: "pets", description: "Pets" });
+  const petsDm = snowflake();
+  await node.directory.recordSent("pets", DMS.ww, petsDm);
+  const click = await interact("ww", "b:pets:feed", {}, { id: petsDm, content: "Time to feed the cat!" } as { content: string });
+  assert.deepEqual(click.body, { type: 6 }, "the pets bot's click, acked for it");
+
+  // Then a DM: camel-builder's, not the pets bot's. Ww hasn't agreed to the Terms: the card, and nothing to camelRun.
+  dm("ww", "feed the cat");
+  await until(() => cards("ww").length === 1, 5000);
+  assert.deepEqual(cards("ww")[0].body, termsCard("message"));
+  assert.equal(agentOf("ww"), undefined);
+  assert.deepEqual(await waiting("ww"), [{ kind: "message", text: "feed the cat" }]);
+  // I agree: what waited reaches camel-builder.
+  assert.deepEqual(await agree("ww"), agreedCard);
+  const first = await prompted("ww", "feed the cat");
+  camelRun.end(agentOf("ww")!.id, first.requestId, { reply: "That's the pets bot's message. Want a bot of your own?" });
+  await eventually(async () => (await turnOf(first.requestId))?.state === "ended", 8000);
+
+  // A reply to the pets bot's DM is camel-builder's too, with no card now.
+  dm("ww", "done, fed", { message_reference: { message_id: petsDm, channel_id: DMS.ww } });
+  await prompted("ww", "done, fed");
+  assert.equal(cards("ww").length, 1);
 });
 
 test("someone who agreed elsewhere gets no card; one who agreed after their card was posted: clicking it records nothing new and sends what waited", async () => {

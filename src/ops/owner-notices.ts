@@ -1085,7 +1085,7 @@ export class OwnerNotices {
    */
   async dmReach(user: string): Promise<DmReach> {
     const { db, rest } = this.options;
-    const { rowCount } = await db.query("select 1 from discord_dm where user_id = $1 union all select 1 from builder_dm_turns where owner = $1 limit 1", [user]);
+    const { rowCount } = await db.query("select 1 from builder_dm_turns where owner = $1 limit 1", [user]);
     if (rowCount) return { likely: true, why: "has DMed camel" };
     const { rows: guilds } = await db.query("select guild, name from discord_guilds where installed order by updated_at desc limit $1", [NOTICE_LIMITS.dmGuilds]);
     for (const guild of guilds) {

@@ -10,13 +10,14 @@
  * - for a bare @mention of the shared app user (no bot named, no reply), one bot (`mentionedBot`).
  * `mentionsBot` is true for the bot it addresses or a bare mention is for, and only for it: the others that see it (its
  * channel's) get `forOtherBot` instead, so several bots in one channel can each answer only what is theirs.
- * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
- * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks reach
- * only bots whose manifest has `hearBots`, never their author, within hear-bots.ts's limits against loops; in DMs none.
+ * A DM to the shared app is no bot's: a person's goes to camel-builder, always (`toBuilder`, src/app/builder-dm.ts), even
+ * a reply to a bot's DM; a bot's or webhook's to no one. Bots get DMs only under their own app (routeAppMessage).
+ * Messages by bots and webhooks reach only bots whose manifest has `hearBots`, never their author, within hear-bots.ts's
+ * limits against loops.
  *
  * Who a message is for is decided as above whatever their code; then a bot whose released code has no message handler
  * (`hearsMessages`) gets no event, so a channel's chat costs a bot of slash commands nothing: no inbox row, no run, no
- * Activity row. A DM's bot is checked when it runs instead (src/app/dispatcher.ts), as its handlers aren't at hand here.
+ * Activity row. A release since is checked again when it runs (src/app/dispatcher.ts).
  */
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
@@ -117,25 +118,20 @@ async function mentionedBot(directory: BotDirectory, guild: Snowflake, channels:
 
 /**
  * What stands for camel-builder where a bot's id would (src/app/builder-dm.ts): the sender recorded for its messages
- * in DMs, and a user's DM target once `/camel create` points their DMs at it. No bot's id starts with `@`.
+ * in DMs. No bot's id starts with `@`.
  */
 export const BUILDER = "@builder";
 
 /**
- * Who a DM to the shared app is for: the bot (or camel-builder) whose message it replies to; else the user's DM target,
- * the bot they last used a command or component of, or camel-builder once `/camel create` made it theirs; else
- * camel-builder.
+ * Whether a message to the shared app is camel-builder's: a DM by a person (not a bot, not a webhook), whatever it
+ * replies to and whichever bots the person used.
  */
-export async function dmTarget(directory: BotDirectory, message: RawMessage): Promise<string> {
-  const replyTo = message.message_reference?.message_id;
-  const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
-  return replied ?? (await directory.dmBot(message.author.id)) ?? BUILDER;
-}
+export const toBuilder = (message: RawMessage) => !message.guild_id && !byBot(message);
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, options: BotMessageOptions = {}): Promise<MessageEvent[]> {
+  // A DM is no bot's: a person's is camel-builder's (toBuilder), a bot's no one's.
+  if (!message.guild_id) return [];
   const fromBot = byBot(message);
-  // Bots don't DM each other's bots.
-  if (fromBot && !message.guild_id) return [];
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
   let author: BotAuthor | null = null;
@@ -148,11 +144,6 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo, forOtherBot, author),
   });
-
-  if (!message.guild_id) {
-    const bot = repliedBot ?? (await directory.dmBot(message.author.id));
-    return bot && bot !== BUILDER ? [event(bot, true)] : [];
-  }
 
   // Not one in every channel by the install (GuildBot.auto, a voice bot): no messages there, addressed or not, until its
   // owner picks channels.

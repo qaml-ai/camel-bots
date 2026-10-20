@@ -142,9 +142,6 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * message in `channels` (a message's channel and a thread's parent), else the first of them added to the guild.
    */
   mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]): Promise<string | null>;
-  /** The bot a user's DMs go to: the last bot whose command or component they used. */
-  setDmBot(user: Snowflake, bot: string): Promise<void>;
-  dmBot(user: Snowflake): Promise<string | null>;
   /**
    * Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE), and the server's details for the team when an event
    * gives them (GUILD_CREATE, GUILD_UPDATE: guilds.ts); a detail left out keeps what was stored.
@@ -291,7 +288,6 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #depths = new Map<string, number>();
   /** Persona webhooks and own apps' bot users (Postgres reads discord_webhooks and discord_apps); tests add them here. */
   readonly camelSenders = new Set<Snowflake>();
-  readonly #dm = new Map<Snowflake, string>();
   readonly installed = new Map<Snowflake, string>();
   /** Each server's details, as the events gave them (`guildInstalled`). */
   readonly guildDetails = new Map<Snowflake, GuildDetails>();
@@ -466,16 +462,6 @@ export class MemoryBotDirectory implements BotDirectory {
   async mentionedBot(guild: Snowflake, channels: Snowflake[], bots: string[]) {
     const spoke = [...this.#sent].reverse().find(([key, bot]) => bots.includes(bot) && channels.includes(key.split("/")[0]!));
     return spoke?.[1] ?? [...(this.#bindings.get(guild)?.keys() ?? [])].find((bot) => bots.includes(bot)) ?? null;
-  }
-
-  async setDmBot(user: Snowflake, bot: string) {
-    this.#dm.delete(user);
-    this.#dm.set(user, bot);
-    if (this.#dm.size > this.#maxSent) this.#dm.delete(this.#dm.keys().next().value!);
-  }
-
-  async dmBot(user: Snowflake) {
-    return this.#dm.get(user) ?? null;
   }
 
   async guildInstalled(guild: Snowflake, name: string, details: GuildDetails = {}) {

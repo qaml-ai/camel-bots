@@ -9,6 +9,8 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   answer only when addressed starts with `if (!event.message.mentionsBot) return;` (`mentionsBot` is true for its
   mention, its name or prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
   the whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
+- DMs reach a bot only under its own app. On the camel app, every DM to camelBot goes to camel-builder, replies to
+  the bot's `dm` too; buttons and selects on a bot's DM still work.
 - Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
   only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
   bots that work together (a game master and a dice bot) or react to another app's posts; skip what it shouldn't

@@ -126,7 +126,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
        1. **Commands:** "/" opens Discord's command list: a heading with the bot's picture and the app's name (camelBot, or Quizzy), then a row with its picture, the command (`/quizzy trivia` or `/trivia`) over its description, and its name on the right. The reply comes from quizzy, with its picture and APP ("its name and picture in this server"), or from Quizzy, under "Rowan used [quizzy trivia]" (a blue pill with a command icon, no "/").
        2. **Chatting:** on Camel's app people start with its name ("quizzy, trivia"); on your own app they @mention it through Discord's member suggestions (its picture and name, its username on the right, no APP tag), which makes the @Quizzy pill. The reply comes from quizzy or Quizzy.
        3. **Profile:** clicking its name opens Discord's profile popout beside it: banner with a "…" button, picture with its online dot, name and APP, then on Camel's app ("its profile in this server: camelBot in small print") camelBot#8972 with the green {/} badge and camelBot's banner, or ("its profile everywhere") Quizzy's custom status ("🎯 Playing trivia"); then its About me ("Posts trivia questions and keeps score."), the greyed "Made with camelAI · bots.camelai.com" that PR #173 adds after every bot's About me, and "Message @quizzy". Mutual servers and roles are left out (no room). The label sits on the card's edge.
-       4. **DMs:** a DM with Quizzy, or with camelBot (never its look: a look is per server), which passes it to the Camel bot whose message you reply to, or whose command or button you used last ("camelBot answers each person's DMs for the Camel bot they used last", said once, in the label on the reply: "they", not "you", since "you" reads as the person making the bot). With neither, it goes to camel-builder.
+       4. **DMs:** a DM with Quizzy, or with camelBot (never its look: a look is per server). On Camel's app every DM to camelBot goes to camel-builder, never to a Camel bot (decided 2026-10-20), so the reply is camel-builder's: "This is camel-builder. Camel bots don't get DMs, so try /quizzy trivia in a server.", with the label "DMs to camelBot go to camel-builder" on it.
 
        Reduced motion: no autoplay; each tab shows its scene's end frame. The earlier variants (two previews side by side, two lanes at once) were dropped: the owner dislikes two previews animating together.
 
@@ -229,7 +229,7 @@ What the bot can do is the same either way. We don't promise extra Discord permi
     - One look per server: with several Camel bots in a server, all show the look of the first bot added there with a look of its own. Nobody can choose.
     - People start messages with its name (`mochi, roll`), and its commands start with its name (`/mochi roll`).
     - Its name must be unused by other Camel bots in that server.
-    - A DM to camelBot goes to the Camel bot whose message the person replies to, else the one whose command or button they used last, else to camel-builder.
+    - People can't DM it: every DM to camelBot goes to camel-builder, replies to the bot's own DMs too (decided 2026-10-20). Its buttons and forms in DMs still work.
     - Only its owner can add it to a server: no public link, and no listing in Discord's App Directory (a listing is per app, and the app is ours).
     - It shares one Discord app with other people's bots, so if Discord limits that app, every Camel bot feels it.
 - **Your own app**

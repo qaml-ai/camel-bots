@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
-import { routeAppMessage, routeMessage } from "../src/discord/messages.ts";
+import { routeAppMessage, routeMessage, toBuilder } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
@@ -240,10 +240,6 @@ test("a bot whose released code has no message handler gets no messages; one who
   // A version made before handlers were kept: every message, as before.
   d.setHandlers("rex1", null);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hello all", { channel_id: GAMES }))), ["rex1"]);
-  // A DM's bot isn't checked here (its handlers aren't at hand): the dispatcher skips it.
-  d.setHandlers("rex1", ["command"]);
-  await d.setDmBot("300000000000000001", "rex1");
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" }))), ["rex1*"]);
 });
 
 test("messages from bots and webhooks reach no bot without hearBots (hear-bots.test.ts has the rest)", async () => {
@@ -252,18 +248,28 @@ test("messages from bots and webhooks reach no bot without hearBots (hear-bots.t
   assert.deepEqual(await routeMessage(d, APP_USER, message("mochi", { channel_id: GENERAL, webhook_id: "1" })), []);
 });
 
-test("DMs go to the bot the user last used, or the one they reply to", async () => {
+test("a DM to the shared app is no bot's, even one naming a bot or replying to a bot's DM: a person's is camel-builder's", async () => {
   const d = await directory();
-  const dm = (content: string, extra: Partial<RawMessage> = {}) => message(content, { guild_id: undefined, channel_id: "400000000000000001", ...extra });
-  assert.deepEqual(await routeMessage(d, APP_USER, dm("hi")), []);
-  await d.setDmBot("300000000000000001", "mochi1");
-  const events = await routeMessage(d, APP_USER, dm("hi"));
-  assert.deepEqual(bots(events), ["mochi1*"]);
-  assert.equal(events[0]!.guild, null);
-  assert.equal(events[0]!.user.name, "Ana");
+  const DM = "400000000000000001";
+  const dm = (content: string, extra: Partial<RawMessage> = {}) => message(content, { guild_id: undefined, channel_id: DM, ...extra });
+  // rex's DM to Ana (ctx.discord.dm, or an ephemeral reply sent as a DM), in the ledger.
   const sent = snowflake();
-  await d.recordSent("rex1", "400000000000000001", sent);
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, dm("hi", { message_reference: { message_id: sent } }))), ["rex1*"]);
+  await d.recordSent("rex1", DM, sent);
+  for (const raw of [dm("hi"), dm("mochi, roll"), dm("r!fetch"), dm("good dog", { message_reference: { message_id: sent, channel_id: DM } })]) {
+    assert.deepEqual(await routeMessage(d, APP_USER, raw), [], raw.content);
+    assert.equal(toBuilder(raw), true, raw.content);
+  }
+  // A bot's or a webhook's DM: no one's.
+  for (const raw of [dm("hi", { author: { id: "300000000000000002", username: "other", bot: true } }), dm("hi", { webhook_id: "1" })]) {
+    assert.deepEqual(await routeMessage(d, APP_USER, raw), []);
+    assert.equal(toBuilder(raw), false);
+  }
+  // In a server a reply to rex's message is rex's, as ever, and nothing there is camel-builder's.
+  const said = snowflake();
+  await d.recordSent("rex1", OTHER, said);
+  const reply = message("good dog", { message_reference: { message_id: said } });
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, reply)), ["rex1*"]);
+  assert.equal(toBuilder(reply), false);
 });
 
 test("the message ledger is bounded", async () => {

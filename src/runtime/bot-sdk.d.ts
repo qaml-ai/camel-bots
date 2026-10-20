@@ -22,16 +22,20 @@ declare module "camel-bots" {
   }
 
   /**
-   * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. Messages by bots
-   * (other camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is set), and
-   * a bot never gets its own.
+   * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM under its own
+   * Discord app (on the camel app, DMs with camelBot are camel-builder's: no bot gets them). Messages by bots (other
+   * camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is set), and a bot
+   * never gets its own.
    */
   export interface MessageEvent extends EventBase {
     kind: "message";
     message: {
       id: Snowflake;
       content: string;
-      /** It addresses this bot: its name or prefix first, a reply to its message, a DM, or an @mention that is its. */
+      /**
+       * It addresses this bot: its name or prefix first, a reply to its message, an @mention that is its, or a DM (to
+       * its own app).
+       */
       mentionsBot: boolean;
       /**
        * On the shared camel app, true when it addresses another of the server's camel bots and not this one (its name,
@@ -587,8 +591,9 @@ declare module "camel-bots" {
       deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
       /**
        * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
-       * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). Their replies to
-       * it reach the bot's message handler.
+       * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). Its buttons and
+       * selects work. Their replies to it reach the bot's message handler only under its own Discord app: on the camel
+       * app, DMs with camelBot are camel-builder's, so replies go there.
        */
       dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
       // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's

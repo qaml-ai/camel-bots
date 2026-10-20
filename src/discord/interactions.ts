@@ -302,7 +302,6 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
 export async function route(directory: BotDirectory, interaction: RawInteraction): Promise<Routed> {
   const base = eventBase(interaction);
   if (!base) return { ok: false, message: NOT_AVAILABLE };
-  const rawUser = (interaction.member?.user ?? interaction.user)!;
   const { guild, channel } = base;
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
@@ -317,7 +316,6 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
     const denied = command && deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
-    await directory.setDmBot(rawUser.id, bot.id);
     if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
     const resolved = readResolved(interaction.data.resolved, interaction.guild_id);
     const event: CommandEvent = {
@@ -331,7 +329,6 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
   if (modal) {
     const bot = await directory.bot(modal.bot);
     if (!bot || (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id))) return { ok: false, message: NOT_AVAILABLE };
-    await directory.setDmBot(rawUser.id, bot.id);
     return commandSubmit(directory, bot.id, base, interaction, modal.command);
   }
 
@@ -346,7 +343,6 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const sender = await directory.sentBy(channel, interaction.message.id);
     if (sender && sender !== bot.id) return { ok: false, message: NOT_OURS };
   }
-  await directory.setDmBot(rawUser.id, bot.id);
   return component(directory, bot.id, base, interaction);
 }
 

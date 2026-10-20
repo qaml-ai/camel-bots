@@ -265,6 +265,37 @@ test("the dispatch handler routes messages to bots and tracks installs", async (
   ]);
 });
 
+test("every DM by a person goes to camel-builder (`builder`), claimed once, even a reply to a bot's DM; a bot's or a webhook's goes nowhere; no bot gets DMs", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi1", name: "mochi" });
+  await directory.bind("mochi1", "100000000000000001", ["200000000000000001"]);
+  const DM = "400000000000000001";
+  // mochi's DM to Ana (ctx.discord.dm, or an ephemeral reply sent as a DM), in the ledger.
+  const mochis = snowflake();
+  await directory.recordSent("mochi1", DM, mochis);
+  const events: MessageEvent[] = [];
+  const builder: string[] = [];
+  const claimed = new Set<string>();
+  const handle = gatewayHandler({
+    directory, dispatch: (e) => void events.push(e as MessageEvent), builder: (message) => void builder.push(message.content),
+    claim: async (key) => !claimed.has(key) && !!claimed.add(key),
+  });
+  await handle("READY", { user: { id: "999000000000000001" } });
+  const dm = (content: string, extra: object = {}) => ({ id: snowflake(), channel_id: DM, author: { id: "300000000000000001", username: "ana" }, content, ...extra });
+  const reply = dm("thanks mochi", { message_reference: { message_id: mochis, channel_id: DM } });
+  for (const message of [dm("hi"), dm("mochi, roll"), reply, reply]) await handle("MESSAGE_CREATE", message);
+  await handle("MESSAGE_CREATE", dm("from a bot", { author: { id: "300000000000000002", username: "other", bot: true } }));
+  await handle("MESSAGE_CREATE", dm("from a webhook", { webhook_id: "500000000000000001" }));
+  assert.deepEqual(builder, ["hi", "mochi, roll", "thanks mochi"], "the reply delivered twice goes once");
+  assert.equal(events.length, 0);
+
+  // Without camel-builder (a node without camelRun) DMs go nowhere: still no bot's.
+  const alone = gatewayHandler({ directory, dispatch: (e) => void events.push(e as MessageEvent) });
+  await alone("READY", { user: { id: "999000000000000001" } });
+  for (const message of [dm("hi"), dm("thanks mochi", { message_reference: { message_id: mochis, channel_id: DM } })]) await alone("MESSAGE_CREATE", message);
+  assert.equal(events.length, 0);
+});
+
 test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failing to record one fails nothing else", async () => {
   const directory = new MemoryBotDirectory();
   const handle = gatewayHandler({ directory, dispatch: () => {} });

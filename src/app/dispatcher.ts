@@ -194,8 +194,8 @@ export class Dispatcher {
     const { versions, db } = this.options;
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
-    // Routing gives a bot without a message handler no messages (src/discord/messages.ts); this catches what it can't
-    // tell: a DM's bot, and a release since. Before its database is opened or its code loaded, and no Activity row.
+    // Routing gives a bot without a message handler no messages (src/discord/messages.ts, app-gateways.ts); this
+    // catches a release since. Before its database is opened or its code loaded, and no Activity row.
     if (event.kind === "message" && !hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
     const { rows } = await db.query(`
       select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
