@@ -5,7 +5,7 @@ import { TERMS_VERSION } from "../shared/legal.ts";
 
 /**
  * Agreements to the Terms of Service and Privacy Policy as they are now (TERMS_VERSION, src/shared/legal.ts): one
- * terms_agreements row per person and version, the first kept with when and how (migrations/102_terms_agreements.sql).
+ * terms_agreements row per person and version, the first kept with when and how (migrations/103_terms_agreements.sql).
  * `via`: `signin`, the sign-in page's button (src/api/auth.ts); `dialog`, the web app's one-time dialog (POST
  * /api/me/terms); `mcp`, Allow on the MCP consent page (src/api/oauth.ts); `discord`, I agree on the card in camelBot's
  * DMs (src/app/builder-dm.ts).

@@ -2,7 +2,7 @@
 -- Terms' date). One row per person and version: the first agreement stays, with when and how.
 --   terms_agreements.via: signin, the sign-in page's button (src/api/auth.ts); dialog, the web app's one-time dialog
 --     (POST /api/me/terms); mcp, Allow on the MCP consent page (src/api/oauth.ts); discord, I agree on the card in
---     camelBot's DMs (src/app/builder-dm.ts, 103_builder_dm_waiting.sql). Nothing else about the request is kept (no
+--     camelBot's DMs (src/app/builder-dm.ts, 104_builder_dm_waiting.sql). Nothing else about the request is kept (no
 --     IP address).
 --   oauth_states.terms_version: the version the sign-in page's button agreed to (GET /auth/discord?agree=, from a page of
 --     the app itself), until Discord sends the person back and it is recorded; null for every other sign-in.

@@ -3,7 +3,7 @@
  * it was published). People agree on the sign-in page (its button's sign-in carries `agree=<version>`), in the web
  * app's one-time dialog (POST /api/me/terms), with Allow on the MCP consent page (src/api/oauth.ts), or with I agree on
  * the card camelBot's DMs show first (src/app/builder-dm.ts): each is a terms_agreements row (src/api/terms.ts,
- * migrations/102_terms_agreements.sql). A new version here asks everyone again.
+ * migrations/103_terms_agreements.sql). A new version here asks everyone again.
  *
  * No imports: the web app imports this file too, as `@shared/legal`.
  */
