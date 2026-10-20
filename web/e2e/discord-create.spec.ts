@@ -142,7 +142,7 @@ test("the voice chat bot idea is marked New until 2026-11-17, then the badge goe
   await expect(pill).toHaveCSS("text-transform", "uppercase");
   await expect(pill).toHaveCSS("animation-name", "none");
   await button(page, "Voice chat bot (new)").click();
-  await expect(box(page)).toHaveValue("A voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name");
+  await expect(box(page)).toHaveValue("A voice chat bot that joins our voice channel and answers out loud when someone says its name");
 
   // From 2026-11-17 (UTC): the same idea, still first, with no badge.
   await page.clock.setFixedTime(new Date("2026-11-17T00:00:00Z"));

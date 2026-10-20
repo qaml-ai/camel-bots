@@ -14,7 +14,7 @@ const VOICE_NEW_UNTIL = Date.parse("2026-11-17T00:00:00Z");
  * built most (an AI to chat with, support tickets, moderation, verification and roles).
  */
 const IDEAS: Array<{ emoji: string; label: string; prompt: string; newUntil?: number }> = [
-  { emoji: "🎙️", label: "Voice chat bot", prompt: "A voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name", newUntil: VOICE_NEW_UNTIL },
+  { emoji: "🎙️", label: "Voice chat bot", prompt: "A voice chat bot that joins our voice channel and answers out loud when someone says its name", newUntil: VOICE_NEW_UNTIL },
   { emoji: "🎲", label: "Dice roller", prompt: "Roll dice for our D&D group, with a button to roll again" },
   { emoji: "🧠", label: "Trivia night", prompt: "Post a trivia question when asked, with answer buttons, and keep score" },
   { emoji: "👋", label: "Welcome people", prompt: "Welcome new members with a friendly message and show them the rules" },
