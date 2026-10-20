@@ -84,7 +84,11 @@ test("the offer's words: a reply changes it in camel-builder's chat, Ask camel-b
   assert.equal(refusalText({ ...draft, appName: "Pip" }, ["View Channel", "Send Messages"]), "pip can't post in #general. Its role, Pip, needs View Channel and Send Messages there. Someone who manages Dice Goblins can allow them in the channel's settings, under Permissions.");
   // camel-builder's card in a DM: the offer, then the hello quoted, with its three buttons.
   const card = helloCard("in_1", `${offerText(draft, "builder")}\n\nHi, I'm pip.\n- /pip roll · Roll dice`);
-  assert.equal(card.content, `**${offerText(draft, "builder")}**\n> Hi, I'm pip.\n> - /pip roll · Roll dice`);
+  assert.equal(card.content, `**${offerText(draft, "builder").replace("#general", "\\#general")}**\n> Hi, I'm pip.\n> - /pip roll · Roll dice`);
+  // A server's name is words on camelBot's cards, never markdown: no masked link from camelBot.
+  const phishy: HelloDraft = { ...draft, guild: { id: "100000000000000002", name: "[Claim Nitro](https://nitro.example)" } };
+  assert.equal(offerText(phishy, "dm"), "pip is live in \\[Claim Nitro\\]\\(https\\://nitro.example\\). Want pip to say hi so your group knows it's there? It would post this in <#200000000000000002>. Ask camel-builder to change the words or the channel.");
+  assert.ok(helloCard("in_1", `${offerText(phishy, "builder")}\n\nHi`).content.startsWith("**pip is live in \\[Claim Nitro\\]\\(https\\://nitro.example\\)."));
   assert.deepEqual((card.components[0] as { components: Array<{ label: string; custom_id: string }> }).components.map(button => [button.label, button.custom_id]), [
     ["Post it", "cb:f:in_1:post"], ["Copy it", "cb:f:in_1:copy"], ["Not now", "cb:f:in_1:no"],
   ]);

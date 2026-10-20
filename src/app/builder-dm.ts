@@ -31,7 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -331,7 +331,8 @@ export function helloCard(input: string, message: string): { content: string; co
   const [intro = "", ...words] = message.split("\n\n");
   const quoted = words.join("\n\n").split("\n").map(line => `> ${line}`).join("\n");
   return {
-    content: clipText(`**${clipText(intro, 400)}**\n${quoted}`, 2_000),
+    // Its first paragraph names the server: as words, never markdown (a server named "[Claim Nitro](…)" no link).
+    content: clipText(`**${escapeMarkdown(clipText(intro, 400))}**\n${quoted}`, 2_000),
     components: [row([
       button("Post it", ButtonStyle.success, { customId: `cb:f:${input}:post` }),
       button("Copy it", ButtonStyle.secondary, { customId: `cb:f:${input}:copy` }),
