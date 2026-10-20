@@ -447,12 +447,11 @@ function grid<T extends OpsCohort>(rows: T[], from: number, minimum: (row: T) =>
 }
 
 /**
- * Since when a deleted bot's go-live day and events are kept, so `bot_cohorts` (and `actives`) still count it, as a UTC
- * day. Bots deleted before it are missing from the grid, so its early weeks may look better than they were. null: not
- * set yet (the note then names no day).
- * TODO(founder): set to the day migrations/105_bot_days.sql (which keeps deleted bots' days) deployed, YYYY-MM-DD.
+ * Since when a deleted bot's go-live day and days in use are kept (anonymized), so `bot_cohorts` (and `actives`) still
+ * count it, as a UTC day: the day migrations/105_bot_days.sql deployed. Bots deleted before it are missing from the
+ * grid, so its early weeks may look better than they were. null: not known (the note then names no day).
  */
-export const KEPT_SINCE: string | null = null;
+export const KEPT_SINCE: string | null = "2026-10-20";
 
 /** Who an `actives` series counts: people who messaged camel-builder, or outside bots in use. */
 export type ActiveKind = "builders" | "bots";

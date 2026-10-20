@@ -95,7 +95,7 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(grid.getByRole("columnheader", { name: "1 week later" })).toBeVisible();
   await expect(grid.getByRole("cell", { name: /, first week: (at least )?\d+ of \d+ were used/ }).first()).toBeVisible();
   await expect(bots.getByText(/^≥ means a minimum\. On some of these days only commands and buttons counted\.$/)).toBeVisible();
-  await expect(bots.getByText(/Bots deleted before we started keeping them aren't recorded/)).toBeVisible();
+  await expect(bots.getByText(/Bots deleted before Oct 20 aren't recorded/)).toBeVisible();
 });
 
 test("the tabs are in the address: Growth by default, Usage and Health linked, the arrow keys move between them", async ({ page }) => {
