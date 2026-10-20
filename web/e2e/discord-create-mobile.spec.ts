@@ -66,6 +66,23 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await expect(rail(page)).toBeVisible();
 });
 
+test("phone: the ideas wrap as whole chips, Voice chat bot first with its New badge on one line", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-10-21T12:00:00Z"));
+  await page.goto("/new?mock=seeded&fast");
+  const ideas = page.getByRole("group", { name: "Or start from an idea:" }).getByRole("button");
+  await expect(ideas.first()).toHaveAccessibleName("Voice chat bot (new)");
+  await page.evaluate(() => document.fonts.ready);
+  // Every chip is one line (about as tall as the others: a second line would add some 20px), inside the 16px gutters.
+  const chips = await ideas.evaluateAll((buttons) => buttons.map((chip) => chip.getBoundingClientRect().toJSON() as DOMRect));
+  expect(chips).toHaveLength(9);
+  for (const chip of chips) {
+    expect(Math.abs(chip.height - chips[1].height)).toBeLessThan(4);
+    expect(chip.left).toBeGreaterThanOrEqual(16 - 1);
+    expect(chip.right).toBeLessThanOrEqual(375 - 16 + 1);
+  }
+  await noSideScroll(page);
+});
+
 test("phone: a double tap on Continue goes one step, and never makes the bot", async ({ page }) => {
   await page.goto("/new?mock=seeded&fast");
   await page.getByRole("button", { name: "Trivia night" }).tap();
