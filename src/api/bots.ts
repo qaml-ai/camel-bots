@@ -21,6 +21,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
@@ -1774,8 +1775,8 @@ export class Bots {
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
     // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
-    // #general (else the first it can view).
-    const hello = all ? (listing.channels.find(entry => /general/i.test(entry.name)) ?? listing.channels[0])?.id ?? null : wanted[0];
+    // #general, else the server's system channel, else the first it can view (asked only at its first go-live).
+    const hello = all ? async () => helloChannelOf(listing.channels, await this.systemChannel(guild, bot))?.id ?? null : wanted[0]!;
     await this.deps.firstUsers?.wentLive(bot, owner, guild, hello)
       .catch(error => console.error(JSON.stringify({ type: "went_live_failed", bot, error: (error as Error).message })));
     if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_added_to_server"));
@@ -1889,6 +1890,13 @@ export class Bots {
     const listing = await this.guildChannels(guild, bot);
     // `voice`: its voice and stage channels too, after the text ones, whose text chat the bot can be in.
     return options.voice ? [...listing.channels, ...listing.voice.map(channel => ({ ...channel, voice: true as const }))] : listing.channels;
+  }
+
+  /** A server's system channel (where Discord says who joined), as the bot's app sees the server; null when none, or unknown. */
+  async systemChannel(guild: string, bot?: string): Promise<string | null> {
+    const { rest } = await this.guildChannels(guild, bot);
+    const found = await rest.get<{ system_channel_id?: string | null }>(`/guilds/${guild}`).catch(() => null);
+    return found?.system_channel_id ?? null;
   }
 
   /**

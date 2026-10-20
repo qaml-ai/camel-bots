@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { postNonce } from "../src/discord/post-as.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -165,25 +166,32 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.deepEqual((await call("post_hello", { bot }, { key: "hello-1", answer: { action: "decline" } })).value, { posted: false, reason: "Not now: they don't want it posted. Don't offer it again unless they ask." });
   const kept = async () => (await db.query("select offered_at is not null as offered, dismissed_at is not null as dismissed, copied_at is not null as copied, posted_at is not null as posted, hello_via from bot_go_lives where bot = $1", [bot])).rows[0];
   assert.deepEqual(await kept(), { offered: true, dismissed: true, copied: false, posted: false, hello_via: "builder" });
-  // Other words, in another channel, when asked: copied, to post them yourself.
+  // Never a channel it isn't added to, by name or id (on the shared app, other owners' bots' channels are camelBot's too).
+  assert.match(String((await call("post_hello", { bot, channel: "#dice" }, { key: "hello-u1" })).value), /@dice isn't added to a channel called #dice\. Its hello can go only in a channel it's added to\./);
+  assert.match(String((await call("post_hello", { bot, channel: DICE }, { key: "hello-u2" })).value), /@dice isn't added to that channel\./);
+  assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: DICE })).status, 201);
+  // Other words, in another of its channels, when asked: copied, to post them yourself.
   const other = await call("post_hello", { bot, text: "Hi @everyone, I'm dice. Roll with /dice hello.", channel: "#dice" }, { key: "hello-2" });
   assert.equal(other.asked?.message, "dice is live in Test server. Want dice to say hi so your group knows it's there? It would post this in #dice. Reply to change the words or the channel.\n\nHi @everyone, I'm dice. Roll with /dice hello.");
   assert.deepEqual((await call("post_hello", { bot, text: "Hi @everyone, I'm dice. Roll with /dice hello.", channel: "#dice" }, { key: "hello-2", answer: { action: "accept", content: { hello: "copy" } } })).value, {
     posted: false, copied: true, channel: "#dice", text: "Hi @everyone, I'm dice. Roll with /dice hello.", next: "They copied it to post it themselves: nothing more to do.",
   });
-  assert.match(String((await call("post_hello", { bot, channel: "nowhere" }, { key: "hello-x" })).value), /isn't in a server with a channel called #nowhere/);
+  assert.match(String((await call("post_hello", { bot, channel: "nowhere" }, { key: "hello-x" })).value), /isn't added to a channel called #nowhere/);
   // Post it: as the bot, mentioning no one (@everyone pings nobody), recorded as its message.
   const said = { bot, text: "Hi @everyone, I'm dice.", channel: DICE };
   assert.ok((await call("post_hello", said, { key: "hello-3" })).asked);
   const posted = (await call("post_hello", said, { key: "hello-3", answer: { action: "accept", content: { hello: "post" } } })).value;
   const message = discord.requests.find(req => req.method === "POST" && req.path === `/channels/${DICE}/messages`)!;
-  assert.deepEqual(message.body, { content: "Hi @everyone, I'm dice.", allowed_mentions: { parse: [] } });
+  assert.deepEqual(message.body, { content: "Hi @everyone, I'm dice.", allowed_mentions: { parse: [] }, nonce: postNonce(bot, DICE, "Hi @everyone, I'm dice."), enforce_nonce: true });
   const { rows: [sent] } = await db.query("select message, bot from discord_sent where channel = $1", [DICE]);
   assert.equal(sent.bot, bot);
   assert.deepEqual(posted, { posted: true, bot: { id: bot, name: "dice" }, channel: "#dice", url: `https://discord.com/channels/${GUILD}/${DICE}/${sent.message}`, text: "Hi @everyone, I'm dice." });
   // The same call again (camelRun's retry) posts nothing more.
   assert.deepEqual((await call("post_hello", said, { key: "hello-3", answer: { action: "accept", content: { hello: "post" } } })).value, posted);
   assert.equal(discord.requests.filter(req => req.method === "POST" && req.path === `/channels/${DICE}/messages`).length, 1);
+  // Taken out of #dice: no hello goes there again.
+  assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/bindings/${GUILD}/${DICE}`)).status, 204);
+  assert.match(String((await call("post_hello", { bot, channel: DICE }, { key: "hello-u3" })).value), /@dice isn't added to that channel\./);
   assert.deepEqual(await kept(), { offered: true, dismissed: true, copied: true, posted: true, hello_via: "builder" });
   // The link again changes nothing more; the request is done.
   assert.match(await go(`/bots/${bot}/add?request=${request}`, ana), /installError=This%20link%20expired/);

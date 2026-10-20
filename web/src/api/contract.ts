@@ -135,7 +135,7 @@ export interface Api {
   nextSteps(id: string): Promise<NextSteps>;
   /** Its hello as the success screen offers it now, at its first go-live; null when there's none to offer. */
   hello(id: string): Promise<HelloDraft | null>;
-  /** What happened to its hello's offer; `post` posts it now as the bot (409 cannot_post, saying what its role lacks). Its link, for a post. */
+  /** What happened to its hello's offer; `post` posts it now as the bot (409 cannot_post, saying why; 409 no_offer when none is open). Its link, for a post. */
   helloAction(id: string, action: HelloAction): Promise<string | null>;
   /** What publishing now would release. */
   changes(id: string): Promise<BotChanges>;

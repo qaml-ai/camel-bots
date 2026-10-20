@@ -107,19 +107,28 @@ does, 61% with 2 to 5 people, 94% with 6 or more), so a new bot is helped to its
 src/api/first-users.ts (`FirstUsers`), src/discord/post-as.ts. Tables: migrations/116_first_users.sql.
 
 - **Its go-live**: a bot's first channel (`Bots.bind`, whatever the path) is a `bot_go_lives` row: when, where (the
-  channel picked; in every channel of a server, #general there, else the first it can view), its owner. Bots live before
+  channel picked; in every channel of a server, #general there, else its system channel, else the first it can view),
+  its owner. Bots live before
   this release are `prior` (a channel then, an ops event bot_bound, or a day in use): never offered anything.
 - **The A/B test**: an owner's first go-live puts them in it (`first_users_owners`), split in half by a salted hash of
   their id (`firstUsersArm`, its own salt): test, or control. Owners with a bot live before the release aren't in it.
-  Each go-live row has its owner's arm.
+  Each go-live row has its owner's arm (two bots live at the same moment both get it).
 - **The hello** (test arm only, once per bot, within an hour of its go-live): the bot offers to say hi where it was
   added (docs/discord-ui.md says what each card says). Where camel-builder's add card was the path (request_install
   answered by the add, or its add_channel), camel-builder offers it in the chat (post_hello's card; `hello_via` builder).
-  Otherwise (`elsewhere`) the web's success screen offers it, and camelBot sends a DM card at once, with Post it, Copy it
-  and Not now (custom ids `fu:h:<p|c|n>:<bot>`) and Ask camel-builder (a link to the chat). A DM Discord refuses (50007,
-  50278) is `unreachable`, any other failure `failed`; neither is tried again, and there's no email for it.
-- **The post** goes as the bot would post it (its own app, camelBot, or its webhook persona), mentioning no one, and only
-  after checking its role may view and send in that channel; recorded in `discord_sent` as the bot's.
+  Otherwise (`elsewhere`) one place shows it: the web's success screen after an add on the web (or Discord's screen back
+  to it signed in); `/camel add`'s private answer, which ends with camelBot's card; or, when nothing shows it (Discord's
+  screen opened signed out), a DM card from camelBot, one a day per owner at most (`first_users_owners.hello_dm_at`; a
+  second that day is `capped` and not sent). The card has Post it, Copy it and Not now (custom ids
+  `fu:h:<p|c|n>:<bot>`) and Ask camel-builder (a link to the chat). A DM Discord refuses (50007, 50278) is
+  `unreachable`, any other failure `failed`; neither is tried again, and there's no email for it. A DM reply to the card
+  goes to camel-builder, with a `<hello-card>` note naming the bot and channel (`FirstUsers.cardNote`).
+- **The post** goes as the bot would post it (its own app, camelBot, or its webhook persona), mentioning no one, only in
+  a channel the bot is added to (a thread under one, or any channel where it hears every channel: checked again right
+  before sending, as other owners' bots' channels are camelBot's too), and only after checking its role may view and
+  send there; recorded in `discord_sent` as the bot's. Claimed first (`posting_at`), so one node posts it; a claim 2
+  minutes old is taken over, and the post's nonce makes a second send the first message. An offer's Post it posts only
+  an open offer (test arm, offered, not copied or dismissed: else 409 `no_offer`).
 - **Kept**: `offered_at` (first shown: the chat's card, the success screen, or the DM card sent), `posted_at` with
   `hello_channel` and `hello_message`, `copied_at`, `dismissed_at`; and ops events bot_went_live, hello_offered,
   hello_shown, hello_posted, hello_refused, hello_copied, hello_dismissed.
@@ -127,9 +136,10 @@ src/api/first-users.ts (`FirstUsers`), src/discord/post-as.ts. Tables: migration
 **The readout**: the ops connector's `first_users` tool (src/ops/queries.ts `firstUsers`; also `GET /api/ops/first_users`),
 one row per arm, the team's owners left out: owners, bots, offers (by where), posted, copied, dismissed, and the deciding
 metric: bots used by someone other than their owner within 7 days of going live, of the bots live 7 days or more, by
-bot and by owner. "Used by someone other than its owner" is the `used_by_others` tool's rule (a visible use, USAGE_SQL's
-'used', with `bot_events.user_id` not the owner's); here the 7 days run from the go-live (its first channel). A deleted
-bot's events go with it, so it reads as not used by others.
+bot and by owner; and `deleted`, the bots deleted since. "Used by someone other than its owner" is the `used_by_others` tool's rule (a visible use, USAGE_SQL's
+'used', with `bot_events.user_id` not the owner's); here the 7 days run from the go-live (its first channel), each
+bot's events read by its 7 days' span of ids, as `used_by_others` reads them. A deleted bot's events go with it, so it
+reads as not used by others.
 
 ## camel-builder hears it too
 

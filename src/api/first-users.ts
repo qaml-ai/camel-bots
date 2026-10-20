@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, containsToken, type DiscordRest, type RawInteraction } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, openDm, type DiscordRest, type RawInteraction } from "../discord/index.ts";
 import type { PostResult } from "../discord/post-as.ts";
 import { opsEvent } from "../ops/events.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -16,10 +16,12 @@ import { HELLO_ASK } from "../shared/hello.ts";
  * - Its hello, at a test-arm bot's first go-live, once: the bot offers to say hi in the channel it was added to, in its
  *   own name and picture, with words made from its commands (`helloText`). Where camel-builder's add card was the path,
  *   its turn resumes, so camel-builder offers it (post_hello's card: Post it, Copy it, Not now; a reply changes the words
- *   or the channel). Otherwise the web's "added to Discord" screen and a DM card from camelBot offer it, and camel-builder
- *   changes it when asked. Whatever happens is kept, with when: offered (shown), posted, copied, dismissed.
- * - The post (`post`) goes as the bot would post there (src/discord/post-as.ts): mentioning no one, checked first that
- *   its app may send there, and recorded as the bot's, so replies reach it.
+ *   or the channel). Otherwise one place shows it: the web's "added to Discord" screen (an add on the web), else
+ *   `/camel add`'s private answer, else a DM card from camelBot (one a day per owner); camel-builder changes it when
+ *   asked. Whatever happens is kept, with when: offered (shown), posted, copied, dismissed.
+ * - The post (`post`) goes as the bot would post there (src/discord/post-as.ts): only in a channel the bot is added to,
+ *   mentioning no one, checked first that its app may send there, claimed first so one node posts it, and recorded as
+ *   the bot's, so replies reach it.
  */
 
 export const FIRST_USERS = Object.freeze({
@@ -76,8 +78,9 @@ export interface HelloDraft {
 
 /**
  * The offer's words before the hello, by where it is shown: camel-builder's card says a reply changes it (a reply goes
- * to camel-builder there); a DM card from camelBot says to ask camel-builder, with a button that opens the chat (a DM
- * reply goes to the bot whose command they used last). The web's success screen says it in its own layout.
+ * to camel-builder there); camelBot's card (a DM, or `/camel add`'s private answer) says to ask camel-builder, with a
+ * button that opens the chat (a DM reply to it goes to camel-builder too, told which card: `cardNote`). The web's
+ * success screen says it in its own layout.
  */
 export function offerText(draft: HelloDraft, where: "builder" | "dm"): string {
   const name = draft.bot.name;
@@ -93,6 +96,23 @@ export function refusalText(draft: HelloDraft, missing: string[]): string {
   return `${draft.bot.name} can't post in #${draft.channel.name}. Its role, ${role}, needs ${list} there. Someone who manages ${draft.guild.name} can allow ${missing.length > 1 ? "them" : "it"} in the channel's settings, under Permissions.`;
 }
 
+/** Why a hello can't go where it would at all (src/discord/post-as.ts `cannot`). */
+export function cannotText(draft: HelloDraft, cannot: "not_added" | "not_text" | "not_in_server"): string {
+  const name = draft.bot.name;
+  if (cannot === "not_added") return `${name} isn't added to #${draft.channel.name}, so its hello can't go there. Add it there first, or pick one of its channels.`;
+  if (cannot === "not_text") return `#${draft.channel.name} is a forum or a category, so ${name} can't post there. Pick a text channel.`;
+  return `${draft.appName ?? "camelBot"} isn't in ${draft.guild.name} anymore, so ${name} can't post there.`;
+}
+
+/**
+ * Where a hello goes in a server where the bot hears every channel: #general, else the server's system channel (where
+ * Discord says who joined), else a channel named like general, else the first it can view.
+ */
+export function helloChannelOf<T extends { id: string; name: string }>(channels: readonly T[], system: string | null): T | null {
+  return channels.find(channel => channel.name.toLowerCase() === "general") ?? (system ? channels.find(channel => channel.id === system) : undefined)
+    ?? channels.find(channel => /general/i.test(channel.name)) ?? channels[0] ?? null;
+}
+
 /** The chat with camel-builder about a bot, with `ask` in the message box after its @name (web/src/router.tsx `ask`). */
 export const askUrl = (publicUrl: string, bot: string, ask: string) => {
   const url = new URL(`/bots/${encodeURIComponent(bot)}`, publicUrl);
@@ -102,7 +122,20 @@ export const askUrl = (publicUrl: string, bot: string, ask: string) => {
 
 export type HelloAction = "shown" | "copied" | "dismissed";
 const HELLO_EVENTS = { shown: "hello_shown", copied: "hello_copied", dismissed: "hello_dismissed" } as const;
-export type HelloPosted = { posted: { channel: { id: Snowflake; name: string }; message: Snowflake; url: string } } | { refused: string };
+/** Posted (its link); refused (nothing sent, saying why); or no offer open to post (`closed`: the API's and cards' Post it). */
+export type HelloPosted = { posted: { channel: { id: Snowflake; name: string }; message: Snowflake; url: string } } | { refused: string } | { closed: string };
+
+/** A card with buttons, as a message's content and components. */
+export interface HelloCard { content: string; components: Array<Record<string, unknown>> }
+
+export const HELLO_LIMITS = Object.freeze({
+  /** How long a post's claim holds before another node may take it over (its node stopped while posting). */
+  claimSeconds: 120,
+  /** How long a second Post it waits for the one posting to finish. */
+  waitMs: 10_000,
+  /** One hello DM card per owner in this many hours at most. */
+  dmHours: 24,
+});
 
 export interface FirstUsersOptions {
   db: Db;
@@ -114,12 +147,17 @@ export interface FirstUsersOptions {
   post(bot: string, channel: Snowflake, content: string): Promise<PostResult>;
   /** A server's text channels the bot's app can view (Bots.channels), to find one by name. */
   channels?(bot: string, guild: Snowflake): Promise<Array<{ id: Snowflake; name: string }>>;
+  /** A server's system channel (Bots.systemChannel), for a hello where the bot hears every channel. */
+  systemChannel?(bot: string, guild: Snowflake): Promise<Snowflake | null>;
+  /** A channel or thread as the bot's app sees it (post-as.ts `channelAs`), for a thread named by id. */
+  channelOf?(bot: string, channel: Snowflake): Promise<{ type: number; name?: string; guild_id?: Snowflake; parent_id?: Snowflake | null } | null>;
   /** Records the DM card as camel-builder's (BotDirectory.recordSent), so a reply to it goes there. */
   recordSent?(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
 }
 
 const NONE = { parse: [] as string[] };
-type Component = Record<string, unknown>;
+/** Discord's thread channel types (src/discord/api.ts THREAD_TYPES). */
+const THREADS = THREAD_TYPES;
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 /** Each line of `text` as a Discord quote. */
@@ -138,41 +176,61 @@ export class FirstUsers {
    * every channel of a server, the one its hello would go to), and its owner's first puts them in the test. Whether
    * this was its first.
    */
-  async wentLive(bot: string, owner: string, guild: Snowflake, channel: Snowflake | null): Promise<boolean> {
+  async wentLive(bot: string, owner: string, guild: Snowflake, channel: Snowflake | null | (() => Promise<Snowflake | null>)): Promise<boolean> {
     const { db } = this.options;
+    if ((await db.query("select 1 from bot_go_lives where bot = $1", [bot])).rowCount) return false;
+    const where = typeof channel === "function" ? await channel().catch(() => null) : channel;
     const { rowCount } = await db.query(
-      "insert into bot_go_lives (bot, owner, guild, channel) values ($1, $2, $3, $4) on conflict (bot) do nothing", [bot, owner, guild, channel]);
+      "insert into bot_go_lives (bot, owner, guild, channel) values ($1, $2, $3, $4) on conflict (bot) do nothing", [bot, owner, guild, where]);
     if (!rowCount) return false;
-    // Their first: no other bot of theirs went live before (a prior one counts).
-    const { rows: [row] } = await db.query(`
-      with enrolled as (
-        insert into first_users_owners (user_id, arm, bot)
-        select $1, $2, $3 where not exists (select 1 from bot_go_lives where owner = $1 and bot <> $3)
-        on conflict (user_id) do nothing returning arm)
-      update bot_go_lives set arm = coalesce((select arm from enrolled), (select arm from first_users_owners where user_id = $1))
-      where bot = $3 returning arm`, [owner, firstUsersArm(owner), bot]);
+    // In the test unless a bot of theirs was live before the release: their first go-live since enrolls them, and a
+    // second at the same moment finds them enrolled (its insert waits for the other's; the arm is read after, anew).
+    await db.query(`
+      insert into first_users_owners (user_id, arm, bot)
+      select $1, $2, $3 where not exists (select 1 from bot_go_lives where owner = $1 and prior)
+      on conflict (user_id) do nothing`, [owner, firstUsersArm(owner), bot]);
+    const { rows: [row] } = await db.query(
+      "update bot_go_lives set arm = (select arm from first_users_owners where user_id = $1) where bot = $2 returning arm", [owner, bot]);
     void opsEvent(db, "bot_went_live", bot, { owner, guild, arm: row?.arm ?? null });
     return true;
   }
 
   /**
    * Where a bot's hello is offered, after it was added, by how the add happened: `builder` when camel-builder's add card
-   * was the path (its turn goes on: `tellBuilder`), else `elsewhere` (the web's success screen, and a DM card from
-   * camelBot now). Only a test-arm bot's first go-live, within FIRST_USERS.offerMinutes, once: the first to claim it
-   * decides where. Whether this claimed it.
+   * was the path (its turn goes on: `tellBuilder`), else `elsewhere`, shown in one place, `show`: `web` (the web's
+   * success screen, after an add there), `reply` (`/camel add`'s private answer: `offerHere`), or `dm` (a DM card from
+   * camelBot now, when nothing else shows it: an install link opened signed out). Only a test-arm bot's first go-live,
+   * within FIRST_USERS.offerMinutes, once: the first to claim it decides where. Whether this claimed it.
    */
-  async offer(owner: string, bot: string, via: "builder" | "elsewhere"): Promise<boolean> {
+  async offer(owner: string, bot: string, via: "builder" | "elsewhere", show: "web" | "reply" | "dm" = "web"): Promise<boolean> {
     const { db } = this.options;
     const { rowCount } = await db.query(`
       update bot_go_lives set hello_via = $3 where bot = $1 and owner = $2 and arm = 'test' and not prior and hello_via is null
         and live_at > now() - make_interval(mins => $4)`, [bot, owner, via, FIRST_USERS.offerMinutes]);
     if (!rowCount) return false;
-    void opsEvent(db, "hello_offered", bot, { owner, via });
-    if (via === "elsewhere") {
+    void opsEvent(db, "hello_offered", bot, { owner, via, ...(via === "elsewhere" ? { show } : {}) });
+    if (via === "elsewhere" && show === "dm") {
       void this.draft(owner, bot).then(draft => this.dmCard(owner, draft))
         .catch(error => console.error(JSON.stringify({ type: "hello_dm_failed", bot, error: (error as Error).message })));
     }
     return true;
+  }
+
+  /**
+   * `/camel add` added a bot (camel-builder isn't waiting on it): its hello offered in the command's private answer, in
+   * that channel, as camelBot's card (Post it, Copy it, Not now, Ask camel-builder). The card, or null when none is
+   * offered (or it can't be drafted).
+   */
+  async offerHere(owner: string, bot: string): Promise<HelloCard | null> {
+    if (!await this.offer(owner, bot, "elsewhere", "reply")) return null;
+    try {
+      const card = this.card(await this.draft(owner, bot));
+      await this.record(owner, bot, "shown");
+      return card;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**
@@ -203,9 +261,11 @@ export class FirstUsers {
   }
 
   /**
-   * A bot's hello as it would be posted: its words (`text`, else made from its commands) in a channel (`channel`, an id
-   * or a name, in a server it is in; else the one it first went live in, else its first). 404 for a bot not theirs, 409
-   * for one in no server, 400 for words or a channel that won't do.
+   * A bot's hello as it would be posted: its words (`text`, else made from its commands) in a channel it is added to
+   * (`channel`, an id or a name: one of its channels, a thread under one, or any channel of a server where it hears
+   * every channel; else the one it first went live in while it is still added there, else its first). Never a channel
+   * it isn't added to: on the shared app, other owners' bots' channels are camelBot's too. 404 for a bot not theirs,
+   * 409 for one in no server, 400 for words or a channel that won't do.
    */
   async draft(owner: string, bot: string, wanted: { text?: string | undefined; channel?: string | undefined } = {}): Promise<HelloDraft> {
     const { db } = this.options;
@@ -215,9 +275,12 @@ export class FirstUsers {
         left join bot_go_lives l on l.bot = b.bot left join bot_releases r on r.bot = b.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.bot = $1 and b.owner = $2`, [bot, owner]);
     if (!row) throw notFound("No such bot");
-    const { rows: bindings } = await db.query<{ guild: string; channels: string[] }>("select guild, channels from discord_bindings where bot = $1 order by created_at, guild", [bot]);
+    const { rows: bindings } = await db.query<{ guild: string; channels: string[]; all: boolean }>(
+      "select guild, channels, all_channels as all from discord_bindings where bot = $1 order by created_at, guild", [bot]);
     if (!bindings.length) throw new ApiError(409, "not_in_a_server", `@${row.name} isn't in a server yet. Add it to one first.`);
     const servers = bindings.map(binding => binding.guild);
+    /** Whether the bot is added to `channel` of `guild`: one of its channels there, or it hears every channel there. */
+    const added = (guild: string, channel: string) => bindings.some(binding => binding.guild === guild && (binding.all || binding.channels.includes(channel)));
     const hello: HelloBot = { name: row.name, displayName: row.app ? null : row.display_name, appName: row.app ? row.app_name : null };
     let text = helloText(hello, row.manifest, row.handlers);
     if (wanted.text !== undefined && wanted.text.trim()) {
@@ -227,29 +290,48 @@ export class FirstUsers {
     }
     const named = async (guild: string, channel: string) =>
       (await db.query("select name from bot_channels where channel = $1 and guild = $2", [channel, guild])).rows[0]?.name as string | undefined;
+    const listing = new Map<string, Promise<Array<{ id: string; name: string }>>>();
+    const listed = (guild: string) => {
+      if (!listing.has(guild)) listing.set(guild, this.options.channels ? this.options.channels(bot, guild).catch(() => []) : Promise.resolve([]));
+      return listing.get(guild)!;
+    };
+    const nameOf = async (guild: string, channel: string) => (await named(guild, channel)) ?? (await listed(guild)).find(entry => entry.id === channel)?.name ?? "its channel";
+    // Its servers, the one it went live in first.
+    const guilds = [...servers].sort((a, b) => Number(b === row.live_guild) - Number(a === row.live_guild));
     let place: { guild: string; channel: { id: string; name: string } } | null = null;
     if (wanted.channel?.trim()) {
       const want = wanted.channel.trim().replace(/^<#(\d+)>$/, "$1").replace(/^#/, "");
       const byId = /^\d{15,21}$/.test(want);
-      // Its servers, the one it went live in first.
-      for (const guild of [...servers].sort((a, b) => Number(b === row.live_guild) - Number(a === row.live_guild))) {
-        const known = byId ? await named(guild, want) : undefined;
-        if (known) { place = { guild, channel: { id: want, name: known } }; break; }
-        const listed = this.options.channels ? await this.options.channels(bot, guild).catch(() => []) : [];
-        const found = listed.find(channel => byId ? channel.id === want : channel.name.toLowerCase() === want.toLowerCase());
-        if (found) { place = { guild, channel: { id: found.id, name: found.name } }; break; }
+      for (const guild of guilds) {
+        if (byId && bindings.some(binding => binding.guild === guild && binding.channels.includes(want))) {
+          place = { guild, channel: { id: want, name: await nameOf(guild, want) } };
+          break;
+        }
+        // By name: one of its channels there (its names kept when it was added), or any where it hears every channel.
+        const { rows: known } = byId ? { rows: [] } : await db.query<{ channel: string; name: string }>(
+          "select channel, name from bot_channels where guild = $1 and lower(name) = lower($2)", [guild, want]);
+        const found = known.find(entry => added(guild, entry.channel)) ?? (await listed(guild)).find(entry => (byId ? entry.id === want : entry.name.toLowerCase() === want.toLowerCase()) && added(guild, entry.id));
+        if (found) { place = { guild, channel: "channel" in found ? { id: found.channel, name: found.name } : { id: found.id, name: found.name } }; break; }
       }
-      if (!place) throw badRequest(`@${row.name} isn't in a server with ${byId ? "that channel" : `a channel called #${want}`}. Its hello can go in a channel of a server it's in.`, "unknown_channel");
+      // A thread under one of its channels (or in a server where it hears every channel), by id.
+      if (!place && byId && this.options.channelOf) {
+        const thread = await this.options.channelOf(bot, want).catch(() => null);
+        if (thread?.guild_id && THREADS.has(thread.type) && (added(thread.guild_id, want) || (thread.parent_id && added(thread.guild_id, thread.parent_id)))) {
+          place = { guild: thread.guild_id, channel: { id: want, name: thread.name ?? "its thread" } };
+        }
+      }
+      if (!place) throw badRequest(`@${row.name} isn't added to ${byId ? "that channel" : `a channel called #${want}`}. Its hello can go only in a channel it's added to.`, "unknown_channel");
+    } else if (row.live_guild && row.live_channel && added(row.live_guild, row.live_channel)) {
+      place = { guild: row.live_guild, channel: { id: row.live_channel, name: await nameOf(row.live_guild, row.live_channel) } };
     } else {
-      const live = row.live_guild && row.live_channel && servers.includes(row.live_guild) ? { guild: row.live_guild as string, id: row.live_channel as string } : null;
-      const first = live ?? (bindings[0].channels.length ? { guild: bindings[0].guild, id: bindings[0].channels[0] } : null);
-      if (first) place = { guild: first.guild, channel: { id: first.id, name: (await named(first.guild, first.id)) ?? "its channel" } };
+      // Where it went live first isn't its channel now: its first channel, or where it hears every channel, the pick there.
+      const first = bindings.find(binding => binding.channels.length && !binding.all) ?? bindings[0]!;
+      if (!first.all && first.channels.length) place = { guild: first.guild, channel: { id: first.channels[0]!, name: await nameOf(first.guild, first.channels[0]!) } };
       else {
-        // In every channel of its server: #general, else the first it can view.
-        const listed = this.options.channels ? await this.options.channels(bot, bindings[0].guild).catch(() => []) : [];
-        const pick = listed.find(channel => /general/i.test(channel.name)) ?? listed[0];
+        const system = this.options.systemChannel ? await this.options.systemChannel(bot, first.guild).catch(() => null) : null;
+        const pick = helloChannelOf(await listed(first.guild), system);
         if (!pick) throw new ApiError(409, "no_channel", `@${row.name} has no channel to post its hello in. Name one.`);
-        place = { guild: bindings[0].guild, channel: pick };
+        place = { guild: first.guild, channel: { id: pick.id, name: pick.name } };
       }
     }
     const { rows: [server] } = await db.query(`
@@ -262,49 +344,85 @@ export class FirstUsers {
   }
 
   /**
-   * Post a bot's hello, once per call, as the bot. Refused (nothing sent) when its app can't post there, saying why. A
-   * post is kept on its go-live row (if it has one), and a DM card still open says so.
+   * Post a bot's hello as the bot, as `draft` says. Claimed first on its go-live row (`posting_at`), so one post of it
+   * goes at a time on any node; a claim older than HELLO_LIMITS.claimSeconds (its node stopped) is taken over, and the
+   * post's nonce (post-as.ts) makes that second send the first message. `again` (camel-builder's post_hello, asked for
+   * it): a new hello even after one was posted; otherwise (an offer's Post it) one posted already is its link again.
+   * Nothing sent when it can't post there, saying why. A post is kept on its go-live row (if it has one), and a DM
+   * card still open says so.
    */
-  async post(owner: string, draft: HelloDraft, options: { settle?: boolean } = {}): Promise<HelloPosted> {
+  async post(owner: string, draft: HelloDraft, options: { settle?: boolean; again?: boolean } = {}): Promise<HelloPosted> {
     const { db } = this.options;
-    const result = await this.options.post(draft.bot.id, draft.channel.id, draft.text);
-    if ("refused" in result) {
-      void opsEvent(db, "hello_refused", draft.bot.id, { owner, missing: result.refused });
-      return { refused: refusalText(draft, result.refused) };
+    const bot = draft.bot.id;
+    const claim = await this.claim(owner, draft, options.again ?? true);
+    if (!("claimed" in claim)) return claim;
+    try {
+      const result = await this.options.post(bot, draft.channel.id, draft.text);
+      if ("refused" in result) {
+        void opsEvent(db, "hello_refused", bot, { owner, missing: result.refused });
+        return { refused: refusalText(draft, result.refused) };
+      }
+      if ("cannot" in result) {
+        void opsEvent(db, "hello_refused", bot, { owner, cannot: result.cannot });
+        return { refused: cannotText(draft, result.cannot) };
+      }
+      const guild = result.guild ?? draft.guild.id;
+      const url = `https://discord.com/channels/${guild}/${draft.channel.id}/${result.posted}`;
+      await db.query(`
+        update bot_go_lives set posted_at = coalesce(posted_at, now()), hello_channel = $3, hello_message = $4 where bot = $1 and owner = $2`,
+        [bot, owner, draft.channel.id, result.posted]);
+      void opsEvent(db, "hello_posted", bot, { owner });
+      if (options.settle !== false) void this.settleDm(bot, `✅ Posted in <#${draft.channel.id}>.`);
+      return { posted: { channel: draft.channel, message: result.posted, url } };
+    } finally {
+      // This claim's alone: one taken over since is the other's.
+      if (claim.claimed) await db.query("update bot_go_lives set posting_at = null where bot = $1 and posting_at = $2::timestamptz", [bot, claim.claimed]);
     }
-    const guild = result.guild ?? draft.guild.id;
-    const url = `https://discord.com/channels/${guild}/${draft.channel.id}/${result.posted}`;
-    await db.query(`
-      update bot_go_lives set posted_at = coalesce(posted_at, now()), hello_channel = $3, hello_message = $4 where bot = $1 and owner = $2`,
-      [draft.bot.id, owner, draft.channel.id, result.posted]);
-    void opsEvent(db, "hello_posted", draft.bot.id, { owner });
-    if (options.settle !== false) void this.settleDm(draft.bot.id, `✅ Posted in <#${draft.channel.id}>.`);
-    return { posted: { channel: draft.channel, message: result.posted, url } };
   }
 
   /**
-   * The offer's Post it (the web's success screen, the DM card): its hello as offered, posted once. Posted already (a
-   * second click, another tab), its link again; a click while it posts waits for that one.
+   * A post of a bot's hello claimed (`claimed`: the claim's time, as Postgres has it; null for a bot with no go-live
+   * row, which has nothing to claim), or what to answer instead: posted already (and not `again`), its link; another
+   * post of it still going after HELLO_LIMITS.waitMs, refused. A claim a post let go of (refused) is taken here.
    */
-  async postOffer(owner: string, bot: string, options: { settle?: boolean } = {}): Promise<HelloPosted> {
-    const running = this.#posting.get(bot);
-    if (running) return running;
-    const posting = (async (): Promise<HelloPosted> => {
-      const { rows: [done] } = await this.options.db.query(`
-        select coalesce(c.guild, l.guild) as guild, l.hello_channel, l.hello_message, c.name from bot_go_lives l left join bot_channels c on c.channel = l.hello_channel
-        where l.bot = $1 and l.owner = $2 and l.hello_message is not null`, [bot, owner]);
-      if (done) {
-        return { posted: { channel: { id: done.hello_channel, name: done.name ?? "its channel" }, message: done.hello_message, url: `https://discord.com/channels/${done.guild}/${done.hello_channel}/${done.hello_message}` } };
-      }
-      return this.post(owner, await this.draft(owner, bot), options);
-    })();
-    this.#posting.set(bot, posting);
-    try { return await posting; }
-    finally { this.#posting.delete(bot); }
+  private async claim(owner: string, draft: HelloDraft, again: boolean): Promise<{ claimed: string | null } | HelloPosted> {
+    const { db } = this.options;
+    const bot = draft.bot.id;
+    for (const deadline = Date.now() + HELLO_LIMITS.waitMs; ; await new Promise(resolve => setTimeout(resolve, 200))) {
+      const { rows: [claimed] } = await db.query(`
+        update bot_go_lives set posting_at = clock_timestamp() where bot = $1 and owner = $2 and ($3::boolean or hello_message is null)
+          and (posting_at is null or posting_at < now() - make_interval(secs => $4)) returning posting_at::text as at`, [bot, owner, again, HELLO_LIMITS.claimSeconds]);
+      if (claimed) return { claimed: claimed.at as string };
+      const { rows: [row] } = await db.query("select hello_message from bot_go_lives where bot = $1 and owner = $2", [bot, owner]);
+      if (!row) return { claimed: null };
+      if (row.hello_message && !again) return (await this.posted(owner, bot))!;
+      if (Date.now() > deadline) return { refused: `${draft.bot.name}'s hello is being posted right now. Look in #${draft.channel.name} in a moment.` };
+    }
   }
 
-  /** Offers' posts under way on this node, by bot. */
-  readonly #posting = new Map<string, Promise<HelloPosted>>();
+  /** A bot's hello posted already, as a post's answer: its link; null when none was. */
+  private async posted(owner: string, bot: string): Promise<HelloPosted | null> {
+    const { rows: [done] } = await this.options.db.query(`
+      select coalesce(c.guild, l.guild) as guild, l.hello_channel, l.hello_message, c.name from bot_go_lives l left join bot_channels c on c.channel = l.hello_channel
+      where l.bot = $1 and l.owner = $2 and l.hello_message is not null`, [bot, owner]);
+    if (!done) return null;
+    return { posted: { channel: { id: done.hello_channel, name: done.name ?? "its channel" }, message: done.hello_message, url: `https://discord.com/channels/${done.guild}/${done.hello_channel}/${done.hello_message}` } };
+  }
+
+  /**
+   * The offer's Post it (the web's success screen, camelBot's card): its hello as offered, posted once. Posted already
+   * (a second click, another tab, another node), its link again; a click while it posts waits for that one. Only an
+   * open offer: a test-arm bot's, offered, not copied or dismissed (`closed` otherwise).
+   */
+  async postOffer(owner: string, bot: string, options: { settle?: boolean } = {}): Promise<HelloPosted> {
+    const done = await this.posted(owner, bot);
+    if (done) return done;
+    const { rowCount } = await this.options.db.query(`
+      select 1 from bot_go_lives where bot = $1 and owner = $2 and arm = 'test' and not prior and hello_via is not null
+        and copied_at is null and dismissed_at is null`, [bot, owner]);
+    if (!rowCount) return { closed: "There's no hello to post for this bot." };
+    return this.post(owner, await this.draft(owner, bot), { ...options, again: false });
+  }
 
   /**
    * What happened to an offer, kept the first time: `shown` (offered_at; only a bot it was offered for), `copied`,
@@ -320,25 +438,44 @@ export class FirstUsers {
     if (action !== "shown" && options.settle !== false) void this.settleDm(bot, action === "copied" ? "📋 Copied." : "-# Not now");
   }
 
-  // --- The DM card ---
+  // --- camelBot's card: a DM, or /camel add's private answer ---
 
-  /** The offer as a DM card from camelBot: Post it, Copy it, Not now, and Ask camel-builder (the chat, its box filled). */
-  private async dmCard(owner: string, draft: HelloDraft) {
-    const { db, rest, publicUrl } = this.options;
+  /** The offer as camelBot's card: Post it, Copy it, Not now, and Ask camel-builder (the chat, its box filled). */
+  card(draft: HelloDraft): HelloCard {
     const bot = draft.bot.id;
-    const content = clip(`**${clip(offerText(draft, "dm"), 400)}**\n${quoted(draft.text)}`, 2_000);
-    const components: Component[] = [{
-      type: ComponentType.ACTION_ROW,
-      components: [
-        { type: ComponentType.BUTTON, style: ButtonStyle.success, label: "Post it", custom_id: `fu:h:p:${bot}` },
-        { type: ComponentType.BUTTON, style: ButtonStyle.secondary, label: "Copy it", custom_id: `fu:h:c:${bot}` },
-        { type: ComponentType.BUTTON, style: ButtonStyle.secondary, label: "Not now", custom_id: `fu:h:n:${bot}` },
-        { type: ComponentType.BUTTON, style: ButtonStyle.link, label: "Ask camel-builder", url: askUrl(publicUrl, bot, HELLO_ASK) },
-      ],
-    }];
+    return {
+      content: clip(`**${clip(offerText(draft, "dm"), 400)}**\n${quoted(draft.text)}`, 2_000),
+      components: [{
+        type: ComponentType.ACTION_ROW,
+        components: [
+          { type: ComponentType.BUTTON, style: ButtonStyle.success, label: "Post it", custom_id: `fu:h:p:${bot}` },
+          { type: ComponentType.BUTTON, style: ButtonStyle.secondary, label: "Copy it", custom_id: `fu:h:c:${bot}` },
+          { type: ComponentType.BUTTON, style: ButtonStyle.secondary, label: "Not now", custom_id: `fu:h:n:${bot}` },
+          { type: ComponentType.BUTTON, style: ButtonStyle.link, label: "Ask camel-builder", url: askUrl(this.options.publicUrl, bot, HELLO_ASK) },
+        ],
+      }],
+    };
+  }
+
+  /**
+   * The offer as a DM card from camelBot, when nothing else shows it. One a day per owner at most (claimed on their
+   * first_users_owners row, so two bots live at once send one): past it, `capped` and nothing sent; the success screen
+   * and camel-builder still offer it.
+   */
+  private async dmCard(owner: string, draft: HelloDraft) {
+    const { db, rest } = this.options;
+    const bot = draft.bot.id;
+    const { rowCount } = await db.query(`
+      update first_users_owners set hello_dm_at = now() where user_id = $1 and (hello_dm_at is null or hello_dm_at < now() - make_interval(hours => $2))`,
+      [owner, HELLO_LIMITS.dmHours]);
+    if (!rowCount) {
+      await db.query("update bot_go_lives set hello_dm = 'capped' where bot = $1", [bot]);
+      return;
+    }
+    const { content, components } = this.card(draft);
     let result: "sent" | "unreachable" | "failed" = "sent", channel: string | null = null, message: string | null = null;
     try {
-      channel = (await rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: owner } })).id;
+      channel = await openDm(rest, owner);
       message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
@@ -366,8 +503,29 @@ export class FirstUsers {
   }
 
   /**
-   * A click on a DM card's button (custom ids `fu:h:<p|c|n>:<bot>`): acknowledged at once (Discord gives 3 s), then
-   * done as the bot's owner, who must be the one clicking; the card then says how it went. Problems are told privately.
+   * A note for camel-builder when the person's DM replies to a hello DM card (`message`, the card's id; the reply goes to
+   * camel-builder, the card being recorded as its): which bot and where its hello would go, so "make it shorter" or
+   * "in #dice instead" needs no asking. A block web/src/lib/preview-news.ts hides; null for any other message.
+   */
+  async cardNote(owner: string, message: Snowflake): Promise<string | null> {
+    const { rows: [row] } = await this.options.db.query(
+      "select l.bot from bot_go_lives l join app_bots b using (bot) where l.hello_dm_message = $1 and l.owner = $2 and b.owner = $2", [message, owner]);
+    if (!row) return null;
+    let draft: HelloDraft;
+    try { draft = await this.draft(owner, row.bot); }
+    catch { return null; }
+    return [
+      "<hello-card>",
+      `The person is replying to camelBot's DM card that offered to post @${draft.bot.name}'s hello in #${draft.channel.name} (${draft.guild.name}). ` +
+        `If they want other words or another channel, call post_hello for @${draft.bot.name} with them; if they want it posted as it is, call post_hello with nothing changed.`,
+      "</hello-card>",
+    ].join("\n");
+  }
+
+  /**
+   * A click on camelBot's card's button (custom ids `fu:h:<p|c|n>:<bot>`), in a DM or a server channel (`/camel add`'s
+   * private answer): acknowledged at once (Discord gives 3 s), then done as the bot's owner, who must be the one
+   * clicking; the card then says how it went. Problems, and in a server the words to copy, are told privately.
    */
   component(interaction: RawInteraction): Response {
     void this.click(interaction).catch(error => {
@@ -412,12 +570,13 @@ export class FirstUsers {
     if (action === "c") {
       await this.record(user.id, bot, "copied", { settle: false });
       await this.settleCard(interaction, `📋 Copied below. Paste it in <#${draft.channel.id}>.`);
-      // On its own, so it copies as it is.
-      return void await this.followUp(interaction, draft.text, false);
+      // On its own, so it copies as it is; in a server, for them alone.
+      return void await this.followUp(interaction, draft.text, !!interaction.guild_id);
     }
     if (action !== "p") return;
     const posted = await this.postOffer(user.id, bot, { settle: false });
     if ("refused" in posted) return void await this.followUp(interaction, posted.refused, true);
-    await this.settleCard(interaction, `✅ Posted in <#${posted.posted.channel.id}>: ${posted.posted.url}`);
+    if ("closed" in posted) return void await this.followUp(interaction, posted.closed, true);
+    await this.settleCard(interaction, `✅ Posted in <#${posted.posted.channel.id}>.\n${posted.posted.url}`);
   }
 }

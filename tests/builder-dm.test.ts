@@ -1170,6 +1170,40 @@ test("a bot's hello card (post_hello's form): Post it and Copy it answer it, Cop
   await finish(yes.prompt.requestId);
 });
 
+test("a DM reply to camelBot's hello card reaches camel-builder with a note naming the bot and channel; other replies don't get one", async () => {
+  const bot = "b0000000000000271";
+  const guild = "100000000000000271";
+  const channel = "200000000000000271";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'hoot', '{}')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.yz.id]);
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Owl House', true)", [guild]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, array[$3])", [bot, guild, channel]);
+  await db.query("insert into bot_channels (channel, guild, name) values ($1, $2, 'general')", [channel, guild]);
+  // Its hello DM card (src/api/first-users.ts), recorded as camel-builder's.
+  const card = snowflake();
+  await db.query(`insert into bot_go_lives (bot, owner, guild, channel, arm, hello_via, hello_dm, hello_dm_channel, hello_dm_message)
+    values ($1, $2, $3, $4, 'test', 'elsewhere', 'sent', $5, $6)`, [bot, USERS.yz.id, guild, channel, DMS.yz, card]);
+  await node.directory.recordSent(BUILDER, DMS.yz, card);
+  const sent = async (text: string) => {
+    await until(() => !!agentOf("yz")?.prompts.some(prompt => prompt.text.endsWith(text)), 5000);
+    const prompt = agentOf("yz")!.prompts.find(prompt => prompt.text.endsWith(text))!;
+    camelRun.end(agentOf("yz")!.id, prompt.requestId, { reply: "Done." });
+    await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+    return prompt.text;
+  };
+  dm("yz", "make it shorter", { message_reference: { message_id: card, channel_id: DMS.yz } });
+  const note = [
+    "<hello-card>",
+    "The person is replying to camelBot's DM card that offered to post @hoot's hello in #general (Owl House). If they want other words or another channel, call post_hello for @hoot with them; if they want it posted as it is, call post_hello with nothing changed.",
+    "</hello-card>",
+  ].join("\n");
+  assert.ok((await sent("make it shorter")).endsWith(`${note}\n\nmake it shorter`));
+  // A reply to another of camel-builder's messages: no note.
+  const other = (await db.query("select message from discord_sent where channel = $1 and bot = $2 and message <> $3 limit 1", [DMS.yz, BUILDER, card])).rows[0].message;
+  dm("yz", "and what about this", { message_reference: { message_id: other, channel_id: DMS.yz } });
+  assert.ok(!(await sent("and what about this")).includes("<hello-card>"));
+});
+
 test("camel-builder's Publish card closed unanswered (its expiry, a new message) is offered again as the app's own", async () => {
   const hy = await signIn("hy");
   const made = await call(hy, "POST", "/api/bots", { name: "echo", description: "Echoes" });

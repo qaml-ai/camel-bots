@@ -31,7 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmsClosed, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -359,7 +359,8 @@ interface TurnRow {
  * read in, and its other files, as sending needs them. `kind`: `idea`, /camel create's (said back once it goes);
  * `greet`, /camel create without one; else a DM.
  */
-interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet" }
+/** A DM for camel-builder; `replyTo`: the message it replies to, when it does (a hello DM card's, say). */
+interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet"; replyTo?: Snowflake }
 
 export interface BuilderDmOptions {
   db: pg.Pool;
@@ -383,6 +384,8 @@ export interface BuilderDmOptions {
   dmChat?: Pick<DmChat, "switchTo">;
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
+  /** A bot's hello (src/api/first-users.ts): a DM replying to its DM card goes to camel-builder with a note saying which. */
+  firstUsers?: { cardNote(owner: string, message: Snowflake): Promise<string | null> };
   tickMs?: number;
   /** How long a DM waits for the person's next one before it goes (BUILDER_DM_LIMITS.gatherMs; 0: at once), at most. */
   gatherMs?: number;
@@ -446,7 +449,9 @@ export class BuilderDm {
     // Pieces of one long text join as they were cut (Discord cuts anywhere); separate messages go on new lines.
     const content = held.messages.reduce((text, next, index) => !index ? next.content
       : `${text}${held.messages[index - 1]!.content.length >= BUILDER_DM_LIMITS.longMessage || !text ? "" : "\n"}${next.content}`, "");
-    const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []) };
+    // What one of them replied to (a hello DM card, say) goes along.
+    const reference = held.messages.find(entry => dmReplyTo(entry))?.message_reference;
+    const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []), ...(reference ? { message_reference: reference } : {}) };
     if (held.messages.length > 1) console.log(JSON.stringify({ type: "builder_dm_gathered", owner: last.author.id, messages: held.messages.length }));
     await this.message(combined).catch(error => console.error(JSON.stringify({ type: "builder_dm_message_failed", owner: last.author.id, error: (error as Error).message })));
   }
@@ -495,7 +500,8 @@ export class BuilderDm {
   async message(message: RawMessage): Promise<void> {
     const author = message.author;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
-    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest };
+    const replyTo = dmReplyTo(message);
+    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}) };
     if (!await this.sendable(author, given)) return;
     await this.options.builder.discordUser(author);
     const going = await this.hold(author, given);
@@ -644,6 +650,9 @@ export class BuilderDm {
     // The camel team's messages waiting for them, and what they tried in their bots' test channels since, lead it, as
     // from the web (Builder.lead). The team's are posted here first, as camel's own: just before camel-builder's reply.
     const lead = await builder.lead(author.id, text);
+    // A reply to a hello DM card: camel-builder is told which bot and channel, before the person's words.
+    const card = given.replyTo && this.options.firstUsers ? await this.options.firstUsers.cardNote(author.id, given.replyTo).catch(() => null) : null;
+    if (card) lead.text = lead.text ? `${lead.text}\n\n${card}` : card;
     for (const message of lead.team) {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }

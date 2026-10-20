@@ -20,8 +20,12 @@ import type { CamelInvocation, CamelReply, CamelSubcommand } from "./index.ts";
 export interface ChannelBots {
   /** The user's bots (by Discord user id), newest first. */
   owned(user: Snowflake): Promise<Array<{ id: string; name: string; app: { id: Snowflake; name: string } | null }>>;
-  /** Add the user's bot to the channel (or every channel, ALL_CHANNELS) as "Add to Discord" does (releasing it first when it needs it). */
-  add(user: Snowflake, bot: string, guild: Snowflake, channel: Snowflake | typeof ALL_CHANNELS): Promise<void>;
+  /**
+   * Add the user's bot to the channel (or every channel, ALL_CHANNELS) as "Add to Discord" does (releasing it first
+   * when it needs it). `hello`: the bot's hello offered at its first go-live (src/api/first-users.ts), a card the
+   * answer ends with.
+   */
+  add(user: Snowflake, bot: string, guild: Snowflake, channel: Snowflake | typeof ALL_CHANNELS): Promise<{ hello?: { content: string; components: unknown[] } } | void>;
   /**
    * The camel bots in a channel, with the name of each one's own Discord app (null on the shared one), and those that
    * hear every channel of its server (`all`).
@@ -73,6 +77,55 @@ const match = (query: string, name: string) => !query || name.toLowerCase().incl
 const botOption = (description: string) => ({ type: OptionType.STRING, name: "bot", description, required: true, autocomplete: true, max_length: 100 });
 
 export function addCommand(bots: ChannelBots): CamelSubcommand {
+  /** The add itself, and what it says; `took` gets what the add returned (its hello's card, if any). */
+  async function add(invocation: CamelInvocation, place: { guild: Snowflake; channel: Snowflake }, took: (result: { hello?: { content: string; components: unknown[] } } | void) => void): Promise<CamelReply> {
+    const owned = await bots.owned(invocation.user.id);
+    if (!owned.length) return `You have no camel bots yet. Make one at ${bots.publicUrl}, then run this again.`;
+    const wanted = String(invocation.options.bot ?? "");
+    // The value autocomplete chose, or a name typed without choosing.
+    const bot = owned.find(entry => entry.id === wanted) ?? owned.find(entry => entry.name === wanted.toLowerCase());
+    if (!bot) return `You have no bot called ${wanted}. Pick one from the list.`;
+    const all = invocation.options.all_channels === true;
+    if (all && (invocation.permissions! & MANAGES_SERVER) === 0n) return NOT_A_SERVER_MANAGER;
+    try {
+      took(await bots.add(invocation.user.id, bot.id, place.guild, all ? ALL_CHANNELS : place.channel));
+    } catch (error) {
+      const { code, message, status } = errorOf(error);
+      if (code === "app_not_installed" && bot.app) {
+        return {
+          content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
+          components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild, await bots.permissions(bot.id, "own")) }] }],
+        };
+      }
+      if (code === "app_not_installed") {
+        return {
+          content: `camel bots isn't in this server yet. Add it, then run \`/camel add\` again.`,
+          components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Add camel bots", url: bots.appInstallUrl(bots.sharedAppId, place.guild, await bots.permissions(bot.id)) }] }],
+        };
+      }
+      if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;
+      if (code === "draft_invalid") return `${bot.name} isn't ready to go live yet. ${message}`;
+      // Our own refusals are for people; anything else is logged by the caller.
+      if (status !== null && status < 500) return message;
+      throw error;
+    }
+    const added = all
+      ? `${bot.name} hears every channel in this server now, new ones too: it reads every message it can see, and any AI it uses on them counts toward its daily AI budget. ` +
+        `Private channels it can't view stay private. Type / here to use its commands.`
+      : `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
+    // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and
+    // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
+    // Discord's screen (the app's role gets them). What's missing is this bot's; the link asks for every camel bot's
+    // there, so granting it takes nothing away from the others.
+    if (bot.app || invocation.appPermissions === null) return added;
+    const needed = await bots.permissions(bot.id);
+    if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
+    return {
+      content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
+      components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
+    };
+  }
+
   return {
     def: {
       type: OptionType.SUB_COMMAND, name: "add", description: "Add one of your camel bots to this channel",
@@ -89,51 +142,12 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
     async run(invocation): Promise<CamelReply> {
       const place = where(invocation);
       if (typeof place === "string") return place;
-      const owned = await bots.owned(invocation.user.id);
-      if (!owned.length) return `You have no camel bots yet. Make one at ${bots.publicUrl}, then run this again.`;
-      const wanted = String(invocation.options.bot ?? "");
-      // The value autocomplete chose, or a name typed without choosing.
-      const bot = owned.find(entry => entry.id === wanted) ?? owned.find(entry => entry.name === wanted.toLowerCase());
-      if (!bot) return `You have no bot called ${wanted}. Pick one from the list.`;
-      const all = invocation.options.all_channels === true;
-      if (all && (invocation.permissions! & MANAGES_SERVER) === 0n) return NOT_A_SERVER_MANAGER;
-      try {
-        await bots.add(invocation.user.id, bot.id, place.guild, all ? ALL_CHANNELS : place.channel);
-      } catch (error) {
-        const { code, message, status } = errorOf(error);
-        if (code === "app_not_installed" && bot.app) {
-          return {
-            content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
-            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild, await bots.permissions(bot.id, "own")) }] }],
-          };
-        }
-        if (code === "app_not_installed") {
-          return {
-            content: `camel bots isn't in this server yet. Add it, then run \`/camel add\` again.`,
-            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Add camel bots", url: bots.appInstallUrl(bots.sharedAppId, place.guild, await bots.permissions(bot.id)) }] }],
-          };
-        }
-        if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;
-        if (code === "draft_invalid") return `${bot.name} isn't ready to go live yet. ${message}`;
-        // Our own refusals are for people; anything else is logged by the caller.
-        if (status !== null && status < 500) return message;
-        throw error;
-      }
-      const added = all
-        ? `${bot.name} hears every channel in this server now, new ones too: it reads every message it can see, and any AI it uses on them counts toward its daily AI budget. ` +
-          `Private channels it can't view stay private. Type / here to use its commands.`
-        : `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
-      // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and
-      // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
-      // Discord's screen (the app's role gets them). What's missing is this bot's; the link asks for every camel bot's
-      // there, so granting it takes nothing away from the others.
-      if (bot.app || invocation.appPermissions === null) return added;
-      const needed = await bots.permissions(bot.id);
-      if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
-      return {
-        content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
-        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
-      };
+      let hello: { content: string; components: unknown[] } | undefined;
+      const reply = await add(invocation, place, result => (hello = result?.hello));
+      if (!hello) return reply;
+      // Its hello's card after what was said (all of it private, in this channel).
+      const said = typeof reply === "string" ? { content: reply, components: [] } : { content: reply.content, components: reply.components ?? [] };
+      return { content: `${said.content}\n\n${hello.content}`.slice(0, 2_000), components: [...said.components, ...hello.components] };
     },
   };
 }

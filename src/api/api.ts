@@ -333,8 +333,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return false;
       });
     }
-    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen and a DM.
-    await config.firstUsers?.offer(claim.u, bot, resumed ? "builder" : "elsewhere").catch(error => failed("hello_offer", { error: (error as Error).message }));
+    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen, signed
+    // in as its owner (redirected there), or a DM card when no screen will show it.
+    await config.firstUsers?.offer(claim.u, bot, resumed ? "builder" : "elsewhere", owner ? "web" : "dm").catch(error => failed("hello_offer", { error: (error as Error).message }));
     const voice = steps.voice ? voiceChecklist(steps.voice) : undefined;
     if (target === ALL_CHANNELS) {
       if (owner) return new Response(null, { status: 302, headers: { location: `${botPage}?added=1&guildId=${guildId}&allChannels=1` } });
@@ -752,8 +753,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message }));
       return false;
     }) ?? false;
-    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen and a DM.
-    await config.firstUsers?.offer(session.user.id, bot, resumed ? "builder" : "elsewhere").catch(error =>
+    // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen.
+    await config.firstUsers?.offer(session.user.id, bot, resumed ? "builder" : "elsewhere", "web").catch(error =>
       console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message })));
     return ok(S.Bot, added, 201);
   });
@@ -773,7 +774,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       await config.firstUsers.record(session.user.id, bot, action);
       return ok(S.HelloResult, { url: null });
     }
+    // Only an open offer: none for the control arm, bots live before the test, or one copied or dismissed.
     const posted = await config.firstUsers.postOffer(session.user.id, bot);
+    if ("closed" in posted) throw new ApiError(409, "no_offer", posted.closed);
     if ("refused" in posted) throw new ApiError(409, "cannot_post", posted.refused);
     return ok(S.HelloResult, { url: posted.posted.url });
   });
@@ -994,7 +997,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/hello", summary: "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here", response: S.Hello },
   {
     method: "POST", path: "/api/bots/{id}/hello", body: S.HelloEvent, response: S.HelloResult,
-    summary: "What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when its role can't post there (nothing sent; the message says what it lacks); 409 not_in_a_server; 503 hello_unavailable",
+    summary: "What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when it can't post there (nothing sent; the message says why: what its role lacks, or it isn't added there); 409 no_offer when there's no open offer (the control arm, a bot live before the test, or one copied or dismissed); 409 not_in_a_server; 503 hello_unavailable",
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },

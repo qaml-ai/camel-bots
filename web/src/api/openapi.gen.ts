@@ -464,7 +464,7 @@ export interface paths {
         /** The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here */
         get: operations["getApiBotsBy_idHello"];
         put?: never;
-        /** What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when its role can't post there (nothing sent; the message says what it lacks); 409 not_in_a_server; 503 hello_unavailable */
+        /** What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when it can't post there (nothing sent; the message says why: what its role lacks, or it isn't added there); 409 no_offer when there's no open offer (the control arm, a bot live before the test, or one copied or dismissed); 409 not_in_a_server; 503 hello_unavailable */
         post: operations["postApiBotsBy_idHello"];
         delete?: never;
         options?: never;

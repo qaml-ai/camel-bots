@@ -60,7 +60,7 @@ import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 import { FirstUsers } from "../api/first-users.ts";
-import { postAsBot } from "../discord/post-as.ts";
+import { channelAs, postAsBot } from "../discord/post-as.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
@@ -535,10 +535,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
+    const postAs = { rest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
     const hellos: FirstUsers = new FirstUsers({
       db, publicUrl, rest, applicationId: config.discord.applicationId,
-      post: (bot, channel, content) => postAsBot({ rest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) }, bot, channel, content),
+      post: (bot, channel, content) => postAsBot(postAs, bot, channel, content),
       channels: (bot, guild) => bots.channels(guild, bot),
+      systemChannel: (bot, guild) => bots.systemChannel(guild, bot),
+      channelOf: (bot, channel) => channelAs(postAs, bot, channel),
       recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
     });
     firstUsers = hellos;
@@ -582,7 +585,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     };
     const builderCamelRun = new CamelRun(camelRunConfig);
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat,
+      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
     });
@@ -599,8 +602,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       owned: user => bots.list(user),
       add: async (user, bot, guild, channel) => {
         await bots.add(user, bot, guild, channel);
-        // camel-builder isn't waiting on this add: its hello (if any) is offered on the web and by DM.
-        await hellos.offer(user, bot, "elsewhere").catch(error => console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message })));
+        // camel-builder isn't waiting on this add: its hello (if any) is offered in /camel add's private answer.
+        const hello = await hellos.offerHere(user, bot).catch(error => {
+          console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
+          return null;
+        });
+        return hello ? { hello } : {};
       },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),

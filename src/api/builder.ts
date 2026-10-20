@@ -1992,9 +1992,12 @@ export class Builder {
       await hellos.record(caller.owner, found.id, "copied");
       return { posted: false, copied: true, channel: `#${draft.channel.name}`, text: draft.text, next: "They copied it to post it themselves: nothing more to do." };
     }
+    if (answer.hello !== "post") return { posted: false, reason: "Their answer was neither Post it nor Copy it, so nothing was posted. Ask what they want." };
     return this.once(context, caller, "post_hello", async (): Promise<{ refused: string } | { channel: string; url: string }> => {
-      const posted = await hellos.post(caller.owner, draft);
-      return "refused" in posted ? { refused: posted.refused } : { channel: posted.posted.channel.name, url: posted.posted.url };
+      const posted = await hellos.post(caller.owner, draft, { again: true });
+      if ("refused" in posted) return { refused: posted.refused };
+      if ("closed" in posted) return { refused: posted.closed };
+      return { channel: posted.posted.channel.name, url: posted.posted.url };
     }, async kept => "refused" in kept
       ? { posted: false, refused: kept.refused, next: "Tell them in a line, with who can allow it. Offer to try again once it's allowed, or another channel." }
       : { posted: true, bot: { id: found.id, name: found.name }, channel: `#${kept.channel}`, url: kept.url, text: draft.text });

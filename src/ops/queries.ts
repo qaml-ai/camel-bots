@@ -1100,18 +1100,28 @@ export async function voice(db: Db, seconds: number) {
  * than their owner within 7 days of first going live, of those live 7 days or more, by bot and by owner. "Used by
  * someone other than its owner" is `usedByOthers`' rule (the bots tool's people_reached_others_7d): a visible use,
  * USAGE_SQL's 'used', by another Discord user; the 7 days run from this go-live (its first channel), not its first
- * version.
+ * version. A deleted bot's events go with it, so it reads as not used by others: `deleted` counts them.
+ *
+ * Each bot's events are read through bot_events_bot (bot, id) over its 7 days' ids alone, as usedByOthers reads them:
+ * the first and last event id of that span, through bot_events_at, a minute wider each side (ids follow `at` closely,
+ * not exactly), and `at` still decides.
  */
 export async function firstUsers(db: Db, team: string[]) {
   const { rows } = await db.query(`
-    with bots as (
-      select l.bot, l.owner, l.arm, l.hello_via, l.offered_at, l.posted_at, l.copied_at, l.dismissed_at, l.live_at < now() - interval '7 days' as matured,
-        exists (select 1 from bot_events e where e.bot = l.bot and e.at >= l.live_at and e.at < l.live_at + interval '7 days'
+    with lives as (
+      select l.*, not exists (select 1 from app_bots b where b.bot = l.bot) as deleted
+      from bot_go_lives l where not l.prior and l.arm is not null and not ${TEAM_SQL("l.owner")}),
+    bots as (
+      select l.bot, l.owner, l.arm, l.deleted, l.hello_via, l.offered_at, l.posted_at, l.copied_at, l.dismissed_at, l.live_at < now() - interval '7 days' as matured,
+        exists (select 1 from bot_events e where e.bot = l.bot and e.id between r.lo and r.hi and e.at >= l.live_at and e.at < l.live_at + interval '7 days'
           and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used') as others
-      from bot_go_lives l where not l.prior and l.arm is not null and not ${TEAM_SQL("l.owner")})
+      from lives l cross join lateral (select
+        (select id from bot_events where at >= l.live_at - interval '1 minute' order by at limit 1) as lo,
+        (select id from bot_events where at < l.live_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r)
     select a.arm,
       (select count(*)::int from first_users_owners o where o.arm = a.arm and not ${TEAM_SQL("o.user_id")}) as owners,
       count(b.bot)::int as bots,
+      count(b.bot) filter (where b.deleted)::int as deleted,
       count(b.offered_at)::int as offers,
       count(b.offered_at) filter (where b.hello_via = 'builder')::int as offers_builder,
       count(b.offered_at) filter (where b.hello_via = 'elsewhere')::int as offers_elsewhere,

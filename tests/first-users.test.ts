@@ -1,8 +1,9 @@
 // First real users (src/api/first-users.ts; docs/operations/owner-notices.md, "First real users"): the A/B split by a
 // salted hash, a bot's hello made from its commands, its first go-live kept (and its owner put in the test at their
-// first), the hello offered once (on the success screen and by a DM card, or by camel-builder when its add card was the
-// path), posted as the bot with no mentions only where its role may send, recorded as its message, and the readout
-// per arm. A real node on Postgres, with Discord and camelRun faked at their boundaries.
+// first), the hello offered once where one screen shows it (the success screen, /camel add's private answer, else a DM
+// card, one a day per owner; or by camel-builder when its add card was the path), posted as the bot with no mentions
+// only in its channels where its role may send, claimed so two nodes post it once, recorded as its message, and the
+// readout per arm. A real node on Postgres, or FirstUsers alone, with Discord and camelRun faked at their boundaries.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -11,12 +12,13 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { migrate } from "../src/db.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { InteractionType, LocalTokenVault, Permissions } from "../src/discord/index.ts";
-import { FIRST_USERS, commandText, firstUsersArm, helloText, offerText, refusalText, type HelloDraft } from "../src/api/first-users.ts";
+import { postNonce } from "../src/discord/post-as.ts";
+import { DiscordRest, InteractionType, LocalTokenVault, Permissions, type RawInteraction } from "../src/discord/index.ts";
+import { FIRST_USERS, FirstUsers, HELLO_LIMITS, commandText, firstUsersArm, helloChannelOf, helloText, offerText, refusalText, type HelloDraft } from "../src/api/first-users.ts";
 import { communityBucket } from "../src/api/community-card.ts";
 import { helloCard, callStatus } from "../src/app/builder-dm.ts";
 import { typedApproval } from "../src/shared/card-answers.ts";
-import { firstUsers as readout } from "../src/ops/queries.ts";
+import { USAGE_SQL, firstUsers as readout } from "../src/ops/queries.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, signRequest, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -116,7 +118,7 @@ test("bots live before the release are kept as prior: never offered anything, an
   assert.equal((await db.query("select count(*)::int as n from first_users_owners")).rows[0].n, 0);
 });
 
-test("the readout: per arm, owners, offers and what came of them, and bots used by someone else within 7 days", async () => {
+test("the readout: per arm, owners, offers and what came of them, bots used by someone else within 7 days, as an unbounded read says", async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const TEAM = "300000000000000099";
@@ -125,38 +127,233 @@ test("the readout: per arm, owners, offers and what came of them, and bots used 
   for (const [id, arm] of [[owners.t1, "test"], [owners.t2, "test"], [owners.c1, "control"], [owners.c2, "control"], [TEAM, "test"]]) {
     await db.query("insert into first_users_owners (user_id, arm, bot) values ($1, $2, 'b')", [id, arm]);
   }
-  /** A go-live `days` ago, with what came of its hello, and events by its owner or others `afterDays` later. */
-  const live = async (bot: string, owner: string, arm: string, days: number, hello: Record<string, unknown>, events: Array<{ user: string; afterDays: number; kind?: string; acted?: boolean }>) => {
+  /** Events, inserted together at the end in time order (ids follow time, as in production). */
+  const events: Array<{ bot: string; user: string; at: number; kind: string; acted: boolean }> = [];
+  const DAY = 86_400_000;
+  /** A go-live `days` ago (its bot deleted since, or not), with what came of its hello, and events by its owner or others `afterDays` later. */
+  const live = async (bot: string, owner: string, arm: string, days: number, hello: Record<string, unknown>, uses: Array<{ user: string; afterDays: number; kind?: string; acted?: boolean }>, deleted = false) => {
     await db.query(`insert into bot_go_lives (bot, owner, arm, live_at, hello_via, offered_at, posted_at, copied_at, dismissed_at)
       values ($1, $2, $3, now() - make_interval(days => $4), $5, $6, $7, $8, $9)`,
       [bot, owner, arm, days, hello.via ?? null, hello.offered ? new Date() : null, hello.posted ? new Date() : null, hello.copied ? new Date() : null, hello.dismissed ? new Date() : null]);
-    for (const event of events) {
-      await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at)
-        values ($1, 1, $2, true, 1, 'n', $3, $4, false, now() - make_interval(days => $5) + make_interval(days => $6))`,
-        [bot, event.kind ?? "command", event.user, event.acted ?? true, days, event.afterDays]);
+    if (!deleted) {
+      await db.query("insert into discord_bots (bot, name, manifest) values ($1, $1, '{}')", [bot]);
+      await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
     }
+    for (const use of uses) events.push({ bot, user: use.user, at: Date.now() - days * DAY + use.afterDays * DAY, kind: use.kind ?? "command", acted: use.acted ?? true });
   };
   const other = "300000000000000070";
   await live("bt1", owners.t1, "test", 10, { via: "builder", offered: true, posted: true }, [{ user: other, afterDays: 2 }]);
   await live("bt2", owners.t1, "test", 9, { via: "elsewhere", offered: true, copied: true }, [{ user: owners.t1, afterDays: 1 }]);
-  await live("bt3", owners.t2, "test", 8, { via: "elsewhere", offered: true, dismissed: true }, [{ user: other, afterDays: 8 }]);
+  // Used by someone else, but only after its first 7 days (a minute after, too).
+  await live("bt3", owners.t2, "test", 8, { via: "elsewhere", offered: true, dismissed: true }, [{ user: other, afterDays: 8 }, { user: other, afterDays: 7 + 1 / 1440 }]);
   await live("bt4", owners.t2, "test", 2, { via: "elsewhere" }, [{ user: other, afterDays: 1 }]);
+  await live("bt5", owners.t2, "test", 9, {}, [], true);
   // A message it ignored (heard) isn't use.
   await live("bc1", owners.c1, "control", 10, {}, [{ user: other, afterDays: 1, kind: "message", acted: false }]);
-  await live("bc2", owners.c2, "control", 12, {}, [{ user: other, afterDays: 3 }]);
+  // Used a minute before its 7 days ended.
+  await live("bc2", owners.c2, "control", 12, {}, [{ user: other, afterDays: 7 - 1 / 1440 }]);
+  await live("bc3", owners.c1, "control", 11, {}, [], true);
   // The team's are left out, as are prior bots.
   await live("bteam", TEAM, "test", 10, { via: "builder", offered: true, posted: true }, [{ user: other, afterDays: 1 }]);
   await db.query("insert into bot_go_lives (bot, owner, prior, live_at) values ('bprior', $1, true, now() - interval '30 days')", [owners.c1]);
-  assert.deepEqual(await readout(db, [TEAM]), [
+  // Other bots' events around them, so each bot's span of ids holds others' too.
+  for (let day = 0; day < 14; day++) events.push({ bot: "bnoise", user: other, at: Date.now() - day * DAY, kind: "command", acted: true });
+  for (const event of events.sort((a, b) => a.at - b.at)) {
+    await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at) values ($1, 1, $2, true, 1, 'n', $3, $4, false, $5)`,
+      [event.bot, event.kind, event.user, event.acted, new Date(event.at)]);
+  }
+  const rows = await readout(db, [TEAM]);
+  assert.deepEqual(rows, [
     {
-      arm: "test", owners: 2, bots: 4, offers: 3, offers_builder: 1, offers_elsewhere: 2, posted: 1, copied: 1, dismissed: 1,
-      bots_7d: 3, used_by_others_7d: 1, used_by_others_7d_pct: 33.3, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 2,
+      arm: "test", owners: 2, bots: 5, deleted: 1, offers: 3, offers_builder: 1, offers_elsewhere: 2, posted: 1, copied: 1, dismissed: 1,
+      bots_7d: 4, used_by_others_7d: 1, used_by_others_7d_pct: 25, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 2,
     },
     {
-      arm: "control", owners: 2, bots: 2, offers: 0, offers_builder: 0, offers_elsewhere: 0, posted: 0, copied: 0, dismissed: 0,
-      bots_7d: 2, used_by_others_7d: 1, used_by_others_7d_pct: 50, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 1,
+      arm: "control", owners: 2, bots: 3, deleted: 1, offers: 0, offers_builder: 0, offers_elsewhere: 0, posted: 0, copied: 0, dismissed: 0,
+      bots_7d: 3, used_by_others_7d: 1, used_by_others_7d_pct: 33.3, owners_7d: 2, owners_used_by_others_7d: 1, used_by_others_so_far: 1,
     },
   ]);
+  // Read by each bot's span of event ids, it says what reading every event of each bot says.
+  const { rows: unbounded } = await db.query(`
+    select l.arm, count(*) filter (where l.live_at < now() - interval '7 days' and u.others)::int as used_by_others_7d, count(*) filter (where u.others)::int as used_by_others_so_far
+    from bot_go_lives l cross join lateral (select exists (select 1 from bot_events e where e.bot = l.bot and e.at >= l.live_at and e.at < l.live_at + interval '7 days'
+      and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used') as others) u
+    where not l.prior and l.arm is not null and l.owner <> $1 group by l.arm order by l.arm desc`, [TEAM]);
+  assert.deepEqual(rows.map(row => ({ arm: row.arm, used_by_others_7d: row.used_by_others_7d, used_by_others_so_far: row.used_by_others_so_far })), unbounded);
+});
+
+test("where a hello goes where a bot hears every channel: #general, the system channel, a general-like name, the first", () => {
+  const channels = [{ id: "1", name: "welcome" }, { id: "2", name: "general-chat" }, { id: "3", name: "General" }];
+  assert.equal(helloChannelOf(channels, "1")?.id, "3");
+  assert.equal(helloChannelOf(channels.slice(0, 2), "1")?.id, "1");
+  assert.equal(helloChannelOf(channels.slice(0, 2), null)?.id, "2");
+  assert.equal(helloChannelOf(channels.slice(0, 2), "9")?.id, "2");
+  assert.equal(helloChannelOf([{ id: "4", name: "lobby" }], null)?.id, "4");
+  assert.equal(helloChannelOf([], "1"), null);
+});
+
+test("camelBot's DM card: one a day per owner, its buttons, a reply's note for camel-builder; only channels it's added to; two nodes post once; two go-lives at once enroll once", async () => {
+  const discord = await new FakeRest().start();
+  after(() => discord.stop());
+  const { pool } = await testDatabase();
+  const db = pool();
+  const APP = "500000000000000001";
+  const GUILD = "100000000000000002";
+  const GENERAL = "200000000000000002";
+  const DICE = "200000000000000003";
+  const publicUrl = "https://bots.example";
+  const ids = { ana: "300000000000000020", cy: "300000000000000021", di: "300000000000000025", ev: "300000000000000027" };
+  for (const [name, id] of Object.entries(ids)) await db.query("insert into users (id, name) values ($1, $2)", [id, name]);
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Dice Goblins', true)", [GUILD]);
+  await db.query("insert into bot_channels (channel, guild, name) values ($1, $3, 'general'), ($2, $3, 'dice')", [GENERAL, DICE, GUILD]);
+  /** Users whose DMs Discord refuses (no mutual server); the DM cards kept, by message id. */
+  const noMutual = new Set([ids.di]);
+  const cards = new Map<string, { content: string; components: unknown[] }>();
+  discord.handler = req => {
+    if (req.method === "POST" && req.path === "/users/@me/channels") return { body: { id: `9${req.body.recipient_id}` } };
+    const dm = /^\/channels\/9(\d+)\/messages$/.exec(req.path)?.[1];
+    if (req.method === "POST" && dm) {
+      if (noMutual.has(dm)) return { status: 403, body: { code: 50278, message: "Cannot send messages to this user due to having no mutual guilds" } };
+      const id = discord.nextId();
+      cards.set(id, { content: req.body.content, components: req.body.components });
+      return { body: { id } };
+    }
+    return undefined;
+  };
+  const posts: Array<{ bot: string; channel: string; content: string }> = [];
+  let postMs = 0;
+  /** A node's FirstUsers: Discord faked, the post as the bot faked (slow when postMs says). */
+  const node = () => new FirstUsers({
+    db, publicUrl, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), applicationId: APP,
+    post: async (bot, channel, content) => {
+      posts.push({ bot, channel, content });
+      await new Promise(resolve => setTimeout(resolve, postMs));
+      return { posted: discord.nextId(), guild: GUILD };
+    },
+    channels: async () => [{ id: GENERAL, name: "general" }, { id: DICE, name: "dice" }],
+    recordSent: async (bot, channel, message) => void await db.query("insert into discord_sent (channel, message, bot) values ($1, $2, $3)", [channel, message, bot]),
+  });
+  const hellos = node();
+  /** A bot of `owner`'s in #general, live for the first time now. */
+  const live = async (bot: string, owner: string) => {
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}')", [bot, bot.replace(/^b0+/, "bot")]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
+    await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, array[$3])", [bot, GUILD, GENERAL]);
+    return hellos.wentLive(bot, owner, GUILD, GENERAL);
+  };
+  const row = async (bot: string) => (await db.query("select arm, hello_via, hello_dm, offered_at, posted_at, dismissed_at, hello_message from bot_go_lives where bot = $1", [bot])).rows[0];
+  const dmPosts = (user: string) => discord.requests.filter(req => req.method === "POST" && req.path === `/channels/9${user}/messages`);
+
+  // Two of an owner's bots going live at the same moment: they're in the test once, and both bots have their arm.
+  assert.deepEqual(await Promise.all([live("b000000000000001", ids.ana), live("b000000000000002", ids.ana)]), [true, true]);
+  assert.deepEqual((await db.query("select user_id, arm from first_users_owners")).rows, [{ user_id: ids.ana, arm: "test" }]);
+  assert.deepEqual([(await row("b000000000000001")).arm, (await row("b000000000000002")).arm], ["test", "test"]);
+  assert.equal(await hellos.wentLive("b000000000000001", ids.ana, GUILD, DICE), false);
+
+  // Shown on a DM card only when no screen shows it (an install link opened signed out): its words, its buttons, and a
+  // link to ask camel-builder; recorded as camel-builder's, so a reply goes there.
+  assert.equal(await hellos.offer(ids.ana, "b000000000000001", "elsewhere", "dm"), true);
+  await eventually(async () => (await row("b000000000000001")).hello_dm === "sent");
+  const [card] = dmPosts(ids.ana);
+  assert.equal(card!.body.content, `**bot1 is live in Dice Goblins. Want bot1 to say hi so your group knows it's there? It would post this in <#${GENERAL}>. Ask camel-builder to change the words or the channel.**\n> Hi, I'm bot1, the new bot here.`);
+  assert.deepEqual(card!.body.allowed_mentions, { parse: [] });
+  assert.deepEqual(card!.body.components[0].components.map((button: { label: string; custom_id?: string; url?: string }) => [button.label, button.custom_id ?? button.url]), [
+    ["Post it", "fu:h:p:b000000000000001"], ["Copy it", "fu:h:c:b000000000000001"], ["Not now", "fu:h:n:b000000000000001"],
+    ["Ask camel-builder", `${publicUrl}/bots/b000000000000001?ask=change+the+hello+post+`],
+  ]);
+  const cardId = [...cards.keys()][0]!;
+  assert.equal((await db.query("select bot from discord_sent where message = $1", [cardId])).rows[0]?.bot, "@builder");
+  assert.ok((await row("b000000000000001")).offered_at);
+  // A second in the same day: none sent (the success screen and camel-builder still offer it).
+  assert.equal(await hellos.offer(ids.ana, "b000000000000002", "elsewhere", "dm"), true);
+  await eventually(async () => (await row("b000000000000002")).hello_dm === "capped");
+  assert.equal(dmPosts(ids.ana).length, 1);
+  // Shown on the web instead: no DM card at all.
+  await live("b000000000000003", ids.cy);
+  assert.equal(await hellos.offer(ids.cy, "b000000000000003", "elsewhere", "web"), true);
+  assert.equal((await row("b000000000000003")).hello_dm, null);
+  // Discord won't deliver it: unreachable, not tried again, and not shown.
+  await live("b000000000000004", ids.di);
+  await hellos.offer(ids.di, "b000000000000004", "elsewhere", "dm");
+  await eventually(async () => (await row("b000000000000004")).hello_dm === "unreachable");
+  assert.equal((await row("b000000000000004")).offered_at, null);
+
+  // A DM reply to the card: camel-builder is told which bot and channel. Only for the card's owner and that card.
+  assert.equal(await hellos.cardNote(ids.ana, cardId), [
+    "<hello-card>",
+    "The person is replying to camelBot's DM card that offered to post @bot1's hello in #general (Dice Goblins). If they want other words or another channel, call post_hello for @bot1 with them; if they want it posted as it is, call post_hello with nothing changed.",
+    "</hello-card>",
+  ].join("\n"));
+  assert.equal(await hellos.cardNote(ids.cy, cardId), null);
+  assert.equal(await hellos.cardNote(ids.ana, "900000000000000999"), null);
+
+  // The card's buttons: acknowledged at once, then done as its owner; the card says how it went, without its buttons.
+  const click = async (user: string, customId: string, token: string) => {
+    const response = hellos.component({
+      id: "800000000000000001", application_id: APP, type: 3, token, channel_id: `9${user}`, user: { id: user, username: "u" },
+      message: { id: cardId, content: card!.body.content }, data: { custom_id: customId, component_type: 2 },
+    } as unknown as RawInteraction);
+    assert.equal(((await response.json()) as { type: number }).type, 6);
+  };
+  const settled = (token: string) => discord.requests.find(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/${token}/messages/@original`)?.body;
+  const followUp = (token: string) => discord.requests.find(req => req.method === "POST" && req.path === `/webhooks/${APP}/${token}`)?.body;
+  // Someone else's click: told privately, nothing done.
+  await click(ids.cy, "fu:h:n:b000000000000001", "t-1");
+  await until(() => !!followUp("t-1"));
+  assert.deepEqual(followUp("t-1"), { content: "This isn't yours to answer.", allowed_mentions: { parse: [] }, flags: 64 });
+  // Not now: kept, and nothing posted after it (a Post it on the same card only says so).
+  await click(ids.ana, "fu:h:n:b000000000000001", "t-2");
+  await until(() => !!settled("t-2"));
+  assert.deepEqual(settled("t-2"), { content: `${card!.body.content}\n-# Not now`, components: [], allowed_mentions: { parse: [] } });
+  assert.ok((await row("b000000000000001")).dismissed_at);
+  await click(ids.ana, "fu:h:p:b000000000000001", "t-3");
+  await until(() => !!settled("t-3"));
+  assert.equal(settled("t-3").content, `${card!.body.content}\n-# Not now`);
+  assert.equal(posts.length, 0);
+  // Post it: posted once as the bot; the card says where, its link on a line of its own.
+  await live("b000000000000005", ids.ev);
+  await hellos.offer(ids.ev, "b000000000000005", "elsewhere", "dm");
+  await eventually(async () => (await row("b000000000000005")).hello_dm === "sent");
+  await click(ids.ev, "fu:h:p:b000000000000005", "t-4");
+  await until(() => !!settled("t-4"));
+  const message = (await row("b000000000000005")).hello_message as string;
+  assert.deepEqual(posts, [{ bot: "b000000000000005", channel: GENERAL, content: "Hi, I'm bot5, the new bot here." }]);
+  assert.equal(settled("t-4").content, `${card!.body.content}\n✅ Posted in <#${GENERAL}>.\nhttps://discord.com/channels/${GUILD}/${GENERAL}/${message}`);
+  await click(ids.ev, "fu:h:p:b000000000000005", "t-5");
+  await until(() => !!settled("t-5"));
+  assert.equal(posts.length, 1);
+
+  // No open offer (the control arm, a bot live before the test, one dismissed): nothing to post.
+  assert.deepEqual(await hellos.postOffer(ids.ana, "b000000000000001"), { closed: "There's no hello to post for this bot." });
+
+  // Two nodes' Post it at the same moment (the web and the DM card, say): claimed on the database, posted once, and both
+  // answer with its link.
+  postMs = 300;
+  const posting = await Promise.all([hellos.postOffer(ids.cy, "b000000000000003"), node().postOffer(ids.cy, "b000000000000003")]);
+  postMs = 0;
+  assert.equal(posts.filter(post => post.bot === "b000000000000003").length, 1);
+  assert.ok("posted" in posting[0]!);
+  assert.deepEqual(posting[1], posting[0]);
+  assert.equal((await db.query("select posting_at from bot_go_lives where bot = 'b000000000000003'")).rows[0].posting_at, null);
+  // A claim left by a node that stopped while posting is taken over after 2 minutes, not before.
+  await db.query("update bot_go_lives set posting_at = now() - interval '30 seconds', hello_message = null, posted_at = null where bot = 'b000000000000003'");
+  const started = Date.now();
+  assert.deepEqual(await hellos.post(ids.cy, await hellos.draft(ids.cy, "b000000000000003"), { again: false }).then(result => "refused" in result && result.refused), "bot3's hello is being posted right now. Look in #general in a moment.");
+  assert.ok(Date.now() - started >= HELLO_LIMITS.waitMs - 50);
+  await db.query("update bot_go_lives set posting_at = now() - interval '3 minutes' where bot = 'b000000000000003'");
+  assert.ok("posted" in await hellos.postOffer(ids.cy, "b000000000000003"));
+  assert.equal(posts.filter(post => post.bot === "b000000000000003").length, 2);
+
+  // Only a channel it's added to, by name or id; and once taken out of where it went live, never there by default.
+  await assert.rejects(hellos.draft(ids.ana, "b000000000000002", { channel: "#dice" }), { code: "unknown_channel", message: "@bot2 isn't added to a channel called #dice. Its hello can go only in a channel it's added to." });
+  await assert.rejects(hellos.draft(ids.ana, "b000000000000002", { channel: DICE }), { code: "unknown_channel", message: "@bot2 isn't added to that channel. Its hello can go only in a channel it's added to." });
+  await db.query("update discord_bindings set channels = array[$2] where bot = $1", ["b000000000000002", DICE]);
+  assert.deepEqual((await hellos.draft(ids.ana, "b000000000000002")).channel, { id: DICE, name: "dice" });
+  await assert.rejects(hellos.draft(ids.ana, "b000000000000002", { channel: "general" }), { code: "unknown_channel" });
+  // Where it hears every channel: any of them, and by default where it went live.
+  await db.query("update discord_bindings set channels = '{}', all_channels = true where bot = $1", ["b000000000000002"]);
+  assert.deepEqual((await hellos.draft(ids.ana, "b000000000000002")).channel, { id: GENERAL, name: "general" });
+  assert.deepEqual((await hellos.draft(ids.ana, "b000000000000002", { channel: "dice" })).channel, { id: DICE, name: "dice" });
 });
 
 /** Users in the test's arms (firstUsersArm of each id). */
@@ -169,7 +366,7 @@ const USERS = {
 } as const;
 type Name = keyof typeof USERS;
 
-test("the hello at a bot's first go-live: offered once, posted as the bot where it may, and kept", { skip, timeout: 180_000 }, async () => {
+test("the hello at a bot's first go-live: offered once where a screen shows it (the web, /camel add's answer), posted as the bot where it may, and kept", { skip, timeout: 180_000 }, async () => {
   assert.deepEqual(Object.entries(USERS).map(([name, user]) => [name, firstUsersArm(user.id)]), [["ana", "test"], ["bo", "control"], ["cy", "test"], ["di", "test"], ["ev", "test"]]);
   const APP = "500000000000000001";
   const GUILD = "100000000000000002";
@@ -188,10 +385,6 @@ test("the hello at a bot's first go-live: offered once, posted as the bot where 
   });
   /** What @everyone may do in the server. */
   let everyone = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES;
-  /** What a DM to each user gets back from Discord. */
-  const dmAnswer: Record<string, "ok" | "no_mutual"> = {};
-  /** The DM cards sent, by message id, as Discord keeps them. */
-  const dms = new Map<string, { content: string; components: unknown[] }>();
   discord.handler = async req => {
     if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
     const signedIn = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as Name | undefined;
@@ -203,19 +396,9 @@ test("the hello at a bot's first go-live: offered once, posted as the bot where 
     if (req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String(everyone) }] };
     if (req.path === `/guilds/${GUILD}/members/${APP}`) return { body: { roles: [] } };
     if (req.method === "POST" && req.path === "/users/@me/channels") return { body: { id: `9${req.body.recipient_id}` } };
-    const dm = /^\/channels\/9(\d+)\/messages$/.exec(req.path)?.[1];
-    if (req.method === "POST" && dm) {
-      if (dmAnswer[dm] === "no_mutual") return { status: 403, body: { code: 50278, message: "Cannot send messages to this user due to having no mutual guilds" } };
-      const id = discord.nextId();
-      dms.set(id, { content: req.body.content, components: req.body.components ?? [] });
-      return { body: { id } };
-    }
-    const kept = /^\/channels\/9\d+\/messages\/(\d+)$/.exec(req.path)?.[1];
-    if (kept && req.method === "GET") return { body: dms.get(kept) ?? { content: "", components: [] } };
-    if (kept && req.method === "PATCH") {
-      dms.set(kept, { content: req.body.content, components: req.body.components });
-      return { body: { id: kept } };
-    }
+    // Where camel bots share the server, each posts as its look, through a webhook of the shared app's.
+    if (req.method === "GET" && /^\/channels\/\d+\/webhooks$/.test(req.path)) return { body: [] };
+    if (req.method === "POST" && /^\/channels\/\d+\/webhooks$/.test(req.path)) return { body: { id: "600000000000000001", token: "hook-token" } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
@@ -253,32 +436,22 @@ test("the hello at a bot's first go-live: offered once, posted as the bot where 
   const dmsTo = (user: string) => discord.requests.filter(req => req.method === "POST" && req.path === `/channels/9${user}/messages`);
   const posts = (channel: string) => discord.requests.filter(req => req.method === "POST" && req.path === `/channels/${channel}/messages`);
 
-  // A test-arm owner's first bot goes live from the web: the offer is the success screen's, and a DM card's.
+  // A test-arm owner's first bot goes live from the web: the success screen offers it, and nothing else (no DM card).
   const pip = await goLive("ana", "pip");
   assert.deepEqual((await db.query("select user_id, arm, bot from first_users_owners")).rows, [{ user_id: USERS.ana.id, arm: "test", bot: pip }]);
-  await until(() => dmsTo(USERS.ana.id).length === 1);
-  await until(() => dms.size === 1);
   const text = "Hi, I'm pip. Here's what I can do:\n- /pip hello · Say hello\nOr start a message with my name, like “pip, hi”.";
-  const card = dmsTo(USERS.ana.id)[0]!.body;
-  assert.equal(card.content, `**pip is live in Dice Goblins. Want pip to say hi so your group knows it's there? It would post this in <#${GENERAL}>. Ask camel-builder to change the words or the channel.**\n> ${text.split("\n").join("\n> ")}`);
-  assert.deepEqual(card.allowed_mentions, { parse: [] });
-  assert.deepEqual(card.components[0].components.map((button: { label: string; custom_id?: string; url?: string }) => [button.label, button.custom_id ?? button.url]), [
-    ["Post it", `fu:h:p:${pip}`], ["Copy it", `fu:h:c:${pip}`], ["Not now", `fu:h:n:${pip}`], ["Ask camel-builder", `${publicUrl}/bots/${pip}?ask=change+the+hello+post+`],
-  ]);
-  // A reply to the card goes to camel-builder, never to the bot they used last.
-  await eventually(async () => (await row(pip)).hello_dm === "sent");
-  assert.equal((await db.query("select bot from discord_sent where message = $1", [[...dms.keys()][0]])).rows[0]?.bot, "@builder");
-  assert.deepEqual({ ...await row(pip), offered_at: !!(await row(pip)).offered_at }, {
-    arm: "test", hello_via: "elsewhere", guild: GUILD, channel: GENERAL, prior: false, offered_at: true, posted_at: null, copied_at: null, dismissed_at: null, hello_dm: "sent", hello_message: null,
-  });
   const offer = { text, guild: { id: GUILD, name: "Dice Goblins" }, channel: { id: GENERAL, name: "general" } };
   assert.deepEqual((await api("ana", "GET", `/api/bots/${pip}/hello`)).body, { offer });
+  assert.deepEqual(await row(pip), {
+    arm: "test", hello_via: "elsewhere", guild: GUILD, channel: GENERAL, prior: false, offered_at: null, posted_at: null, copied_at: null, dismissed_at: null, hello_dm: null, hello_message: null,
+  });
+  assert.equal((await api("ana", "POST", `/api/bots/${pip}/hello`, { action: "shown" })).status, 200);
+  assert.ok((await row(pip)).offered_at);
   assert.equal((await api("bo", "GET", `/api/bots/${pip}/hello`)).status, 404);
   assert.equal((await api("bo", "POST", `/api/bots/${pip}/hello`, { action: "post" })).status, 404);
 
   // Once per bot: another channel offers nothing more.
   assert.equal((await api("ana", "POST", `/api/bots/${pip}/bindings`, { guildId: GUILD, channelId: DICE })).status, 201);
-  assert.equal(dmsTo(USERS.ana.id).length, 1);
   assert.deepEqual((await api("ana", "GET", `/api/bots/${pip}/hello`)).body, { offer });
 
   // Its role can't send there: refused, nothing sent, saying who can fix it.
@@ -289,87 +462,111 @@ test("the hello at a bot's first go-live: offered once, posted as the bot where 
   assert.equal(posts(GENERAL).length, 0);
   assert.equal((await row(pip)).posted_at, null);
 
-  // Allowed: posted as the bot, mentioning no one, recorded as its message, once.
+  // Allowed: posted as the bot, mentioning no one, with its nonce, recorded as its message, once.
   everyone = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES;
   const posted = await api("ana", "POST", `/api/bots/${pip}/hello`, { action: "post" });
   assert.equal(posted.status, 200);
   assert.equal(posts(GENERAL).length, 1);
-  const message = posts(GENERAL)[0]!;
-  assert.deepEqual(message.body, { content: text, allowed_mentions: { parse: [] } });
+  assert.deepEqual(posts(GENERAL)[0]!.body, { content: text, allowed_mentions: { parse: [] }, nonce: postNonce(pip, GENERAL, text), enforce_nonce: true });
   const { rows: [sent] } = await db.query("select message, bot from discord_sent where channel = $1", [GENERAL]);
   assert.equal(sent.bot, pip);
   assert.equal(posted.body.url, `https://discord.com/channels/${GUILD}/${GENERAL}/${sent.message}`);
   assert.equal((await row(pip)).hello_message, sent.message);
   assert.deepEqual((await api("ana", "POST", `/api/bots/${pip}/hello`, { action: "post" })).body, posted.body);
   assert.equal(posts(GENERAL).length, 1);
-  // The DM card says so, without its buttons; the success screen offers it no more.
-  await until(() => [...dms.values()][0]!.components.length === 0);
-  assert.match([...dms.values()][0]!.content, new RegExp(`\n✅ Posted in <#${GENERAL}>\\.$`));
   assert.deepEqual((await api("ana", "GET", `/api/bots/${pip}/hello`)).body, { offer: null });
+  assert.equal(dmsTo(USERS.ana.id).length, 0);
 
-  // The control arm: in the test, but offered nothing, by any path.
+  // The control arm: in the test, but offered nothing, by any path, and nothing to post.
   const quizzy = await goLive("bo", "quizzy");
   assert.deepEqual((await db.query("select arm from first_users_owners where user_id = $1", [USERS.bo.id])).rows, [{ arm: "control" }]);
   assert.deepEqual([(await row(quizzy)).arm, (await row(quizzy)).hello_via], ["control", null]);
   assert.deepEqual((await api("bo", "GET", `/api/bots/${quizzy}/hello`)).body, { offer: null });
+  const control = await api("bo", "POST", `/api/bots/${quizzy}/hello`, { action: "post" });
+  assert.deepEqual([control.status, control.body.error.code], [409, "no_offer"]);
 
-  // An owner with a bot live before: not in the test.
+  // An owner with a bot live before: not in the test, and nothing to post.
   await db.query("insert into bot_go_lives (bot, owner, prior) values ('b0000000000000077', $1, true)", [USERS.cy.id]);
   const ruby = await goLive("cy", "ruby");
   assert.equal((await db.query("select count(*)::int as n from first_users_owners where user_id = $1", [USERS.cy.id])).rows[0].n, 0);
   assert.deepEqual([(await row(ruby)).arm, (await row(ruby)).hello_via], [null, null]);
+  assert.equal((await api("cy", "POST", `/api/bots/${ruby}/hello`, { action: "post" })).body.error.code, "no_offer");
+  assert.equal(posts(GENERAL).length, 1);
 
-  // A DM Discord won't deliver (no mutual server): unreachable, not tried again; the success screen still offers it.
-  dmAnswer[USERS.di.id] = "no_mutual";
+  // Not now on the success screen: kept, and then there's nothing to post.
   const sol = await goLive("di", "sol");
-  await eventually(async () => (await row(sol)).hello_dm === "unreachable");
-  assert.equal((await row(sol)).offered_at, null);
   assert.equal((await api("di", "GET", `/api/bots/${sol}/hello`)).body.offer.channel.id, GENERAL);
-  assert.equal((await api("di", "POST", `/api/bots/${sol}/hello`, { action: "shown" })).status, 200);
-  assert.ok((await row(sol)).offered_at);
   assert.equal((await api("di", "POST", `/api/bots/${sol}/hello`, { action: "dismissed" })).status, 200);
   assert.ok((await row(sol)).dismissed_at);
   assert.deepEqual((await api("di", "GET", `/api/bots/${sol}/hello`)).body, { offer: null });
+  assert.equal((await api("di", "POST", `/api/bots/${sol}/hello`, { action: "post" })).body.error.code, "no_offer");
 
-  // The DM card's buttons: only the owner's; Copy it settles the card and sends the words alone, to copy.
-  const tick = await goLive("ev", "tick");
-  await until(() => dmsTo(USERS.ev.id).length === 1);
-  const click = async (user: Name, customId: string, token: string) => {
-    const body = JSON.stringify({
-      id: "800000000000000001", application_id: APP, type: InteractionType.MESSAGE_COMPONENT, token, channel_id: `9${USERS[user].id}`,
-      user: USERS[user], message: { id: "1", content: dmsTo(USERS.ev.id)[0]!.body.content }, data: { custom_id: customId, component_type: 2 },
-    });
-    const response = await fetch(`${base}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
-    return (await response.json()) as { type: number };
+  // `/camel add` in Discord: camel-builder isn't waiting on it, so its private answer in that channel offers it, as
+  // camelBot's card. No DM.
+  const interact = async (body: Record<string, unknown>) => {
+    const raw = JSON.stringify({ application_id: APP, guild_id: GUILD, channel_id: DICE, ...body });
+    return (await fetch(`${base}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, raw) }, body: raw })).json() as Promise<{ type: number; data?: { content: string; components?: any[]; flags?: number } }>;
   };
-  assert.equal((await click("ana", `fu:h:c:${tick}`, "tok-1")).type, 6);
-  await until(() => discord.requests.some(req => req.method === "POST" && req.path === `/webhooks/${APP}/tok-1`));
-  assert.deepEqual(discord.requests.find(req => req.path === `/webhooks/${APP}/tok-1`)!.body, { content: "This isn't yours to answer.", allowed_mentions: { parse: [] }, flags: 64 });
-  assert.equal((await row(tick)).copied_at, null);
-  assert.equal((await click("ev", `fu:h:c:${tick}`, "tok-2")).type, 6);
-  await until(() => discord.requests.some(req => req.method === "POST" && req.path === `/webhooks/${APP}/tok-2`));
-  assert.deepEqual(discord.requests.find(req => req.method === "POST" && req.path === `/webhooks/${APP}/tok-2`)!.body, { content: "Hi, I'm tick. Here's what I can do:\n- /tick hello · Say hello\nOr start a message with my name, like “tick, hi”.", allowed_mentions: { parse: [] } });
-  const settled = discord.requests.find(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/tok-2/messages/@original`)!.body;
-  assert.match(settled.content, new RegExp(`\n📋 Copied below\\. Paste it in <#${GENERAL}>\\.$`));
-  assert.deepEqual(settled.components, []);
-  assert.ok((await row(tick)).copied_at);
-  assert.equal(posts(GENERAL).length, 1);
+  /** `/camel add <bot>` here as `user`: its private answer (at once, or edited in after its "thinking…"). */
+  const camelAdd = async (user: Name, bot: string, token: string) => {
+    const answer = await interact({
+      id: discord.nextId(), type: InteractionType.APPLICATION_COMMAND, token, member: { user: USERS[user], permissions: String(Permissions.MANAGE_GUILD) },
+      data: { name: "camel", type: 1, options: [{ name: "add", type: 1, options: [{ name: "bot", type: 3, value: bot }] }] },
+    });
+    assert.equal(answer.data?.flags, 64);
+    if (answer.type === 4) return answer.data!;
+    await until(() => discord.requests.some(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/${token}/messages/@original`), 20_000);
+    return discord.requests.find(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/${token}/messages/@original`)!.body as { content: string; components?: any[] };
+  };
+  const tick = (await api("ev", "POST", "/api/bots", { name: "tick", description: "Ticks" })).body.id as string;
+  const added = await camelAdd("ev", tick, "tok-1");
+  const tickText = "Hi, I'm tick. Here's what I can do:\n- /tick hello · Say hello\nOr start a message with my name, like “tick, hi”.";
+  const tickCard = `**tick is live in Dice Goblins. Want tick to say hi so your group knows it's there? It would post this in <#${DICE}>. Ask camel-builder to change the words or the channel.**\n> ${tickText.split("\n").join("\n> ")}`;
+  assert.equal(added.content, `tick is in <#${DICE}> now. Type / here to use its commands.\n\n${tickCard}`);
+  assert.deepEqual(added.components![0].components.map((button: { label: string; custom_id?: string; url?: string }) => [button.label, button.custom_id ?? button.url]), [
+    ["Post it", `fu:h:p:${tick}`], ["Copy it", `fu:h:c:${tick}`], ["Not now", `fu:h:n:${tick}`], ["Ask camel-builder", `${publicUrl}/bots/${tick}?ask=change+the+hello+post+`],
+  ]);
+  assert.deepEqual([(await row(tick)).hello_via, (await row(tick)).channel, (await row(tick)).hello_dm, !!(await row(tick)).offered_at], ["elsewhere", DICE, null, true]);
+  assert.equal(dmsTo(USERS.ev.id).length, 0);
 
-  // `/camel add` in Discord: camel-builder isn't waiting on it, so the DM card offers it.
-  const quill = (await api("ana", "POST", "/api/bots", { name: "quill", description: "Writes" })).body.id as string;
-  const command = JSON.stringify({
-    id: "800000000000000002", application_id: APP, type: InteractionType.APPLICATION_COMMAND, token: "tok-3", guild_id: GUILD, channel_id: DICE,
-    member: { user: USERS.ana, permissions: String(Permissions.MANAGE_GUILD) },
-    data: { name: "camel", type: 1, options: [{ name: "add", type: 1, options: [{ name: "bot", type: 3, value: quill }] }] },
-  });
-  await fetch(`${base}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, command) }, body: command });
-  await eventually(async () => (await row(quill))?.hello_dm === "sent", 10_000);
-  assert.deepEqual([(await row(quill)).hello_via, (await row(quill)).channel], ["elsewhere", DICE]);
-  assert.match(dmsTo(USERS.ana.id).at(-1)!.body.content, /^\*\*quill is live in Dice Goblins\. .* in <#200000000000000003>\./);
+  // Its buttons there: only the owner's; Copy it sends the words alone, for them only (it's a server channel).
+  const click = async (user: Name, customId: string, token: string, content: string) => (await interact({
+    id: discord.nextId(), type: InteractionType.MESSAGE_COMPONENT, token, member: { user: USERS[user], permissions: "0" },
+    message: { id: "1", content, flags: 64 }, data: { custom_id: customId, component_type: 2 },
+  })).type;
+  const followUp = (token: string) => discord.requests.find(req => req.method === "POST" && req.path === `/webhooks/${APP}/${token}`)?.body;
+  const settled = (token: string) => discord.requests.find(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/${token}/messages/@original`)?.body;
+  assert.equal(await click("ana", `fu:h:c:${tick}`, "tok-2", added.content), 6);
+  await until(() => !!followUp("tok-2"));
+  assert.deepEqual(followUp("tok-2"), { content: "This isn't yours to answer.", allowed_mentions: { parse: [] }, flags: 64 });
+  assert.equal(await click("ev", `fu:h:c:${tick}`, "tok-3", added.content), 6);
+  await until(() => !!followUp("tok-3") && !!settled("tok-3"));
+  assert.deepEqual(followUp("tok-3"), { content: tickText, allowed_mentions: { parse: [] }, flags: 64 });
+  assert.deepEqual(settled("tok-3"), { content: `${added.content}\n📋 Copied below. Paste it in <#${DICE}>.`, components: [], allowed_mentions: { parse: [] } });
+  assert.ok((await row(tick)).copied_at);
+
+  // Post it on another's: posted in that channel, once, as its look (camel bots share the server now: a webhook persona,
+  // not camelBot); the answer says where, its link on its own line.
+  const tock = (await api("ev", "POST", "/api/bots", { name: "tock", description: "Tocks" })).body.id as string;
+  const another = await camelAdd("ev", tock, "tok-4");
+  assert.equal(await click("ev", `fu:h:p:${tock}`, "tok-5", another.content), 6);
+  await until(() => !!settled("tok-5"));
+  const tockMessage = (await row(tock)).hello_message as string;
+  const hooked = () => discord.requests.filter(req => req.method === "POST" && req.path.startsWith("/webhooks/600000000000000001/hook-token"));
+  assert.deepEqual(hooked().map(req => [req.body.content, req.body.username, req.body.allowed_mentions]), [[
+    "Hi, I'm tock. Here's what I can do:\n- /tock hello · Say hello\nOr start a message with my name, like “tock, hi”.", "tock", { parse: [] },
+  ]]);
+  assert.equal(posts(DICE).length, 0);
+  assert.equal((await db.query("select bot from discord_sent where message = $1", [tockMessage])).rows[0]?.bot, tock);
+  assert.deepEqual(settled("tok-5"), { content: `${another.content}\n✅ Posted in <#${DICE}>.\nhttps://discord.com/channels/${GUILD}/${DICE}/${tockMessage}`, components: [], allowed_mentions: { parse: [] } });
+  assert.equal(await click("ev", `fu:h:p:${tock}`, "tok-6", another.content), 6);
+  await until(() => !!settled("tok-6"));
+  assert.equal(hooked().length, 1);
 
   // The bots' first go-lives, as the ops events say them.
   const { rows: events } = await db.query("select kind, subject from ops_events where kind like 'hello_%' or kind = 'bot_went_live' order by id");
   assert.ok(events.some(event => event.kind === "bot_went_live" && event.subject === pip));
   assert.ok(events.some(event => event.kind === "hello_posted" && event.subject === pip));
   assert.ok(events.some(event => event.kind === "hello_copied" && event.subject === tick));
+  assert.ok(events.some(event => event.kind === "hello_posted" && event.subject === tock));
 });

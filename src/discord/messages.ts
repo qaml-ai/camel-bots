@@ -149,7 +149,7 @@ export type DmRoute =
 /** Discord's message reference type for a forward. */
 const FORWARD = 1;
 /** What a DM replies to: none for a forward, which counts as typed. */
-const dmReplyTo = (message: RawMessage) => message.message_reference?.type === FORWARD ? undefined : message.message_reference?.message_id;
+export const dmReplyTo = (message: RawMessage) => message.message_reference?.type === FORWARD ? undefined : message.message_reference?.message_id;
 
 /** Where a person's DM goes (`DmRoute`). It changes nothing: the gateway switches them on a fallback. */
 export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<DmRoute> {
