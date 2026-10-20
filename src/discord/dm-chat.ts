@@ -272,7 +272,10 @@ export class DmChat {
     }).catch((error) => this.#failed(error));
   }
 
-  /** After a bot's new DM message `id`: the button's record, the older message without it, and who last messaged them. */
+  /**
+   * After a bot's new DM message `id`: the button's record, the older message without it, and who last messaged them
+   * (a bot that can't read DMs apart: dm-asks.ts).
+   */
   async #posted(from: DmSender, talk: DmTalk | null | undefined, id: Snowflake, placed: boolean) {
     const { directory } = this.#o;
     const older = talk?.buttons[from.bot.id];
@@ -281,7 +284,8 @@ export class DmChat {
       // Next in the DM's queue, not waited for: the bot's handler goes on, and its own edits there wait for it.
       if (older && older !== id) void this.queue(from.channel, () => this.#strip(from.channel, older)).catch((error) => this.#failed(error));
     }
-    if (from.chats && (talk?.to ?? BUILDER) !== from.bot.id) await directory.dmFromBot(from.user, from.bot.id, id);
+    if (!from.chats) await directory.dmCantRead(from.user, from.bot.id, id);
+    else if ((talk?.to ?? BUILDER) !== from.bot.id) await directory.dmFromBot(from.user, from.bot.id, id);
   }
 
   /** A bot's DM message as Discord has it now, or null when it is gone (deleted). */

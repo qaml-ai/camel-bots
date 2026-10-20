@@ -15,6 +15,7 @@ import { draftKey } from "../src/api/builder.ts";
 import { HEAL_SUBJECT } from "../src/ops/heal-verdict.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -52,10 +53,7 @@ after(async () => {
   await Promise.all([discord.stop(), camelRun.close()]);
 });
 
-const signIn = async (user: keyof typeof USERS) => {
-  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  return (await fetch(`${node.url}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
-};
+const signIn = (user: keyof typeof USERS) => signInAt(node.url, user);
 const [ana, bo] = [await signIn("ana"), await signIn("bo")];
 const api = async (cookie: string, method: string, path: string, json?: unknown) => {
   const response = await fetch(`${node.url}${path}`, {

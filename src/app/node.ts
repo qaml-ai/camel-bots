@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
@@ -270,6 +270,8 @@ export interface BotsNode {
   readonly dms: DmCounts;
   /** Who people talk to in their DMs with the shared app, the bots' buttons there and the switch box (src/discord/dm-chat.ts). */
   readonly dmChat: DmChat;
+  /** camelBot's "Who's this for?" in those DMs (src/discord/dm-asks.ts), with camel-builder in DMs. */
+  readonly asks?: DmAsks;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
   readonly serverProfiles?: ServerProfiles;
   /** Settled once camelRun's end-user credits are configured (in the background: startCredits). */
@@ -456,15 +458,20 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web
   // API, its interactions get "not available". camel-builder's cards in DMs (custom ids `cb:`, src/app/builder-dm.ts)
-  // and the bots' Talk to and Back buttons there (`dm:`, src/discord/dm-chat.ts) are answered beside it: never a bot's.
-  // So is a bot's Chat in DMs button (`dm:c:`), which reaches the bot only once dm-chat.ts has opened the DM.
+  // and the bots' Talk to and Back buttons there (`dm:`, src/discord/dm-chat.ts; a question's, `dm:w:`, src/discord/dm-asks.ts)
+  // are answered beside it: never a bot's. So is a bot's Chat in DMs button (`dm:c:`), which reaches the bot only once
+  // dm-chat.ts has opened the DM.
   let camel: ReturnType<typeof createCamelHandler> | undefined;
   let builderDm: BuilderDm | undefined;
   // A bot's hello at its go-live (src/api/first-users.ts), with the web API: its DM card's buttons are `fu:`.
   let firstUsers: FirstUsers | undefined;
+  let asks: DmAsks | undefined;
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
+        return asks ? asks.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL } });
+      }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) return dmChat.component(interaction);
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
         return builderDm ? builderDm.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL } });
@@ -748,6 +755,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   // Sessions handed off between nodes on drain, and claims that run each camel-builder DM once (gateway-state.ts).
   const gatewayState = new PgGatewayState(db);
+  // "Who's this for?" (src/discord/dm-asks.ts), where camel-builder is: on every such node, for the clicks and the sweep.
+  if (builderDm) {
+    const builderDms = builderDm;
+    asks = new DmAsks({
+      db, node: config.node, session: () => ownership.sessionId, rest, directory, chat: dmChat, dms,
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: message => builderDms.receive(message),
+      claim: key => gatewayState.claim(`shared:${key}`),
+    });
+  }
   // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
   const handling = new Set<Promise<void>>();
   // DISCORD_SHARDS=leased: this node's share of the shared app's shards and of the own apps' connections, by lease
@@ -783,7 +799,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
-      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}),
+      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}), ...(asks ? { asks } : {}),
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;
@@ -910,6 +926,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   inbox.start();
   turns.start();
   builderDm?.start();
+  asks?.start();
   const gatewayShards = config.discord.gateway === false ? "none" : leased ? "leased" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
   // `madeWith`: the made-with line this release adds; while a live node says another (or none: a release from before
   // it said), own apps get the line before (DiscordApps' #madeWithLine).
@@ -1010,9 +1027,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     scheduler.stop();
     serverProfiles?.stop();
     inbox.stop();
+    asks?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), dms, dmChat,
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1038,6 +1056,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await healer?.close();
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
+      // Picks being delivered, before camel-builder's DMs held for the next one go (its stop).
+      await asks?.settled();
       await builderDm?.stop();
       await Promise.allSettled([...inbox.running]);
       await Promise.allSettled([...dispatcher.running]);

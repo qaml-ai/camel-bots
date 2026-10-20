@@ -272,12 +272,20 @@ export class PgBotDirectory implements BotDirectory {
   // first needs one.
 
   async dmTalk(user: Snowflake): Promise<DmTalk | null> {
-    const { rows: [row] } = await this.#db.query<{ to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null }>(
-      "select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at from discord_dm where user_id = $1", [user]);
+    type Row = {
+      to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
+      last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null; cant_read_bot: string | null; cant_read_message: string | null; cant_read_at: Date | null;
+    };
+    const { rows: [row] } = await this.#db.query<Row>(`
+      select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
+        exists (select 1 from dm_held h where h.user_id = $1 and h.picked is null) as held
+      from discord_dm where user_id = $1`, [user]);
     if (!row) return null;
+    const message = (bot: string | null, message: string | null, at: Date | null) => bot && message && at ? { bot, message, at: at.getTime() } : null;
     return {
       to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
-      lastBot: row.last_bot && row.last_bot_message && row.last_bot_at ? { bot: row.last_bot, message: row.last_bot_message, at: row.last_bot_at.getTime() } : null,
+      lastBot: message(row.last_bot, row.last_bot_message, row.last_bot_at), cantRead: message(row.cant_read_bot, row.cant_read_message, row.cant_read_at), picked: row.picked_once,
+      held: row.held,
     };
   }
 
@@ -311,6 +319,22 @@ export class PgBotDirectory implements BotDirectory {
       insert into discord_dm (user_id, bot, last_bot, last_bot_message, last_bot_at) values ($1, '@builder', $2, $3, now())
       on conflict (user_id) do update set last_bot = excluded.last_bot, last_bot_message = excluded.last_bot_message, last_bot_at = now()
         where discord_dm.talking_to is distinct from excluded.last_bot`, [user, bot, message]);
+  }
+
+  async dmCantRead(user: Snowflake, bot: string, message: Snowflake): Promise<void> {
+    await this.#db.query(`
+      insert into discord_dm (user_id, bot, cant_read_bot, cant_read_message, cant_read_at) values ($1, '@builder', $2, $3, now())
+      on conflict (user_id) do update set cant_read_bot = excluded.cant_read_bot, cant_read_message = excluded.cant_read_message, cant_read_at = now()`, [user, bot, message]);
+  }
+
+  async dmNoted(user: Snowflake, message: Snowflake): Promise<boolean> {
+    const { rowCount } = await this.#db.query(
+      "update discord_dm set cant_read_bot = null, cant_read_message = null, cant_read_at = null where user_id = $1 and cant_read_message = $2", [user, message]);
+    return rowCount === 1;
+  }
+
+  async dmPicked(user: Snowflake, bot: string | null): Promise<void> {
+    await this.#db.query("insert into discord_dm (user_id, bot, picked_once) values ($1, '@builder', $2) on conflict (user_id) do update set picked_once = excluded.picked_once", [user, bot]);
   }
 
   async dmChats(bot: string): Promise<boolean> {

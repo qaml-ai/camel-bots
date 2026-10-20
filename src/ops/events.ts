@@ -11,6 +11,9 @@ export type OpsEventKind =
   | "http_5xx" | "gateway_closed" | "gateway_stalled" | "gateway_fatal" | "node_started" | "drain" | "app_gateway"
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"
   | "ai_budget_set" | "builder_backfill" | "builder_spend_backfill" | "bot_insight" | "signin_failed" | "signin_completed"
+  // A sign-in with Discord that came back to another browser than it started in, held there until the person finishes
+  // it (src/api/auth.ts Auth.signinHeld): who, and how it went.
+  | "signin_held"
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
   | "bot_profile_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.

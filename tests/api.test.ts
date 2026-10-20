@@ -18,6 +18,7 @@ import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
+import { callback, cookiesOf, signIn as signInAt, startSignIn, type Started } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -174,26 +175,25 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // Sign in: the redirect carries a state and a PKCE challenge, the callback exchanges the code with its verifier.
   const signIn = async (user: keyof typeof USERS) => {
-    const start = await fetch(`${base}/auth/discord`, { redirect: "manual" });
-    assert.equal(start.status, 302);
-    const authorize = new URL(start.headers.get("location")!);
+    const started = await startSignIn(base);
+    assert.equal(started.response.status, 302);
+    const { authorize, state } = started;
     assert.equal(authorize.origin + authorize.pathname, "https://discord.test/oauth2/authorize");
     assert.equal(authorize.searchParams.get("scope"), "identify guilds email");
     assert.equal(authorize.searchParams.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
-    const state = authorize.searchParams.get("state")!;
     challenges.set(state, authorize.searchParams.get("code_challenge")!);
-    const callback = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-    assert.equal(callback.headers.get("location"), "/");
-    const cookie = callback.headers.get("set-cookie")!;
+    const back = await callback(base, started, `${user}:${state}`);
+    assert.equal(back.headers.get("location"), "/");
+    const cookie = back.headers.getSetCookie().find(line => line.startsWith("camel_session="))!;
     assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
     assert.equal(createHash("sha256").update(verifiers.get(state)!).digest("base64url"), challenges.get(state));
     // Their first: it made the account. No link's ref; to the web app, from a link (no page of the site), and back
-    // without the start cookie (another browser, as far as the server can tell); Node's fetch is no known browser.
+    // with the start cookie (the browser it started in); Node's fetch is no known browser.
     assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: {
-      isNew: true, ref: null, to: "app", started: "link", sameBrowser: false, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
+      isNew: true, ref: null, to: "app", started: "link", sameBrowser: true, confirmed: false, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
     } });
     // The state is used up.
-    const again = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
+    const again = await callback(base, started, `${user}:${state}`);
     assert.match(again.headers.get("location")!, /signinError=signin_expired/);
     assert.deepEqual(await signinEvent(), { kind: "signin_failed", subject: "signin_expired", detail: { stage: "state" } });
     return cookie.split(";")[0];
@@ -203,39 +203,41 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // A sign-in that fails sends the person back with its code, as ever, and is logged and recorded with the step it
   // failed at and what Discord said: never the code, state, verifier, tokens, client secret or the rest of its answer.
-  const started = async () => new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-  const failing = async (query: string) => {
-    const callback = await fetch(`${base}/auth/discord/callback?${query}`, { redirect: "manual" });
+  // Each comes back to the browser it started in (`started`), where one started.
+  const failing = async (query: string, started?: Started) => {
+    const callback = await fetch(`${base}/auth/discord/callback?${query}`, { redirect: "manual", headers: started ? { cookie: started.cookies } : {} });
     assert.equal(callback.status, 302);
-    assert.equal(callback.headers.get("set-cookie"), null);
+    // No cookie set; the start's is cleared.
+    assert.equal(cookiesOf(callback).size, 0);
     const { kind, subject, detail } = await signinEvent();
     assert.equal(kind, "signin_failed");
     return { location: callback.headers.get("location"), subject, detail };
   };
-  const refusedState = await started();
+  const refusedStart = await startSignIn(base);
   const signinLines: string[] = [];
   const logError = console.error;
   console.error = (...args: unknown[]) => void signinLines.push(args.join(" "));
   let badSecret: Awaited<ReturnType<typeof failing>>;
-  try { badSecret = await failing(`code=refused:${refusedState}&state=${refusedState}`); }
+  try { badSecret = await failing(`code=refused:${refusedStart.state}&state=${refusedStart.state}`, refusedStart); }
   finally { console.error = logError; }
   // A wrong client secret, told apart from a bad code by Discord's OAuth error.
   assert.deepEqual(badSecret, { location: "/?signinError=discord_refused", subject: "discord_refused", detail: { stage: "token", status: 401, discordError: "invalid_client" } });
   assert.deepEqual(signinLines.filter(line => line.startsWith('{"type":"signin_failed"')).map(line => JSON.parse(line)),
     [{ type: "signin_failed", code: "discord_refused", stage: "token", status: 401, discordError: "invalid_client", ref: null }]);
-  const limitedState = await started();
-  assert.deepEqual(await failing(`code=limited:${limitedState}&state=${limitedState}`),
+  const limitedStart = await startSignIn(base);
+  assert.deepEqual(await failing(`code=limited:${limitedStart.state}&state=${limitedStart.state}`, limitedStart),
     { location: "/?signinError=rate_limited", subject: "rate_limited", detail: { stage: "me", status: 429 } });
-  assert.deepEqual(await failing(`error=access_denied&error_description=The+resource+owner+or+authorization+server+denied+the+request&state=${await started()}`),
+  const cancelledStart = await startSignIn(base);
+  assert.deepEqual(await failing(`error=access_denied&error_description=The+resource+owner+or+authorization+server+denied+the+request&state=${cancelledStart.state}`, cancelledStart),
     { location: "/?signinError=signin_cancelled", subject: "signin_cancelled", detail: { stage: "callback", discordError: "access_denied" } });
   assert.deepEqual(await failing("state=no-code"), { location: "/?signinError=invalid_callback", subject: "invalid_callback", detail: { stage: "callback" } });
   assert.deepEqual(await failing("code=ana:never&state=never-started"), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
   // Older than 10 minutes: expired too.
-  const oldState = await started();
-  await db.query("update oauth_states set created_at = now() - interval '11 minutes' where state = $1", [oldState]);
-  assert.deepEqual(await failing(`code=ana:${oldState}&state=${oldState}`), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
+  const oldStart = await startSignIn(base);
+  await db.query("update oauth_states set created_at = now() - interval '11 minutes' where state = $1", [oldStart.state]);
+  assert.deepEqual(await failing(`code=ana:${oldStart.state}&state=${oldStart.state}`, oldStart), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
   const recorded = JSON.stringify((await db.query("select subject, detail from ops_events where kind like 'signin_%'")).rows);
-  for (const secret of ["client-secret", "token-", "refresh-", "Invalid", "resource owner", refusedState, limitedState, oldState, ...[...verifiers.values()].filter(Boolean)]) {
+  for (const secret of ["client-secret", "token-", "refresh-", "Invalid", "resource owner", refusedStart.state, limitedStart.state, oldStart.state, ...[...verifiers.values()].filter(Boolean)]) {
     assert.ok(!recorded.includes(secret), `ops_events has ${secret}`);
   }
 
@@ -1135,10 +1137,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     ...(options.apps === false ? {} : { apps: { vault: new LocalTokenVault(randomBytes(32)) } }),
   });
   const base = node.url;
-  const signIn = async (user: keyof typeof USERS) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
-  };
+  const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

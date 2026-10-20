@@ -8,6 +8,7 @@ export * from "./bio-test.ts";
 export * from "./breaker.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";
+export * from "./dm-asks.ts";
 export * from "./dm-chat.ts";
 export * from "./dm-counts.ts";
 export * from "./dm-line.ts";

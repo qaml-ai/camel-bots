@@ -12,6 +12,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { postNonce } from "../src/discord/post-as.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -70,9 +71,9 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const go = async (path: string, cookie?: string) => (await fetch(`${base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} })).headers.get("location")!;
   /** Sign in from `start` (a sign-in link), answering Discord as `user`: the session, and where it went after. */
   const signIn = async (user: keyof typeof USERS, start = "/auth/discord") => {
-    const state = new URL(await go(start)).searchParams.get("state")!;
-    const callback = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
-    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, next: callback.headers.get("location") };
+    const started = await startSignIn(base, start);
+    const back = await callback(base, started, `${user}:${started.state}`);
+    return { cookie: sessionOf(back)!, next: back.headers.get("location") };
   };
   const ana = (await signIn("ana")).cookie;
   const bo = (await signIn("bo")).cookie;

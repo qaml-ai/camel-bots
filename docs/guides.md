@@ -21,9 +21,10 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 - **DMs with the camel app** (one chat: camel-builder and every camel bot): people's DMs reach a bot only with
   `dmChat: true` (needs a message handler). They talk to one at a time, camel-builder until they press **Talk to
   mochi** on its newest DM message or **Chat in DMs** on its server message; a reply to its message reaches it
-  once. Set it for one-to-one chat, not reminders. Each DM message starts with `-# mochi` (no dmChat:
-  `· can't read replies`): content cut to fit with "…", a layout has one component less; camel's button takes a row
-  (use 4). Bots that answered DMs in the 30 days before dmChat came have it on until set. Own app: none of this.
+  once. A DM camel holds to ask who it's for arrives later than written. Set it for one-to-one chat, not reminders.
+  Each DM message starts with `-# mochi` (no dmChat: `· can't read replies`): content cut to fit with "…", a layout has
+  one component less; camel's button takes a row (use 4). Bots that answered DMs in the 30 days before dmChat came
+  have it on until set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and

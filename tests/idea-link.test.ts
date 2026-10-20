@@ -12,6 +12,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
+import { cookieHeader, cookiesOf, sessionOf } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -76,13 +77,14 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
 
   const open = (path: string, cookie?: string) => fetch(`${base}${path}`, { redirect: "manual", ...(cookie ? { headers: { cookie } } : {}) });
   /**
-   * Discord's authorize page sends `user` back to the callback: the session cookie, where it lands, and its ops event
-   * (signin_completed, written after the redirect): whether it made the account, and the link it came from.
+   * Discord's authorize page (where `start`, a sign-in's start, sent the browser) sends `user` back to the callback, in
+   * that browser (every cookie the start set): the session cookie, where it lands, and its ops event (signin_completed,
+   * written after the redirect): whether it made the account, and the link it came from.
    */
   let signins = 0;
-  const back = async (authorize: string, user: keyof typeof USERS) => {
-    const state = new URL(authorize).searchParams.get("state")!;
-    const callback = await open(`/auth/discord/callback?code=${user}:${state}&state=${state}`);
+  const back = async (start: Response, user: keyof typeof USERS) => {
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const callback = await open(`/auth/discord/callback?code=${user}:${state}&state=${state}`, cookieHeader(cookiesOf(start)));
     assert.equal(callback.status, 302);
     signins++;
     let events: Array<{ kind: string; subject: string; detail: unknown }> = [];
@@ -96,7 +98,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
     // Whether it made the account and its link; where it went is the web app, idea or not (tests/after-signin.test.ts has the rest).
     const { isNew, ref, to } = events[signins - 1].detail as { isNew: boolean; ref: string | null; to: string };
     assert.equal(to, "app");
-    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")!, signin: { isNew, ref } };
+    return { cookie: sessionOf(callback)!, location: callback.headers.get("location")!, signin: { isNew, ref } };
   };
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
@@ -131,7 +133,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   assert.equal(waiting.idea_ref, "discord-landing");
 
   // Back from Discord: signed in, on /new?idea=<id>. Still no bot.
-  const { cookie: ana, location, signin } = await back(authorize, "ana");
+  const { cookie: ana, location, signin } = await back(link, "ana");
   assert.deepEqual(signin, { isNew: true, ref: "discord-landing" });
   const id = /^\/new\?idea=([A-Za-z0-9_-]{32})$/.exec(location)?.[1];
   assert.ok(id, location);
@@ -140,7 +142,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
 
   // The web app reads it: the idea as plain text. Only its person can.
   assert.deepEqual((await call(ana, "GET", `/api/ideas/${id}`)).body, { prompt: cleanIdea(idea), botId: null });
-  const { cookie: bo, signin: boSignin } = await back((await open("/auth/discord")).headers.get("location")!, "bo");
+  const { cookie: bo, signin: boSignin } = await back(await open("/auth/discord"), "bo");
   assert.deepEqual(boSignin, { isNew: true, ref: null });
   assert.equal((await call(bo, "GET", `/api/ideas/${id}`)).status, 404);
   assert.equal((await call(bo, "POST", `/api/ideas/${id}/start`, { name: "quizzy", description: "Trivia" })).status, 404);
@@ -185,13 +187,13 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   assert.equal((await open("/new?prompt=%20%20&ref=x", ana)).headers.get("location"), "/new");
   const ideas = await count("bot_ideas");
   const plain = await open("/new?ref=discord-landing");
-  const boAgain = await back(plain.headers.get("location")!, "bo");
+  const boAgain = await back(plain, "bo");
   assert.equal(boAgain.location, "/new");
   assert.equal(await count("bot_ideas"), ideas);
   // Bo's second sign-in made no account: recorded with the link it came from all the same.
   assert.deepEqual(boAgain.signin, { isNew: false, ref: "discord-landing" });
   // The source is the account's signup_ref only when the link's sign-in made the account: bo had one already.
-  const cy = await back((await open("/new?ref=Sales-Hero")).headers.get("location")!, "cy");
+  const cy = await back(await open("/new?ref=Sales-Hero"), "cy");
   assert.equal(cy.location, "/new");
   assert.deepEqual(cy.signin, { isNew: true, ref: "sales-hero" });
   const refs = Object.fromEntries((await db.query("select id, signup_ref from users")).rows.map(row => [row.id, row.signup_ref]));
@@ -211,28 +213,28 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
     const authorize = start.headers.get("location")!;
     assert.ok(authorize.startsWith("https://discord.test/oauth2/authorize?"), authorize);
     const state = new URL(authorize).searchParams.get("state");
-    return { authorize, waiting: (await db.query("select next, idea_prompt, idea_ref from oauth_states where state = $1", [state])).rows[0] };
+    return { start, waiting: (await db.query("select next, idea_prompt, idea_ref from oauth_states where state = $1", [state])).rows[0] };
   };
   const navLogin = await started(`?ref=Nav-Login&prompt=${encodeURIComponent("A dice bot")}`);
   assert.deepEqual(navLogin.waiting, { next: null, idea_prompt: null, idea_ref: "nav-login" });
-  const dee = await back(navLogin.authorize, "dee");
+  const dee = await back(navLogin.start, "dee");
   assert.equal(dee.location, "/", "home, as any sign-in without an idea");
   assert.deepEqual(dee.signin, { isNew: true, ref: "nav-login" });
   // With the page to come back to.
   const footerLogin = await started(`?next=${encodeURIComponent("/bots/b1?tab=logs")}&ref=footer-login`);
   assert.deepEqual(footerLogin.waiting, { next: "/bots/b1?tab=logs", idea_prompt: null, idea_ref: "footer-login" });
-  const eve = await back(footerLogin.authorize, "eve");
+  const eve = await back(footerLogin.start, "eve");
   assert.equal(eve.location, "/bots/b1?tab=logs");
   assert.deepEqual(eve.signin, { isNew: true, ref: "footer-login" });
   // A source cleanRef refuses is dropped: the sign-in is as without one.
   for (const bad of ["", "a%20b", "%3Cb%3E", "a%2Fb", "x".repeat(65), "a%26next%3D%2F%2Fevil.example"]) {
     assert.equal((await started(`?ref=${bad}`)).waiting.idea_ref, null, bad);
   }
-  const fay = await back((await started("?ref=a%20b")).authorize, "fay");
+  const fay = await back((await started("?ref=a%20b")).start, "fay");
   assert.equal(fay.location, "/");
   assert.deepEqual(fay.signin, { isNew: true, ref: null });
   // An account there already keeps the source it signed up with (the event has this sign-in's).
-  const anaAgain = await back((await started("?ref=login-page")).authorize, "ana");
+  const anaAgain = await back((await started("?ref=login-page")).start, "ana");
   assert.deepEqual(anaAgain.signin, { isNew: false, ref: "login-page" });
   // Signed in, the same link is the web app's page: no sign-in starts, nothing is written.
   const states = await count("oauth_states");

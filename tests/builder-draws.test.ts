@@ -15,6 +15,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -64,10 +65,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
     serverProfilesTickMs: 3600_000,
   });
   const base = node.url;
-  const signIn = async (user: keyof typeof USERS) => {
-    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
-    return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  };
+  const signIn = (user: keyof typeof USERS) => signInAt(base, user);
   const ana = await signIn("ana");
   const api = async (method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {

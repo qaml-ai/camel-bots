@@ -53,6 +53,13 @@ type Tokens = { access: string; refresh: string | null; expiresAt: number };
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
 const STATE_MS = 10 * 60_000;
+/** How long a sign-in that came back to another browser waits for the person to finish it there (Auth.confirm). */
+const HOLD_MS = 10 * 60_000;
+/**
+ * The cookie of a held sign-in's browser: its token, which the page's form carries too. SameSite=Strict, so only a
+ * page of this site sends it; `__Host-`, so no other site under the same domain can set it.
+ */
+export const HOLD_COOKIE = "__Host-camel_hold";
 /** When to ask again after Discord failed a call as the user (a 5xx, or no answer). */
 const DISCORD_RETRY_AFTER_S = 2;
 
@@ -61,9 +68,10 @@ const base64url = (bytes: Buffer) => bytes.toString("base64url");
 /**
  * The steps of a sign-in with Discord, for where one failed (signin_failed): `callback`, Discord sent back an error, or
  * no code or state; `state`, no such sign-in, or one older than 10 minutes; `token`, exchanging the code; `me`, asking
- * Discord who signed in; `save`, their account and session, and anything after.
+ * Discord who signed in; `save`, their account and session, and anything after; `confirm`, finishing a held sign-in
+ * (one that came back to another browser): the form's hold isn't this browser's, or it waited too long or was used.
  */
-export type SigninStage = "callback" | "state" | "token" | "me" | "save";
+export type SigninStage = "callback" | "state" | "token" | "me" | "save" | "confirm";
 
 /**
  * Where a sign-in with Discord goes once it's done (its `next`): `mcp`, the MCP consent page (/oauth/authorize: the
@@ -85,18 +93,55 @@ export type SigninStart = { started: "page" | "link" } & BrowserKind;
  * What a finished sign-in says about how it went, for operations (signin_completed): where it went (`to`), how and
  * where it started, whether it came back to the browser it started in (`sameBrowser`: that browser's start cookie came
  * back with it; false for a sign-in finished in another cookie jar, as when a phone hands the sign-in to another app or
- * browser), and the kind of browser that finished it (`device`, `inApp`). Never the User-Agent.
+ * browser), whether the person then pressed "Finish signing in" there (`confirmed`; false when that browser was signed
+ * in as them already, which needs no asking), and the kind of browser that finished it (`device`, `inApp`). Never the
+ * User-Agent.
  */
 export type SigninPath = {
-  to: SigninTo; started: SigninStart["started"] | null; sameBrowser: boolean;
+  to: SigninTo; started: SigninStart["started"] | null; sameBrowser: boolean; confirmed: boolean;
   device: BrowserKind["device"]; inApp: string | null; startDevice: BrowserKind["device"] | null; startInApp: string | null;
 };
 
 /**
- * The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. Null for
- * a state that isn't one of ours (base64url, start's 32 characters): anyone can send the callback anything.
+ * The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. Its value
+ * is an HMAC of the state, and `__Host-` keeps any other site under the same domain from setting one. Null for a state
+ * that isn't one of ours (base64url, start's 32 characters): anyone can send the callback anything.
  */
-const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `camel_signin_${state.slice(0, 16)}` : null;
+const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `__Host-camel_signin_${state.slice(0, 16)}` : null;
+
+/** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps. */
+type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean };
+/** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
+type Begun = { next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
+
+/** A sign-in that signed this browser in: its session cookie, and what the callback does and records with it. */
+export interface SignedIn {
+  cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null;
+  idea: { prompt: string; ref: string | null } | null; path: SigninPath;
+  /** A new account's servers being read (Auth.signupContext, which never fails): the callback doesn't wait for it. */
+  signupContext: Promise<void> | null;
+}
+
+/**
+ * A sign-in that came back to another browser than it started in, held there (signin_holds) until the person finishes
+ * or cancels it on the page it shows (Auth.confirm): that browser's cookie (`cookie`, holding `token`), who signed in
+ * (`user`, and their Discord @handle), whether they have no account yet (`isNew`), who that browser is signed in as
+ * now, if anyone else (`here`, with their @handle: two Discord accounts may have the same name), and how it went
+ * (`path`).
+ */
+export interface HeldSignin {
+  cookie: string; token: string; user: User; username: string | null; isNew: boolean; here: { name: string; username: string | null } | null; path: SigninPath;
+}
+
+const userOf = (me: DiscordMe): User => ({
+  id: me.id, name: me.global_name || me.username,
+  avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
+});
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const same = (a: string, b: string) => {
+  const given = Buffer.from(a), expected = Buffer.from(b);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+};
 
 /**
  * An error from Discord's answer: the person gets the ApiError as ever, and operations its HTTP status and its OAuth
@@ -172,14 +217,15 @@ export class Auth {
     return given.length === expected.length && timingSafeEqual(given, expected) ? value : null;
   }
 
-  private encrypt(tokens: Tokens) {
+  /** A session's Discord tokens, or a held sign-in, encrypted (AES-256-GCM, the key from SESSION_SECRET), and back. */
+  private encrypt(value: unknown) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const data = Buffer.concat([cipher.update(JSON.stringify(tokens)), cipher.final()]);
+    const data = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
     return [iv, cipher.getAuthTag(), data].map(part => part.toString("base64")).join(".");
   }
 
-  private decrypt(sealed: string): Tokens {
+  private decrypt<T = Tokens>(sealed: string): T {
     const [iv, tag, data] = sealed.split(".").map(part => Buffer.from(part, "base64"));
     const decipher = createDecipheriv("aes-256-gcm", this.key, iv);
     decipher.setAuthTag(tag);
@@ -209,20 +255,33 @@ export class Auth {
   }
 
   /**
-   * The cookie that marks the browser the sign-in to `authorizeUrl` (start's answer) starts in, sent only to the
-   * callback, which reads it for `sameBrowser` and clears it (`startCookieCleared`). It says nothing but "this browser
-   * started that sign-in"; the sign-in works without it.
+   * The cookie that marks the browser the sign-in to `authorizeUrl` (start's answer) starts in, which the callback
+   * checks (`startedHere`) and clears (`startCookieCleared`). Without it the callback signs nobody in directly: the
+   * person is asked to finish there (Auth.finish). SameSite=Lax, so it comes back with Discord's redirect.
    */
   startCookie(authorizeUrl: string): string | null {
-    const name = startCookieName(new URL(authorizeUrl).searchParams.get("state"));
-    return name ? `${name}=1; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
+    const state = new URL(authorizeUrl).searchParams.get("state"), name = startCookieName(state);
+    return name ? `${name}=${this.startMark(state!)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
+  }
+
+  private startMark(state: string) { return this.sign(`signin-start\0${state}`); }
+
+  /** Whether `request` carries the start cookie of the sign-in with `state`: the browser it started in. */
+  private startedHere(state: string, request: Request) {
+    const name = startCookieName(state), mark = name ? cookies(request)[name] : undefined;
+    return mark !== undefined && same(mark, this.startMark(state));
   }
 
   /** The callback's answer clearing its sign-in's start cookie, if its request carried one. */
   startCookieCleared(url: URL, request: Request): string | null {
     const name = startCookieName(url.searchParams.get("state"));
     if (!name || cookies(request)[name] === undefined) return null;
-    return `${name}=; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+    return `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  }
+
+  /** The answer clearing a held sign-in's cookie, if the request carried one. */
+  holdCookieCleared(request: Request): string | null {
+    return cookies(request)[HOLD_COOKIE] === undefined ? null : `${HOLD_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
   }
 
   private async token(params: Record<string, string>): Promise<Tokens> {
@@ -244,12 +303,14 @@ export class Auth {
   }
 
   /**
-   * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
-   * (`isNew`), and its ref (the link it came from) and how it went (SigninPath), for operations. A failure is a
-   * SigninError with the step it got to. A new account's servers are read after (`signupContext`, which never fails):
-   * the callback doesn't wait for it.
+   * GET /auth/discord/callback. Back in the browser the sign-in started in (its start cookie came back), the session
+   * cookie for the user who signed in (SignedIn): whether this sign-in made their account (`isNew`), its ref (the link it
+   * came from) and how it went (SigninPath), for operations. Back in another browser, nobody is signed in yet: the
+   * sign-in is held for the person to finish there (HeldSignin, Auth.confirm), so a link to someone's finished sign-in
+   * can't sign a browser into their account (login CSRF). A browser signed in as that same person already needs no
+   * asking. A failure is a SigninError with the step it got to.
    */
-  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; path: SigninPath; signupContext: Promise<void> | null }> {
+  async finish(url: URL, request: Request): Promise<({ held: false } & SignedIn) | ({ held: true } & HeldSignin)> {
     let stage: SigninStage = "callback", ref: string | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
@@ -259,46 +320,97 @@ export class Auth {
       const { rows } = await this.config.db.query(
         "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref, journey_visitor_id, terms_version, start", [state, STATE_MS / 1000]);
       if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
-      ref = rows[0].idea_ref ?? null;
-      const begun = rows[0].start as SigninStart | null, finished = browserOf(request?.headers.get("user-agent"));
+      const { verifier, start, ...begun } = rows[0] as Begun & { verifier: string; start: SigninStart | null };
+      ref = begun.idea_ref ?? null;
+      const finished = browserOf(request.headers.get("user-agent"));
       const path: SigninPath = {
-        to: rows[0].idea_prompt ? "app" : signinTo(rows[0].next), started: begun?.started ?? null,
-        sameBrowser: !!request && cookies(request)[startCookieName(state) ?? ""] === "1",
-        device: finished.device, inApp: finished.inApp, startDevice: begun?.device ?? null, startInApp: begun?.inApp ?? null,
+        to: begun.idea_prompt ? "app" : signinTo(begun.next), started: start?.started ?? null, sameBrowser: this.startedHere(state, request), confirmed: false,
+        device: finished.device, inApp: finished.inApp, startDevice: start?.device ?? null, startInApp: start?.inApp ?? null,
       };
       stage = "token";
-      const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
+      const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier });
       stage = "me";
-      const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean }>(tokens.access, "/users/@me");
+      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me");
       stage = "save";
-      const user: User = {
-        id: me.id, name: me.global_name || me.username,
-        avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
-      };
-      // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
-      // says it's verified: it is where help replies and offline notices go (src/api/help.ts, src/ops/owner-notices.ts)
-      // unless they added one of their own (contact_email, src/api/contact-email.ts), which sign-in never changes. A
-      // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
-      const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
-      const { rows: [saved] } = await this.config.db.query(`
-        insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
-        on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
-          email = case when $6 then excluded.email else users.email end
-        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
-      // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
-      if (rows[0].terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
-      const id = base64url(randomBytes(32));
-      await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
-        [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
-      if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, rows[0].journey_visitor_id ?? null, saved.inserted));
-      return {
-        cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
-        idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null, path,
-        signupContext: saved.inserted ? this.signupContext(user.id, tokens.access) : null,
-      };
+      if (!path.sameBrowser) {
+        const here = await this.session(request);
+        if (here?.user.id !== me.id) return { held: true, ...await this.hold(me, tokens, begun, path, here?.user ?? null) };
+      }
+      return { held: false, ...await this.save(me, tokens, begun, path) };
     } catch (error) {
       throw SigninError.of(error, stage, ref);
     }
+  }
+
+  /** Keep a sign-in that came back to another browser until the person finishes it there (Auth.confirm). */
+  private async hold(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath, here: User | null): Promise<HeldSignin> {
+    const token = base64url(randomBytes(32));
+    await this.config.db.query("delete from signin_holds where created_at < now() - make_interval(secs => $1)", [HOLD_MS / 1000]);
+    // Only what saving it needs of Discord's answer (the email's presence says whether the scope gave one).
+    const kept: DiscordMe = {
+      id: me.id, username: me.username, global_name: me.global_name ?? null, avatar: me.avatar ?? null,
+      ...("email" in me ? { email: me.email ?? null, verified: me.verified ?? false } : {}),
+    };
+    await this.config.db.query("insert into signin_holds (id, data) values ($1, $2)", [sha256(token), this.encrypt({ me: kept, tokens, begun, path })]);
+    const { rows } = await this.config.db.query("select id, username from users where id = any($1::text[])", [[me.id, here?.id ?? me.id]]);
+    const handle = (id: string) => rows.find(row => row.id === id)?.username ?? null;
+    return {
+      cookie: `${HOLD_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${HOLD_MS / 1000}`, token,
+      user: userOf(me), username: me.username || null, isNew: !rows.some(row => row.id === me.id),
+      here: here ? { name: here.name, username: handle(here.id) } : null, path,
+    };
+  }
+
+  /**
+   * POST /auth/discord/finish, the held sign-in's page's form (its same-origin check is the route's). Its `hold` must be
+   * the token in this browser's cookie, of a sign-in still held: else a SigninError at `confirm` (signin_expired). Each
+   * hold is used once. "Finish signing in" (`decision` finish) signs this browser in (SignedIn, `confirmed`); anything
+   * else (Cancel) drops the sign-in (null).
+   */
+  async confirm(request: Request, form: URLSearchParams): Promise<SignedIn | null> {
+    let stage: SigninStage = "confirm", ref: string | null = null;
+    try {
+      const token = form.get("hold") ?? "", kept = cookies(request)[HOLD_COOKIE] ?? "";
+      if (!token || !same(token, kept)) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
+      const { rows } = await this.config.db.query("delete from signin_holds where id = $1 and created_at > now() - make_interval(secs => $2) returning data", [sha256(token), HOLD_MS / 1000]);
+      if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
+      if (form.get("decision") !== "finish") return null;
+      const { me, tokens, begun, path } = this.decrypt<{ me: DiscordMe; tokens: Tokens; begun: Begun; path: SigninPath }>(rows[0].data);
+      ref = begun.idea_ref ?? null;
+      stage = "save";
+      return await this.save(me, tokens, begun, { ...path, confirmed: true });
+    } catch (error) {
+      throw SigninError.of(error, stage, ref);
+    }
+  }
+
+  /**
+   * Who signed in (`me`), saved: their account (made, or brought up to date), the Terms they agreed to on the way, and
+   * a new session with their Discord tokens. A new account's servers are read after (`signupContext`).
+   */
+  private async save(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath): Promise<SignedIn> {
+    const user = userOf(me), ref = begun.idea_ref ?? null;
+    // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
+    // says it's verified: it is where help replies and offline notices go (src/api/help.ts, src/ops/owner-notices.ts)
+    // unless they added one of their own (contact_email, src/api/contact-email.ts), which sign-in never changes. A
+    // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
+    const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
+    const { rows: [saved] } = await this.config.db.query(`
+      insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
+      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
+        email = case when $6 then excluded.email else users.email end
+      returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
+    // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
+    if (begun.terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
+    const id = base64url(randomBytes(32));
+    await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
+      [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
+    if (this.config.journey) await this.config.journey.safely(() => this.config.journey!.signedIn(user.id, begun.journey_visitor_id ?? null, saved.inserted));
+    return {
+      cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(begun.next),
+      idea: begun.idea_prompt ? { prompt: begun.idea_prompt, ref: begun.idea_ref } : null, path,
+      signupContext: saved.inserted ? this.signupContext(user.id, tokens.access) : null,
+    };
   }
 
   /**
@@ -348,6 +460,20 @@ export class Auth {
   signinCompleted(user: string, isNew: boolean, ref: string | null, path?: SigninPath) {
     console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref, ...path }));
     void opsEvent(this.config.db, "signin_completed", user, { isNew, ref, ...path });
+  }
+
+  /**
+   * A sign-in held in another browser (HeldSignin), for operations: a log line and an ops event (signin_held), the
+   * subject who signed in (a Discord user id, maybe of no account yet). Whether they have an account yet (`isNew`),
+   * whether that browser was signed in as someone else (`here`: other_account, or signed_out), and how it went
+   * (SigninPath, but for sameBrowser and confirmed, false both). Whether they finished is the signin_completed that
+   * follows with `confirmed`, or none.
+   */
+  signinHeld(held: HeldSignin) {
+    const { sameBrowser: _sameBrowser, confirmed: _confirmed, ...path } = held.path;
+    const detail = { isNew: held.isNew, here: held.here ? "other_account" : "signed_out", ...path };
+    console.log(JSON.stringify({ type: "signin_held", user: held.user.id, ...detail }));
+    void opsEvent(this.config.db, "signin_held", held.user.id, detail);
   }
 
   /**
