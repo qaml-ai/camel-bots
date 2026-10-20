@@ -137,7 +137,7 @@ export const CAMEL = "@camel";
  *   camel-builder's, to camel-builder. Just that once: who they're talking to doesn't change.
  * - `refused`: a reply to a bot that doesn't chat in DMs goes nowhere (`to` null). camelBot says so.
  * - `target`: anything else goes to who they're talking to, a bot or camel-builder. A reply to one of camelBot's own
- *   notes or switch boxes counts as typed.
+ *   notes or switch boxes, and a forwarded message, count as typed.
  * - `fallback`: the bot they're talking to no longer chats in DMs (turned off, unpublished, deleted, paused, moved to
  *   its own app). It goes to camel-builder, and they're switched there (`from`: that bot).
  */
@@ -146,9 +146,14 @@ export type DmRoute =
   | { to: null; via: "refused"; bot: string }
   | { to: typeof BUILDER; via: "fallback"; from: string };
 
+/** Discord's message reference type for a forward. */
+const FORWARD = 1;
+/** What a DM replies to: none for a forward, which counts as typed. */
+const dmReplyTo = (message: RawMessage) => message.message_reference?.type === FORWARD ? undefined : message.message_reference?.message_id;
+
 /** Where a person's DM goes (`DmRoute`). It changes nothing: the gateway switches them on a fallback. */
 export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<DmRoute> {
-  const replyTo = message.message_reference?.message_id;
+  const replyTo = dmReplyTo(message);
   const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
   if (replied === BUILDER) return { to: BUILDER, via: "reply" };
   if (replied && replied !== CAMEL) return (await directory.dmChats(replied)) ? { to: replied, via: "reply" } : { to: null, via: "refused", bot: replied };
@@ -161,7 +166,7 @@ export async function dmRoute(directory: BotDirectory, message: RawMessage): Pro
 export function dmEvent(message: RawMessage, bot: string): MessageEvent {
   return {
     kind: "message", bot, guild: null, channel: message.channel_id, user: person(message.author, message.member, message.guild_id), at: snowflakeTime(message.id),
-    message: messageOf(message, true, message.message_reference?.message_id),
+    message: messageOf(message, true, dmReplyTo(message)),
   };
 }
 

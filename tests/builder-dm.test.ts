@@ -871,10 +871,11 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   assert.ok(!posts("ana").slice(before).some(request => request.body.embeds));
 
   // Talk to pets on its DM message, through the node's interactions endpoint (dm:, answered before any bot's): switched,
-  // the button off the message, then the switch box.
-  const said = { content: "-# pets\nmeow", components: [dmButtonRow({ id: "pets", name: "pets" }, false)] };
+  // the message's button flipped to Back, then the switch box.
+  const said = { id: snowflake(), content: "-# pets\nmeow", components: [dmButtonRow({ id: "pets", name: "pets" }, false)] };
+  await node.directory.recordSent("pets", DMS.ana, said.id);
   const clicked = await interact("ana", "dm:t:pets", {}, said);
-  assert.deepEqual(clicked.body, { type: 7, data: { components: [] } });
+  assert.deepEqual(clicked.body, { type: 7, data: { components: [dmButtonRow({ id: "pets", name: "pets" }, true)] } });
   assert.equal((await node.directory.dmTalk(USERS.ana.id))?.to, "pets");
   await node.dmChat.settled();
   assert.equal(posts("ana").at(-1)!.body.embeds[0].description, "You're talking to pets now.");

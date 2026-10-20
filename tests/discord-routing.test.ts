@@ -283,6 +283,11 @@ test("DMs go to who the person talks to (camel-builder unless they switched), or
   assert.deepEqual(await dmRoute(d, await replyTo(BUILDER)), { to: BUILDER, via: "reply" });
   const note = await replyTo(CAMEL);
   assert.deepEqual([await dmRoute(d, note), bots(await routeMessage(d, APP_USER, note))], [{ to: "mochi1", via: "target" }, ["mochi1*"]]);
+  // A forward of rex's message (Discord's reference type 1) is no reply: as typed, mochi's, with no replyTo.
+  const forward = { ...(await replyTo("rex1")), content: "look at this" };
+  forward.message_reference = { ...forward.message_reference, type: 1 };
+  const forwarded = await routeMessage(d, APP_USER, forward);
+  assert.deepEqual([await dmRoute(d, forward), bots(forwarded), forwarded[0]!.message.replyTo], [{ to: "mochi1", via: "target" }, ["mochi1*"], undefined]);
   // Carried over (it answered in a DM before dmChat), rex reads replies, once: still talking to mochi.
   d.dmChatCarried.add("rex1");
   const toRex = await replyTo("rex1");

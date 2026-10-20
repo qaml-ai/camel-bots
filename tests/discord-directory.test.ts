@@ -4,6 +4,7 @@ import { MIGRATIONS, migrate } from "../src/db.ts";
 import { BindingConflict, MemoryBotDirectory, type BotDirectory } from "../src/discord/directory.ts";
 import type { HandlerName } from "../src/types.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { dmRoute } from "../src/discord/messages.ts";
 import { testDatabase } from "./discord/pg.ts";
 import { testDatabase as storageDatabase } from "./storage-helpers.ts";
 
@@ -439,34 +440,48 @@ test("migrations apply once", { skip }, async () => {
   assert.ok(rows.some((r) => r.name === "001_discord.sql"));
 });
 
-test("migrations/109: bots that answered in a DM in 30 days carry dmChat over, and only people talking to one of those keep it", { skip }, async () => {
-  const { pool } = await storageDatabase({ upTo: "108_findings_lifecycle.sql" });
+test("migrations/111: bots that answered in a DM in 30 days carry dmChat over; only people who DMed one of those keep talking to it, whatever old nodes write after", { skip }, async () => {
+  // Every migration before 111 (file names sort below "111").
+  const { pool } = await storageDatabase({ upTo: "111" });
   const db = pool();
   await db.query("insert into users (id, name) values ('300000000000000001', 'Ana')");
   await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ('710000000000000001', '300000000000000001', '710000000000000001', 'app', 'k', 't', 'ready')");
-  await db.query("insert into discord_bots (bot, name, app) values ('talky', 'talky', null), ('quiet', 'quiet', null), ('old', 'old', null), ('own', 'own', '710000000000000001')");
-  const event = (bot: string, guild: string | null, acted: boolean, daysAgo: number) =>
-    db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, guild, acted, at) values ($1, 1, 'message', true, 1, 'n', $2, $3, now() - $4 * interval '1 day')", [bot, guild, acted, daysAgo]);
-  await event("talky", null, true, 2);
+  await db.query("insert into discord_bots (bot, name, app, manifest) values ('talky', 'talky', null, '{}'), ('quiet', 'quiet', null, '{}'), ('old', 'old', null, '{}'), ('own', 'own', '710000000000000001', '{}')");
+  const [ANA, BO, CY, DI, ED, FY] = ["400000000000000001", "400000000000000002", "400000000000000003", "400000000000000004", "400000000000000005", "400000000000000006"];
+  const event = (bot: string, user: string, guild: string | null, acted: boolean, daysAgo: number) =>
+    db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, guild, acted, at) values ($1, 1, 'message', true, 1, 'n', $2, $3, $4, now() - $5 * interval '1 day')", [bot, user, guild, acted, daysAgo]);
+  await event("talky", ANA, null, true, 2);
   // In a server; a DM it posted nothing for; a DM 40 days ago: none carries over.
-  await event("quiet", "100000000000000001", true, 1);
-  await event("quiet", null, false, 1);
-  await event("old", null, true, 40);
+  await event("quiet", BO, "100000000000000001", true, 1);
+  await event("quiet", BO, null, false, 1);
+  await event("old", ED, null, true, 40);
   // An own app's DMs (its own): carried, though it means nothing there, and nobody keeps talking to it.
-  await event("own", null, true, 1);
+  await event("own", DI, null, true, 1);
+  // Fy used talky only in a server (its command): that was their DM target, but they never DMed it.
+  await event("talky", FY, "100000000000000001", true, 1);
   await db.query(`insert into discord_dm (user_id, bot, updated_at) values
-    ('400000000000000001', 'talky', now() - interval '3 days'), ('400000000000000002', 'quiet', now()), ('400000000000000003', '@builder', now()),
-    ('400000000000000004', 'own', now()), ('400000000000000005', 'old', now())`);
+    ($1, 'talky', now() - interval '3 days'), ($2, 'quiet', now()), ($3, '@builder', now()), ($4, 'own', now()), ($5, 'old', now()), ($6, 'talky', now())`,
+  [ANA, BO, CY, DI, ED, FY]);
   await migrate(db);
   const carried = (await db.query("select bot from discord_bots where dm_chat_carried order by bot")).rows.map((row) => row.bot);
   assert.deepEqual(carried, ["own", "talky"]);
-  const { rows } = await db.query("select bot, since < now() - interval '2 days' as kept_since, buttons, typed_at, last_bot from discord_dm order by user_id");
-  assert.deepEqual(rows.map((row) => [row.bot, row.kept_since, row.buttons, row.typed_at, row.last_bot]), [
+  const { rows } = await db.query("select talking_to, since < now() - interval '2 days' as kept_since, buttons, typed_at, last_bot from discord_dm order by user_id");
+  assert.deepEqual(rows.map((row) => [row.talking_to, row.kept_since, row.buttons, row.typed_at, row.last_bot]), [
     ["talky", true, {}, null, null],
-    ["@builder", false, {}, null, null],
-    ["@builder", false, {}, null, null],
-    ["@builder", false, {}, null, null],
-    ["@builder", false, {}, null, null],
+    [null, false, {}, null, null],
+    [null, false, {}, null, null],
+    [null, false, {}, null, null],
+    [null, false, {}, null, null],
+    [null, false, {}, null, null],
   ]);
+  // A node still running the old code, during the deploy: using a bot in a server writes its old DM target (setDmBot's
+  // SQL). Nothing reads it: Ana still talks to talky, Fy and a newcomer to camel-builder.
+  const d = new PgBotDirectory(db);
+  for (const [user, bot] of [[ANA, "quiet"], [FY, "talky"], ["400000000000000007", "talky"]]) {
+    await db.query("insert into discord_dm (user_id, bot) values ($1, $2) on conflict (user_id) do update set bot = excluded.bot, updated_at = now()", [user, bot]);
+  }
+  const dm = (user: string) => ({ id: "500000000000000001", channel_id: "600000000000000001", author: { id: user, username: "x" }, content: "hi" });
+  assert.deepEqual([await dmRoute(d, dm(ANA)), await dmRoute(d, dm(FY)), await dmRoute(d, dm("400000000000000007"))],
+    [{ to: "talky", via: "target" }, { to: "@builder", via: "target" }, { to: "@builder", via: "target" }]);
 });
 

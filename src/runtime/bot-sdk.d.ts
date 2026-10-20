@@ -424,8 +424,8 @@ declare module "camel-bots" {
    * tell it from camel-builder and other bots there. Content that fits 2000 characters but not with the line and a line
    * break is shortened to fit, ending with "…" (a warning in the bot's logs says so); a layout there has one component
    * and the line's characters less. Its newest DM message also gets camel's button (Talk to mochi, or Back to
-   * camel-builder) in a row of its own after the bot's, when there is room: 4 rows or fewer (a layout: 38 components);
-   * an edit that sets its rows keeps it. Under its own app, none of this.
+   * camel-builder) in a row of its own after the bot's, when there is room: 4 rows or fewer (a layout: 37 components of
+   * its own, and none showing its own files); an edit that sets its rows keeps it. Under its own app, none of this.
    */
   export interface ContentMessage {
     content?: string;
@@ -1119,9 +1119,9 @@ declare module "camel-bots" {
      * mochi** on its newest DM message (**Back to camel-builder** switches back). While they talk to it, all they type
      * there reaches its message handler; a reply to one of its DM messages always does, just that once. Without it
      * people's DMs never reach it: it can still DM them (ctx.discord.dm), its name line there says "can't read
-     * replies", and a reply to it isn't sent. Left out, it is on for a bot that answered someone in a DM before
-     * 2026-10-20 (in the 30 days before), until its manifest sets it. Not the per-command `dms`; on its own app, ignored:
-     * every DM to its own app is its.
+     * replies", and a reply to it isn't sent. Left out, it is on for a bot that answered someone in a DM in the 30 days
+     * before this setting came, until its manifest sets it. Not the per-command `dms`; on its own app, ignored: every DM
+     * to its own app is its.
      */
     dmChat?: boolean;
     /**

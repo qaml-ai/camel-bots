@@ -220,7 +220,8 @@ export interface RawMessage {
   attachments?: RawAttachment[];
   webhook_id?: Snowflake;
   mentions?: RawUser[];
-  message_reference?: { message_id?: Snowflake; channel_id?: Snowflake };
+  /** What it replies to (type 0, or none), or what it forwards (type 1). */
+  message_reference?: { type?: number; message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;
 }
 

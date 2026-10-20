@@ -19,6 +19,7 @@ export const DM_KINDS = {
   fallback: "a DM to a bot they were talking to that no longer chats in DMs: it went to camel-builder, and they're talking to it now",
   switch_button: "a switch by a button on a bot's DM message (Talk to, Back to camel-builder)",
   no_room: "a bot's DM message with no room for its button, which stayed on its older message",
+  button_failed: "a failed fetch or edit of a bot's DM message for its button (moving, keeping, flipping or relabelling it)",
   skipped: "of those to bots, one to a bot with no message handler: it never ran, and nothing answered",
   not_run: "of those to bots, one to a bot that didn't run it: paused, or with no published version",
   heard: "of those to bots, one a bot ran on and posted nothing for (no message, reaction or agent turn)",

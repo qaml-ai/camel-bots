@@ -178,7 +178,7 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   dmFromBot(user: Snowflake, bot: string, message: Snowflake): Promise<void>;
   /**
    * Whether a bot chats in DMs now (`dmChat`, docs/discord-ui.md): on the shared app, released, its manifest's `dmChat`
-   * (else what migrations/109 carried over), with a message handler (or handlers not known), and not paused.
+   * (else what migrations/111 carried over), with a message handler (or handlers not known), and not paused.
    */
   dmChats(bot: string): Promise<boolean>;
   /**
@@ -328,7 +328,7 @@ export class MemoryBotDirectory implements BotDirectory {
   /** Persona webhooks and own apps' bot users (Postgres reads discord_webhooks and discord_apps); tests add them here. */
   readonly camelSenders = new Set<Snowflake>();
   readonly #dm = new Map<Snowflake, DmTalk>();
-  /** Bots migrations/109 carried over as chatting in DMs (discord_bots.dm_chat_carried); tests add them here. */
+  /** Bots migrations/111 carried over as chatting in DMs (discord_bots.dm_chat_carried); tests add them here. */
   readonly dmChatCarried = new Set<string>();
   /** Paused bots (Postgres reads app_bots.paused); tests add them here. */
   readonly paused = new Set<string>();

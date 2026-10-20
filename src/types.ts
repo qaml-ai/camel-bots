@@ -807,7 +807,7 @@ export interface BotManifest {
   /**
    * It chats in DMs with the shared camel app (needs a message handler): people can talk to it there, and their DMs
    * reach its message handler (src/discord/messages.ts dmRoute). Not the per-command `dms`; an own app's bot ignores it
-   * (every DM to its own app is its). Left out: what migrations/109 carried over (a bot that answered in a DM in its
+   * (every DM to its own app is its). Left out: what migrations/111 carried over (a bot that answered in a DM in its
    * last 30 days), else off.
    */
   dmChat?: boolean;

@@ -266,26 +266,28 @@ export class PgBotDirectory implements BotDirectory {
     }
   }
 
-  // People's DMs with the shared app (migrations/109_dm_chat.sql): a row is made, talking to camel-builder ('@builder',
-  // messages.ts BUILDER), by whatever first needs one.
+  // People's DMs with the shared app (migrations/111_dm_chat.sql): who they talk to is `talking_to` (null: camel-builder,
+  // '@builder', messages.ts BUILDER). The old `bot` column is never read: nodes running the old code still write it on
+  // server use during a deploy, which changes nothing. A row made here has '@builder' there. A row is made by whatever
+  // first needs one.
 
   async dmTalk(user: Snowflake): Promise<DmTalk | null> {
-    const { rows: [row] } = await this.#db.query<{ bot: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null }>(
-      "select bot, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at from discord_dm where user_id = $1", [user]);
+    const { rows: [row] } = await this.#db.query<{ to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null }>(
+      "select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at from discord_dm where user_id = $1", [user]);
     if (!row) return null;
     return {
-      to: row.bot, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
+      to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
       lastBot: row.last_bot && row.last_bot_message && row.last_bot_at ? { bot: row.last_bot, message: row.last_bot_message, at: row.last_bot_at.getTime() } : null,
     };
   }
 
   async switchDm(user: Snowflake, to: string): Promise<string> {
     const { rows: [row] } = await this.#db.query<{ was: string | null }>(`
-      with before as (select bot from discord_dm where user_id = $1)
-      insert into discord_dm (user_id, bot) values ($1, $2)
-      on conflict (user_id) do update set bot = excluded.bot, updated_at = now(),
-        since = case when discord_dm.bot = excluded.bot then discord_dm.since else now() end
-      returning (select bot from before) as was`, [user, to]);
+      with before as (select talking_to from discord_dm where user_id = $1)
+      insert into discord_dm (user_id, bot, talking_to) values ($1, '@builder', $2)
+      on conflict (user_id) do update set talking_to = excluded.talking_to, updated_at = now(),
+        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end
+      returning (select talking_to from before) as was`, [user, to === "@builder" ? null : to]);
     return row?.was ?? "@builder";
   }
 
@@ -308,7 +310,7 @@ export class PgBotDirectory implements BotDirectory {
     await this.#db.query(`
       insert into discord_dm (user_id, bot, last_bot, last_bot_message, last_bot_at) values ($1, '@builder', $2, $3, now())
       on conflict (user_id) do update set last_bot = excluded.last_bot, last_bot_message = excluded.last_bot_message, last_bot_at = now()
-        where discord_dm.bot <> excluded.last_bot`, [user, bot, message]);
+        where discord_dm.talking_to is distinct from excluded.last_bot`, [user, bot, message]);
   }
 
   async dmChats(bot: string): Promise<boolean> {

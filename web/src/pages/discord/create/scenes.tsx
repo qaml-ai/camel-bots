@@ -348,8 +348,8 @@ function Profile(props: SceneProps) {
 }
 
 /**
- * 4. DMs: straight to the bot, or to camelBot (never its look: a look is per server), which passes a DM to the Camel bot
- * whose message it replies to, or whose command or button the person used last (src/discord/messages.ts, dmTarget).
+ * 4. DMs: straight to the bot, or to camelBot (never its look: a look is per server), where each of the bot's messages
+ * starts with its name (src/discord/dm-line.ts) and other DMs go to camel-builder (src/discord/messages.ts, dmRoute).
  */
 function Dms(props: SceneProps) {
   const { own, name, appName, kind, me } = props;
@@ -375,7 +375,7 @@ function Dms(props: SceneProps) {
             face={who.face}
             name={<Callout on={t >= reply + 500}>{who.name}</Callout>}
             app
-            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `${who.name} answers each person's DMs for the Camel bot they used last`}</Tag>}
+            tag={<Tag on={t >= reply + 500}>{own ? `straight to ${appName}` : `${who.name} shows its name on top`}</Tag>}
           >
             <Markdown text={kind.reply} />
           </SceneMessage>
