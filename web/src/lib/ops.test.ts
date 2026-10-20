@@ -320,13 +320,22 @@ describe("who is active", () => {
   it("takes stickiness as the average of the last 30 full days over the last full day's 30-day count, today left out", () => {
     // 31 days: 10 a day for 15 days, then 20 a day, and today (still going) 2; 50 people in the 30 days up to yesterday.
     const rows = activeRows(31, (index) => ({ builders: index === 30 ? 2 : index < 15 ? 10 : 20, builders_30d: index === 29 ? 50 : 999, bots: 6, bots_30d: index === 29 ? 24 : 0 }));
-    expect(stickiness(rows, "builders")).toBeCloseTo(15 / 50);
-    expect(stickiness(rows, "bots")).toBeCloseTo(0.25);
+    expect(stickiness(rows, "builders")?.share).toBeCloseTo(15 / 50);
+    expect(stickiness(rows, "builders")?.days).toBe(30);
+    expect(stickiness(rows, "bots")?.share).toBeCloseTo(0.25);
     // More days than 30: only the last 30 full ones count.
-    expect(stickiness([...activeRows(10, () => ({ builders: 500 })), ...rows], "builders")).toBeCloseTo(15 / 50);
-    // Without 30 full days, or with nobody in them, there's no figure.
-    expect(stickiness(rows.slice(1), "builders")).toBeNull();
+    expect(stickiness([...activeRows(10, () => ({ builders: 500 })), ...rows], "builders")?.share).toBeCloseTo(15 / 50);
+    // Fewer than 30 full days: the days there are.
+    expect(stickiness(rows.slice(1), "builders")).toEqual({ share: expect.closeTo((14 * 10 + 15 * 20) / 29 / 50), days: 29 });
+    // Nobody in them: no figure.
     expect(stickiness(activeRows(31), "builders")).toBeNull();
+  });
+  it("takes stickiness from the first active day when the 30 days begin before launch, and needs a week of them", () => {
+    // 90 days, nobody until 12 full days ago, then 25 a day; 140 in the 30 days up to yesterday.
+    const launched = activeRows(91, (index) => ({ builders: index >= 78 && index < 90 ? 25 : index === 90 ? 3 : 0, builders_30d: index === 89 ? 140 : 0 }));
+    expect(stickiness(launched, "builders")).toEqual({ share: expect.closeTo(25 / 140), days: 12 });
+    // Under a week of active days: no figure yet.
+    expect(stickiness(launched.map((row, index) => (index < 84 ? { ...row, builders: 0 } : row)), "builders")).toBeNull();
   });
   it("splits each day's 7 days into new, back after a gap and returning, with lost apart, over the range", () => {
     const rows = activeRows(10, (index) => ({

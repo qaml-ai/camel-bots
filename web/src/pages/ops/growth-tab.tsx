@@ -27,13 +27,13 @@ const COHORT_WEEKS = 12;
  * one line, that day's count. A Daily Active card's figure is its stickiness (DAU/MAU).
  */
 const ACTIVE_CARDS: Record<ActiveKind, {
-  title: string; note: string; figure: string; turnoverTitle: string; turnoverNote: string; who: string;
+  title: string; note: string; figure: (days: number) => string; turnoverTitle: string; turnoverNote: string; who: string;
   fallback: { note: string; name: string; value: (day: OpsDay) => number };
 }> = {
   builders: {
     title: "Daily Active Builders",
-    note: "People who messaged camel-builder. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' builders show up on a typical day. Higher means people come back more often. The dashed end is today, still going.",
-    figure: "of the last 30 days' builders show up on a typical day",
+    note: "People who messaged camel-builder. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' builders show up on a typical day. Until we have 30 days of builders, it uses the days we have. Higher means people come back more often. The dashed end is today, still going.",
+    figure: (days) => `of the last ${days} days' builders show up on a typical day`,
     turnoverTitle: "New, returning and lost builders",
     turnoverNote: "Each bar is the 7 days up to that day. Above zero is everyone who messaged camel-builder in those 7 days. New means their first message ever. Returning means they were also active in the 7 days before that. Back after a gap means active earlier, but not in the 7 days before that. Below zero are the ones lost. They were active in the 7 days before that, but not in these 7.",
     who: "builders",
@@ -41,8 +41,8 @@ const ACTIVE_CARDS: Record<ActiveKind, {
   },
   bots: {
     title: "Daily Active Bots",
-    note: "Outside bots that answered, posted or did work without posting. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' bots are used on a typical day. A deleted bot still counts on the days it was used. The dashed end is today, still going.",
-    figure: "of the last 30 days' bots are used on a typical day",
+    note: "Outside bots that answered, posted or did work without posting. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' bots are used on a typical day. Until we have 30 days of bots in use, it uses the days we have. A deleted bot still counts on the days it was used. The dashed end is today, still going.",
+    figure: (days) => `of the last ${days} days' bots are used on a typical day`,
     turnoverTitle: "New, returning and lost bots",
     turnoverNote: "Each bar is the 7 days up to that day. Above zero is every outside bot used in those 7 days. New means used for the first time ever. Returning means also used in the 7 days before that. Back after a gap means used earlier, but not in the 7 days before that. Below zero are the ones lost. They were used in the 7 days before that, but not in these 7. A deleted bot still counts on the days it was used.",
     who: "bots",
@@ -210,7 +210,7 @@ export function GrowthTab({ users, bots, view, setView }: {
         title={words.title}
         note={words.note}
         query={actives}
-        figure={sticky !== null ? <Figure value={`${Math.round(sticky * 100)}%`}>{words.figure}</Figure> : null}
+        figure={sticky ? <Figure value={`${Math.round(sticky.share * 100)}%`}>{words.figure(sticky.days)}</Figure> : null}
       >
         {lines ? (
           <>

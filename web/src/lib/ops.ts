@@ -471,16 +471,24 @@ export function activeLines(rows: OpsActiveDay[], range: number, kind: ActiveKin
   return { days: shown.map((row) => row.day), day: shown.map((row) => row[fields.day]), week: shown.map((row) => row[fields.week]), month: shown.map((row) => row[fields.month]) };
 }
 
+/** Fewest full days with someone active that a stickiness is worked out over. */
+const STICKY_MIN_DAYS = 7;
+
 /**
  * How sticky (DAU/MAU): the average day of the last 30 full UTC days (today, still going, left out) as a share of
- * everyone active in those 30 days, which is the last full day's 30-day count. Null without 30 full days, or when
- * nobody was active in them.
+ * everyone active in those 30 days, which is the last full day's 30-day count. While the 30 days begin before anyone
+ * was active (the weeks after launch: actives answers those days as zeros), over the days from the first active one
+ * instead, so they don't pull the average down; `days` says how many. Null with fewer than STICKY_MIN_DAYS of them, or
+ * when nobody was active.
  */
-export function stickiness(rows: OpsActiveDay[], kind: ActiveKind): number | null {
-  const full = rows.slice(0, -1).slice(-30), fields = ACTIVE_FIELDS[kind];
+export function stickiness(rows: OpsActiveDay[], kind: ActiveKind): { share: number; days: number } | null {
+  const fields = ACTIVE_FIELDS[kind];
+  const full = rows.slice(0, -1).slice(-30);
   const month = full.at(-1)?.[fields.month];
-  if (full.length < 30 || !month) return null;
-  return total(full, (row) => row[fields.day]) / full.length / month;
+  const since = full.findIndex((row) => row[fields.day] > 0);
+  if (!month || since < 0 || full.length - since < STICKY_MIN_DAYS) return null;
+  const days = full.slice(since);
+  return { share: total(days, (row) => row[fields.day]) / days.length / month, days: days.length };
 }
 
 /**
