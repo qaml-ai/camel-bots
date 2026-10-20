@@ -1,5 +1,5 @@
 /**
- * The front door's counts (front_door_days, migrations/111_front_door_days.sql): views of bots.camelai.com/ signed out
+ * The front door's counts (front_door_days, migrations/113_front_door_days.sql): views of bots.camelai.com/ signed out
  * and presses of its Sign in with Discord, by UTC day and how the visit came (src/shared/front-door.ts), from POST
  * /api/front-door. With sign-ups by day, they give a visit-to-sign-in rate (the ops connector's front_door_daily).
  * Counts only: nothing about who sent one is kept.
