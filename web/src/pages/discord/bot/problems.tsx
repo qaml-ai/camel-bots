@@ -102,6 +102,9 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         onSaved={() => {
           fixed.current = true;
         }}
+        onRemoved={() => {
+          fixed.current = true;
+        }}
       />
     );
   else if (problem.kind === "app_off")
@@ -180,10 +183,30 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
 }
 
 /**
- * Its own app was deleted on Discord, so it can't come back: remove it right here (DELETE /api/apps/{id}). The bot moves
- * to Camel's app in no server, keeping its code, versions and data, and the app stops counting toward the 5.
+ * Its own app was deleted on Discord, so it can't come back: remove it right here (`RemoveApp`), and the app stops
+ * counting toward the 5.
  */
 function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: string; app: string; onRemoved: () => void; ref: RefObject<HTMLDivElement | null> }) {
+  return (
+    <Notice ref={ref} text={`${app} was deleted on Discord, so ${bot.name} can't answer under it. Remove it here: ${bot.name} keeps its code and history, and the app no longer counts toward your 5.`}>
+      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} />
+    </Notice>
+  );
+}
+
+/**
+ * Remove its own app (DELETE /api/apps/{id}), after a question: the bot moves to Camel's app in no server, keeping its
+ * code, versions and data. Offered once the app is deleted on Discord, and while it needs a new token (Discord may take
+ * minutes to say it's deleted, and its owner shouldn't reach for Delete bot meanwhile). `label`: its button's words.
+ */
+export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…", variant = "blurple" }: {
+  bot: Bot;
+  appId: string;
+  app: string;
+  onRemoved: () => void;
+  label?: string;
+  variant?: "blurple" | "grey";
+}) {
   const client = useQueryClient();
   const [sure, setSure] = useState(false);
   const focus = useConfirmFocus();
@@ -204,49 +227,58 @@ function DeletedNotice({ bot, appId, app, onRemoved, ref }: { bot: Bot; appId: s
       );
     },
   });
+  if (!sure)
+    return (
+      <Button ref={focus.asker} variant={variant} className={small} onClick={() => setSure(true)}>
+        {label}
+      </Button>
+    );
   return (
-    <Notice ref={ref} text={`${app} was deleted on Discord, so ${bot.name} can't answer under it. Remove it here: ${bot.name} keeps its code and history, and the app no longer counts toward your 5.`}>
-      {!sure ? (
-        <Button ref={focus.asker} variant="blurple" className={small} onClick={() => setSure(true)}>
-          Remove app…
+    <div role="group" aria-label={`Remove ${app}?`} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
+      <p id={question}>
+        <strong className="text-dc-strong">Remove {app} from Camel?</strong> {bot.name} keeps its code and versions, and moves to Camel's app, in no server: add it to
+        Discord again, or switch it to another of your apps.
+      </p>
+      {remove.isError ? (
+        <p role="alert" className="text-[13px] text-dc-red-text">
+          {errorText(remove.error)}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
+          Remove it
         </Button>
-      ) : (
-        <div role="group" aria-label={`Remove ${app}?`} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
-          <p id={question}>
-            <strong className="text-dc-strong">Remove {app} from Camel?</strong> {bot.name} moves to Camel's app, in no server: add it to Discord again, or switch it to another of
-            your apps.
-          </p>
-          {remove.isError ? (
-            <p role="alert" className="text-[13px] text-dc-red-text">
-              {errorText(remove.error)}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="danger" className={small} disabled={remove.isPending} onClick={() => remove.mutate()}>
-              Remove it
-            </Button>
-            <Button
-              ref={focus.safe}
-              variant="text-link"
-              className={small}
-              aria-describedby={question}
-              onClick={() => {
-                focus.return();
-                remove.reset();
-                setSure(false);
-              }}
-            >
-              Keep it
-            </Button>
-          </div>
-        </div>
-      )}
-    </Notice>
+        <Button
+          ref={focus.safe}
+          variant="text-link"
+          className={small}
+          aria-describedby={question}
+          onClick={() => {
+            focus.return();
+            remove.reset();
+            setSure(false);
+          }}
+        >
+          Keep it
+        </Button>
+      </div>
+    </div>
   );
 }
 
-/** Discord stopped accepting its app's token: a new one, pasted into the private token field right here. */
-function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId: string; app: string; open: boolean; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
+/**
+ * Discord stopped accepting its app's token: a new one, pasted into the private token field right here. Or, when the app
+ * was deleted on Discord (which looks the same until Discord's lookup says so), the app removed, keeping the bot.
+ */
+function TokenNotice({ bot, appId, app, open, onSaved, onRemoved, ref }: {
+  bot: Bot;
+  appId: string;
+  app: string;
+  open: boolean;
+  onSaved: () => void;
+  onRemoved: () => void;
+  ref: RefObject<HTMLDivElement | null>;
+}) {
   // Refused soon after it was added: say why and how, with the field open, since that's the one thing to do.
   const soon = tokenResetSoon(app, bot.app?.tokenLastedMinutes);
   const [pasting, setPasting] = useState(open || !!soon);
@@ -262,7 +294,7 @@ function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId:
   return (
     <Notice
       ref={ref}
-      text={soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`}
+      text={`${soon ?? `${app} isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.`} Deleted the app on Discord? Remove it instead: ${bot.name} keeps its code and versions.`}
     >
       {soon ? (
         <Button asChild variant="grey" className={small}>
@@ -280,6 +312,7 @@ function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId:
           Paste a new token
         </Button>
       )}
+      <RemoveApp bot={bot} appId={appId} app={app} onRemoved={onRemoved} label="Remove app (keeps the bot)…" variant="grey" />
     </Notice>
   );
 }

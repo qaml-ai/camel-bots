@@ -179,6 +179,9 @@ test("one connection per ready app serving a bot, following its token, intents, 
   identified(one.token)[0]!.conn.ws.close(4004);
   for (let i = 0; i < 100 && (await apps.find(one.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal((await apps.find(one.id))!.status, "needs_token");
+  // Asked at once whether it was deleted on Discord (a reset token looks the same): it's still there, so needs_token.
+  await until(() => rest.requests.some(request => request.path === `/applications/${one.id}/rpc`));
+  assert.equal((await apps.find(one.id))!.status, "needs_token");
   await gateways.reconcile();
   assert.deepEqual(gateways.connected, [two.id]);
 

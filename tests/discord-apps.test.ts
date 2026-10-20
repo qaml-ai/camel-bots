@@ -273,6 +273,17 @@ test("client: one REST client per token generation; a 401 marks only the generat
   assert.equal((await d.find(app.id))!.status, "ready");
 });
 
+test("a REST invalid token checks promptly whether the app was deleted", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  const client = await d.client(app.id);
+  fakes.deleteApp(app);
+  await assert.rejects(client.rest.get("/users/@me"), { status: 401 });
+  for (let i = 0; i < 200 && (await d.find(app.id))!.status !== "deleted"; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await d.find(app.id))!.status, "deleted");
+});
+
 test("checkGone: deleted on Discord takes a refused token and Unknown Application; a token reset stays needs_token", { skip }, async () => {
   const d = apps();
   const status = async (id: string) => (await d.find(id))!.status;
@@ -381,6 +392,25 @@ test("checkDue: apps whose token was refused and ready ones with no bot, each on
   assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
   assert.deepEqual(looked(), [served.id]);
   assert.equal((await d.find(served.id))!.status, "deleted");
+});
+
+test("checkDue: a token refused in the last minutes is looked up every minute, since Discord may still find a just-deleted app", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  await pg!.db.query("insert into discord_bots (bot, name, app) values ('mochi', 'mochi', $1)", [app.id]);
+  assert.equal(await d.markNeedsToken(app.id, 1, "refused"), true);
+  // Its lookup still finds it: needs_token, and asked again a minute later, not after the 15-minute interval.
+  assert.equal(await d.checkDue({ everyMs: 900_000, limit: 10 }), 1);
+  assert.equal((await d.find(app.id))!.status, "needs_token");
+  assert.equal(await d.checkDue({ everyMs: 900_000, limit: 10 }), 0);
+  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '61 seconds'");
+  fakes.deleteApp(app);
+  assert.equal(await d.checkDue({ everyMs: 900_000, limit: 10 }), 1);
+  assert.equal((await d.find(app.id))!.status, "deleted");
+  // Refused long ago: back to the interval.
+  await pg!.db.query("update discord_apps set status = 'needs_token', token_refused_at = now() - interval '1 hour', gone_checked_at = now() - interval '2 minutes'");
+  assert.equal(await d.checkDue({ everyMs: 900_000, limit: 10 }), 0);
 });
 
 test("remove: only an app that serves no bot; its commands and endpoint are cleared", { skip }, async () => {

@@ -58,7 +58,7 @@ function messagesHealth(app: Pick<AppRecord, "applicationId" | "name" | "status"
   if (app.status === "needs_token") {
     return {
       messages: "not arriving" as const,
-      problem: `Discord stopped accepting ${app.name}'s bot token (reset in the developer portal, or posted somewhere public), so the bot hears no messages and can't post; its slash commands still reach it. The person pastes a new token: request_bot_token with app ${app.applicationId}.`,
+      problem: `Discord stopped accepting ${app.name}'s bot token (reset in the developer portal, or posted somewhere public), so the bot hears no messages and can't post; its slash commands still reach it. The person pastes a new token: request_bot_token with app ${app.applicationId}. If they deleted the app on Discord (it shows as this for a few minutes first), remove_app keeps the bot's code and versions; delete_bot erases them.`,
     };
   }
   if (app.status === "deleted") {

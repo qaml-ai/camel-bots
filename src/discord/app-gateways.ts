@@ -22,8 +22,8 @@
  *
  * An app deleted on Discord is refused the same way, so every minute the reconcile also has `DiscordApps.checkDue` ask
  * Discord whether the apps not connected here still exist (those whose token was refused, and ready ones with no
- * bot), each at most every `goneCheckMs`: one that doesn't is marked `deleted` (`checkGone` says how it is told from a
- * token reset).
+ * bot), each at most every `goneCheckMs` (every minute for a while after its token was refused): one that doesn't is
+ * marked `deleted` (`checkGone` says how it is told from a token reset). A 4004 asks at once.
  *
  * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>:<intents>`
  * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
@@ -431,7 +431,11 @@ export class AppGateways {
           : code === 4014 ? `Discord refused the ${members ? "Server Members" : "Message Content"} intent (4014)` : `Discord refused the connection (${code})`);
         failed();
         if (code === 4004) {
-          void this.#options.apps.markNeedsToken(app.applicationId, app.generation, TOKEN_RESET_DETAIL).catch((error) => this.#error(error));
+          // Deleted on Discord looks the same: asked at once, so its owner is offered to remove the app (keeping its bot)
+          // rather than only a new token; `checkDue` asks again over the next minutes while Discord's lookup still finds it.
+          void this.#options.apps.markNeedsToken(app.applicationId, app.generation, TOKEN_RESET_DETAIL)
+            .then((marked) => (marked ? this.#options.apps.checkGone(app.applicationId) : null))
+            .catch((error) => this.#error(error));
         } else if (code === 4014) {
           // Discord won't give it that intent (the portal's switch is off): record the app as without it, which the next
           // reconcile connects without. Checking the app again in the web app reads its flags afresh.

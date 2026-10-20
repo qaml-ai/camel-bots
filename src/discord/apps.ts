@@ -291,6 +291,13 @@ export const TOKEN_RESET_DETAIL = "Discord stopped accepting this app's bot toke
 /** How often an app deleted on Discord is looked up again (`checkDue`). */
 export const DELETED_CHECK_MS = 24 * 3600_000;
 
+/**
+ * How long after Discord refuses an app's token it is looked up every `GONE_RETRY_MS` (`checkDue`), not once per
+ * interval: an app just deleted on Discord may still be found for a few minutes, and its owner should be told soon.
+ */
+export const GONE_RETRY_FOR_MS = 15 * 60_000;
+export const GONE_RETRY_MS = 60_000;
+
 /** An app's status detail once it was deleted on Discord (`checkGone`), for its owner and camel-builder. */
 export const APP_DELETED_DETAIL = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it. Remove it from camel bots: that frees its place among your apps, and a bot it ran keeps its code and history and can move to Camel's app or another of your apps.";
 
@@ -509,6 +516,7 @@ export interface DiscordAppsOptions {
 export class DiscordApps {
   readonly #options: DiscordAppsOptions;
   readonly #clients = new Map<Snowflake, AppClient>();
+  readonly #goneChecks = new Map<Snowflake, Promise<"deleted" | "exists" | "unsure">>();
 
   constructor(options: DiscordAppsOptions) {
     this.#options = options;
@@ -646,9 +654,9 @@ export class DiscordApps {
       generation,
       token,
       rest: this.#rest(token, () => {
-        void this.markNeedsToken(applicationId, generation, TOKEN_RESET_DETAIL).catch((error) =>
-          console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })),
-        );
+        void this.markNeedsToken(applicationId, generation, TOKEN_RESET_DETAIL)
+          .then((marked) => marked ? this.checkGone(applicationId) : null)
+          .catch((error) => console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })));
       }),
     };
     this.#clients.delete(applicationId);
@@ -677,7 +685,16 @@ export class DiscordApps {
    * that says unknown while the token still works) changes nothing: it's `unsure`, and checked again later. Nothing is
    * ever removed here; and a deleted app the lookup finds again goes back to needs_token.
    */
-  async checkGone(applicationId: Snowflake): Promise<"deleted" | "exists" | "unsure"> {
+  checkGone(applicationId: Snowflake): Promise<"deleted" | "exists" | "unsure"> {
+    // A REST 401 during this check can ask again; share the lookup with it and with the gateway/reconcile.
+    const held = this.#goneChecks.get(applicationId);
+    if (held) return held;
+    const checking = this.#checkGone(applicationId).finally(() => this.#goneChecks.delete(applicationId));
+    this.#goneChecks.set(applicationId, checking);
+    return checking;
+  }
+
+  async #checkGone(applicationId: Snowflake): Promise<"deleted" | "exists" | "unsure"> {
     const { db } = this.#options;
     const { rows: [row] } = await db.query<{ status: AppStatus; token_generation: number }>("select status, token_generation from discord_apps where application_id = $1", [applicationId]);
     if (!row || row.status === "disabled") return "unsure";
@@ -709,14 +726,18 @@ export class DiscordApps {
    * Check the apps `checkGone` looks at, due once every `everyMs`, `limit` at a time, oldest check first: those whose
    * token Discord refused, deleted ones (found again? only once every `deletedEveryMs`, a day: Discord doesn't bring a
    * deleted app back, so this only undoes a lookup that was wrong), and ready ones that run no bot (no gateway checks
-   * their token). A ready app that runs a bot has its token checked by its gateway: refused, it is due at once.
+   * their token). A ready app that runs a bot has its token checked by its gateway: refused, it is due at once, and
+   * then every `GONE_RETRY_MS` for `GONE_RETRY_FOR_MS` (Discord's lookup may find a just-deleted app for a while).
    */
   async checkDue({ everyMs, limit, deletedEveryMs = DELETED_CHECK_MS }: { everyMs: number; limit: number; deletedEveryMs?: number }): Promise<number> {
     const { rows } = await this.#options.db.query<{ application_id: string }>(`
       select a.application_id from discord_apps a
       where a.status <> 'disabled' and (a.status <> 'ready' or not exists (select 1 from discord_bots b where b.app = a.application_id))
-        and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => case when a.status = 'deleted' then greatest($1::float8, $3::float8) else $1::float8 end))
-      order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit, deletedEveryMs / 1000]);
+        and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => case
+          when a.status = 'deleted' then greatest($1::float8, $3::float8)
+          when a.status = 'needs_token' and a.token_refused_at > now() - make_interval(secs => $4::float8) then least($1::float8, $5::float8)
+          else $1::float8 end))
+      order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit, deletedEveryMs / 1000, GONE_RETRY_FOR_MS / 1000, GONE_RETRY_MS / 1000]);
     for (const row of rows) await this.checkGone(row.application_id);
     return rows.length;
   }

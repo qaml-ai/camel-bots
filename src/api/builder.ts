@@ -2353,7 +2353,7 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, and the bot it runs. `counted` of `max` (5): apps deleted on Discord don't count.",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, and the bot it runs. `counted` of `max` (5): apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2697,7 +2697,7 @@ export class Builder {
         },
       }),
       delete_bot: tool({
-        description: "Delete a bot for good: its commands leave every server, and its code, versions and data go. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
+        description: "Delete a bot for good: its commands leave every server, and its code, versions and data go. Its own app deleted on Discord or needing a token is no reason: remove_app keeps the bot. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId }),
         needsApproval: true,
         execute: async (args, context) => {

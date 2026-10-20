@@ -149,7 +149,7 @@ test("a token refused soon after it was added: the notice says why and how, with
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/bots/bot_pebble?mock=problems&fast");
-  await expect(notice(page, "Pebble isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels.")).toBeVisible();
+  await expect(notice(page, "Pebble isn't answering because Discord stopped accepting its token, the key Discord gives you for your app. Paste a new one to fix it. It keeps its channels. Deleted the app on Discord? Remove it instead: pebble keeps its code and versions.")).toBeVisible();
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
   await expect(field).toBeFocused();
@@ -217,6 +217,33 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
   expect(leftovers.page).not.toContain(secret);
   expect(leftovers.storage).not.toContain(secret);
 });
+
+test("a token Discord stopped accepting: Remove app is offered too (the app may have been deleted on Discord), keeping the bot", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?mock=problems&fast");
+  await page.getByRole("button", { name: "Remove app (keeps the bot)…" }).click();
+  const confirm = page.getByRole("group", { name: "Remove Pebble?" });
+  await expect(confirm).toContainText("pebble keeps its code and versions");
+  await confirm.getByRole("button", { name: "Remove it" }).click();
+  await expect(page.getByText("Pebble is removed. pebble is on Camel's app now, in no server yet: add it to Discord to use it again.")).toBeVisible();
+  await expect(notice(page, /Discord stopped accepting/)).toHaveCount(0);
+});
+
+for (const status of ["needs_token", "deleted"] as const) {
+  test(`Delete bot, while its app is ${status}: offers Remove app instead`, async ({ page }) => {
+    await page.goto(`/bots/bot_pebble?mock=${status === "deleted" ? "app-deleted" : "problems"}&fast`);
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Pause, download or delete" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Delete pebble?" });
+    await expect(dialog).toContainText(status === "deleted" ? "Pebble was deleted on Discord." : "Discord stopped accepting Pebble's token.");
+    await expect(dialog).toContainText("Deleting pebble also erases its code and versions. To keep them, remove the app instead");
+    await dialog.getByRole("button", { name: "Remove app instead…" }).click();
+    await dialog.getByRole("group", { name: "Remove Pebble?" }).getByRole("button", { name: "Remove it" }).click();
+    await expect(page.getByText("Pebble is removed.", { exact: false })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "pebble", level: 1 })).toBeVisible();
+  });
+}
 
 test("the offline notices' link (fix=token) opens the token field at once", async ({ page }) => {
   await page.goto("/bots/bot_pebble?fix=token&mock=problems&fast");

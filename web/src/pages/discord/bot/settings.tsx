@@ -28,7 +28,7 @@ import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, 
 import { cn } from "@/lib/utils";
 import { ABOUT_ME_MAX } from "@shared/made-with";
 import { useFirstCommand } from "./channels";
-import { small } from "./problems";
+import { RemoveApp, small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
@@ -733,7 +733,11 @@ function MoreRow({ bot }: { bot: Bot }) {
   );
 }
 
-/** Deleting erases it for good: a copy first if you want one, then its name typed to confirm. */
+/**
+ * Deleting erases it for good: a copy first if you want one, then its name typed to confirm. While its own app can't be
+ * used (needs a new token, or deleted on Discord), Remove app is offered first: often what was meant, and it keeps the
+ * bot's code and versions.
+ */
 function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -748,15 +752,13 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
       void navigate({ to: "/" });
     },
   });
+  const change = (next: boolean) => {
+    onOpenChange(next);
+    setTyped("");
+    remove.reset();
+  };
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        setTyped("");
-        remove.reset();
-      }}
-    >
+    <AlertDialog open={open} onOpenChange={change}>
       <AlertDialogContent className="border-input bg-popover">
         <AlertDialogHeader>
           <AlertDialogTitle className="text-dc-strong">Delete {bot.name}?</AlertDialogTitle>
@@ -765,6 +767,15 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
             undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {bot.app && (bot.app.status === "needs_token" || bot.app.status === "deleted") ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2.5 text-[13px]">
+            <p className="min-w-[200px] flex-1">
+              {bot.app.status === "deleted" ? `${bot.app.name} was deleted on Discord.` : `Discord stopped accepting ${bot.app.name}'s token.`} Deleting {bot.name} also erases
+              its code and versions. To keep them, remove the app instead: {bot.name} moves to Camel's app, ready for another app or server.
+            </p>
+            <RemoveApp bot={bot} appId={bot.app.id} app={bot.app.name} onRemoved={() => change(false)} label="Remove app instead…" />
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-3 py-2.5">
           <span className="text-[13px] text-muted-foreground">Want to keep its data?</span>
           <Button asChild variant="grey" className={small}>
