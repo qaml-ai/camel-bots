@@ -70,5 +70,7 @@ jobs:
           tags: ${{ steps.ecr.outputs.registry }}/camel-bots:${{ steps.image.outputs.tag }}
           cache-from: type=gha,scope=image-arm64
           cache-to: type=gha,scope=image-arm64,mode=max
-      - if: steps.image.outputs.skip != 'true'
+      # A circuit-breaker rollback exits 1. Keep this step fatal so Deploy cannot report success.
+      - name: Deploy ECS services and verify rollout
+        if: steps.image.outputs.skip != 'true'
         run: infra/ecs-deploy.sh "${{ steps.image.outputs.tag }}"
