@@ -21,7 +21,7 @@
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
 //   scripts/ops.ts dms [--days 30]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
 //                                              became of those sent to bots, and what bots sent there
-//   scripts/ops.ts findings                    the watcher's open and recent findings
+//   scripts/ops.ts findings [--waiting]        the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
 //   scripts/ops.ts heal --dry [--since 3d]     self-healing candidates: failed events by bot and error kind, whether code could
@@ -288,10 +288,10 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`open findings: ${body.openFindings}`);
   },
   async findings() {
-    const { findings } = await get("findings");
+    const { findings } = await get(`findings${process.argv.includes("--waiting") ? "?include_waiting=true" : ""}`);
     if (asJson) return void console.log(JSON.stringify(findings, null, 2));
-    table(`${findings.filter((finding: any) => !finding.resolvedAt).length} open, ${findings.filter((finding: any) => finding.resolvedAt).length} resolved in 7 days`, findings.map((finding: any) => ({
-      state: finding.resolvedAt ? "resolved" : "OPEN", class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
+    table(`${findings.filter((finding: any) => !finding.resolvedAt && finding.state !== "waiting_on_owner").length} open, ${findings.filter((finding: any) => finding.resolvedAt).length} resolved in 7 days`, findings.map((finding: any) => ({
+      state: finding.state ?? (finding.resolvedAt ? "resolved" : "open"), class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
   },

@@ -159,7 +159,7 @@ export type OpsBotCohort = z.infer<typeof opsBotCohortSchema>;
 /** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
 export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({
-  id: z.number(), check: z.string(), severity: z.string(), class: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
+  id: z.number(), check: z.string(), severity: z.string(), class: z.string(), summary: z.string(), state: z.enum(["open", "waiting_on_owner", "resolved", "abandoned"]),
   opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),
 });
 export type OpsFinding = z.infer<typeof opsFindingSchema>;

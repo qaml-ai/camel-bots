@@ -562,13 +562,13 @@ async function moderationBreakers(db: Db): Promise<Finding[]> {
 async function missingPermissions(db: Db): Promise<Finding[]> {
   const { windowMin, failures } = THRESHOLDS.missingPermissions;
   const { rows } = await db.query(`
-    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels from bot_events e join discord_bots d using (bot)
+    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels, array_agg(distinct e.channel) filter (where e.channel is not null) as channel_ids from bot_events e join discord_bots d using (bot)
     where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
     group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
   return rows.map(row => ({
     key: `missing_permissions:${row.bot}`, check: "missing_permissions", severity: "warn" as const,
     summary: `@${row.name}: ${row.n} sends refused for Missing Permissions in ${row.channels} channel${row.channels === 1 ? "" : "s"} (in ${windowMin} min)`,
-    detail: { bot: row.bot, refused: row.n, channels: row.channels },
+    detail: { bot: row.bot, refused: row.n, channels: row.channels, channelIds: row.channel_ids ?? [] },
   }));
 }
 
@@ -601,6 +601,9 @@ async function silentBots(db: Db): Promise<Finding[]> {
       select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
       from days group by bot having count(*) filter (where n >= $1) = 7)
     select c.bot, c.name, c.last_at, s.n, s.lull_s,
+      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = c.bot
+        and (u.last_seen_at > now() - interval '72 hours'
+          or exists (select 1 from builder_sends bs where bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
       exists (
         select 1 from bot_events o join bot_channels ch on ch.channel = o.channel
         where o.at > greatest(c.last_at, now() - interval '24 hours') and o.bot <> c.bot and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
@@ -617,7 +620,7 @@ async function silentBots(db: Db): Promise<Finding[]> {
     findings.push({
       key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
       summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${row.server_active ? "; other bots in its servers had events meanwhile" : ""}`,
-      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive: row.server_active },
+      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive: row.server_active, ownerActive: row.owner_active },
     });
   }
   return findings;
@@ -1075,13 +1078,68 @@ export interface Reconciled {
   resolved: Array<{ key: string; summary: string }>;
 }
 
-/**
- * Keep the findings: open each new key (a one-off key only if it was never opened), mark open ones seen, and resolve
- * those not seen for `resolveMs`.
- */
+/** Worsening is measured against the handoff, so small increases cannot ratchet the baseline upwards. */
+export function findingWorsened(finding: Finding, baseline: Record<string, unknown> | null): boolean {
+  const detail = finding.detail ?? {};
+  if (!baseline) return false;
+  if (finding.check === "bot_failures") {
+    const rate = (d: Record<string, unknown>) => Number(d.failed) / Number(d.events);
+    return Number(detail.events) > 0 && rate(detail) + 1e-9 >= rate(baseline) + 0.1;
+  }
+  if (finding.check === "hidden_channels" && Array.isArray(detail.channels) && Array.isArray(baseline.channels))
+    return detail.channels.some(channel => !(baseline.channels as unknown[]).includes(channel));
+  if (finding.check === "missing_permissions") return Number(detail.channels) > Number(baseline.channels);
+  return false;
+}
+
+/** Only successful delivery counts. Failed, unreachable, skipped and pending attempts leave work visible. */
+async function waitOnOwner(db: Db) {
+  await db.query(`
+    update ops_findings f set state = 'waiting_on_owner', waiting_detail = f.detail
+    where f.resolved_at is null and f.state = 'open' and f.class in ('user_fault', 'quiet') and (
+      (f."check" in ('app_status', 'app_gateway', 'app_loop') and exists (
+        select 1 from app_incidents i join owner_notices n on n.incident = i.id
+        where i.app = f.detail->>'app' and i.resolved_at is null and n.kind = 'offline' and n.result = 'sent'
+          and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz)))
+      or (f."check" = 'app_status' and exists (
+        select 1 from builder_app_news n join discord_apps a on a.application_id = f.detail->>'app'
+        where n.owner = a.owner and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz) and n.key = case when f.detail->>'status' = 'deleted'
+          then 'deleted:' || a.application_id else 'needs_token:' || a.application_id || ':' || a.token_generation end))
+      or (f."check" in ('missing_permissions', 'hidden_channels') and exists (
+        select 1 from permission_notices n where n.bot = f.detail->>'bot' and n.result = 'sent' and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz)
+          and (f."check" = 'missing_permissions' and n.permission <> 'View Channel'
+              and n.at > now() - interval '7 days' and n.channels @> array(select jsonb_array_elements_text(f.detail->'channelIds'))
+            or f."check" = 'hidden_channels' and n.permission = 'View Channel' and n.channels @> array(select jsonb_array_elements_text(f.detail->'channels')))))
+      or (f."check" = 'hidden_channels' and not exists (
+        select 1 from jsonb_array_elements_text(f.detail->'channels') ch where not exists (
+          select 1 from builder_app_news n join app_bots b on b.owner = n.owner
+          where b.bot = f.detail->>'bot' and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz) and starts_with(n.key, 'hidden:' || b.bot || ':' || ch || ':'))))
+      or (f."check" = 'bot_failures' and f.detail->>'example' like '%(50013) Missing Permissions%' and exists (
+        select 1 from permission_notices n where n.bot = f.detail->>'bot' and n.result = 'sent'
+          and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz) and n.at > now() - interval '60 minutes'))
+      or (f."check" = 'moderation_breaker' and exists (
+        select 1 from moderation_breakers m where m.bot = f.detail->>'bot' and m.notified_at >= coalesce(f.attention_at, '-infinity'::timestamptz)
+          and m.notice like '%: sent%'))
+      or (f."check" not in ('app_status', 'app_gateway', 'app_loop', 'missing_permissions', 'hidden_channels', 'moderation_breaker')
+        and coalesce(f.attention_at, f.opened_at) < now() - interval '72 hours'))`);
+}
+
+/** Keep unresolved rows unique, including those waiting for their owner; close both when the check clears. */
 export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS): Promise<Reconciled> {
   const opened: Reconciled["opened"] = [];
   for (const finding of found) {
+    const { rows: [previous] } = await db.query("select state, severity, class, waiting_detail from ops_findings where key = $1 and resolved_at is null", [finding.key]);
+    const abandoned = previous?.class !== "platform_fault" && classOf(finding) !== "platform_fault" && finding.check === "silent_bot" && (
+      finding.detail?.serverActive === false || (finding.detail?.ownerActive === false
+        && Date.now() - Date.parse(String(finding.detail?.lastEventAt)) > 72 * 3600_000));
+    // A quiet server stays abandoned through repeated ticks, even after the normal candidate window expires.
+    if (abandoned) {
+      const { rowCount } = await db.query(`select 1 from ops_findings where key = $1 and state = 'abandoned'
+        and detail->>'lastEventAt' = $2 and not exists (select 1 from ops_findings current where current.key = $1 and current.resolved_at is null)`, [finding.key, finding.detail?.lastEventAt]);
+      if (rowCount) continue;
+    }
+    const worsened = previous?.state === "waiting_on_owner" && (classOf(finding) === "platform_fault"
+      || finding.severity === "critical" && previous.severity !== "critical" || findingWorsened(finding, previous.waiting_detail));
     const detail = finding.detail ? JSON.stringify(finding.detail) : null;
     const notifyAfter = finding.confirmMs ?? 0;
     const { rows } = finding.once
@@ -1097,13 +1155,18 @@ export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS
               then excluded.detail || jsonb_build_object('people', (select coalesce(jsonb_agg(p), '[]') from (select p from (
                 select jsonb_array_elements(excluded.detail->'people') as p union select jsonb_array_elements(ops_findings.detail->'people')) u limit ${MAX_PEOPLE}) l))
               else excluded.detail end,
+            state = case when $8 then 'open' else ops_findings.state end,
+            attention_at = case when $8 then now() else ops_findings.attention_at end,
+            waiting_detail = case when $8 then null else ops_findings.waiting_detail end,
             severity = case when excluded.severity = 'critical' then 'critical' else ops_findings.severity end,
             class = case when excluded.class = 'platform_fault' then 'platform_fault' else ops_findings.class end
-          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail, notifyAfter]);
-    if (rows[0]?.inserted) opened.push({ key: finding.key, summary: finding.summary });
+          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail, notifyAfter, worsened]);
+    if (abandoned) await db.query("update ops_findings set state = 'abandoned', resolved_at = now() where key = $1 and resolved_at is null and class <> 'platform_fault'", [finding.key]);
+    if (!abandoned && (rows[0]?.inserted || worsened)) opened.push({ key: finding.key, summary: finding.summary });
   }
+  await waitOnOwner(db);
   const { rows: resolved } = await db.query(`
-    update ops_findings set resolved_at = now()
+    update ops_findings set state = 'resolved', resolved_at = now()
     where resolved_at is null and not (key = any($1)) and last_seen_at < now() - $2 * interval '1 millisecond'
     returning key, summary`, [found.map(finding => finding.key), resolveMs]);
   return { opened, resolved: resolved.map(row => ({ key: row.key as string, summary: row.summary as string })) };
@@ -1216,7 +1279,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
     db.query(`
       select "check", class, summary, detail, opened_at, resolved_at from ops_findings
-      where opened_at > $1 or resolved_at is null or resolved_at > $1 order by opened_at desc limit 2000`, [since]),
+      where state <> 'waiting_on_owner' and (opened_at > $1 or resolved_at is null or resolved_at > $1) order by opened_at desc limit 2000`, [since]),
     db.query(`
       select r.id, r.kind, r.summary, r.owner, u.name from issue_reports r left join users u on u.id = r.owner
       where r.created_at > $1 order by r.created_at limit 500`, [since]),

@@ -640,7 +640,7 @@ export class Triage {
     const { rows } = await sql.query(`
       with latest as (
         select distinct on (key) key, "check", class, severity, summary, detail, opened_at, last_seen_at, resolved_at
-        from ops_findings where resolved_at is null or resolved_at > now() - make_interval(days => $1)
+        from ops_findings where state <> 'waiting_on_owner' and (resolved_at is null or resolved_at > now() - make_interval(days => $1))
         order by key, resolved_at is null desc, opened_at desc),
       counts as (select key, count(*)::int as n, min(opened_at) as first from ops_findings where key in (select key from latest) group by key),
       -- Who a windowed finding was about, every opening of its last 24 hours together: a day's distinct people across windows.
@@ -1704,7 +1704,7 @@ export class Triage {
    * the watcher's, AWS's alarms as last read from CloudWatch (pollAlarms), in the same shape: check `aws_alarm`.
    */
   private async findings(args: unknown) {
-    const answer = await this.read("findings", args);
+    const answer = await this.read("findings", { ...(args as object ?? {}), include_waiting: false });
     const days = Number((args as { days?: unknown } | undefined)?.days) || 7;
     const { rows: alarms } = await this.config.db.query(`
       select finding, problem, severity, class, summary, opened_at, last_seen, resolved_at, count, detail from triage_occurrences

@@ -78,7 +78,7 @@ Every command takes `--json` for the raw answer.
 | `builder <user> [--content --reason "…"] [--turns 15] [--messages 60]` | One person's camel-builder: their agent, the bot open in it, messages sent (24 h from `ops_events`; in all, ever, from `builder_daily`; the last one's time, or its UTC day once older than 14 days), and budget hits this week. Then their recent turns from camelRun: when, how long, cost, stop reason, the tools called (`name!` for a failed one) and errors. Messages only with `--content`. `--turns` shows more turns than the latest 15; they come from the last `--messages` history entries (60 by default, 10-300), so raise both for a long chat. |
 | `inbox` | The event inbox: pending events, how many are older than 2 min, how many are retrying, the most attempts, the oldest, done in the last hour, and given up in 24 h. Then the 10 oldest pending events. |
 | `health` | Nodes: live or not, bots held, the release they run (sha) and their gateway shards. Then the last deploys (each sha's first node start), the shared gateway's closes and stalls in 24 h, saved gateway sessions, recent drains with their duration, camelRun's spend this month against its cap, the camel app's server count, and how many findings are open. |
-| `findings` | The watcher's findings: open ones, and ones resolved in the last 7 days, with their class, when each was opened, last seen and resolved, and whether it was emailed. |
+| `findings [--waiting]` | The watcher's findings: actionable open ones (add `--waiting` for `waiting_on_owner`), and ones resolved in the last 7 days, with their class, when each was opened, last seen and resolved, and whether it was emailed. |
 | `dms [--days 30]` | What happened in people's DMs with camelBot (the shared app), by UTC day (`dm_counts`, src/discord/dm-counts.ts; counts only, kept for good): DMs that went to camel-builder or to a bot (`to_bot_reply`: a reply to its message; `to_bot_target`: the bot they used last), what became of those to bots (`skipped`: no message handler; `not_run`: paused or unpublished; `heard`: it ran and posted nothing; `failed`), and bots' messages there (`bot_reply`, `bot_dm`, `bot_ephemeral`). A column per kind, a total, and what each kind counts. Own apps' DMs aren't counted. |
 | `reports [--since 7d]` | Bug reports and feedback camel-builder sent for its people (`report_issue`; listed in the daily digest, not emailed one by one), and Get help requests from the web app (kind `help`, ids `HR-…`, emailed to `HELP_TO`), newest first: the report id, when, kind, the user (name and id), the summary, and our replies to it (pending, seen, or delivered to camel-builder). |
 | `triage [--since 24h]` | The alert-triage agent (triage-agent.md, "Reading its record"): its mode, last tick and breaker; each problem with its class, open occurrences, issue and `next`; statuses; users' faults below the line with the draft replies; every write and refusal in the window. |
@@ -368,7 +368,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`), `count` |
 | `dms` | `days` (1 to 365, default 30) | UTC day and kind of what happened in DMs with camelBot, as `scripts/ops.ts dms` shows it: `day, kind, count` (a day or kind with none has no row); `totals`: each kind's count over the days |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, quiet, ai, heard, untracked` |
-| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, class, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
+| `findings` | `days` (1 to 30, default 7), `include_waiting` (default false) | finding, open first: `id, check, severity, class, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, quiet, heard, ai, untracked_events` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, used_7d, heard_7d, team`. See "The servers bots are in" |
@@ -776,6 +776,27 @@ heartbeat expires (30 s).
 
 Each check yields findings with a key (the check and what it is about) and a class, stored in `ops_findings`, one
 open per key.
+
+### Findings waiting for their owner
+
+`open` means work the team still needs to assess. A `user_fault` or `quiet` finding moves to
+`waiting_on_owner` after a successful owner notice (DM, email, or camel-builder app news). Unreachable,
+skipped and failed deliveries do not count. Checks without an owner notice wait after 72 hours open.
+Platform faults keep their existing lifecycle.
+
+Waiting findings stay unresolved and are checked every round. They resolve normally when the condition clears,
+but are excluded from open counts, the default findings list, dashboard, daily digest and triage inputs.
+Use `scripts/ops.ts findings --waiting`, the MCP `findings` tool with `include_waiting: true`, or
+`/ops/findings?include_waiting=true` to include them.
+
+A waiting finding reopens if its severity rises to critical or its class becomes platform fault.
+Checks also define worsening against the details saved at handoff: `bot_failures` rises by at least
+10 percentage points, `hidden_channels` gains a channel, or `missing_permissions` affects more channels.
+A worsening starts a new 72-hour attention window; earlier notices cannot hide it again.
+
+A `silent_bot` whose servers are quiet (`serverActive=false`), or whose last event is over 72 hours old
+with no owner activity in that time (signed-in requests or messages to camel-builder), resolves as `abandoned`.
+The same last event does not create another abandoned finding every round. New activity can start a new finding.
 
 ### Classes: who hears of what
 

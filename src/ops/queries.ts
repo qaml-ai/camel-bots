@@ -307,7 +307,7 @@ export async function health(db: Db) {
       select kind, count(*)::int as n, max(at) as last_at from ops_events
       where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - interval '24 hours' group by 1`),
     db.query("select key, shard, total, saved_at from discord_gateway_sessions order by saved_at desc limit 10"),
-    db.query("select count(*)::int as open from ops_findings where resolved_at is null"),
+    db.query("select count(*)::int as open from ops_findings where resolved_at is null and state = 'open'"),
   ]);
   const { rows: state } = await db.query("select key, value from ops_state where key in ('camelrun_spend', 'guild_count')");
   const reached = await reachableUsers(db);
@@ -337,14 +337,14 @@ export async function reachableUsers(db: Db): Promise<{ users: number; guilds: n
   return { users: row.users, guilds: row.guilds, unknown: row.unknown };
 }
 
-/** Open findings and those resolved in the last `days`; with `keys`, every finding under those keys instead. */
-export async function findings(db: Db, days = 7, keys?: string[]) {
+/** Actionable findings and recent resolutions; opt into waiting rows, or inspect all history under explicit keys. */
+export async function findings(db: Db, days = 7, keys?: string[], includeWaiting = false) {
   const { rows } = await db.query(`
-    select id, key, "check", severity, class, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
-    from ops_findings where case when $2::text[] is null then resolved_at is null or resolved_at > now() - make_interval(days => $1) else key = any($2) end
-    order by resolved_at is null desc, opened_at desc limit 100`, [days, keys ?? null]);
+    select id, key, "check", severity, class, state, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
+    from ops_findings where case when $2::text[] is null then (resolved_at is null or resolved_at > now() - make_interval(days => $1)) and ($3 or state <> 'waiting_on_owner') else key = any($2) end
+    order by resolved_at is null desc, opened_at desc limit 100`, [days, keys ?? null, includeWaiting]);
   return rows.map(row => ({
-    id: Number(row.id), key: row.key as string, check: row.check as string, severity: row.severity as string, class: row.class as string, summary: row.summary as string,
+    id: Number(row.id), state: (row.resolved_at ? (row.state === "abandoned" ? "abandoned" : "resolved") : row.state) as "open" | "waiting_on_owner" | "resolved" | "abandoned", key: row.key as string, check: row.check as string, severity: row.severity as string, class: row.class as string, summary: row.summary as string,
     detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),
     emailed: Boolean(row.emailed_at),
   }));

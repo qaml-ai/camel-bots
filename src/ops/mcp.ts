@@ -73,7 +73,7 @@ function scrubbed(value: unknown, depth = 0): unknown {
 /** A finding as the findings tool answers it: a detail can quote an error, so every string in it is scrubbed. */
 function findingRow(finding: Awaited<ReturnType<typeof Q.findings>>[number]) {
   return {
-    id: finding.id, check: finding.check, severity: finding.severity, class: finding.class, summary: scrub(finding.summary, 300), state: finding.resolvedAt ? "resolved" : "open",
+    id: finding.id, check: finding.check, severity: finding.severity, class: finding.class, summary: scrub(finding.summary, 300), state: finding.state,
     opened_at: finding.openedAt, last_seen_at: finding.lastSeenAt, resolved_at: finding.resolvedAt, emailed: finding.emailed,
     key: scrub(finding.key, 200), detail: scrubbed(finding.detail),
   };
@@ -160,9 +160,9 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "findings", title: "Watcher findings",
-    description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open or resolved), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
-    input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)") }),
-    async run(args) { return { rows: (await Q.findings(db, args.days)).map(findingRow) }; },
+    description: "What the ops watcher found wrong: actionable open findings first, then ones resolved in the last days. Waiting-on-owner findings are excluded by default; include_waiting lists them without counting them as open. Abandoned silent bots are resolved history. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open, waiting_on_owner, resolved or abandoned), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
+    input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)"), include_waiting: z.boolean().default(false).describe("Include waiting_on_owner findings; these are not open team work") }),
+    async run(args) { return { rows: (await Q.findings(db, args.days, undefined, args.include_waiting)).map(findingRow) }; },
   });
 
   define({
@@ -225,7 +225,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "health", title: "Nodes and health",
-    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings, camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers, Discord's approximate_guild_count), reachable_users (its servers' members summed: an upper bound of the users it reaches, against privileged_review_at, the 10,000-user line from which Discord reviews Message Content and Server Members access), user_installs (approximate_user_install_count: users who installed it to their account), and the shared gateway's closes, stalls and fatal closes in 24 h.",
+    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings (actionable only; excludes waiting_on_owner), camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers, Discord's approximate_guild_count), reachable_users (its servers' members summed: an upper bound of the users it reaches, against privileged_review_at, the 10,000-user line from which Discord reviews Message Content and Server Members access), user_installs (approximate_user_install_count: users who installed it to their account), and the shared gateway's closes, stalls and fatal closes in 24 h.",
     input: z.object({}),
     async run() {
       const health = await Q.health(db);

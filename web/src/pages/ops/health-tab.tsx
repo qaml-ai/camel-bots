@@ -79,11 +79,11 @@ export function FindingClass({ finding }: { finding: Pick<OpsFinding, "class"> }
 }
 
 export function Severity({ finding }: { finding: Pick<OpsFinding, "state" | "severity"> }) {
-  if (finding.state === "resolved")
+  if (finding.state === "resolved" || finding.state === "abandoned")
     return (
       <span className="inline-flex items-center gap-1 text-xs text-dc-green-text">
         <CircleCheck className="size-3.5" />
-        Fixed
+        {finding.state === "abandoned" ? "Abandoned" : "Fixed"}
       </span>
     );
   const critical = finding.severity === "critical";
@@ -107,7 +107,7 @@ function Findings({ findings }: { findings: OpsFinding[] }) {
   return (
     <ul className="grid max-h-[30rem] gap-2 overflow-auto">
       {findings.map((finding) => (
-        <li key={finding.id} className={cn("rounded-lg border px-3 py-2", finding.state === "resolved" && "opacity-75")}>
+        <li key={finding.id} className={cn("rounded-lg border px-3 py-2", (finding.state === "resolved" || finding.state === "abandoned") && "opacity-75")}>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <Severity finding={finding} />
             <span className="text-xs text-muted-foreground" title={finding.check}>{CHECKS[finding.check] ?? finding.check}</span>
@@ -116,7 +116,7 @@ function Findings({ findings }: { findings: OpsFinding[] }) {
           <p className="mt-0.5 text-sm break-words text-foreground">{finding.summary}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Opened {shortAgo(finding.opened_at)}
-            {finding.state === "resolved" ? `, fixed ${shortAgo(finding.resolved_at)}` : `, last seen ${shortAgo(finding.last_seen_at)}`}
+            {(finding.state === "resolved" || finding.state === "abandoned") ? `, ${finding.state === "abandoned" ? "abandoned" : "fixed"} ${shortAgo(finding.resolved_at)}` : `, last seen ${shortAgo(finding.last_seen_at)}`}
             {finding.emailed ? " · emailed" : ""}
           </p>
         </li>

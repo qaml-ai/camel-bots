@@ -91,7 +91,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
           return json({ days, kinds: DM_KINDS, ...await Q.dms(db, days) });
         }
-        case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
+        case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30), undefined, query.get("include_waiting") === "true") });
         case "builder": return await builder(arg, query);
         case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });

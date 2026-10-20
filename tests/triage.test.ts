@@ -1796,3 +1796,21 @@ test("a merged pull request that names an issue makes its look at the code due a
   await dry.call("tick");
   assert.equal(dry.github.calls.filter(call => call.path.includes("/pulls")).length, 0);
 });
+
+test("waiting findings leave triage inputs and open occurrences, then worsening returns them", async () => {
+  const w = await world();
+  const f = await w.finding("flapping");
+  const initial = await w.call("findings");
+  assert.ok(initial.data.rows.some((row: any) => row.key === f.key));
+  await w.call("list_problems");
+  await w.db.query("update ops_findings set state = 'waiting_on_owner' where key = $1", [f.key]);
+  const waiting = await w.call("findings", { include_waiting: true });
+  assert.ok(!waiting.data.rows.some((row: any) => row.key === f.key), "triage cannot opt waiting findings into its inputs");
+  await w.call("list_problems");
+  const { rows: [occurrence] } = await w.db.query("select resolved_at from triage_occurrences where finding = $1", [f.key]);
+  assert.ok(occurrence.resolved_at);
+  await w.db.query("update ops_findings set state = 'open' where key = $1", [f.key]);
+  await w.call("list_problems");
+  const { rows: [again] } = await w.db.query("select resolved_at from triage_occurrences where finding = $1", [f.key]);
+  assert.equal(again.resolved_at, null);
+});
