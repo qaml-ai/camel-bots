@@ -1078,3 +1078,43 @@ export async function dms(db: Db, days: number) {
   for (const row of counted) totals[row.kind] = (totals[row.kind] ?? 0) + row.count;
   return { rows: counted, totals };
 }
+
+/**
+ * The front door (front_door_days, src/api/front-door.ts; bots.camelai.com/ signed out) by UTC day over the last `days`
+ * UTC days, today's so far included, oldest first. `views` and `sign_ins` are new visits' (direct, ref and referrer),
+ * with `sign_in_rate` (sign-ins per view); each source's views and sign-ins beside them, retries (back from a sign-in
+ * that didn't finish) among them but in no total; and the day's direct sign-ups outside the team (no ref). Only days
+ * with a count have a row (none before counting began); `totals` sums the same over them.
+ */
+export async function frontDoorDaily(db: Db, team: string[], days: number) {
+  const [{ rows: counts }, { rows: signups }] = await Promise.all([
+    db.query(`
+      select to_char(day, 'YYYY-MM-DD') as day, event, source, count from front_door_days
+      where day > (now() at time zone 'utc')::date - $1::int order by day`, [days]),
+    db.query(`
+      select to_char((u.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day, count(*)::int as direct from users u
+      where (u.created_at at time zone 'UTC')::date > (now() at time zone 'utc')::date - $2::int
+        and coalesce(nullif(u.signup_ref, ''), 'direct') = 'direct' and not ${TEAM_SQL("u.id")}
+      group by 1`, [team, days]),
+  ]);
+  type Counts = Record<`${"direct" | "ref" | "referrer" | "retry"}_${"views" | "sign_ins"}`, number>;
+  const empty = (): Counts => ({ direct_views: 0, direct_sign_ins: 0, ref_views: 0, ref_sign_ins: 0, referrer_views: 0, referrer_sign_ins: 0, retry_views: 0, retry_sign_ins: 0 });
+  const byDay = new Map<string, Counts>();
+  for (const row of counts) {
+    const key = `${row.source}_${row.event === "view" ? "views" : "sign_ins"}` as keyof Counts;
+    if (!(key in empty())) continue;
+    const day = byDay.get(row.day) ?? empty();
+    day[key] += Number(row.count);
+    byDay.set(row.day, day);
+  }
+  const shaped = (counted: Counts, directSignups: number) => {
+    const views = counted.direct_views + counted.ref_views + counted.referrer_views;
+    const signIns = counted.direct_sign_ins + counted.ref_sign_ins + counted.referrer_sign_ins;
+    return { views, sign_ins: signIns, sign_in_rate: views ? Math.round((signIns / views) * 1000) / 1000 : null, ...counted, direct_signups: directSignups };
+  };
+  const direct = new Map(signups.map(row => [row.day as string, row.direct as number]));
+  const rows = [...byDay].map(([day, counted]) => ({ day, ...shaped(counted, direct.get(day) ?? 0) }));
+  const sum = empty();
+  for (const counted of byDay.values()) for (const key of Object.keys(sum) as Array<keyof Counts>) sum[key] += counted[key];
+  return { rows, totals: shaped(sum, rows.reduce((total, row) => total + row.direct_signups, 0)) };
+}

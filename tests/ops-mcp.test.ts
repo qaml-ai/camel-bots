@@ -178,6 +178,15 @@ await db.query(`insert into dm_counts (day, kind, count) values
   ((now() at time zone 'utc')::date, 'to_builder', 3), ((now() at time zone 'utc')::date, 'to_bot_target', 1), ((now() at time zone 'utc')::date, 'skipped', 1),
   ((now() at time zone 'utc')::date - 2, 'bot_reply', 4), ((now() at time zone 'utc')::date - 40, 'heard', 2)`);
 
+// The front door (src/api/front-door.ts): views and sign-ins by UTC day and how the visit came, counts only.
+await db.query(`insert into front_door_days (day, event, source, count) values
+  ((now() at time zone 'utc')::date, 'view', 'direct', 10), ((now() at time zone 'utc')::date, 'view', 'ref', 4),
+  ((now() at time zone 'utc')::date, 'view', 'referrer', 6), ((now() at time zone 'utc')::date, 'view', 'retry', 2),
+  ((now() at time zone 'utc')::date, 'sign_in', 'direct', 3), ((now() at time zone 'utc')::date, 'sign_in', 'ref', 2),
+  ((now() at time zone 'utc')::date, 'sign_in', 'referrer', 1), ((now() at time zone 'utc')::date, 'sign_in', 'retry', 2),
+  ((now() at time zone 'utc')::date - 3, 'view', 'direct', 5), ((now() at time zone 'utc')::date - 3, 'sign_in', 'direct', 1),
+  ((now() at time zone 'utc')::date - 40, 'view', 'direct', 9)`);
+
 /** Arguments for the tools that need some, in the loops over every tool. */
 const ARGS: Record<string, Record<string, string>> = { journey_account: { account: EVE.id }, triage_problem: { key: "bot_failures:handler" } };
 const argsOf = (name: string) => ARGS[name] ?? {};
@@ -503,7 +512,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["used_by_others", {}], ["used_by_others", { days: 90 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
-    ["dms", {}], ["dms", { days: 365 }],
+    ["dms", {}], ["dms", { days: 365 }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],
     ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
   ];
   for (const [name, args] of asked) {
@@ -518,7 +527,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
     "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/used_by_others?days=91", "/api/ops/used_by_others?days=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
-    "/api/ops/dms?days=366", "/api/ops/dms?days=0",
+    "/api/ops/dms?days=366", "/api/ops/dms?days=0", "/api/ops/front_door_daily?days=366", "/api/ops/front_door_daily?days=0",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
@@ -987,4 +996,41 @@ test("dms: what happened in DMs with camelBot, by UTC day and kind, oldest first
   // Further back, the older day's; today's alone with one day.
   assert.equal((await call(access_token, "dms", { days: 60 })).structuredContent.totals.heard, 2);
   assert.deepEqual((await call(access_token, "dms", { days: 1 })).structuredContent.rows.map((row: any) => row.kind), ["skipped", "to_bot_target", "to_builder"]);
+});
+
+test("front_door_daily: the front door's views and sign-ins by UTC day and source, new visits' rate, and the day's direct sign-ups; POST /api/front-door counts them signed out", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  // Accounts made that UTC day outside the team (Miguel, and the operator-made pw_), with no ref.
+  const directSignups = async (daysAgo: number) => Number((await db.query(`
+    select count(*) from users where (created_at at time zone 'UTC')::date = (now() at time zone 'utc')::date - $1::int
+      and coalesce(signup_ref, '') = '' and id <> $2 and id not like 'pw\\_%'`, [daysAgo, MIGUEL.id])).rows[0].count);
+  const today = { direct_views: 10, direct_sign_ins: 3, ref_views: 4, ref_sign_ins: 2, referrer_views: 6, referrer_sign_ins: 1, retry_views: 2, retry_sign_ins: 2 };
+  const month = (await call(access_token, "front_door_daily")).structuredContent;
+  assert.deepEqual(month.rows, [
+    { day: dayAgo(3), views: 5, sign_ins: 1, sign_in_rate: 0.2, direct_views: 5, direct_sign_ins: 1, ref_views: 0, ref_sign_ins: 0, referrer_views: 0, referrer_sign_ins: 0, retry_views: 0, retry_sign_ins: 0, direct_signups: await directSignups(3) },
+    // New visits only: the retries are beside them, in no total.
+    { day: dayAgo(0), views: 20, sign_ins: 6, sign_in_rate: 0.3, ...today, direct_signups: await directSignups(0) },
+  ]);
+  assert.deepEqual(month.totals, { views: 25, sign_ins: 7, sign_in_rate: 0.28, ...today, direct_views: 15, direct_sign_ins: 4, direct_signups: month.rows[0].direct_signups + month.rows[1].direct_signups });
+  // Further back, the older day's (no sign-ins: a rate of 0); today's alone with one day.
+  assert.equal((await call(access_token, "front_door_daily", { days: 60 })).structuredContent.rows[0].sign_in_rate, 0);
+  assert.deepEqual((await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows.map((row: any) => row.day), [dayAgo(0)]);
+
+  // Signed out, from the app's page: counted, and nothing about who sent it kept.
+  const count = (body: unknown, headers: Record<string, string> = { "x-requested-with": "fetch", origin: publicUrl }) =>
+    fetch(`${base}/api/front-door`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  assert.equal((await count({ event: "view", source: "direct" })).status, 204);
+  assert.equal((await count({ event: "sign_in", source: "referrer" })).status, 204);
+  const now = (await call(access_token, "front_door_daily", { days: 1 })).structuredContent.rows[0];
+  assert.equal(now.direct_views, 11);
+  assert.equal(now.referrer_sign_ins, 2);
+  // Only the events and sources there are; and like every write, only from the app's own pages.
+  for (const bad of [{ event: "click", source: "direct" }, { event: "view", source: "google" }, { event: "view" }]) {
+    const refused = await count(bad);
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await count({ event: "view", source: "direct" }, {})).status, 403);
+  assert.equal((await count({ event: "view", source: "direct" }, { "x-requested-with": "fetch", origin: "https://evil.example" })).status, 403);
+  const { rows: [after] } = await db.query("select count from front_door_days where day = (now() at time zone 'utc')::date and event = 'view' and source = 'direct'");
+  assert.equal(Number(after.count), 11);
 });

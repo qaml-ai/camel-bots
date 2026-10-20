@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
+import type { FrontDoorSource } from "@shared/front-door";
+import { frontDoorSource } from "@/lib/front-door";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
 
@@ -16,12 +18,25 @@ export function focusSignInNext() {
 }
 
 /**
+ * This page load's front door view: how it came once counted (lib/front-door.ts), null when it isn't a visit (landing
+ * there after signing out), undefined until it shows. Decided once a page load, even when React runs effects twice.
+ */
+let visit: FrontDoorSource | null | undefined;
+
+/**
  * The Discord-style UI signed out: Camel, Sign in with Discord, under it that signing in agrees to the Terms and
  * Privacy Policy (the button's sign-in says so: the server records it), and the camelAI Discord for questions.
- * `notice`: why the last sign-in didn't finish.
+ * `notice`: why the last sign-in didn't finish. `front`: it's the front door (`/`, the index route), whose views and
+ * their sign-ins are counted with how the visit came (api.frontDoor).
  */
-export function SignedOut({ notice }: { notice?: string }) {
+export function SignedOut({ notice, front = false }: { notice?: string; front?: boolean }) {
   const signIn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!front || visit !== undefined) return;
+    // Before the focus below uses up "just signed out".
+    visit = focusNext ? null : frontDoorSource({ search: window.location.search, referrer: document.referrer, origin: window.location.origin });
+    if (visit) api.frontDoor("view", visit);
+  }, [front]);
   useEffect(() => {
     if (!focusNext) return;
     focusNext = false;
@@ -38,7 +53,16 @@ export function SignedOut({ notice }: { notice?: string }) {
           {notice}
         </p>
       ) : null}
-      <Button ref={signIn} variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn({ agree: TERMS_VERSION })}>
+      <Button
+        ref={signIn}
+        variant="blurple"
+        size="sm"
+        className="px-3.5"
+        onClick={() => {
+          if (front && visit) api.frontDoor("sign_in", visit);
+          api.signIn({ agree: TERMS_VERSION });
+        }}
+      >
         Sign in with Discord
       </Button>
       <p className="max-w-sm text-[13px] text-foreground">

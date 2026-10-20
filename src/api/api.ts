@@ -8,6 +8,7 @@ import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
+import type { FrontDoorCounts } from "./front-door.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
@@ -49,6 +50,8 @@ export interface ApiConfig {
   help?: Help;
   /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
   emails?: ContactEmails;
+  /** The front door's counts (src/api/front-door.ts): absent, POST /api/front-door counts nothing. */
+  frontDoor?: FrontDoorCounts;
 }
 
 /** A version number in a path. */
@@ -393,6 +396,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const url = new URL("https://discord.com/oauth2/authorize");
     url.search = new URLSearchParams({ client_id: config.discord.clientId, integration_type: "1", scope: "applications.commands" }).toString();
     return redirect(url.toString());
+  });
+
+  // The front door's counts (src/api/front-door.ts): views of / signed out and its sign-ins, by how the visit came. No
+  // session needed, and nothing about who sent one is kept. Past a node's limit a minute, 429 and not counted.
+  route("POST", "/api/front-door", async request => {
+    const { event, source } = await body(request, S.FrontDoorEvent);
+    if (config.frontDoor && !(await config.frontDoor.add(event, source))) {
+      throw new ApiError(429, "front_door_limited", "Too many at once. Try again in a minute.", undefined, 60 - new Date().getUTCSeconds());
+    }
+    console.log(JSON.stringify({ type: "front_door", event, source }));
+    return new Response(null, { status: 204 });
   });
 
   // Ideas (GET /new?prompt=): the web app's /new?idea=<id> reads one and makes its bot, once.
@@ -854,6 +868,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   {
+    method: "POST", path: "/api/front-door", body: S.FrontDoorEvent, status: 204,
+    summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a node's limit a minute (not counted; with retryAfter)",
+  },
+  {
     method: "POST", path: "/api/me/community-card", body: S.CommunityCardEvent, status: 204,
     summary: "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
   },
@@ -876,9 +894,9 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
-      days: "signups_daily and daily: 1 to 365 (90 by default); dms: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      days: "signups_daily and daily: 1 to 365 (90 by default); dms and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
       weeks: "cohorts: 1 to 12 sign-up weeks; bot_cohorts: 1 to 12 go-live weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
       team: "spend: true to count the team's accounts in with everyone's and list them (false by default)",
