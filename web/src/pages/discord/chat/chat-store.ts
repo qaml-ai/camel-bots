@@ -44,6 +44,8 @@ export const setTrying = (trying: boolean) => set({ trying });
 export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
+/** The message box gets `draft` (an announcement's Try it) and takes focus, the caret at the end, with Build's soft glow. */
+export const fillBox = (draft: ChatDraft) => set({ draft, cue: { tick: state.cue.tick + 1, caret: null, glow: true } });
 
 /**
  * Open a bot for building in the chat (docs/discord-ui.md): "@name " in the message box with the caret after it and a

@@ -81,8 +81,8 @@ const seen = await answers();
 
 test("on the wire, email is the effective address (a string, or null) and emailSource says where it came from", () => {
   // termsAgreed: none of them signed in with the sign-in page's button (tests/terms.test.ts).
-  // communityCard: none of them has a live bot (tests/community-card.test.ts).
-  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, termsAgreed: false, communityCard: null });
+  // communityCard and announcements: none of them has a live bot (tests/community-card.test.ts, tests/announcements.test.ts).
+  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, termsAgreed: false, communityCard: null, announcements: [] });
   assert.deepEqual(seen.discord, { ...user("ana"), email: "ana@example.com", emailSource: "discord", notifyOffline: true });
   assert.deepEqual(seen.none, { ...user("bo"), email: null, emailSource: null, notifyOffline: true });
   // Discord's, but not verified: none.
@@ -93,17 +93,18 @@ test("on the wire, email is the effective address (a string, or null) and emailS
   assert.deepEqual(seen.patched, { ...user("cy"), email: "cy.added@example.com", emailSource: "added", notifyOffline: false });
 });
 
-test("production's page (8654006) reads every answer: email is the address it shows, and emailSource, termsAgreed and communityCard are dropped", () => {
+test("production's page (8654006) reads every answer: email is the address it shows, and emailSource, termsAgreed, communityCard and announcements are dropped", () => {
   for (const [kind, body] of Object.entries(seen)) {
     const read = productionMe.safeParse(body);
     assert.ok(read.success, `${kind}: ${read.error?.message}`);
-    const { emailSource, termsAgreed, communityCard, ...before } = body;
+    const { emailSource, termsAgreed, communityCard, announcements, ...before } = body;
     assert.ok(emailSource === null || emailSource === "discord" || emailSource === "added", kind);
     assert.equal(typeof termsAgreed, "boolean", kind);
     assert.equal(communityCard, null, kind);
+    assert.deepEqual(announcements, [], kind);
     // Everything that page knows, as the node answered it; nothing it doesn't.
     assert.deepEqual(read.data, before, kind);
-    assert.ok(!("emailSource" in read.data) && !("termsAgreed" in read.data) && !("communityCard" in read.data), kind);
+    assert.ok(!("emailSource" in read.data) && !("termsAgreed" in read.data) && !("communityCard" in read.data) && !("announcements" in read.data), kind);
   }
 });
 
@@ -126,9 +127,9 @@ test("the shape this branch sent before (email an object) is what failed product
 });
 
 test("baseline: production's own answer (email a string, no emailSource) reads with production's page", () => {
-  // As 8654006's node answers GET /api/me: the new node's answer is the same with emailSource, termsAgreed and communityCard added.
+  // As 8654006's node answers GET /api/me: the new node's answer is the same with emailSource, termsAgreed, communityCard and announcements added.
   const production = { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", notifyOffline: true, ops: false };
   assert.deepEqual(productionMe.parse(production), production);
-  const { emailSource: _, termsAgreed: __, communityCard: ___, ...now } = seen.discord;
+  const { emailSource: _, termsAgreed: __, communityCard: ___, announcements: ____, ...now } = seen.discord;
   assert.deepEqual(now, production);
 });

@@ -125,6 +125,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
 | `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
+| `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are

@@ -18,3 +18,13 @@ export function liveBar(bot: Pick<Bot, "status" | "releasedVersion" | "bindings"
   if (!bot.bindings.length) return { text: "is live, but in no channel, so it answers nobody yet.", action: "add" };
   return null;
 }
+
+/**
+ * Whether liveBar's null for `bot` is its answer, not only what hasn't loaded yet: a bot never published waits for its
+ * check (its commands), a published one for its versions (changes not live). Paused, or its own app not ready: there's
+ * no bar either way. Until it's settled, nothing takes the bar's place (lib/announcement.ts).
+ */
+export function liveBarSettled(bot: Pick<Bot, "status" | "releasedVersion" | "app">, loaded: { versions: boolean; check: boolean }): boolean {
+  if (bot.status === "paused" || (bot.app && bot.app.status !== "ready")) return true;
+  return bot.releasedVersion === null ? loaded.check : loaded.versions;
+}

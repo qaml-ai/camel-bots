@@ -73,6 +73,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/announcement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204 */
+        post: operations["postApiMeAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/camel-bot": {
         parameters: {
             query?: never;
@@ -1085,6 +1102,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
+            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: "voice-2026-10"[];
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
@@ -1123,6 +1142,18 @@ export interface components {
              * @enum {string}
              */
             action: "eligible" | "shown" | "join_clicked" | "dismissed";
+        };
+        AnnouncementEvent: {
+            /**
+             * @description Which announcement (one of the signed-in user's announcements)
+             * @enum {string}
+             */
+            announcement: "voice-2026-10";
+            /**
+             * @description shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good
+             * @enum {string}
+             */
+            action: "shown" | "tried" | "dismissed";
         };
         CreateFlowStep: {
             /**
@@ -2240,6 +2271,37 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CommunityCardEvent"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementEvent"];
             };
         };
         responses: {

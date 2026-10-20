@@ -16,8 +16,8 @@ import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { ChatLog, TeamMessage } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
-import { LiveBar } from "./live-bar";
 import { TestPanel } from "./test-panel";
 import { useBuilderState, useUserChat } from "./use-user-chat";
 
@@ -266,7 +266,8 @@ export function ChatPage({ me }: { me: Me }) {
               </Button>
             </div>
           ) : null}
-          {panel ? <LiveBar key={panel.id} bot={panel} /> : null}
+          {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}
+          <BoxBar bot={panel} bots={list} settled={!!bots.data && snapshot.loaded && !builder.isPending} />
           <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text, files) => void send(text, files)} cue={ui.cue} />
           <Working on={working} onStop={() => void chat?.stop()} />
         </div>
