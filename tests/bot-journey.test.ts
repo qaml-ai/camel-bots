@@ -112,13 +112,17 @@ test('the real Discord OAuth state restores attribution when the callback has no
     throw new Error('Unexpected test fetch');
   };
   const callback = new URL(`https://bots.camelai.com/auth/discord/callback?state=${authorization.searchParams.get('state')}&code=public-code`);
-  const signed = await auth.finish(callback, new Request(callback));
+  // Back in the browser it started in: its start cookie, without the visitor's.
+  const started = auth.startCookie(authorization.toString())!.split(';')[0]!;
+  const signed = await auth.finish(callback, new Request(callback, { headers: { cookie: started } }));
+  assert.ok(!signed.held);
   assert.equal(signed.isNew, true);
   assert.equal(signed.ref, 'nav-login');
   assert.equal((await db.query('select signup_ref from users where id = $1', [signed.user.id])).rows[0].signup_ref, 'nav-login');
   assert.equal((await exported())[0].payload.latest_ad_touch.campaign.gclid, 'oauth-click');
   const before = (await exported()).length;
-  await assert.rejects(auth.finish(new URL('https://bots.camelai.com/auth/discord/callback?error=access_denied')), /cancelled/);
+  const cancelled = new URL('https://bots.camelai.com/auth/discord/callback?error=access_denied');
+  await assert.rejects(auth.finish(cancelled, new Request(cancelled)), /cancelled/);
   assert.equal((await exported()).length, before);
 });
 
@@ -131,7 +135,7 @@ test('the sign-in route keeps clean link sources when journey tracking is off', 
     assert.equal(redirect!.status, 302);
     assert.equal(redirect!.headers.get('cache-control'), 'no-store');
     // No visitor cookie; only the one marking the browser the sign-in started in (src/api/auth.ts startCookie).
-    assert.deepEqual(redirect!.headers.getSetCookie().map(cookie => cookie.split('=')[0]!.replace(/_[\w-]{16}$/, '_<state>')), ['camel_signin_<state>']);
+    assert.deepEqual(redirect!.headers.getSetCookie().map(cookie => cookie.split('=')[0]!.replace(/_[\w-]{16}$/, '_<state>')), ['__Host-camel_signin_<state>']);
     const state = new URL(redirect!.headers.get('location')!).searchParams.get('state');
     const waiting = (await db.query('select idea_ref, idea_prompt, journey_visitor_id from oauth_states where state = $1', [state])).rows[0];
     assert.deepEqual(waiting, { idea_ref: expected, idea_prompt: null, journey_visitor_id: null });
